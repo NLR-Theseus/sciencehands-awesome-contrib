@@ -102,5 +102,5 @@ is recorded.
 - Removed two duplicate trigger keywords that had the same phrase surfacing two skills.
 
 ## Not done (deliberate)
-No core files, no other agent's skills or prompts, no `_common/`, no `sync_common.sh`, no rebuild, no commit.
+No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.
