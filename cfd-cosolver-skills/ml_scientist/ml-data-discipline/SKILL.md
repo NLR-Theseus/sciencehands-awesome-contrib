@@ -1,0 +1,171 @@
+---
+name: ml-data-discipline
+description: >
+  Data handling and leakage discipline for the ML Scientist agent — run BEFORE any model is fit, and
+  re-run whenever the data or the split changes. Covers the data inventory (shape, units, ranges,
+  missingness, duplicates, provenance), choosing the split along the real unit of independence
+  (group/entity, time, condition, spatial block — not random rows), LOCKING the test partition, fitting
+  every transform inside the fold, and the eight leakage modes that make scientific ML results
+  irreproducible. Ships two cheap controls that catch most of them in minutes: a trivial baseline that
+  every model must beat, and a shuffled-target control that must collapse to chance. Records a data card
+  in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline"]
+version: 1.1.0
+---
+# ml-data-discipline — the split IS the experiment; everything else is bookkeeping
+
+A model is only as trustworthy as the partition it was scored on. Leakage is the single most common cause
+of published scientific-ML results that do not reproduce — and it is almost always invisible in the metric,
+which looks *better*, not worse. Treat every unusually good score as a leakage suspect until cleared.
+
+## 1 — INVENTORY before you split (write it down; do not eyeball)
+Per data source: shape, dtypes, **units**, per-feature min/max/mean, missingness fraction, exact- and
+near-duplicate counts, the identifier/grouping columns, the acquisition provenance (path, checksum,
+citation, licence), and any preprocessing already applied by whoever produced it.
+**For non-tabular data, inventory the modality too**, because its failure modes are different: for images —
+resolution and aspect spread, channel count and colour space, corrupt or truncated files, per-class counts,
+and **near-duplicates** (the same item resized, re-encoded, cropped or watermarked); for sequences/text —
+length distribution, encoding, truncation policy, duplicated documents; for signals/spectra — sampling rate,
+alignment, baseline drift. Also estimate **label noise** by hand-checking a small random sample: an accuracy
+ceiling set by wrong labels is not a modelling problem, and finding it early saves the whole budget. Compare ranges against
+the contract's `data_domains` — if the file does not cover the stated application domain, say so NOW.
+
+## 2 — SPLIT along the real unit of independence
+Ask: *what varies independently in this science?* Split on THAT — which is sometimes the row itself.
+| Structure in the data | Correct split | The failure if you split rows randomly |
+|---|---|---|
+| repeated samples per entity/run/subject/case | **grouped** by that entity | near-duplicate rows land on both sides; the model memorises the entity |
+| time series / sequential | **temporal** (past→train, future→test), no shuffling | future information predicts the past; the score is fantasy |
+| samples on a grid/field/mesh/image | **block** split (contiguous regions, or whole fields) | neighbouring points are nearly the same sample |
+| distinct operating conditions / regimes | **leave-condition-out** | you measure interpolation and report generalisation |
+| nested (entities within conditions) | split at the OUTERMOST level | the inner level leaks the outer |
+| **genuinely independent samples** — each row an independent trial/design point, no shared entity, no ordering | **random split IS correct** | none — but you must SAY why you believe the rows are independent |
+The last row is common and legitimate (an independent parameter sweep, one converged run per design point).
+Do not manufacture a grouping that the data does not have; state the independence claim and what supports it.
+Independence is a claim about how the data was generated, so check it against the acquisition provenance, not
+against the file layout.
+**Group-fingerprint features:** a feature that is CONSTANT within each independence unit is a fingerprint of
+the unit — legal under a grouped split (test units are unseen), but the model may be *indexing units* rather
+than learning the relationship, which matters for extrapolation claims and importance readings. Test by
+refitting without it and report the delta.
+Record `split.key`, `split.kind`, and the per-partition counts. If the natural unit gives too few groups to
+split at all, say that plainly — a small-group dataset limits what any result can claim.
+
+## 3 — LOCK the test partition (the lockbox rule)
+- Choose the test partition ONCE, from the split design, **before** any model is fit; write its identifiers
+  to disk (`test_ids.json`) and never regenerate it from a seed you might change.
+- **Name both partitions explicitly** in the data card: `selection_split` (what the search optimizes against)
+  and `deliverable_split` (what the reported result is claimed on). They must be different, and the gate
+  checks that they are — it is the one structural guard against reporting the number you tuned on.
+- **Select on train/validation. Freeze. Then score test — once.** Test exists to estimate what you would
+  get on new data; every extra look spends that estimate. Repeated peeking is how a search overfits the
+  test set as surely as the training set.
+- If you must re-score test after a change, say so explicitly in the manifest (`test_scored_n_times`) and
+  treat the number as optimistic. Silence here is the dishonest move, not the re-scoring.
+- The lockbox is separate from the deliverable gate: if the contract requires an in-system result, THAT is
+  the gate and the locked test set is only the last offline checkpoint before it.
+
+## 3b — When the dataset is SMALL: k-fold, and nested CV once you tune
+A single train/validation/test split spends most of a small dataset on estimating rather than learning, and
+the estimate it returns is one high-variance draw. Choose the protocol by how many **independent units** you
+have (groups from §2, not rows):
+| Independent units | Protocol | What you report |
+|---|---|---|
+| plentiful | single split with a locked test partition (§3) | the locked-test score |
+| limited | **k-fold** (k = 5 or 10) over the units, respecting the grouping | mean ± spread **across folds** |
+| very few | **repeated k-fold** (several shuffles) | mean ± spread across folds and repeats |
+| limited **and** you are tuning | **NESTED CV** — see below | the OUTER-fold mean ± spread |
+
+Boundary heuristic for "plentiful vs limited": if a held-out partition would contain ≲ ~30 independent
+units (or the data has ≲ 50–200 units total), treat it as limited — one holdout is one high-variance draw.
+
+**Nested CV is the one that is easy to get wrong, and the error inflates your result exactly like test-set
+peeking.** Two loops with strictly separate jobs:
+- the **inner** loop selects — hyperparameters, model choice, threshold, stopping point;
+- the **outer** loop only estimates performance, and its folds are never used for any selection.
+Tuning inside the same folds you then report from is not a small approximation; it is selection leakage with
+a respectable name. If you tune with plain (non-nested) k-fold, the CV score is a **selection** score and must
+be reported as such — it is not a generalisation estimate.
+
+Three consequences worth stating explicitly:
+- **A CV score carries a spread.** Report it — and SAY which variance sources the ± includes (fold/split,
+  seed, or both). A single CV mean with no fold-to-fold spread hides how much of
+  the number is luck, and on small data that fraction is large.
+- **The lockbox still applies where it can.** If enough units exist to hold a small partition out entirely,
+  keep it and use CV inside the remainder — the cleanest arrangement. If not, say plainly that the deliverable
+  is a cross-validated estimate rather than a held-out one, and that the two are not the same claim.
+- **Leave-one-out** is near-unbiased but high-variance and expensive, and it is meaningless when the data is
+  grouped — it leaves out a row while its group-mates stay in training, which is the leak §2 exists to stop.
+Whatever you choose, the folds are fixed once and reused for every candidate (`ml-compare-models` §3), and the
+same grouping rule from §2 governs the folds.
+
+**Name the CV partitions in the data card, or the leakage guard cannot see them.** The manifest's
+`selection_split` / `deliverable_split` fields are what the gate checks, and under cross-validation they are
+folds rather than files — say so explicitly:
+| protocol | `selection_split` | `deliverable_split` |
+|---|---|---|
+| single split | `val` | `test` (the locked partition) |
+| k-fold, no tuning | `cv_train_folds` | `cv_held_fold` |
+| nested CV | `inner_cv` | `outer_cv` |
+They must still name different things, for exactly the same reason as with files: the estimate you report
+cannot come from the data you selected on. Record `protocol`, `k` and `folds_path` alongside them.
+
+## 4 — Fit every transform INSIDE the fold
+Scaling, centring, imputation, outlier removal, feature selection, dimensionality reduction, class
+re-balancing, target transforms, tokenizer/vocabulary construction, and any threshold chosen from data
+must be fit on the TRAINING fold only and applied to validation/test. Fitting them on the pooled data is
+the most frequent single leak, and it silently improves every number downstream. Use a pipeline object so
+this cannot be forgotten between nodes.
+
+## 5 — The eight leakage modes (check each, record the verdict)
+1. **No genuine test set** — the reported score comes from data the model saw.
+2. **Preprocessing on pooled data** — §4.
+3. **Illegitimate feature** — a feature that is a proxy for, downstream of, or unavailable at prediction
+   time for the target (an identifier that encodes the answer, a post-outcome measurement, a derived column
+   computed from the label). Ask of every feature: *would this be available, in this form, at the moment
+   the prediction must be made?*
+4. **Temporal leakage** — any use of information from after the prediction time, including
+   globally-computed statistics.
+5. **Duplicates / near-duplicates across partitions** — deduplicate BEFORE splitting; check near-duplicates
+   by distance, not equality. For perceptual data this is the dominant leak and it is invisible to an
+   equality check: the same image at another size or compression, the same clip re-encoded, the same
+   paragraph reformatted. Use a perceptual/embedding distance or hash, and deduplicate across the whole
+   corpus before the split, not within partitions afterwards.
+6. **Non-independence within a group** — §2.
+7. **Sampling / selection bias** — the partition does not represent the application domain; state the bias.
+8. **Selection on the test set** — choosing model, features, threshold, epoch, or seed using test scores.
+Record `leakage_checks` as one entry per mode: `pass | fail+fix | not_applicable+reason`. "Not assessed" is
+an admissible entry only with a stated reason; it is never left blank.
+
+## 6 — Two cheap controls that catch most of §5 (run them; they cost minutes)
+- **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
+  / the existing physical or empirical model). Report it beside every model score, always. A model that does
+  not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
+- **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the
+  split structure**. It must collapse to chance. If it does not, the pipeline is reading the answer from
+  somewhere — find the leak before trusting anything else.
+Both go in the manifest with their run logs. They are the ML analogue of a known-answer test.
+
+## 7 — Determinism and provenance
+Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
+determinism flags), and record library versions and hardware. Full bitwise determinism is often impossible
+— then run **≥3 seeds** and report the spread (see `ml-robustness`); a single-seed number with no spread is
+an anecdote. Every derived data file records the command that produced it.
+
+## 8 — The DATA CARD (into `ml_manifest.json.data`)
+```
+data: { sources:[{path, checksum|null, rows, citation, licence}],
+        units: {<feature>: <unit>},
+        split: { kind, key, counts:{train,val,test}, test_ids_path,
+                 protocol: "single_split | kfold | repeated_kfold | nested_cv", k: <n>|null,
+                 folds_path: "<the realized folds, reused by every candidate>",
+                 selection_split: "<the partition the SEARCH selects on, e.g. val>",
+                 deliverable_split: "<the partition the DELIVERABLE is claimed on — must differ>" },
+        transforms: ["<fit inside fold>"], leakage_checks: {<mode>: "<verdict>"},
+        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log}},
+        seeds: [...], environment: {libraries, hardware},
+        domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }
+```
+The gate checks this block's STRUCTURE (that the selection split and the deliverable split are different,
+that the checks exist). Whether the numbers are good is your scientific judgement, and the judge's — never
+a threshold in a script.

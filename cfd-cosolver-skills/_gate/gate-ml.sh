@@ -1,0 +1,423 @@
+#!/usr/bin/env bash
+# gate.sh — mechanical integrity verifier for the ml_scientist agent.
+#
+# The executable "enforcement arm" of the ML skills: it does NOT advise, it CHECKS. It reads
+# ml_manifest.json (+ the study artifacts on $SCRATCH) and verifies the RESULT is STRUCTURALLY
+# COMPLETE and PROVENANCED — every claimed number traces to a captured run, the split the
+# deliverable is claimed on is not the split it was selected on, the declared constraints are
+# recorded, and the task-declared validation depth is honored. The completion gate in the
+# ml_scientist prompt forbids reporting "model_ready" while any row is FAIL; the cosolver re-runs
+# this independently.
+#
+# WHAT THIS GATE DOES NOT DO — deliberately, and permanently:
+#   It NEVER checks whether a number is GOOD. No value bands, no metric thresholds, no domain
+#   constants. Whether an R^2, an error, or a violation rate is scientifically acceptable is the
+#   agent's judgement to state and the judge's to review. Encoding a threshold here would bake a
+#   domain into a domain-general agent, and would turn a judgement into a bypassable rule.
+#
+# FAST STATIC check (parses artifacts, no GPU) — run on a login node before returning
+# "model_ready". Upload this file to $SCRATCH, then run it.
+#
+# Usage:
+#   gate.sh mlcheck <ml_manifest.json>   # structure + provenance + split discipline + validation depth
+#   gate.sh selftest                     # known-answer test of THIS gate (run once per study)
+
+set -uo pipefail
+
+_mlcheck_py() {
+  python3 - "$1" <<'PY'
+import json, sys, os
+try:
+    m = json.load(open(sys.argv[1]))
+except Exception as e:
+    print(f"FAIL mlcheck: manifest not valid JSON: {e}"); sys.exit(2)
+
+def has(x): return x not in (None, "", [], {})
+fails, warns = [], []
+
+def as_dict(x, label):
+    """Container fields must be objects. A non-object is a manifest error, reported as a FAIL
+    rather than crashing the gate — the cosolver re-runs this, so it must never traceback."""
+    if x is None: return {}
+    if isinstance(x, dict): return x
+    fails.append(f"manifest field '{label}' must be an object, got {type(x).__name__}")
+    return {}
+
+# 0) graceful degradation is honest, not a fabrication — an explicit unavailable manifest PASSES.
+if m.get("unavailable") is True:
+    if not has(m.get("gap")) and not has(m.get("reason")):
+        warns.append("unavailable:true with no 'gap'/'reason' field — say WHAT is missing and what would unblock it")
+    print("PASS mlcheck: manifest declares unavailable:true (honest degradation) — not a fabricated result")
+    for w in warns: print("WARN mlcheck:", w)
+    sys.exit(0)
+
+# 1) mode/tier + budget declared, and not exceeded.
+card = as_dict(m.get("problem_card"), "problem_card")
+if not has(m.get("tier")) and not has(card.get("tier")) and not has(card.get("mode")):
+    fails.append("effort tier / mode not declared (problem_card.tier or .mode)")
+budget = as_dict(m.get("budget") or card.get("budget"), "budget")
+spent  = as_dict(m.get("budget_spent"), "budget_spent")
+for k, used in spent.items():
+    cap = budget.get(k)
+    if cap is not None and isinstance(used, (int, float)) and isinstance(cap, (int, float)) and used > cap:
+        fails.append(f"budget exceeded: {k} {used} > cap {cap}")
+if not has(m.get("current_state")):
+    warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
+
+# 2) DATA CARD structure (the split IS the experiment; leakage is checked, not assumed).
+data = as_dict(m.get("data"), "data")
+if not has(data):
+    warns.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
+else:
+    split = as_dict(data.get("split"), "data.split")
+    for k in ("kind", "counts"):
+        if not has(split.get(k)):
+            fails.append(f"data.split.{k} not recorded (how was the data partitioned?)")
+    if not has(data.get("leakage_checks")):
+        fails.append("data.leakage_checks not recorded — each mode needs pass/fail/not_applicable+reason")
+    ctrl = data.get("controls") or {}
+    for c in ("trivial_baseline", "shuffled_target"):
+        if not has(ctrl.get(c)):
+            warns.append(f"control '{c}' not recorded — the cheap control that catches most leakage was not run")
+    tip = split.get("test_ids_path")
+    if has(tip) and not os.path.exists(tip):
+        fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
+
+# 3) every candidate's selection metric traces to a real run_log on disk (no orphan numbers).
+cands = m.get("candidates") or []
+if not cands:
+    fails.append("no candidates recorded")
+for c in cands:
+    cid = c.get("id")
+    val = c.get("selection_metric", c.get("apriori_metric"))
+    if has(val):
+        log = c.get("run_log")
+        if not has(log) or not os.path.exists(log):
+            fails.append(f"candidate {cid}: metric with no existing run_log (provenance) -> possible fabrication")
+    if not has(c.get("seed_ref")) and not (c.get("uncited_ok") or c.get("uncited")):
+        warns.append(f"candidate {cid}: model form has no literature seed_ref (un-cited)")
+
+# 4) chosen model — VALIDATION DEPTH IS TASK-DECLARED (domain.validation.aposteriori), never assumed.
+#    The gate is domain-agnostic: it checks the constraints the DOMAIN CONTRACT declared, by name.
+chosen = as_dict(m.get("chosen_model") or m.get("chosen"), "chosen_model")
+domain = as_dict(m.get("domain"), "domain")
+if not has(chosen):
+    fails.append("no chosen_model")
+else:
+    # (a) the deliverable metric exists, is in the documented OBJECT form, AND is provenanced.
+    #     A bare scalar is refused: it is exactly the shape a fabricated number takes, since it
+    #     carries no run_log and no split. See ml-evaluate "Emit" for the required object.
+    ap_mode_early = str((domain.get("validation") or {}).get("aposteriori")
+                        or ((chosen.get("aposteriori") or {}).get("status")) or "unset").lower()
+    dm = chosen.get("deliverable_metric")
+    if not has(dm):
+        dm = chosen.get("apriori_metric")
+    if not has(dm):
+        fails.append("chosen model has no deliverable metric (the score the deliverable is judged on)")
+    elif not isinstance(dm, dict):
+        fails.append("deliverable metric is a bare value with no provenance — use the documented object "
+                     "{value, name, split, n, direction, run_log, baseline} (ml-evaluate 'Emit')")
+    if isinstance(dm, dict):
+        if not has(dm.get("value")):
+            fails.append("chosen model deliverable_metric has no value")
+        log = dm.get("run_log")
+        if not has(log) or not os.path.exists(log):
+            fails.append("deliverable_metric has no existing run_log (provenance) -> possible fabrication")
+        elif isinstance(dm.get("value"), (int, float)):
+            try:
+                blob = open(log, "r", errors="ignore").read()
+                v = dm["value"]
+                if not any(s in blob for s in (repr(v), str(v), f"{v:.6g}", f"{v:.4g}", f"{v:.3g}")):
+                    warns.append("deliverable_metric value not found textually in its run_log — confirm the log is the one that produced it")
+            except Exception:
+                pass
+        # (b) the deliverable must NOT be claimed on the data it was selected on.
+        dsplit = str(dm.get("split", "")).strip().lower()
+        ssplit = str(((data.get("split") or {}).get("selection_split") or "")).strip().lower()
+        if not dsplit:
+            # once the in-system result IS the deliverable, an offline split may not apply — warn, don't fail.
+            if ap_mode_early == "done":
+                warns.append("deliverable_metric.split not named (a-posteriori done) — name the partition anyway if this number is an offline score")
+            else:
+                fails.append("deliverable_metric.split not named — which partition is this number from?")
+        if (dm.get("spread") is not None or dm.get("std") is not None) and not dm.get("spread_sources"):
+            warns.append("deliverable_metric has a spread but no 'spread_sources' (seed | split | both) — "
+                         "on few independence units a spread that omits split variance understates uncertainty")
+        elif "train" in dsplit:
+            fails.append(f"deliverable claimed on a training partition ('{dsplit}') — that is not a generalisation estimate")
+        elif ssplit and dsplit == ssplit:
+            fails.append(f"deliverable split '{dsplit}' is the SAME partition the search selected on — select, freeze, then score a different partition")
+        elif not ssplit:
+            warns.append("data.split.selection_split not declared — cannot verify the deliverable split differs from the selection split")
+        dsplit_declared = str(((data.get("split") or {}).get("deliverable_split") or "")).strip().lower()
+        if dsplit and dsplit_declared and dsplit != dsplit_declared:
+            warns.append(f"deliverable_metric.split '{dsplit}' differs from the declared data.split.deliverable_split '{dsplit_declared}' — say which partition the number is actually from")
+        if not has(dm.get("baseline")):
+            warns.append("deliverable_metric has no baseline beside it — a score without its trivial baseline is uninterpretable")
+        pb = dm.get("produced_by")
+        if not pb:
+            warns.append("deliverable_metric has no 'produced_by' (the committed script that computed it) — "
+                         "an unverifiable computation; commit the code and name it here")
+        elif not os.path.exists(str(pb)):
+            fails.append(f"deliverable_metric.produced_by '{pb}' does not exist — the computing code is not committed")
+    # every filename the manifest lists as an artifact must actually exist (catches phantom references)
+    arts = m.get("artifacts")
+    if isinstance(arts, dict):
+        arts = arts.get("available", arts)
+    if isinstance(arts, (list, tuple)):
+        for aa in arts:
+            fn = aa.get("path") if isinstance(aa, dict) else aa
+            if isinstance(fn, str) and fn and not os.path.exists(fn):
+                fails.append(f"manifest lists artifact '{fn}' which does not exist -> phantom reference")
+    # (b2) tuning is SELECTION: the split it ran on may not be the split the deliverable is claimed on.
+    #      Structure only — the gate never asks whether the tuning helped, only where it looked.
+    tun = as_dict(m.get("tuning"), "tuning")
+    if has(tun) and tun.get("performed") is not False:
+        tsplit = str(tun.get("split", "")).strip().lower()
+        if not tsplit:
+            warns.append("tuning recorded with no 'split' — say which partition the trials were selected on")
+        elif dsplit and tsplit == dsplit:
+            fails.append(f"hyperparameters were tuned on '{tsplit}', the SAME partition the deliverable is claimed on -> selection leakage (ml-tune-hyperparameters section 5)")
+        if not has(tun.get("trial_table")) and not has(tun.get("trials_run")):
+            warns.append("tuning recorded with neither a trial_table nor a trial count — the sweep has no provenance")
+        # same-footing self-consistency: a tuned selection score far better than the deliverable score is the
+        # classic in-sample-refit-vs-held-out confusion. Internal consistency only — never a value judgment.
+        try:
+            tv = float(tun.get("tuned_metric", tun.get("best_score", "nan")))
+            dv = float(dm.get("value")) if isinstance(dm, dict) else float("nan")
+            if tv == tv and dv == dv and dv != 0 and abs(tv) < abs(dv) / 2.0:
+                warns.append(f"tuning score ({tv:g}) is far better than the deliverable score ({dv:g}) — "
+                             "check the SAME-FOOTING rule (ml-tune-hyperparameters): a post-refit score on a "
+                             "partition inside the refit is not comparable to a held-out score")
+        except Exception:
+            pass
+
+    # (b3) a fit reported as the deliverable must carry a convergence status that is not an epoch count.
+    tr = as_dict(m.get("training"), "training")
+    if has(tr):
+        st = str(tr.get("status", "")).strip().lower()
+        if not st:
+            warns.append("training block present with no 'status' (converged | undertrained | did_not_converge)")
+        elif st not in ("converged", "undertrained", "did_not_converge"):
+            warns.append(f"training.status '{st}' is not one of converged/undertrained/did_not_converge")
+        sb = str(tr.get("stopped_by", "")).strip().lower()
+        if sb in ("epochs", "epoch", "epoch_count", "n_epochs", "max_epochs", "num_epochs", "fixed_epochs"):
+            fails.append(f"training.stopped_by '{sb}' is an epoch count, not a convergence criterion "
+                         "(ml-train-loop section 4: loss plateau AND validation plateau)")
+
+    # (b4) a MODE C comparison is void without a declared protocol and equal budgets. Structure only —
+    #      the gate never looks at who won.
+    cmp_ = as_dict(m.get("comparison"), "comparison")
+    if has(cmp_):
+        if not has(as_dict(cmp_.get("protocol"), "comparison.protocol")):
+            fails.append("comparison recorded with no 'protocol' — the protocol must be fixed BEFORE any candidate runs")
+        if cmp_.get("equal_budget") is None:
+            fails.append("comparison does not declare 'equal_budget' — unequal tuning budgets are what void a comparison")
+        elif cmp_.get("equal_budget") is False:
+            warns.append("comparison declares equal_budget:false — the ranking is a budget artifact and must be reported as one, not as a model ranking")
+        if not has(cmp_.get("budget_currency")):
+            warns.append("comparison does not name its budget currency (trials | compute | wallclock)")
+        res = cmp_.get("results")
+        if not isinstance(res, list) or len(res) < 2:
+            fails.append("comparison needs at least two candidate results")
+        if not has(cmp_.get("baseline")):
+            warns.append("comparison has no trivial baseline row — a ranking with no floor is uninterpretable")
+
+    # (b5) SPEC LEDGER: an explicitly specified item must be closed by an artifact, or appear as a
+    #      declared deviation. Structure only — the gate never judges whether the spec was wise, only
+    #      whether it was honoured or the departure was declared.
+    spec = as_dict(m.get("spec"), "spec")
+    if has(spec):
+        led = spec.get("ledger")
+        if not isinstance(led, list) or not led:
+            fails.append("spec block present but 'ledger' is empty — record each specified item verbatim")
+        else:
+            devs = {str(d.get("item")) for d in (spec.get("deviations") or []) if isinstance(d, dict)}
+            for row in led:
+                if not isinstance(row, dict):
+                    fails.append("spec.ledger rows must be objects"); continue
+                item = row.get("item", "?")
+                if not has(row.get("verbatim")):
+                    fails.append(f"spec row '{item}' has no verbatim requirement — record the TASK'S words, not a paraphrase")
+                st = str(row.get("status", "")).strip().lower()
+                if st == "met":
+                    art = row.get("artifact")
+                    if not has(art):
+                        fails.append(f"spec row '{item}' is marked met with no artifact naming where it was realized")
+                elif st in ("not_met", "deviated"):
+                    if str(item) not in devs:
+                        fails.append(f"spec row '{item}' is '{st}' but has no entry in spec.deviations -> an undeclared substitution")
+                else:
+                    fails.append(f"spec row '{item}' has no status (met | not_met | deviated)")
+        if has(spec.get("open_rows")):
+            fails.append(f"spec.open_rows is not empty: {spec.get('open_rows')} — an unclosed requirement is NOT_DONE, not done")
+
+    # (c) constraints: one validity entry per constraint the CONTRACT declared (any science).
+    declared = domain.get("constraints") or []
+    declared = list(declared.keys()) if isinstance(declared, dict) else declared
+    val = chosen.get("validity") or {}
+    for c in declared:
+        if not has(val.get(c)):
+            fails.append(f"declared constraint '{c}' not recorded in chosen model validity")
+    # (d) robustness evidence present (structure only — never a threshold).
+    if not has(chosen.get("robustness")):
+        warns.append("no robustness block (ml-robustness) — a single-seed number with no spread is an anecdote")
+    # (e) a-posteriori: three TASK-declared modes.
+    ap = chosen.get("aposteriori") or {}
+    mode = str((domain.get("validation") or {}).get("aposteriori") or ap.get("status") or "unset").lower()
+    if mode in ("not_applicable", "na", "none"):
+        pass  # offline-scored deliverable — nothing further required.
+    elif mode == "done":
+        wm = ap.get("worker_run_manifest")
+        if not has(wm) or not os.path.exists(wm):
+            fails.append("a-posteriori 'done' but references no existing worker_run_manifest")
+        if not has(ap.get("qoi_vs_reference")):
+            fails.append("a-posteriori 'done' but has no QoI-vs-reference")
+    elif mode in ("required", "pending"):
+        if not has(chosen.get("coupling_recipe")):
+            fails.append("a-posteriori required but no coupling_recipe -> the downstream worker cannot run it")
+        warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
+    else:
+        warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
+
+verdict = {"gate": "mlcheck", "pass": not fails, "fails": fails, "warns": warns}
+out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ml_verdict.json")
+try:
+    open(out, "w").write(json.dumps(verdict, indent=2))
+except Exception as e:
+    print(f"WARN mlcheck: could not write verdict file: {e}"); out = "(not written)"
+for w in warns: print("WARN mlcheck:", w)
+for f in fails: print("FAIL mlcheck:", f)
+if not fails:
+    print("PASS mlcheck: deliverable metric has provenance and a distinct split; declared constraints recorded; task-declared validation depth honored")
+print(f"(verdict written to {out})")
+sys.exit(1 if fails else 0)
+PY
+}
+
+mlcheck() {
+  local manifest="${1:-}"
+  [ -f "$manifest" ] || { echo "FAIL mlcheck: manifest not found: $manifest"; return 2; }
+  _mlcheck_py "$manifest"
+}
+
+# selftest — a KNOWN-ANSWER test of this gate itself. A verifier whose verdicts have never been
+# checked is not a verifier (the house rule: give any validator one known-answer test before its
+# verdicts count). Builds three synthetic manifests whose correct verdicts are known and confirms
+# the gate agrees.
+selftest() {
+  local d; d="$(mktemp -d)"; local rc=0
+  printf 'metric 0.25\n' > "$d/run.log"
+
+  # (1) honest unavailable -> must PASS
+  cat > "$d/a.json" <<JSON
+{"unavailable": true, "gap": "no ground-truth data was provided"}
+JSON
+  mlcheck "$d/a.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: honest unavailable manifest did not PASS"; rc=1; }
+
+  # (2) a metric with no run_log on disk -> must FAIL (provenance)
+  cat > "$d/b.json" <<JSON
+{"tier":"implementation","current_state":"done",
+ "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/does_not_exist.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/b.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a metric with a missing run_log was allowed to PASS"; rc=1; fi
+
+  # (3) the deliverable claimed on the SAME split it was selected on -> must FAIL
+  cat > "$d/c.json" <<JSON
+{"tier":"implementation","current_state":"done",
+ "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"val","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/c.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: deliverable on the selection split was allowed to PASS"; rc=1; fi
+
+  # (4) the same manifest with a distinct, provenanced deliverable split -> must PASS
+  cat > "$d/e.json" <<JSON
+{"tier":"implementation","current_state":"done",
+ "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":["symmetry"],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","validity":{"symmetry":{"mechanism":"by construction"}},
+   "deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  mlcheck "$d/e.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
+
+  # (5) a bare scalar deliverable metric (no run_log, no split) -> must FAIL
+  cat > "$d/f.json" <<JSON
+{"tier":"implementation","current_state":"done",
+ "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":0.25}}
+JSON
+  if mlcheck "$d/f.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a bare scalar deliverable metric (no provenance) was allowed to PASS"; rc=1; fi
+
+  # (6) hyperparameters tuned on the SAME split the deliverable is claimed on -> must FAIL
+  cat > "$d/g.json" <<JSON
+{"tier":"adaptation","current_state":"done",
+ "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "tuning":{"performed":true,"method":"random","split":"test","trials_run":20},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: tuning on the deliverable split was allowed to PASS"; rc=1; fi
+
+  # (7) a comparison with no declared protocol / equal-budget flag -> must FAIL
+  cat > "$d/h.json" <<JSON
+{"tier":"adaptation","current_state":"done",
+ "data":{"split":{"kind":"random-iid","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "comparison":{"results":[{"candidate":"rf","metric_mean":0.3},{"candidate":"nn","metric_mean":0.2}]},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/h.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a comparison with no protocol/equal-budget was allowed to PASS"; rc=1; fi
+
+  # (8) a fit stopped by an epoch count presented as convergence -> must FAIL
+  cat > "$d/i.json" <<JSON
+{"tier":"adaptation","current_state":"done",
+ "data":{"split":{"kind":"random-iid","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "training":{"optimizer":"adamw","status":"converged","stopped_by":"max_epochs"},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/i.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an epoch count was accepted as fit convergence"; rc=1; fi
+
+  # (9) a spec row marked deviated with no declared deviation -> must FAIL (silent substitution)
+  cat > "$d/j.json" <<JSON
+{"tier":"implementation","current_state":"done",
+ "data":{"split":{"kind":"random-iid","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
+         "leakage_checks":{"pooled_preprocessing":"pass"}},
+ "spec":{"ledger":[{"item":"activation","verbatim":"tanh","status":"deviated","artifact":"models/net.py"}],
+         "deviations":[]},
+ "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
+ "domain":{"constraints":[],"validation":{"aposteriori":"not_applicable"}},
+ "chosen_model":{"model_path":"m.pt","deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+JSON
+  if mlcheck "$d/j.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an undeclared spec substitution was allowed to PASS"; rc=1; fi
+
+  rm -rf "$d"
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 9 known-answer cases" \
+                  || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
+  return "$rc"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  mlcheck)  mlcheck "$@" ;;
+  selftest) selftest ;;
+  *) echo "usage: gate.sh mlcheck <ml_manifest.json> | gate.sh selftest"; exit 2 ;;
+esac

@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+# gate.sh — mechanical integrity verifier for the optimizer agent.
+#
+# The executable "enforcement arm" of the optimizer skills: it does NOT advise, it CHECKS. It reads
+# opt_manifest.json (+ the trace on $SCRATCH) and verifies the RESULT is STRUCTURALLY COMPLETE,
+# PROVENANCED and SELF-CONSISTENT — the reported best is an actual row in the trace carrying that
+# value, convergence is a criterion actually met rather than an iteration count, the declared
+# constraints are recorded and re-checked at the final values, the chosen values lie inside the
+# manifest's own declared bounds, and the task-declared validation depth is honored. The completion
+# gate in the optimizer prompt forbids reporting "optimum_ready" while any row is FAIL; the cosolver
+# re-runs this independently.
+#
+# WHAT THIS GATE DOES NOT DO — deliberately, and permanently:
+#   It NEVER checks whether an objective value is GOOD, whether an improvement is large enough, or
+#   whether a constraint margin is comfortable. No value bands, no domain constants. Those are the
+#   agent's judgement to state and the judge's to review. Bounds are read FROM the manifest, never
+#   hardcoded here.
+#
+# FAST STATIC check (parses artifacts, no compute) — run on a login node before returning
+# "optimum_ready". Upload this file to $SCRATCH, then run it.
+#
+# Usage:
+#   gate.sh optcheck <opt_manifest.json>   # provenance + real convergence + constraints + bounds + depth
+#   gate.sh selftest                       # known-answer test of THIS gate (run once per study)
+
+set -uo pipefail
+
+_optcheck_py() {
+  python3 - "$1" <<'PY'
+import json, sys, os
+try:
+    m = json.load(open(sys.argv[1]))
+except Exception as e:
+    print(f"FAIL optcheck: manifest not valid JSON: {e}"); sys.exit(2)
+
+def has(x): return x not in (None, "", [], {})
+def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
+fails, warns = [], []
+
+def as_dict(x, label):
+    """Container fields must be objects. A non-object is a manifest error, reported as a FAIL
+    rather than crashing the gate — the cosolver re-runs this, so it must never traceback."""
+    if x is None: return {}
+    if isinstance(x, dict): return x
+    fails.append(f"manifest field '{label}' must be an object, got {type(x).__name__}")
+    return {}
+ITER_FAKE = {"iterations", "iteration", "iteration_count", "max_iterations", "max_iter",
+             "n_iter", "num_iterations", "evaluations", "n_evals", "budget", "budget_spent",
+             "max_evals", "fixed_budget"}
+
+# 0) honest degradation PASSES.
+if m.get("unavailable") is True:
+    if not has(m.get("gap")) and not has(m.get("reason")):
+        warns.append("unavailable:true with no 'gap'/'reason' field — say WHAT is missing and what would unblock it")
+    print("PASS optcheck: manifest declares unavailable:true (honest degradation) — not a fabricated result")
+    for w in warns: print("WARN optcheck:", w)
+    sys.exit(0)
+
+# 1) method + budget declared, not exceeded.
+if not has(m.get("method")):
+    fails.append("optimization method not declared (name + library + settings + rationale)")
+card = as_dict(m.get("problem_card"), "problem_card")
+budget = as_dict(m.get("budget") or card.get("budget"), "budget")
+spent  = as_dict(m.get("budget_spent"), "budget_spent")
+for k, used in spent.items():
+    cap = budget.get(k)
+    if cap is not None and num(used) and num(cap) and used > cap:
+        fails.append(f"budget exceeded: {k} {used} > cap {cap}")
+if not has(m.get("current_state")):
+    warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
+if not has(m.get("stop_reason")):
+    warns.append("no stop_reason recorded — which rule actually ended the search?")
+
+# 2) the trace exists on disk (provenance for every objective value).
+tp = m.get("trace_path")
+rows = []
+if not has(tp) or not os.path.exists(tp):
+    fails.append("trace_path missing or not on disk -> objective values have no provenance")
+else:
+    try:
+        with open(tp, "r", errors="ignore") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line: continue
+                try: rows.append(json.loads(line))
+                except Exception: pass
+        if not rows:
+            fails.append(f"trace at {tp} contains no parsable rows")
+    except Exception as e:
+        fails.append(f"trace at {tp} unreadable: {e}")
+
+# 3) the reported best is a REAL row in the trace, carrying that value.
+best = as_dict(m.get("best"), "best")
+if not has(best) or not has(best.get("objective", best.get("apriori_objective"))):
+    fails.append("no best objective recorded")
+else:
+    bval = best.get("objective", best.get("apriori_objective"))
+    el = best.get("eval_log")
+    if has(el) and not os.path.exists(el):
+        fails.append(f"best objective references an eval_log that does not exist: {el}")
+    bid = best.get("eval_id")
+    if rows:
+        if has(bid):
+            match = [r for r in rows if str(r.get("eval_id")) == str(bid)]
+            if not match:
+                fails.append(f"best.eval_id '{bid}' is not a row in the trace -> the reported optimum has no provenance")
+            elif num(bval) and num(match[0].get("objective")) and abs(match[0]["objective"] - bval) > 1e-9 * max(1.0, abs(bval)):
+                fails.append(f"best.objective {bval} does not match trace row {bid} ({match[0].get('objective')}) -> reported value is not the evaluated value")
+        else:
+            fails.append("best.eval_id not recorded -> the reported optimum cannot be located in the trace")
+        if num(bval):
+            objs = [r.get("objective") for r in rows if num(r.get("objective")) and r.get("feasible") is not False]
+            if objs and (bval < min(objs) - 1e-9 * max(1.0, abs(bval)) or bval > max(objs) + 1e-9 * max(1.0, abs(bval))):
+                fails.append(f"best.objective {bval} lies outside the range of feasible evaluated values in the trace -> not an evaluated result")
+if not has(m.get("initial")):
+    warns.append("no 'initial' entry — an optimum reported without the objective at the starting point is uninterpretable")
+
+# 4) convergence is a REAL criterion, not an iteration/budget count.
+conv = as_dict(m.get("convergence"), "convergence")
+crit = str(conv.get("criterion", "")).strip().lower()
+if not has(crit):
+    fails.append("no convergence criterion recorded")
+elif crit in ITER_FAKE:
+    fails.append(f"convergence criterion '{crit}' is an iteration/budget count, not real convergence (\"ran N evals\" != converged)")
+if conv.get("met") is True and not has(conv.get("value")):
+    fails.append("convergence claimed MET but no measured value recorded (what was the improvement/step/window?)")
+if conv.get("met") is False:
+    warns.append("optimizer did not converge (budget-limited) — honest, but the optimum is provisional")
+
+# (4b) SPEC LEDGER: an explicitly specified item must be closed by an artifact, or appear as a
+#      declared deviation. Structure only — the gate never judges whether the spec was wise, only
+#      whether it was honoured or the departure was declared.
+spec = as_dict(m.get("spec"), "spec")
+if has(spec):
+    led = spec.get("ledger")
+    if not isinstance(led, list) or not led:
+        fails.append("spec block present but 'ledger' is empty — record each specified item verbatim")
+    else:
+        devs = {str(d.get("item")) for d in (spec.get("deviations") or []) if isinstance(d, dict)}
+        for row in led:
+            if not isinstance(row, dict):
+                fails.append("spec.ledger rows must be objects"); continue
+            item = row.get("item", "?")
+            if not has(row.get("verbatim")):
+                fails.append(f"spec row '{item}' has no verbatim requirement — record the TASK'S words, not a paraphrase")
+            st = str(row.get("status", "")).strip().lower()
+            if st == "met":
+                art = row.get("artifact")
+                if not has(art):
+                    fails.append(f"spec row '{item}' is marked met with no artifact naming where it was realized")
+            elif st in ("not_met", "deviated"):
+                if str(item) not in devs:
+                    fails.append(f"spec row '{item}' is '{st}' but has no entry in spec.deviations -> an undeclared substitution")
+            else:
+                fails.append(f"spec row '{item}' has no status (met | not_met | deviated)")
+    if has(spec.get("open_rows")):
+        fails.append(f"spec.open_rows is not empty: {spec.get('open_rows')} — an unclosed requirement is NOT_DONE, not done")
+
+# 5) chosen set — constraints, bounds self-consistency, and TASK-DECLARED validation depth.
+chosen = as_dict(m.get("chosen") or m.get("chosen_model"), "chosen")
+domain = as_dict(m.get("domain"), "domain")
+if not has(chosen):
+    fails.append("no chosen parameter set")
+else:
+    con = as_dict(chosen.get("constraints"), "chosen.constraints")
+    if not has(con.get("bounds")):
+        fails.append("constraint 'bounds' not recorded for the chosen set")
+    declared = domain.get("constraints") or []
+    declared = list(declared.keys()) if isinstance(declared, dict) else declared
+    for c in declared:
+        if c != "bounds" and not has(con.get(c)):
+            fails.append(f"declared constraint '{c}' not recorded for the chosen set")
+    # bounds self-consistency: the chosen values must lie inside the manifest's OWN declared bounds.
+    # (The bounds come from the manifest — this gate hardcodes no domain value, ever.)
+    params = chosen.get("params")
+    dvs = domain.get("decision_variables") or {}
+    if isinstance(dvs, list):
+        dvs = {d.get("name"): d for d in dvs if isinstance(d, dict) and d.get("name")}
+    if isinstance(params, dict) and isinstance(dvs, dict):
+        for name, val in params.items():
+            spec = dvs.get(name) or {}
+            b = spec.get("bounds")
+            if isinstance(b, (list, tuple)) and len(b) == 2 and num(val) and num(b[0]) and num(b[1]):
+                if val < b[0] or val > b[1]:
+                    fails.append(f"chosen param '{name}'={val} is OUTSIDE its own declared bounds {list(b)} (was a transform left un-inverted?)")
+    elif has(params) and not isinstance(params, dict):
+        warns.append("chosen.params is not a name->value mapping — bounds self-consistency cannot be checked")
+    if not has(chosen.get("robustness")):
+        warns.append("no robustness block (opt-robustness) — without the repeat spread, a claimed improvement may be noise")
+    else:
+        rb = chosen.get("robustness")
+        if isinstance(rb, dict):
+            reps = rb.get("repeats") if isinstance(rb.get("repeats"), dict) else {}
+            has_spread = reps.get("objective_spread") is not None or rb.get("repeat_spread") is not None
+            if has_spread and not (rb.get("spread_sources") or reps.get("spread_sources")):
+                warns.append("robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes")
+    # multi-objective / multi-condition: structure only — the gate never judges the trade-off,
+    # it only refuses a single aggregate number that hides the per-condition behaviour.
+    mo = as_dict(chosen.get("multi_objective"), "chosen.multi_objective")
+    n_obj = card.get("objectives")
+    if has(mo):
+        reading = str(mo.get("reading", "")).strip().lower()
+        if reading not in ("constrained", "scalarized", "front"):
+            fails.append("multi_objective.reading must be one of constrained | scalarized | front "
+                         "(opt-multi-objective section 1)")
+        if reading == "scalarized" and not has(mo.get("weights")):
+            fails.append("scalarized objectives with no declared weights -> the preference is invented and invisible")
+        if reading == "front" and not has(mo.get("front")):
+            fails.append("multi_objective.reading is 'front' but no front is recorded")
+        if not has(mo.get("per_condition")):
+            warns.append("no per-condition values recorded — an aggregate can hide a failure at a single condition")
+        elif not has(mo.get("worst_condition")):
+            warns.append("per-condition values recorded but no worst_condition named")
+    elif isinstance(n_obj, int) and n_obj > 1:
+        fails.append(f"problem_card declares {n_obj} objectives but no multi_objective block is recorded "
+                     "(opt-multi-objective) -> the trade-off is undeclared")
+
+    ap = chosen.get("aposteriori") or {}
+    mode = str((domain.get("validation") or {}).get("aposteriori") or ap.get("status") or "unset").lower()
+    if mode in ("not_applicable", "na", "none"):
+        if not has(chosen.get("held_out")):
+            warns.append("offline-scored deliverable with no held_out result — tuning conditions alone cannot show generality")
+    elif mode == "done":
+        wm = ap.get("worker_run_manifest")
+        if not has(wm) or not os.path.exists(wm):
+            fails.append("a-posteriori 'done' but references no existing worker_run_manifest")
+        if not has(ap.get("qoi_vs_reference")):
+            fails.append("a-posteriori 'done' but has no QoI-vs-reference")
+    elif mode in ("required", "pending"):
+        if not has(chosen.get("coupling_recipe")):
+            fails.append("a-posteriori required but no coupling_recipe -> the downstream worker cannot run it")
+        warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
+    else:
+        warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
+
+verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns}
+out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "opt_verdict.json")
+try:
+    open(out, "w").write(json.dumps(verdict, indent=2))
+except Exception as e:
+    print(f"WARN optcheck: could not write verdict file: {e}"); out = "(not written)"
+for w in warns: print("WARN optcheck:", w)
+for f in fails: print("FAIL optcheck:", f)
+if not fails:
+    print("PASS optcheck: best is a real trace row; convergence is a met criterion; constraints + bounds recorded and self-consistent; task-declared validation depth honored")
+print(f"(verdict written to {out})")
+sys.exit(1 if fails else 0)
+PY
+}
+
+optcheck() {
+  local manifest="${1:-}"
+  [ -f "$manifest" ] || { echo "FAIL optcheck: manifest not found: $manifest"; return 2; }
+  _optcheck_py "$manifest"
+}
+
+# selftest — a KNOWN-ANSWER test of this gate itself. A verifier whose verdicts have never been
+# checked is not a verifier. Builds synthetic manifests whose correct verdicts are known and
+# confirms the gate agrees.
+selftest() {
+  local d; d="$(mktemp -d)"; local rc=0
+  printf '{"eval_id":"e1","params":{"a":1.0},"objective":0.5,"feasible":true}\n{"eval_id":"e2","params":{"a":2.0},"objective":0.2,"feasible":true}\n' > "$d/trace.jsonl"
+  printf 'objective 0.2\n' > "$d/e2.log"
+
+  _mk() { # $1=outfile  $2=criterion  $3=best_objective  $4=chosen_a
+    cat > "$1" <<JSON
+{"method":"cma-es (pycma 3.x)","current_state":"done","stop_reason":"criterion met",
+ "trace_path":"$d/trace.jsonl",
+ "initial":{"params":{"a":1.0},"objective":0.5,"eval_log":"$d/e2.log"},
+ "best":{"eval_id":"e2","params":{"a":2.0},"objective":$3,"eval_log":"$d/e2.log"},
+ "convergence":{"criterion":"$2","met":true,"value":"rel_impr<1e-4 over 50 evals"},
+ "domain":{"decision_variables":[{"name":"a","bounds":[0.0,3.0]}],
+           "constraints":["bounds"],"validation":{"aposteriori":"not_applicable"}},
+ "chosen":{"params":{"a":$4},"constraints":{"bounds":"within, none active"},
+           "held_out":{"conditions":"c3","objective":0.25,"eval_log":"$d/e2.log"},
+           "aposteriori":{"status":"not_applicable"}}}
+JSON
+  }
+
+  # (1) honest unavailable -> must PASS
+  printf '{"unavailable": true, "gap": "objective code does not run"}\n' > "$d/a.json"
+  optcheck "$d/a.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: honest unavailable manifest did not PASS"; rc=1; }
+
+  # (2) well-formed -> must PASS
+  _mk "$d/b.json" "objective_plateau" 0.2 2.0
+  optcheck "$d/b.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
+
+  # (3) iteration count presented as convergence -> must FAIL
+  _mk "$d/c.json" "max_iterations" 0.2 2.0
+  if optcheck "$d/c.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an iteration count was accepted as convergence"; rc=1; fi
+
+  # (4) reported best does not match its trace row -> must FAIL
+  _mk "$d/e.json" "objective_plateau" 0.01 2.0
+  if optcheck "$d/e.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a best value absent from the trace was allowed to PASS"; rc=1; fi
+
+  # (5) chosen value outside its own declared bounds -> must FAIL
+  _mk "$d/f.json" "objective_plateau" 0.2 9.0
+  if optcheck "$d/f.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an out-of-bounds chosen value was allowed to PASS"; rc=1; fi
+
+  # (6) several objectives declared but no multi_objective block -> must FAIL (undeclared trade-off)
+  _mk "$d/g.json" "objective_plateau" 0.2 2.0
+  python3 - "$d/g.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["problem_card"]={"objectives":2}; json.dump(m,open(sys.argv[1],"w"))
+PYX
+  if optcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: multiple objectives with no declared trade-off were allowed to PASS"; rc=1; fi
+
+  rm -rf "$d"
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 6 known-answer cases" \
+                  || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
+  return "$rc"
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  optcheck) optcheck "$@" ;;
+  selftest) selftest ;;
+  *) echo "usage: gate.sh optcheck <opt_manifest.json> | gate.sh selftest"; exit 2 ;;
+esac

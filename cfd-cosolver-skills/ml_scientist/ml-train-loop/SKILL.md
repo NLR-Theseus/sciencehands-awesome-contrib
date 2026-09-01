@@ -1,0 +1,99 @@
+---
+name: ml-train-loop
+description: >
+  Make ONE fit converge and be diagnosable, for the ML Scientist agent — distinct from choosing which
+  hyperparameters to search. Selects the training optimizer by problem shape (adaptive first-order for
+  minibatch deep nets, quasi-Newton for small full-batch smooth problems, momentum SGD for large-batch
+  perceptual training, a dedicated solver for convex objectives), sets the learning rate, warmup, decay and
+  gradient clipping that actually decide whether a fit works, and applies the ML analogue of a dual
+  convergence gate: the training loss AND the validation metric must both plateau over a stated window, and
+  an epoch count is never convergence. Carries the diagnostic signatures — overfitting, underfitting,
+  divergence and NaN, chance-level plateau, oscillation — with the cause each points to, plus determinism,
+  checkpointing and the rule that a failed fit is never evidence about the model class. Domain-agnostic.
+triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau"]
+version: 1.0.0
+---
+# ml-train-loop — one fit, converged, diagnosed, and honestly reported
+
+Scope: making a **single** training run work. Which knobs to *search* is `ml-tune-hyperparameters`; which
+model FORM to try is `ml-tree-search`. This is the craft in between, and it is where most "the model doesn't
+work" reports actually originate.
+
+## 1 — Choose the training optimizer by problem shape
+> **If the task SPECIFIED the optimizer, use it — this table does not apply** (`ml-spec-ledger` §3). If the
+> specified optimizer then fails to converge, that is a diagnosis to report (§5, §7), not a licence to swap it.
+> The same holds for a specified learning rate, schedule, batch size or epoch count: they are frozen inputs,
+> not starting points.
+Start at the default for the shape; **change it only after diagnosing why the default failed**, and record
+the diagnosis. Switching optimizers to escape an undiagnosed failure just moves the symptom.
+| Problem shape | Default | Why, and what breaks it |
+|---|---|---|
+| minibatch deep network, stochastic gradients | **adaptive first-order (Adam / AdamW)** | robust to scale differences and poor conditioning with almost no tuning; AdamW when weight decay matters, because coupling decay into an adaptive update changes what it means |
+| small model, **full-batch**, smooth, deterministic objective — common in scientific ML, physics-constrained fits, and small dense nets | **quasi-Newton (L-BFGS)** | uses curvature and converges far tighter than first-order on smooth deterministic problems. **It requires full-batch, deterministic gradients** — feed it minibatch noise and the line search fails or it stalls. A frequent pattern: adaptive first-order to get close, then L-BFGS to polish |
+| large-batch perceptual training with a long budget | **momentum SGD with a schedule** | often generalizes better than adaptive methods at equal loss, at the cost of needing its schedule tuned |
+| convex / linear / kernel objective | **the library's dedicated solver** | a closed-form or specialized solver beats any gradient loop; reaching for a neural-net optimizer here is a mistake |
+| pathological curvature, small parameter count | second-order / natural-gradient variants | expensive per step; justify it against a diagnosed conditioning problem |
+Record `optimizer`, its settings, and the one-line reason in the manifest.
+
+## 2 — The learning rate is the knob that decides most fits
+- Take the starting value from the cited method or the library default for that optimizer; if neither exists,
+  run a short **range test** (a few hundred steps sweeping the rate) — minutes, and it removes the guesswork.
+- **Warmup** when the batch is large or the model is deep: a few hundred steps ramping from near zero avoids
+  the early-step blow-up that looks like a bad architecture.
+- **Decay** on a declared schedule; a rate that never decays plateaus above what the model can reach.
+- **Gradient clipping** by norm whenever gradients can spike; it converts a run-ending divergence into a
+  survivable step.
+- Signatures: loss spiking or NaN → rate too high (or bad init / unnormalized inputs); loss falling
+  imperceptibly and smoothly → rate too low; loss oscillating around a floor → rate too high for the final
+  phase, or the batch is too small.
+
+## 3 — Regularization and stopping
+Weight decay, dropout, and early stopping are all *selection pressure*. **Early stopping is tuning**: the
+partition you watch to choose the stopping point is a selection split, never the deliverable partition
+(`ml-tune-hyperparameters` §5). Record the chosen epoch and what it was chosen on.
+
+## 4 — IS THE FIT CONVERGED? The dual gate
+A fit is converged **iff both** hold, each over a stated window:
+1. the **training loss** has plateaued — its relative change is below a declared tolerance, and
+2. the **validation metric** has plateaued (or has begun to worsen, which is the stopping point, not
+   convergence of the loss).
+**An epoch count is not convergence.** "Trained for 200 epochs" is a budget statement; if the loss was still
+descending, the run is **undertrained** and must be reported that way, not as a converged result. Record which
+criterion was met and its measured value — the same discipline the optimizer agent applies to a search, and
+for the same reason: a number from an unconverged run says nothing about the model.
+
+## 5 — Diagnostic signatures (read the curves before changing anything)
+| What you see | What it means | First move |
+|---|---|---|
+| training loss ↓, validation metric ↑ | **overfitting** | more/stronger regularization, more data, less capacity — in that order |
+| both flat and poor | **underfitting**, or the rate is too low | more capacity, better features, longer schedule, check the rate |
+| loss → NaN or explodes | rate too high, bad init, unnormalized inputs, or a log/divide by zero in the loss | clip, lower the rate, check input scaling, check the loss for undefined regions |
+| stuck at chance / at the mean | labels misaligned with inputs, dead units, rate far too low, or a broken target transform | verify one batch by hand — inputs and targets side by side |
+| validation *better* than training | leakage, or a regularizer active only in training (this one is benign) | check which, and say so |
+| loss falls then jumps permanently | a single bad batch or an unstable step | clipping, and inspect the offending batch |
+Verify one batch by hand — inputs, targets, shapes, units, and one prediction — before spending a long run.
+It costs a minute and catches the errors no amount of tuning will fix.
+
+## 6 — Determinism, checkpoints, instrumentation
+Fix and record every seed; note that full determinism on accelerators may be unattainable, in which case run
+multiple seeds and report the spread (`ml-robustness` §1). Checkpoint at a regular cadence so a pre-empted or
+budget-limited run resumes rather than restarts. Print the progress line from `ml-tree-search` §6 — step,
+training loss, validation metric, elapsed — because a long silent fit cannot be diagnosed or honestly reported.
+
+## 7 — A failed fit is not a result about the model
+A diverged, NaN, or unconverged run is evidence your training configuration is wrong, **not** evidence that
+the model class is unsuitable. Never report it as the model's performance, never let it lose a comparison
+(`ml-compare-models` §6), and never quietly drop it — record `status: did_not_converge` with the diagnosis and
+what you tried.
+
+## 8 — Emit (into `ml_manifest.json.training`)
+```
+training: { optimizer, settings: {lr, schedule, warmup, clip, weight_decay, batch_size},
+            reason: "<why this optimizer for this shape>",
+            epochs_run, stopped_by: "<criterion, not a count>",
+            convergence: {loss_plateau: {met, window, value},
+                          val_plateau:  {met, window, value}},
+            curves_path, seeds: [...], checkpoints_path,
+            status: "converged | undertrained | did_not_converge",
+            diagnosis: "<if not converged: the signature and what was tried>" }
+```

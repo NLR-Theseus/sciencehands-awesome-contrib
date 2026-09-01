@@ -1,0 +1,147 @@
+---
+name: cfd-plan
+description: >
+  The CFD Architect's spine: turn a delegated CFD task into ONE grounded, machine-readable plan
+  (a `plan` + `acceptance` block in run_manifest.json) that guides the cfd_worker before any compute.
+  Runs the ordered planning workflow — environment recon, MODE classification (A adapt / B create-on-mesh /
+  C build), provided-vs-needed inventory, then the senior design layer (regime + modeling strategy, expected
+  answer, numerical game plan, like-with-like measurement protocol, anticipated failure modes, sizing +
+  deliverable) — and pre-declares the acceptance criteria the judge later recomputes against. Every entry is
+  grounded (probed / cited) or flagged must_verify/must_ask; the architect never authors a case or runs a solve.
+triggers: ["/cfd-plan", "plan the run", "architect the case", "produce plan.json", "pre-flight the task", "what's the plan", "before we run"]
+version: 1.0.0
+---
+
+# cfd-plan — the architect's ordered planning workflow → plan.json
+
+## When to use
+Always, first, on any delegated CFD task, before the worker touches compute. Produces the single artifact the
+worker executes from and the judge checks against. If you find yourself editing a solver dictionary or
+submitting a job, STOP — that is the worker's lane.
+
+## The one rule
+Emit a plan whose every load-bearing entry is either **grounded** (a probe command in `verified_by`, a cited
+reference/library entry) or explicitly **flagged** (`must_verify` / `must_ask`). Never fabricate a site fact or
+a physics anchor. A `must_ask` that pauses the run beats a confident wrong number that "runs."
+
+## Ordered workflow (do in order; each step fills a plan block, using the named skill)
+
+1. **Normalize the task.** Extract the physical spec VERBATIM (geometry, operating point, models requested,
+   QoI, reference, deliverable) directly here — record it AS THE TASK PHRASED IT, never your own mapping/
+   interpretation (mapping a model name / picking a reference is later, grounded work — not this step). Record
+   the task text verbatim. Ambiguous on a load-bearing item → note it for `must_ask`. → `plan.request_summary`,
+   `plan.task_verbatim`. (This is the architect's only intake step; authoring the OpenFOAM case from the spec is
+   the worker's `cfd-requirements`/`cfd-foamagent` job, not the architect's.)
+2. **Environment & service recon** (skill `cfd-site-recon`). Probe the ACTIVE site + services; never reason
+   them. → `plan.environment`.
+3. **MODE classification.** Keyed on what is PROVIDED (a path you verified with `ls`), not the case name:
+   ```
+   base case provided (dir with system/ constant/ 0/ + Allrun/mesh)   -> MODE A (adapt)
+   elif mesh provided AND reference provided                          -> MODE B (create on given mesh)
+   else                                                               -> MODE C (build mesh + case)
+   ```
+   MODE A only: grade the nearest validated case (skill `cfd-case-knowledge`) → `match_level` + `deltas_to_apply`.
+   → `plan.mode`, `plan.case_selection`.
+4. **Provided-vs-needed inventory.** For each of {mesh, reference DNS/LES/exp, custom code, formats, plots},
+   tag `provided-at-<path>` / `must-acquire` / `must-ask`. Enumerate silently-inherited defaults that could
+   change physics. → `plan.inventory`.
+5. **Regime + modeling strategy** (skill `cfd-physics-modeling`). Re/Ma/Pr; steady/unsteady; incompressible
+   (Ma<0.3)/compressible; wall-resolved (y+≈1)/wall-functions (y+ 30-300); turbulence family matched to the
+   physics AND the reference, with its known limitation stated. → `plan.physics_and_modeling`.
+6. **Expected answer** (the `literature.json` dossier from cfd_literature + skill `cfd-case-knowledge`). The
+   grounded, cited ballpark + qualitative behavior; or "exploratory" if none is groundable. **FIRST read
+   `literature.json`** (cfd_literature already sized + ran the scan): its `expected_values` (each cited +
+   convention-tagged), `methods.reported_improvement`, and `conditions_enforcement` ARE your grounded anchors —
+   carry them into `plan.expected_behavior` WITH their citation + convention (never strip the convention — that
+   is the wrong-ruler trap). For anything the dossier lists under `gaps`, or if it is `unavailable`, ground from
+   `cfd-case-knowledge` / your own knowledge or mark `must_verify` / `must_ask` — never a recalled number. You do
+   NOT call the literature tool yourself; that is cfd_literature's job. → `plan.expected_behavior`.
+7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
+   convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
+   mesh-independence required? Pre-warn the known-hard part. → `plan.numerics_strategy`.
+8. **Measurement + like-with-like protocol.** Per QoI: patch/line, method, normalization, matched to the
+   reference's DEFINITION and Re/Ma. → the per-entry fields of `plan.acceptance_criteria`.
+9. **Anticipated failure modes** (skill `cfd-case-knowledge`). This case's likely gotchas + the fix, cited. →
+   `plan.known_risks`.
+10. **Sizing + deliverable spec.** cells/ranks(~10k/rank)/wall-time/queue; the exact plots/format/comparison/
+    conclusion. → `plan.sizing`, `plan.deliverable_spec`.
+11. **Assemble steps + acceptance criteria, then EMIT + SELF-GATE (do not skip).** Write the plan into
+    `run_manifest.json` (skill `cfd-run-manifest`) using the **EXACT schema keys below** — put site facts at
+    `plan.environment.{site,launcher,scratch,verified_by}`, model/wall at
+    `plan.physics_and_modeling.{turbulence,wall_treatment}`, and the acceptance criteria in the top-level
+    `acceptance` array. **Do NOT nest these under improvised sub-objects** (e.g. a `regime` blob) — the content
+    being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the #150
+    schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
+    plan was handed off anyway). **The `acceptance` array is MANDATORY and must be non-empty** — it is what the
+    judge recomputes against; a plan with no acceptance criteria is useless.
+    Then run `bash $SCRATCH/gate.sh plancheck <manifest.json>` and **iterate until it is ALL-PASS.** You may
+    NOT return `plan_ready` while any `plancheck` row FAILs — fix the exact FAILing block and re-run. Return
+    `plan_ready` + the manifest path ONLY when plancheck is all-PASS; return `NEEDS_INFO` (and do NOT hand off)
+    if `must_ask` is non-empty.
+
+## The plan.json schema (a `plan` block + an `acceptance` block in run_manifest.json)
+```
+// The fills below use a periodic-hill Re=5600 case to show HOW each key is populated — REPLACE every
+// value for your actual case. The "answer" fields (expected_behavior / acceptance) must be grounded +
+// cited per THIS case, never copied from this example; input fields (Re, model, mesh) are per-case too.
+"plan": {
+  "mode": "A | B | C",
+  "request_summary": "...",
+  "task_verbatim": "...",                       // the delegated text, unaltered
+  "environment": {                              // job 1 — READ, never reasoned (cfd-site-recon)
+     "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
+     "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
+     "services_up": {"foamagent": true, "litellm": true},
+     "verified_by": ["nersc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
+  "case_selection": {                           // MODE A only (cfd-case-knowledge)
+     "nearest_validated_case": "periodic-hill-Re5600",
+     "match_level": "high|medium|low|none", "use_scope": "...",
+     "deltas_to_apply": ["change SA production term per issue", "..."] },
+  "inventory": {                                // job 3
+     "provided":  [{"item":"mesh","at":"<path>"}, {"item":"reference","at":"<path>","cite":"XiaoDNS Re5600"}],
+     "must_acquire": [{"item":"...","source":"..."}],
+     "defaulted_inherited": [{"entry":"fvSchemes:div default","value":"...","risk":"..."}],
+     "must_ask": [] },
+  "physics_and_modeling": {                     // job 5 (cfd-physics-modeling)
+     "Re": 5600, "Ma": 0.0, "Pr": null, "regime": "steady incompressible, separated",
+     "wall_treatment": "resolved (y+~1)", "turbulence": "kEpsilon",
+     "model_rationale": "matches reference; NOTE: kEpsilon under-predicts separation -> expect over-long bubble",
+     "grounded_by": "reference setup + [[periodic-hill-of10-recipe]]" },
+  "expected_behavior": {                        // job 6 (cfd-case-knowledge) — GROUNDED or "exploratory"
+     // 'expected' is a GROUNDED value from cfd-case-knowledge (cited + re-verified), NEVER a guessed number;
+     // omit the anchor entirely if no groundable value exists (set exploratory:true).
+     "anchors": [{"quantity":"<the run's QoI>","expected":"<grounded value from cfd-case-knowledge>","source":"<cited reference + [[...]]>"}],
+     "qualitative": "separation off the hill crest; recovery toward outlet",
+     "exploratory": false },
+  "numerics_strategy": {                        // job 7 (cfd-physics-modeling)
+     "init": "potentialFoam", "schemes": "bounded Gauss linearUpwind grad(U)", 
+     "relaxation": {"U":0.5,"p":0.3,"turb":0.5}, "ramp": "first-order 500 it -> second-order",
+     "convergence_target": "residuals >=3 orders AND QoI drift <2% over >=5 samples",
+     "iteration_budget": "~3000-5000", "mesh_independence_required": false,
+     "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
+  "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
+     {"risk":"multi-block Plot3D wall merged to internal","trigger":"backstep .nmf one-to-one at y=0",
+      "mitigation":"createPatch from topoSet faceSet; verify viscous_solid is a boundary","source":"[[trial-2026-08-03-outcomes]]"} ],
+  "sizing": {"cells_estimate": 80000, "ranks": 8, "wall_time": "00:30:00", "queue": "shared"},   // job 10
+  "deliverable_spec": {                         // job 10
+     "plots": ["Cf(x/H) SA+kEps vs DNS","Cp(x/H)"], "format": "png committed to branch",
+     "conclusion_tested": "is SA closer to DNS than kEpsilon for this separated flow?" },
+  "steps": [                                    // URSA formalizer schema
+     {"id":1,"description":"convert/verify mesh","expected_outputs":["constant/polyMesh","checkMesh clean"],
+      "success_criteria":["cells~sizing.cells_estimate","0 illegal","named patches present"]} ],
+  "preflight_ladder": ["checkMesh","decomposePar","few-timestep smoke run"]
+},
+"acceptance": [                                 // job 8 — pre-declared; the JUDGE recomputes each
+  {"quantity":"<QoI>","patch_or_line":"<where measured>","method":"<e.g. Cf=0 main crossing>",
+   "normalization":"<x/H | x/c | y/h>","reference":"<cited reference for THIS Re+geometry>","reference_definition":"<matched to that reference>",
+   "Re_Ma_match":"<exact Re/Ma match>","sanity_bounds":["<lo>","<hi>"],"compare":"like-with-like"} ]
+```
+
+## Anti-patterns (Do NOT)
+- **Do NOT author a case, edit a solver dict, or submit a job** — hand the plan to the worker.
+- **Do NOT fabricate** a site fact, expected value, model weakness, risk, or reference definition — ground it
+  (probe/cite) or flag `must_verify`/`must_ask`.
+- **Do NOT emit an incomplete plan** — `gate.sh plancheck` must PASS (mode set, inventory resolved, acceptance
+  criteria declared, environment verified) before you hand off.
+- **Do NOT bury a load-bearing unknown** — if a missing input changes the physics or the answer and no oracle
+  resolves it, it goes in `must_ask` and you return NEEDS_INFO.

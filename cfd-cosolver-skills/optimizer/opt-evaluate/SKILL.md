@@ -1,0 +1,136 @@
+---
+name: opt-evaluate
+description: >
+  The two-tier objective contract for the Optimizer agent. A fast cheap objective drives the search and
+  decides nothing; the DELIVERABLE is gated on a second tier — the frozen parameters scored on held-out
+  conditions when the task is scored offline, or their behaviour inside the real system when the task
+  demands it. Adds the proxy-agreement check that catches a cheap objective which ranks candidates
+  differently from the true one, convergence as a criterion actually MET rather than an iteration count,
+  verification of the objective code itself before its values count, the test-validity rule, the
+  self-refutation step before any success claim, robust final selection over a flat or noisy landscape, and
+  the manifest schema the optcheck gate reads. Domain-agnostic; an optimum that fails tier B is a failed
+  deliverable reported honestly.
+triggers: ["/opt-evaluate", "objective function", "did it converge", "is the optimum real", "cheap objective", "held-out conditions", "deliverable gate", "proxy", "overfitting the objective", "convergence criterion"]
+version: 2.2.0
+---
+# opt-evaluate — the search runs on the cheap objective; the deliverable is decided elsewhere
+
+Optimization has the same two-tier structure as model search, and the same classic failure: reporting the
+offline optimum as the answer.
+
+## Tier A — the CHEAP objective → drives the search, decides nothing
+The fast objective the optimizer minimizes each evaluation, over the **tuning condition set** only. Cheap
+enough to call many times. Every value lands in the trace with its `eval_log` (`opt-search-loop` §1). Always
+report it beside the value at the contract's `initial_point` — an objective improvement is only meaningful
+relative to the parameters already in use.
+
+## The runner / reporter split (anti-fabrication)
+- as **runner**: execute the objective, capture its REAL output per evaluation into the trace.
+- as **reporter**: read the incumbent and the convergence ONLY from the trace. You never report a value or a
+  convergence the trace does not contain. The gate re-checks that the reported best is an actual trace row
+  carrying that value.
+
+## Verify the objective BEFORE its values count
+- **Known-answer test.** Evaluate the objective where you know the answer: at the reference parameters (it
+  should reproduce the reference result), at a deliberately wrong point (it should be clearly worse), and —
+  for a fitting objective — at the data itself if that is constructible (it should be near zero). A objective
+  with a sign error, a wrong normalization, or a mismatched condition ordering produces a perfectly
+  convergent search toward a wrong answer, and nothing downstream will catch it.
+- **Validate the ARTIFACT, not a replica.** Score the parameters through the same code path the deliverable
+  will use. A separate re-implementation is a cross-check, never the source of the reported number.
+- Use the task's official scorer where one exists, exactly as specified.
+
+## The PROXY-AGREEMENT check (do this early; it is cheap and decisive)
+The cheap objective is a proxy for what you actually care about. Verify the proxy before trusting a search
+that maximizes it: take a handful of trace points spanning the range of cheap-objective values, evaluate the
+expensive/true objective at each, and check they **rank the same way**. If the ranking disagrees, the search
+is optimizing the wrong thing and no amount of convergence will fix it — revise the cheap objective, or move
+the decision to the expensive one for the finalists. Record the agreement you measured and the points used.
+This is the optimizer's guard against optimizing a measure until it stops being a measure of anything.
+
+## Convergence — a criterion MET, not iterations run
+Declare the criterion in advance and check it. Legitimate criteria:
+- relative improvement of the incumbent below a tolerance over a stated window of evaluations;
+- step size / trust radius / population spread below a floor;
+- no improvement beyond the objective's measured noise over K evaluations;
+- for gradient methods, the gradient norm (or the projected gradient under bounds) below a tolerance.
+Record WHICH criterion was met and its value. **"Ran N iterations" is not convergence** — it is a budget
+statement, and reporting it as convergence is the optimizer's version of "converged ≠ correct". If the cap
+was reached first, record `met: false` and report the result as budget-limited and provisional. That is
+honest and useful; a dressed-up cap is neither.
+
+## Tier B — the DELIVERABLE GATE → decides the result
+Read `validation.aposteriori` from the contract.
+
+**B-offline (`not_applicable`).** Freeze the parameters selected on the tuning conditions, then evaluate the
+**held-out conditions** once and report that. Tuning on every available condition leaves nothing to
+demonstrate generalization: a parameter set that is only good where it was tuned is a fit, not a calibration.
+Record how many conditions were held out and which.
+
+**B-in-system (`required`).** The gate is the physical/system quantity the task names, compared with the
+reference, with the parameters embedded in the real system. **You do not run it.** You deliver the best 1–3
+feasible parameter sets, a **coupling recipe** (`opt-results-package` §5) precise enough that the downstream
+worker needs to ask nothing, and `aposteriori.status: pending`.
+
+**Few held-out conditions = high-variance estimate.** When the condition set is small, one held-out subset
+is one draw — use repeated condition splits or leave-one-condition-out (`opt-robustness` owns the mechanics)
+and report mean ± spread, DECLARING which variance sources the ± includes (evaluation noise, condition
+split, or both).
+
+## The crux: the cheap optimum is routinely not the real optimum
+Parameters that minimize an offline objective can worsen or destabilize the real system — the offline
+objective omits the feedback the parameters actually participate in, weights the conditions differently, or
+is evaluated on states the tuned system will never occupy. Therefore: the search runs on tier A, the
+deliverable is judged on tier B, and **a parameter set that fails tier B is a FAILED deliverable, reported
+honestly with its diagnosis.** It is never upgraded on its tier-A value.
+
+## Robust final selection over a flat or noisy landscape
+- If several candidates lie within the objective's measured noise, they are **tied**. Break the tie on
+  something defensible — robustness (`opt-robustness`), feasibility margin, closeness to the cited initial
+  point, or simplicity — and say which. Reporting the numerically smallest value from a tied set as "the
+  optimum" is reporting noise.
+- Prefer a broad basin over a sharp one at equal objective value: a sharp optimum is fragile to exactly the
+  perturbations the real system will apply.
+- Where tier B admits one submission, state why the nominated set was chosen over the others.
+
+## TEST-VALIDITY — required before any check is recorded as passed
+State (1) the **threshold condition** as an absolute state, never a delta; (2) what would make the check pass
+**vacuously** — a constraint satisfied only because the change is negligible, an objective evaluated at the
+initial point, a held-out set that is not actually held out, an improvement inside the noise; (3) the
+evidence the tested thing was **active** — the magnitude of the parameter change from the initial point. A
+"validated" parameter set that is indistinguishable from the starting point has validated nothing.
+
+## SELF-REFUTE before you declare success
+Write the strongest reason the result might be false and run the cheapest check against it. Usual suspects:
+the objective has a sign or normalization error; the improvement is inside the noise; the optimum sits on an
+assumed bound; the held-out conditions overlap the tuning conditions; the reported value came from a
+different fidelity than claimed; the parameters were reported before the inverse transform. State what you
+checked and what it showed. **Confidence in a root-cause claim is capped until its named falsification test
+has run.**
+
+## Emit — the block `gate.sh optcheck` reads
+```
+{ "method": "...", "budget": {...}, "budget_spent": {...}, "stop_reason": "...",
+  "domain": { ...contract..., "constraints": [...], "validation": {"aposteriori": "..."} },
+  "problem_card": {...}, "trace_path": "...",
+  "initial": {"params", "objective", "eval_log"},
+  "best":  {"eval_id", "params", "objective", "eval_log", "fidelity", "n_repeats", "objective_spread"},
+  "proxy_agreement": {"n_points", "agreement", "eval_logs": [...]} | null,
+  "convergence": {"criterion", "met", "value", "window"},
+  "chosen": { "params", "constraints", "robustness", "held_out": {"conditions","objective","eval_log"},
+              "coupling_recipe": "...",       # REQUIRED only when aposteriori == required
+              "aposteriori": {"status": "not_applicable | pending | done"} } }
+```
+The gate checks STRUCTURE and PROVENANCE — the trace exists, the reported best is a row in it carrying that
+value, the convergence criterion is not an iteration count, a `bounds` entry plus one per declared
+constraint, chosen values inside the declared bounds, a coupling recipe where required. **Whether the
+objective value is good is never a gate's business** — that is your judgement to state and the judge's to review.
+
+
+## THE REFERENCE IS A MEASUREMENT INSTRUMENT (calibrate it first)
+A self-computed reference/ground-truth is itself a model with its own error. Before ANY model-error
+claim: establish the reference's error (grid/timestep refinement ratio, or the ANALYTIC solution where
+one exists — and when it exists, USE it as the reference). Report reference error beside model error.
+**An objective/error claim smaller than ~3x the reference's own error is UNRESOLVED** — and
+repeat/restart-spread claims inherit the reference's noise floor. (the ML Scientist agent's evaluation skill owns the full
+statement of this rule; this is its optimizer mirror.)

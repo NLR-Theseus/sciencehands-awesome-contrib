@@ -1,0 +1,83 @@
+---
+name: opt-robustness
+description: >
+  Uncertainty and robustness evidence for the Optimizer agent, run on the shortlisted parameter sets before
+  one is nominated. Establishes the objective noise and the repeated-run spread that decide whether a
+  difference is a difference, the local landscape around the optimum (flat versus sharp basin, and which
+  variables actually matter there), sensitivity of the optimum to the tuning-set composition and to the
+  starting point, generalization from tuning conditions to held-out ones, parameter uncertainty for a
+  calibration where the answer may be a set rather than a point, correlated or non-identifiable directions,
+  and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
+  the difference between a number and a defensible recommendation. Domain-agnostic.
+triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
+version: 1.0.0
+---
+# opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation
+
+Run on the top candidates from `opt-search-loop`, before `opt-evaluate` nominates a deliverable. All of it is
+cheap compared with the search, and each item answers a question a reviewer will ask.
+
+## 1 — Noise and repeat spread come FIRST
+Re-evaluate the incumbent **3–5 times** (and the runner-up too). Report `objective ± spread`. Then apply the
+rule that follows: **a difference smaller than the spread is not a difference.** This single number decides
+whether the ranking you are about to report exists at all. If the objective is deterministic, say so and show
+the identical repeats — that is also evidence.
+
+## 2 — Restart / seed variance of the SEARCH
+Stochastic methods give a distribution of outcomes, not an outcome. Re-run the search from ≥3 different seeds
+or starting points within the budget you can afford, and report the spread of the final objective AND of the
+final parameters. Two patterns, both informative:
+- objectives agree, parameters differ → the landscape has a **flat or degenerate direction**; the individual
+  parameter values are not determined, and reporting them as "the calibrated values" would over-claim;
+- objectives differ → the landscape is **multi-modal** and one run is not an answer. Report the best with its
+  spread and say how many restarts found it.
+
+## 3 — The neighbourhood of the optimum
+Perturb each variable one at a time by a stated fraction of its range and record the objective change.
+- **Sharp** in a variable → that variable is determined and the result is sensitive to it; anything that
+  perturbs it in deployment matters.
+- **Flat** in a variable → it is not determined by this objective. Say so explicitly rather than reporting a
+  precise value with no information behind it; where possible fix it at its cited value and report the
+  reduced set.
+This also produces the local sensitivity ranking, which is what a downstream user most often actually needs.
+Prefer a broad basin to a sharp one at equal objective: the real system will apply exactly these perturbations.
+
+## 4 — Sensitivity to the tuning set and the starting point
+- **Leave-one-condition-out:** re-tune with each tuning condition removed in turn (cheaply, warm-started).
+  If the optimum swings, one condition is driving the whole result — name it. That is a finding, not a flaw
+  to hide, and it usually changes what the result can claim.
+- **Different start:** re-run from a different starting point in the feasible region. Landing elsewhere with
+  a comparable objective is the multi-modality signal from §2.
+
+## 5 — Generalization: tuning conditions → held-out conditions
+Report the objective on the **held-out** conditions at the frozen parameters, beside the tuning value, beside
+the initial-point value on the same held-out conditions. Three numbers, one table. A large gap between tuning
+and held-out means the parameters absorbed the tuning conditions' idiosyncrasies — the optimization analogue
+of overfitting, and the most common way a calibration fails in use. Report the gap, do not tune it away.
+
+## 6 — Parameter uncertainty (essential for a CALIBRATE task)
+The deliverable of a calibration is a parameter *and its uncertainty*. Options in ascending cost: the spread
+across restarts and leave-one-out re-tunes (§2, §4); an objective-threshold region (the set of parameters
+whose objective lies within the noise of the best); a local curvature estimate around the optimum; or a
+posterior if the budget allows. Also report **correlated directions** — pairs or combinations that trade off
+against each other, so only their combination is determined. A single point estimate with no uncertainty
+misrepresents what was learned.
+
+## 7 — Failure catalogue for the deployed parameters
+Where do these parameters stop working — which conditions, which ranges — and does the failure announce
+itself or pass silently? If the failure is silent, supply a runtime guard the downstream system can check,
+and put it in the coupling recipe. Include the behaviour at the boundary of the feasible region if the
+optimum sits near it.
+
+## 8 — Emit (into `opt_manifest.json.chosen.robustness`)
+```
+robustness: { repeats: {n, objective_mean, objective_spread},
+              restarts: {n, objective_spread, parameter_spread, multimodal: bool},
+              local_sensitivity: [{var, perturbation, objective_delta, verdict: "sharp|flat"}],
+              leave_one_condition_out: [{condition, optimum_shift, objective_delta}],
+              generalization: {tuning_objective, held_out_objective, initial_point_held_out, gap},
+              parameter_uncertainty: {method, intervals: {...}, correlated_directions: [...]},
+              failure_modes: [{condition, symptom, loud_or_silent, guard}] }
+```
+Every entry carries its `eval_log` or trace ids. An item deliberately skipped is recorded as skipped with the
+reason — a stated scientific choice; a silently missing item is not.

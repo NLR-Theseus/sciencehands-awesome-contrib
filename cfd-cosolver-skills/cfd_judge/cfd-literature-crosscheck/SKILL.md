@@ -1,0 +1,85 @@
+---
+name: cfd-literature-crosscheck
+description: >
+  The judge's defense against a plausible-but-wrong deliverable that passed every internal gate: is the
+  REFERENCE the right one AND comparable to the models like-with-like (same quantity, Re, geometry/case,
+  coordinate, sign, and QoI measurement DEFINITION)? Benchmark-agnostic method: (1) PROVENANCE — know
+  what the reference IS from its exact source, not a label; (2) VERIFY BY RE-FETCH, NOT RECALL —
+  re-fetch the SAME source the reference claims (curl on the login node) and recompute the QoI with
+  cfd-postprocess-lib, the SAME method the models used, then compare; (3) a SMELL TEST from your own
+  knowledge only POINTS to what to verify, it never decides — different datasets and QoI definitions
+  legitimately disagree, so a recalled "expected value" is not evidence; (4) REFERENCE SENSITIVITY — if
+  the "best model" flips under a plausible alternative reference, the conclusion is fragile → caveat.
+  Applies to hill, airfoil, BFS, hump, channel — any benchmark; NEVER hardcode a case's numbers.
+---
+
+# cfd-literature-crosscheck — is the reference RIGHT and COMPARABLE, not just internally consistent?
+
+## Why this exists (the #100 gap)
+A deliverable can pass converged / qoicheck / refcheck AND the judge's own recompute — all INTERNALLY
+consistent — and still be wrong or fragile because its REFERENCE isn't the right one, isn't comparable
+to the models, or is one of several disagreeing references. `gate.sh refcheck` checks the reference
+file's LABEL; this skill checks whether it is actually COMPARABLE and correct, and whether the
+conclusion survives the choice of reference.
+
+## THE METHOD — benchmark-AGNOSTIC (do NOT bake in any case's "expected" numbers)
+
+### 1. PROVENANCE, not label
+Establish what the reference IS from its EXACT source (the download URL + the dataset's own docs), never
+a filename or a page title. Pin every axis it will be compared on: quantity, normalization, **Re,
+geometry/case/variant, coordinate, sign, and the QoI's measurement DEFINITION.** The reference and the
+models must match on EVERY one. A mismatch on any axis ⇒ not comparable ⇒ blocker `REFVALUE`.
+
+### 2. VERIFY BY RE-FETCH, NOT RECALL (the decider)
+For a benchmark with public machine-readable data:
+1. RE-FETCH the SAME source the reference claims — `curl -fsSL <url> | …` on the login node via
+   `nersc_slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
+2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, so it lands comparably.
+3. COMPARE your re-fetched + recomputed value to the reference the pipeline used. A material mismatch ⇒
+   the pipeline's reference is wrong / mismatched ⇒ blocker `REFVALUE`.
+
+**Do NOT validate or reject a reference by comparing it to a REMEMBERED "expected value."** Different
+high-fidelity datasets, and different QoI DEFINITIONS, legitimately disagree — often by MORE than the
+spread between the models. *(Illustration, not a rule: a wall-shear `Cf=0` reattachment and a
+mean-dividing-streamline reattachment are different numbers for the SAME flow; two DNS/LES of the "same"
+case can differ by a few tenths of x/h.)* A recalled number is not evidence a file is wrong — it only
+tells you what to go RE-FETCH.
+
+### 3. SMELL TEST — fallible, only a pointer
+Your own physics knowledge may flag "that looks off for this case" — use it ONLY to decide what to
+re-fetch and recompute. It NEVER decides a verdict. (LLM recall mis-attributes Re, cases, and datasets —
+the reason step 2 exists.)
+
+### 4. REFERENCE SENSITIVITY — is the conclusion fragile?
+References for the "same" case differ (datasets, codes, definitions). If the "which model is best"
+conclusion FLIPS under a plausible alternative same-Re / same-geometry reference — i.e. the reference
+spread exceeds the gap between models — the conclusion is FRAGILE and MUST be stated as a caveat. An
+unqualified "model X is best" on a within-reference-spread margin is over-claiming.
+
+**SENSITIVITY via the `literature.json` dossier (from cfd_literature).** When a result CONTRADICTS the plan's
+grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
+RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
+sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
+**caveat**. You do NOT run the literature tool yourself (that is cfd_literature's job) — you re-fetch + recompute.
+Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
+
+## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers
+- **periodic hill** (Xiao para-database, Re=5600; alpha/height/extent parameterized) — DNS mean fields
+  under `raw.githubusercontent.com/xiaoh/para-database-for-PIML/.../mean_files.dat`; MATCH alpha + extent
+  to the run's mesh, recompute reattachment (`derive_cf`) the SAME way as the models.
+- **airfoil / wall-mounted hump / bumps** → NASA-TMR (`tmbwg.github.io/turbmodels` — moved from `turbmodels.larc.nasa.gov` ~Feb 2026; old URL redirects).
+- **channel / backward-/curved-facing step / other** → the case's canonical DNS/LES/experiment (ERCOFTAC, JHTDB, …).
+- *(Add each new benchmark's authoritative source as a URL + how to match the case — NEVER as an expected value.)*
+
+## REPORTING (into your `<<<JUDGE>>>` verdict)
+- Reference not comparable / re-fetch disagrees materially ⇒ blocker
+  `{"check":"REFVALUE","found":"<your re-fetched value + its provenance>","claimed":"<pipeline reference>",
+  "fix_owner":"cfd_analyst","fix":"re-acquire the reference from the correct source, matched to the run's
+  case / Re / geometry / QoI-definition"}` — then RE-CHECK whether the conclusion still holds.
+- Conclusion flips under a plausible alternative reference ⇒ a **caveat** (fragile winner).
+- No public machine-readable reference ⇒ say so; rely on provenance + a caveat, not a fabricated blocker.
+
+## Related
+- `../cfd-postprocess-lib/SKILL.md` — recompute the QoI the SAME way as the models.
+- `../cfd-reference-data/SKILL.md` — the quantity registry + per-benchmark sources.
+- `gate.sh refcheck` is the LABEL check; this skill is the COMPARABILITY + VALUE check it cannot do.
