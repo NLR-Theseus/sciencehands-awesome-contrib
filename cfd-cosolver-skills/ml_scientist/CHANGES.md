@@ -2,7 +2,7 @@
 
 Redesign of the ml_scientist surface (prompt + skills + gate) to be **domain-GENERAL with a pluggable
 domain pack**. Nothing outside `skills/ml_scientist/**`, `agents/prompts/cosolver/ml_scientist_system_prompt.j2`
-and the agent's own entry in `agents/config/cosolver/default.yaml` was touched. The three synced `_common`
+and the agent's own entry in `agents/config/cosolver/default.yaml` was touched. The three synced cross-domain
 skills (`hpc-run`, `hpc-site-profile`, `cfd-revise-from-feedback`) are untouched and not duplicated.
 
 ## The problem this fixes
@@ -150,5 +150,5 @@ different rounds — none visible inside any single skill:
 - Tightened two loose cross-references (`ml-robustness` §UQ → §6; the `ml-evaluate` Tier B branch).
 
 ## Not done (deliberate)
-No core files, no other agent's skills or prompts, no `_common/`, no `sync_common.sh`, no rebuild, no commit.
+No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.
