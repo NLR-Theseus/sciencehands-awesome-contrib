@@ -7,7 +7,7 @@ description: >
   correct Slurm script for the site + job kind, submits it, polls to completion, and stages the results back
   locally. NEVER run compute synchronously in the agent turn — ALWAYS sbatch + poll.
 triggers: ["/hpc-run", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results", "run on Perlmutter"]
-version: 1.0.0
+version: 1.1.0
 ---
 # hpc-run — submit + monitor + retrieve, for any compute, on the active site
 
@@ -41,6 +41,13 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
   ~10k cells/rank (over-decomposition is slower).
 - **cpu-parallel: dry-run the decomposition first** (`decomposePar` + a 1-step solve) — a serial dry-run misses
   parallel/cyclic failures.
+- **Size the wall limit to the MEASURED work**, not to a habit. Estimate = units x measured per-unit cost
+  + margin. A long campaign submitted under a short wall limit is killed mid-run, and a scheduler timeout is
+  indistinguishable from success in every artifact except the scheduler's own record.
+- **A job you launch is yours until it terminates.** For work longer than one allocation, make it
+  self-continuing (requeue on pre-emption, resubmit-on-exit, or chained jobs) so it advances unattended.
+  Then **verify the exit state** — TIMEOUT / CANCELLED / FAILED are outcomes to resume or repair, never to
+  report as done. "Submitted" is not a deliverable; the result is.
 - **Record provenance** — job id + the exact script + the retrieved paths — in the run manifest.
 - If `hpc-site-profile` reports the site un-reachable (stale SFAPI key, dead SSH), STOP and surface it — do not
   fabricate a result.

@@ -10,7 +10,7 @@ description: >
   an open-ended "explore" (that adaptive loop stays with the cosolver).
 triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "collect results for job"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-experiment  (adapted for ScienceHands)
-version: 1.0.0
+version: 1.1.0
 ---
 
 # cfd-experiment
@@ -29,6 +29,16 @@ See `../README.md` for the canonical operating contract. The rules that matter m
   invent extra variants, extend the sweep, decide the next experiment, or "continue
   automatically." If the task does not pin down the SWEEP list (which parameters, which
   values, the baseline case, and the QoI), return **NEEDS_INFO** to the cosolver — never guess.
+- **A PASS needs a possible FAIL.** Before reporting any check as passed, state the outcome that would
+  have constituted failure. If no realistic outcome could have failed, the check is not evidence.
+- **Never seed a reproduction with the artifact it reproduces.** Re-deriving a published or shipped result
+  means starting from the same initial state the original started from — not from the original's answer.
+  In OpenFOAM terms: a reproduction canary runs `startFrom startTime`; `startFrom latestTime` on a shipped
+  converged field is a **fixed-point stability check** and must be reported under that separate, weaker
+  name. The same rule holds wherever a prior answer could be used as a starting point.
+- **Agreement that beats the original is a warning, not a triumph.** A reproduction error orders of
+  magnitude below what the original author reported means the test was weakened, not that fidelity
+  improved. Re-examine what was actually measured before reporting it.
 - **Multiplicity = single OR one Slurm array.** One case → one job. A *defined* sweep of N
   specs → generate all N cases and submit **ONE Slurm array** (`--array=0-(N-1)`, one
   submission), monitor the array, collect all. Do NOT run an open-ended adaptive loop

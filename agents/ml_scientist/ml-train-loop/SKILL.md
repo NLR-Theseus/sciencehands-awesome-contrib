@@ -11,7 +11,7 @@ description: >
   divergence and NaN, chance-level plateau, oscillation — with the cause each points to, plus determinism,
   checkpointing and the rule that a failed fit is never evidence about the model class. Domain-agnostic.
 triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau"]
-version: 1.0.0
+version: 1.1.0
 ---
 # ml-train-loop — one fit, converged, diagnosed, and honestly reported
 
@@ -85,6 +85,20 @@ A diverged, NaN, or unconverged run is evidence your training configuration is w
 the model class is unsuitable. Never report it as the model's performance, never let it lose a comparison
 (`ml-compare-models` §6), and never quietly drop it — record `status: did_not_converge` with the diagnosis and
 what you tried.
+
+## 7b — Before a SWEEP or campaign: verify the configuration once, cheaply
+A sweep multiplies one configuration by many fits; verify it before the multiplication.
+- **Feasibility.** Run one fit for every distinct family in the pool (each split type, dataset, task
+  variant). Every one must return a *measured* score. If a failed fit yields a sentinel or penalty default,
+  assert the sentinel count is zero — an aggregate built from sentinels is finite, plausible, and
+  meaningless. Any sentinel here is a STOP, not a baseline to train around.
+- **Variability.** Print min/mean/max of every input feature over >=2 dissimilar units. A feature that is
+  constant or pinned at a bound cannot be learned from; it consumes capacity and contributes nothing.
+- **Proxy validity.** If the sweep ranks candidates at reduced cost (subsample, short schedule, small
+  resolution), confirm the proxy preserves candidate ORDER against the full setting before trusting it
+  (`ml-evaluate`).
+- **During the sweep:** track the failure rate per unit. A unit failing on every configuration is a setup
+  defect, not exploration — its share of the objective is silently absent until fixed.
 
 ## 8 — Emit (into `ml_manifest.json.training`)
 ```

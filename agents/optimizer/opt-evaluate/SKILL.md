@@ -11,7 +11,7 @@ description: >
   the manifest schema the optcheck gate reads. Domain-agnostic; an optimum that fails tier B is a failed
   deliverable reported honestly.
 triggers: ["/opt-evaluate", "objective function", "did it converge", "is the optimum real", "cheap objective", "held-out conditions", "deliverable gate", "proxy", "overfitting the objective", "convergence criterion"]
-version: 2.2.0
+version: 2.3.0
 ---
 # opt-evaluate — the search runs on the cheap objective; the deliverable is decided elsewhere
 
@@ -47,6 +47,9 @@ expensive/true objective at each, and check they **rank the same way**. If the r
 is optimizing the wrong thing and no amount of convergence will fix it — revise the cheap objective, or move
 the decision to the expensive one for the finalists. Record the agreement you measured and the points used.
 This is the optimizer's guard against optimizing a measure until it stops being a measure of anything.
+**Sequencing is not optional: this check is a PRE-FLIGHT gate, not a later audit** (`opt-search-loop` §2).
+Run it before the first generation of a campaign — afterwards it can only tell you how much budget was
+spent optimizing the wrong thing. Values agreeing closely is not the test; RANK agreeing is.
 
 ## Convergence — a criterion MET, not iterations run
 Declare the criterion in advance and check it. Legitimate criteria:
@@ -99,6 +102,15 @@ State (1) the **threshold condition** as an absolute state, never a delta; (2) w
 initial point, a held-out set that is not actually held out, an improvement inside the noise; (3) the
 evidence the tested thing was **active** — the magnitude of the parameter change from the initial point. A
 "validated" parameter set that is indistinguishable from the starting point has validated nothing.
+
+## SCOPE — validate narrowly, assert broadly is the most expensive mistake in this role
+A result measured on **one unit, one direction, or one fidelity** may not be stated as a property of the
+system until it is re-measured at the scale where it will be used. A sensitivity established on a single
+case does not license a configuration applied to the whole pool; a value obtained at one fidelity is not the
+value at another; a direction that improves one unit may destabilize another at the same magnitude.
+**When you report a number, state the scope it was measured over in the same sentence.** If the scope of the
+measurement is narrower than the scope of the claim, that gap is the finding — surface it rather than
+crossing it silently.
 
 ## SELF-REFUTE before you declare success
 Write the strongest reason the result might be false and run the cheapest check against it. Usual suspects:
