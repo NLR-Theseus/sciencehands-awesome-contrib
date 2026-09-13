@@ -10,7 +10,7 @@ description: >
   and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
   the difference between a number and a defensible recommendation. Domain-agnostic.
 triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
-version: 1.1.0
+version: 1.2.0
 ---
 # opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation
 
@@ -76,6 +76,13 @@ whose objective lies within the noise of the best); a local curvature estimate a
 posterior if the budget allows. Also report **correlated directions** — pairs or combinations that trade off
 against each other, so only their combination is determined. A single point estimate with no uncertainty
 misrepresents what was learned.
+
+Close the loop with the pre-search screen: `opt-problem-triage` §C ran an identifiability ladder and recorded
+which rung it reached. **The variables it flagged as non-identifiable or redundant must appear here as such**
+— a variable the screen could not determine does not acquire an interval because the search returned a value
+for it. Where §C reached rung 3, its profile-likelihood intervals ARE this section's answer for those
+variables; where it only reached rung 1, say that the uncertainty is bounded below by what a local screen can
+see.
 
 ## 7 — Failure catalogue for the deployed parameters
 Where do these parameters stop working — which conditions, which ranges — and does the failure announce

@@ -12,7 +12,7 @@ description: >
   text report — what it must quote, the honest-unavailable path, and the state markers the cosolver reads.
   Domain-agnostic; the report never contains a number the manifest cannot source.
 triggers: ["/ml-results-package", "hand off to the optimizer", "tuning handoff", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
-version: 1.3.0
+version: 1.4.0
 ---
 # ml-results-package — the deliverable is the manifest plus the artifacts, not the prose
 
@@ -70,6 +70,31 @@ split and baseline; the constraints it satisfies and by what mechanism; its unce
 coverage that was measured; its per-call cost; its known failure modes and whether they are loud or silent;
 its licence/citation lineage. Anyone reading only this section should be able to decide correctly whether to
 use the model.
+
+## 4b — If the deliverable is a SURROGATE, the speedup is a number you must earn
+A surrogate's whole justification is that it is cheaper. That makes the cost saving a **deliverable quantity
+with the same provenance rules as the accuracy**, not a sentence in the summary.
+- **Report the speedup with its training cost amortized.** `cost_per_call_original / cost_per_call_surrogate`
+  is the headline; alongside it, the total cost of generating the training data plus fitting, and the
+  **break-even number of calls** at which the surrogate has paid for itself. A 1000× speedup that needed
+  50,000 runs to build has not saved anything until the outer loop asks for the 50,000-and-first.
+- **Accuracy is reported per application region, not as one number.** A mean error over a space-filling
+  design is dominated by the easy interior. Report it where the outer loop will actually query — near
+  boundaries, in the regime of interest, and outside the sampled box if anyone might go there
+  (`ml-data-discipline` §1b records that box).
+- **Propagate the error into the outer loop, or say you did not.** The consumer's question is not "how
+  accurate is the surrogate" but "what does its error do to my answer". Where it is cheap, push the surrogate
+  error through: perturb predictions by the measured error and re-run the downstream decision, or evaluate
+  the outer result at both the surrogate and a handful of true evaluations. Where it is not cheap, state
+  plainly that the propagation was not done — that is an honest limitation, and silently omitting it reads
+  as a claim that the error does not matter.
+- **The cheapest honest check is the finalists.** Whatever the outer loop concludes, re-evaluate its answer
+  with the real computation. A surrogate-optimal point confirmed at full cost is a result; one that was never
+  confirmed is a hypothesis about the surrogate.
+
+Record `surrogate: {speedup, cost_per_call: {original, surrogate}, build_cost, break_even_calls,
+accuracy_by_region: {<region>: {metric, n}}, sampled_box, error_propagation: {done: bool, method|reason},
+finalists_confirmed: {n, agreement}}`.
 
 ## 5 — The COUPLING RECIPE (required when the deliverable gate is in-system)
 Precise enough that the downstream worker never has to ask you a question:

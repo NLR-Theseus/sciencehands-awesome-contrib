@@ -12,7 +12,7 @@ turbulence terms, DNS references, named benchmark cases, realizability. A materi
 places where scientific ML actually fails unaddressed: **the data split**, **robustness/uncertainty**, and
 **packaging with provenance**.
 
-## Skill set: 4 → 14 (plus 3 synced common)
+## Skill set: 4 → 15 (plus 3 synced common)
 
 | Skill | State | Concern |
 |---|---|---|
@@ -20,6 +20,7 @@ places where scientific ML actually fails unaddressed: **the data split**, **rob
 | `ml-problem-triage` | **new** | what KIND of problem (prediction / corrective term / structure discovery / surrogate / inverse / classification / generative) × what EFFORT (implement / adapt / discover / evaluate-only / revise); the PROBLEM CARD; honest routing to `optimizer` or "no model warranted" |
 | `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and three cheap controls (trivial baseline + shuffled-target + adversarial validation) |
 | `ml-feature-representation` | **new** | dimensional analysis as a derived (not fitted) capacity reduction; invariances built into the FEATURES with the enforcement ladder and a test; derived features with formula/units/mechanism/availability-at-prediction-time; per-class input transforms so a comparison measures models not preprocessing; target transforms and the back-transform bias; selection inside the fold with stability reported; why importance rankings are a hypothesis, not evidence |
+| `ml-structure-discovery` | **new** | the library as the hypothesis space (dimensional consistency, invariance by construction, column conditioning); the sparsity path as a complexity-vs-error Pareto curve rather than one CV pick; stability selection over resamples so a term counts only if it keeps being chosen; collinearity making the expression non-unique; and the standing rule that a discovered equation is validated by USING it |
 | `ml-method-select` | **new** | the model-class ladder from trivial baseline to large architectures; capacity vs independent samples; imposing symmetry/admissibility **by construction > penalty > projection**; loss choice; deployment cost as a selection criterion |
 | `ml-tree-search` | rewritten | the search loop only: Draft / Debug / **Analyze (ablation-guided)** / Improve, greedy policy, journal, cheap-probe ladder, progress instrumentation, scoped memory, complexity control, the selection trap, bounded retries |
 | `ml-evaluate` | rewritten | the two-tier contract, generalized: tier A selects, tier B decides — either a LOCKED held-out/official score or an in-system result; evaluator verification; test-validity; self-refutation; robust top-k selection |
@@ -236,6 +237,42 @@ What the skill carries:
 **No gate rule was added.** Representation is judgement, and its checkable consequences are already gated
 elsewhere — transforms inside the fold and selection-on-test live in the data card and the leakage checks.
 A presence check here would be ceremony.
+
+## Follow-up 4: structure discovery and surrogates
+- **`ml-structure-discovery` (new skill).** Triage named structure discovery as a problem class the agent is
+  expected to handle, and `ml-method-select` gave it two table rows — so the agent would have improvised the
+  whole workflow. The skill's spine: the **library IS the hypothesis space**, so a mechanism absent from it
+  cannot be discovered and its absence never shows up as an error — you get the best available wrong answer
+  with a clean sparsity path. Dimensional consistency and invariance are built into the terms, not filtered
+  afterwards. The **sparsity path is a Pareto curve**: the single CV-optimal setting returns a dense model
+  that predicts well and explains nothing, because CV optimizes prediction and prediction is not the
+  deliverable here. **Stability selection** over resamples drawn on the independence unit is the guard
+  against a beautiful spurious law — a term chosen in a minority of resamples is noise however good its one
+  fit looked, and the terms of a single fit are never "the discovered equation". Near-collinear library terms
+  make several expressions fit equally well, so the honest output is the set plus what would separate them.
+  And the headline rule: **a discovered equation is validated by USING it** — substituted into the system and
+  run. R², sparsity and a physics-shaped expression are fit statistics about the selection data, and the
+  discovered form is unconstrained in exactly the regions that data never covered.
+- **Surrogates: two sections, not a skill.** Most of a surrogate workflow already exists (fitting, evaluation,
+  hand-off); what was missing was the training-set DESIGN and honest cost reporting, so those went where they
+  belong rather than into a fifteenth-and-sixteenth skill.
+  - `ml-data-discipline` **§1b — when you GENERATE the data.** The leakage machinery mostly does not apply and
+    **coverage** takes its place: nothing warns you about a region you never sampled, and a surrogate
+    interpolates through it confidently and smoothly. Space-filling design over the *application* domain (not
+    the convenient one), adaptive refinement recorded as a sequence of batches, and — the subtle one — the
+    **held-out set is DRAWN, not split off**: a held-out subset of a space-filling design sits in the gaps of
+    its own training set and flatters the model. The generator's code version, settings and tolerances are
+    provenance, and its discretization error is a floor on what the surrogate can mean.
+  - `ml-results-package` **§4b — the speedup is a number you must earn.** Reported with the build cost
+    amortized and a **break-even call count**: a 1000x speedup that needed 50,000 runs to build has saved
+    nothing until the outer loop asks for the 50,001st. Accuracy per application region rather than a mean
+    over the design, which is dominated by the easy interior. Error propagated into the outer loop or an
+    explicit statement that it was not — silently omitting it reads as a claim that the error does not
+    matter. And confirm the finalists with the real computation: a surrogate-optimal point never checked at
+    full cost is a hypothesis about the surrogate.
+
+No gate rules added for either. Both are judgement, and the gateable parts (provenance, split structure)
+already bind through the existing checks.
 
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.

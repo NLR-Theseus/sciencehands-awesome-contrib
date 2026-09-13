@@ -11,7 +11,7 @@ description: >
   network, and a single hopeful draft where the model itself is the research question. Domain-agnostic;
   reads only the domain contract.
 triggers: ["/ml-problem-triage", "what kind of problem", "how much search", "implementation or discovery", "size the effort", "search budget", "problem card", "is this a surrogate", "should I search"]
-version: 1.0.0
+version: 1.1.0
 ---
 # ml-problem-triage — decide what the problem IS, then how much effort it is worth
 
@@ -25,8 +25,8 @@ Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name 
 |---|---|---|
 | **prediction** | map given inputs → a target, plentiful labelled examples | standard supervised ladder; split discipline dominates |
 | **corrective term** | a baseline model exists and is wrong; learn its *correction* | learn the residual, not the total; the baseline is the floor to beat, and the correction must stay small vs the baseline |
-| **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | sparse/symbolic/dictionary methods first; interpretability and parsimony are part of the deliverable |
-| **surrogate / emulator** | replace an expensive computation by a fast approximation | accuracy must be reported *per application domain*; the cost saving is a deliverable number |
+| **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | `ml-structure-discovery` — the candidate library IS the hypothesis space, the sparsity path is a Pareto curve not one CV pick, a term counts only if it survives resampling, and the equation is validated by USING it, never by its fit |
+| **surrogate / emulator** | replace an expensive computation by a fast approximation | you DESIGN the training set (`ml-data-discipline` §1b) rather than receive it; accuracy is reported *per application region* and the speedup is a deliverable number with its build cost amortized (`ml-results-package` §4b) |
 | **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all (this may be an `optimizer` job; see §D) |
 | **classification / detection** | discrete label or event | class balance, decision threshold and cost asymmetry are part of the spec, not afterthoughts |
 | **generative / sampling** | produce samples matching a distribution | needs a distributional metric plus a validity check per sample |

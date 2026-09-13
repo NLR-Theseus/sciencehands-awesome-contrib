@@ -182,6 +182,27 @@ this skill rather than beside it.
 normalization and the objective needs a failure_policy. Single-quantity objectives are asked nothing.
 Structure only — the gate never judges which normalization is right. 10/10 known-answer cases.
 
+## Follow-up 7: the identifiability ladder
+§C screened identifiability one-variable-at-a-time from the initial point, which is **local and blind to
+interactions** — a variable inert at that point can dominate elsewhere, and two variables inert alone can be
+jointly identifiable. It is now a budget-tiered ladder, and the card records **which rung was reached**, so
+"identifiability was checked" stops being a claim that hides its own depth:
+
+1. **one-at-a-time** (~2n evaluations) — the existing screen, with its blindness stated rather than implied.
+2. **global screening** (tens to hundreds) — Morris elementary effects to rank variables and flag
+   nonlinearity and interaction cheaply; Sobol indices to apportion variance, where the **total-order minus
+   first-order gap** measures how much of a variable's influence acts only through interactions.
+3. **structural** — the residual Jacobian's rank and condition number say how many *combinations* the data
+   actually determines and name the near-null directions; profile likelihood gives the honest interval for
+   one variable with all others re-optimized, including the open-ended ones.
+
+Two rules carried with it: the deliverable of a calibration is a **confidence region, not a point**; and a
+profile that never rises on one side is **structurally non-identifiable** — reported as such rather than as
+the bound the optimizer happened to stop at. Correlated observations do not each count toward the
+data-versus-variables count (`opt-objective-design` §4). `opt-robustness` §6 now closes the loop: a variable
+the screen could not determine does not acquire an interval because the search returned a value for it, and
+where only rung 1 ran, the reported uncertainty is bounded below by what a local screen can see.
+
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.

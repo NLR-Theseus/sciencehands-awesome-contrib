@@ -7,11 +7,14 @@ description: >
   along the axes that actually select a method — dimensionality, evaluation cost and available
   parallelism, noise, gradient availability, variable types, constraint kind, single or multiple
   objectives, and available cheaper fidelities. Emits a PROBLEM CARD with a hard-capped evaluation and
-  wall-clock budget, a stop rule, and an identifiability warning where the data cannot constrain the
-  variables at all. Prevents a thousand-evaluation search on three variables and vanilla surrogate methods
+  wall-clock budget, a stop rule, and a budget-tiered IDENTIFIABILITY LADDER — one-at-a-time screening,
+  global Morris/Sobol screening, then Jacobian rank and profile likelihood — that says which variables the
+  data can actually constrain, which are only determined in combination, and which are structurally
+  non-identifiable, on the standing rule that the deliverable of a calibration is a confidence region and
+  not a point. Prevents a thousand-evaluation search on three variables and vanilla surrogate methods
   on hundreds. Domain-agnostic; reads only the domain contract.
-triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "identifiability", "how many objectives", "calibration or design"]
-version: 1.1.0
+triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "identifiability", "Morris screening", "Sobol indices", "profile likelihood", "is it identifiable", "how many objectives", "calibration or design"]
+version: 1.2.0
 ---
 # opt-problem-triage — characterize the problem before you pick a method
 
@@ -49,16 +52,32 @@ The method decision is dominated by a handful of measured properties. Establish 
 9. **Budget** — total evaluations affordable at each fidelity, and the wall-clock ceiling.
 
 ## C — Identifiability, before you optimize anything (CALIBRATE especially)
-Can the data even constrain these variables? Cheap checks, worth minutes:
-- **Sensitivity screening** — perturb each variable one at a time from the initial point and record the
-  objective change. A variable that moves the objective by less than the noise is **not identifiable from
-  this data**: fix it at its cited value and say so. Optimizing it produces a confident number with no
-  information behind it.
-- **Redundancy** — if two variables change the objective in nearly the same way, only their combination is
-  identifiable. Report that; do not present either individually as "the calibrated value".
-- **Count** — informative data points versus free variables. Fewer independent observations than variables
-  means the fit is under-determined regardless of how well the optimizer converges.
-This screening also gives you a ranked variable list, which is the cheapest possible dimension reduction.
+Can the data even constrain these variables? **The deliverable of a calibration is a confidence region, not
+a point** — a parameter the data cannot pin down does not become determined because an optimizer returned a
+number for it. Screen first, and screen at a depth your budget can afford.
+
+**Always, whatever the budget — the count.** Informative, *independent* data points versus free variables.
+Fewer independent observations than variables means the fit is under-determined no matter how cleanly the
+optimizer converges. Correlated points (neighbouring samples of one profile, repeated measurements of one
+condition) do not each count as one — see `opt-objective-design` §4.
+
+**The ladder.** Each rung costs more and sees more. Pick the highest one the budget reaches, and record
+which rung you ran — a rung-1 screen reported as "identifiability was checked" overstates what you know.
+
+| Rung | What it costs | What it does | What it MISSES |
+|---|---|---|---|
+| 1 · one-at-a-time | ~2n evaluations | perturb each variable from the initial point; anything moving the objective by less than the noise is **not identifiable from this data** — fix it at its cited value and say so | it is **local and blind to interactions**: a variable inert at this point may dominate elsewhere, and two variables inert alone can be jointly identifiable |
+| 2 · global screening (Morris / Sobol) | tens to hundreds | sample the whole box, not one point. Morris (elementary effects) ranks variables and flags nonlinearity/interaction cheaply; Sobol indices apportion variance, with the **total-order minus first-order** gap measuring how much of a variable's influence acts only through interactions | it ranks influence, not *determinacy* — a variable can be influential and still not uniquely recoverable |
+| 3 · structural (Jacobian rank / profile likelihood) | a factorization, or ~10–50 evaluations per variable | the residual Jacobian's rank and condition number say how many **combinations** the data actually determines; its near-null directions name them. Profile likelihood — re-optimize all other variables at each fixed value of one — gives the honest interval for that variable, including the flat or open-ended ones | needs derivatives or a fit cheap enough to repeat |
+
+**Redundancy is the finding, not an obstacle.** If two variables change the objective in nearly the same way,
+only their combination is identifiable. Report the combination and its interval; presenting either one alone
+as "the calibrated value" states a precision the data does not contain. A profile-likelihood curve that never
+rises on one side is a **structurally non-identifiable** parameter — say so plainly rather than reporting the
+bound the optimizer stopped at.
+
+The screen also returns a ranked variable list, which is the cheapest dimension reduction available — and the
+rung you reached sets how much the ranking is worth.
 
 ## D — MODE REVISE: never restart the search
 Follow `cfd-revise-from-feedback` for the general discipline. The optimizer-specific delta:
@@ -80,7 +99,9 @@ problem_card: { mode: "TUNE|CALIBRATE|DESIGN|RESUME|REVISE",
                 gradients: "adjoint|autodiff|finite-difference|none",
                 constraints: "bounds|explicit|hidden|mixed", objectives: 1|n,
                 fidelities: [{name, cost_ratio}],
-                identifiability: {screened: bool, non_identifiable: [...], redundant_pairs: [...]},
+                identifiability: {rung: 1|2|3, screened: bool, non_identifiable: [...],
+                                  redundant_pairs: [...], determined_combinations: [...],
+                                  intervals: {<var>: [lo,hi] | "open"} },
                 budget: {max_evals_per_fidelity, max_aposteriori_evals, wall_clock_h},
                 stop_rule: "<criterion, not an iteration count>",
                 deliverable_gate: "<from the contract>" }

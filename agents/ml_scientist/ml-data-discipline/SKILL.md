@@ -10,8 +10,8 @@ description: >
   every model must beat, a shuffled-target control that must collapse to chance, and adversarial validation
   that measures how far the held-out partition is shifted from the training one. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
-triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "distribution shift", "adversarial validation"]
-version: 1.4.0
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
+version: 1.5.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
 
@@ -45,6 +45,37 @@ declared; no records failed to parse; the identifier/grouping column is present 
 mismatch STOPS and is reported with the specific gap — you cannot model data you have not established you
 have. A silently truncated join, a merge that dropped half the units, or a column that arrived empty all
 produce a model that trains cleanly and means nothing.
+
+## 1b — When you GENERATE the data (surrogate / emulator tasks)
+If the training set does not exist yet and you are choosing where to sample — building an emulator for an
+expensive computation, or any task where a query is a run rather than a record — the leakage machinery below
+mostly does not apply, and a different failure takes its place: **coverage**. Nothing warns you about a
+region you never sampled; the model simply interpolates confidently through it.
+
+- **Design the inputs, do not sweep them.** A full-factorial grid spends its budget on corners and gives poor
+  coverage per point in more than two or three dimensions; a one-variable-at-a-time sweep explores a cross
+  and sees no interaction at all. Use a **space-filling design** — Latin hypercube or low-discrepancy — over
+  the input domain, in the transformed space where each variable is natural. This is the same design the
+  optimizer uses before an adaptive method (`opt-method-select` §2).
+- **Cover the APPLICATION domain, not the convenient one.** The design's bounds are a commitment: everything
+  outside them is extrapolation for the life of the surrogate, and a surrogate extrapolates silently and
+  smoothly. Record the sampled box, and record it again in the model card.
+- **Refine adaptively where it is worth it.** After a first batch, add points where the error or the
+  predictive variance is largest, or near a boundary the model must resolve, rather than uniformly. Record
+  each batch separately — the design is then a sequence, and the sequence is provenance.
+- **The held-out set is drawn, not split off.** Take fresh samples from the same design distribution rather
+  than holding back points from the training batch: a held-out subset of a space-filling design sits in the
+  gaps of its own training set and flatters the model. Where a sequential design was used, held-out points
+  must not have been chosen by the refinement criterion, which would select exactly the easy regions.
+- **The generator is part of the provenance.** Record the code version, settings, tolerances and seeds of
+  whatever produced each sample. A surrogate is only as trustworthy as the runs beneath it, and a solver
+  setting changed mid-campaign makes the dataset inhomogeneous in a way no metric reveals.
+- **Deterministic does not mean exact.** Simulation output carries discretization and tolerance error. When
+  it is comparable to the surrogate error you are chasing, it is the floor on what the surrogate can mean.
+
+Record `generated_data: {design, bounds, batches: [{n, criterion, run_log}], generator: {code, version,
+settings, seeds}, heldout: {drawn_how, n}, generator_error_floor}`. The split fields below then describe the
+held-out DRAW rather than a partition.
 
 ## 2 — SPLIT along the real unit of independence
 Ask: *what varies independently in this science?* Split on THAT — which is sometimes the row itself.
