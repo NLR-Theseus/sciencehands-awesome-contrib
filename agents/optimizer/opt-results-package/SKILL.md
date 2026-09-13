@@ -11,7 +11,7 @@ description: >
   the state markers the cosolver reads. Domain-agnostic; the report never contains a number the trace
   cannot source.
 triggers: ["/opt-results-package", "opt_manifest", "optcheck", "package the result", "coupling recipe", "parameter card", "final report", "how do I report", "commit the parameters", "state marker"]
-version: 1.3.0
+version: 1.4.0
 ---
 # opt-results-package — the deliverable is the manifest plus the trace, not the prose
 
@@ -35,7 +35,8 @@ $SCRATCH/<study>/
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },
-  "method": {"name","library","version","settings","rationale","rejected_alternatives"},
+  "method": {"name","library","version","settings","rationale","rejected_alternatives",
+             "gradient_check": {...} | {"status":"not_applicable","reason":...}},
   "budget": {...}, "budget_spent": {...}, "stop_reason": "<which rule fired>",
   "trace_path": "...", "initial": {...}, "best": {...},
   "proxy_agreement": {...} | null,

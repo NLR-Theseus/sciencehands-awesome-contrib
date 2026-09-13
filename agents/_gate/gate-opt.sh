@@ -66,6 +66,16 @@ for k, used in spent.items():
     cap = budget.get(k)
     if cap is not None and num(used) and num(cap) and used > cap:
         fails.append(f"budget exceeded: {k} {used} > cap {cap}")
+# A declared gradient must have been VERIFIED. Keyed on the card's own `gradients` field, so a
+# derivative-free run is asked for nothing. A wrong adjoint does not crash — it converges cleanly
+# to the wrong place, which is why this is presence-required rather than advisory.
+grad = str(card.get("gradients") or "none").strip().lower()
+if grad not in ("none", "", "null"):
+    meth = m.get("method")
+    gc = (meth.get("gradient_check") if isinstance(meth, dict) else None) or m.get("gradient_check")
+    if not has(gc):
+        fails.append(f"problem_card.gradients='{grad}' but no gradient_check recorded (opt-method-select 3b) — run the finite-difference/Taylor sweep, or record {{\"status\":\"not_applicable\",\"reason\":...}}")
+
 if not has(m.get("current_state")):
     warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
 if not has(m.get("stop_reason")):
@@ -186,7 +196,7 @@ else:
     elif has(params) and not isinstance(params, dict):
         warns.append("chosen.params is not a name->value mapping — bounds self-consistency cannot be checked")
     if not has(chosen.get("robustness")):
-        warns.append("no robustness block (opt-robustness) — without the repeat spread, a claimed improvement may be noise")
+        fails.append("no robustness block (opt-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     else:
         rb = chosen.get("robustness")
         if isinstance(rb, dict):
@@ -273,6 +283,7 @@ selftest() {
            "constraints":["bounds"],"validation":{"aposteriori":"not_applicable"}},
  "chosen":{"params":{"a":$4},"constraints":{"bounds":"within, none active"},
            "held_out":{"conditions":"c3","objective":0.25,"eval_log":"$d/e2.log"},
+           "robustness":{"repeats":{"n":3,"objective_spread":0.004,"spread_sources":"noise"}},
            "aposteriori":{"status":"not_applicable"}}}
 JSON
   }
@@ -293,6 +304,24 @@ JSON
   _mk "$d/e.json" "objective_plateau" 0.01 2.0
   if optcheck "$d/e.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a best value absent from the trace was allowed to PASS"; rc=1; fi
 
+  # (4b) a DECLARED gradient with no verification -> must FAIL
+  python3 - "$d/b.json" "$d/g1.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["problem_card"]={"gradients":"adjoint"}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if optcheck "$d/g1.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a declared adjoint with no gradient_check was allowed to PASS"; rc=1; fi
+
+  # (4c) same manifest with the check recorded -> must PASS (and gradients:none must stay unburdened)
+  python3 - "$d/b.json" "$d/g2.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["problem_card"]={"gradients":"adjoint"}
+m["method"]={"name":"L-BFGS-B","library":"scipy","gradient_check":
+             {"points":3,"directions":["coord","random"],"min_rel_error":2e-7,"observed_rate":1.98}}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  optcheck "$d/g2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a verified gradient manifest did not PASS"; rc=1; }
+
   # (5) chosen value outside its own declared bounds -> must FAIL
   _mk "$d/f.json" "objective_plateau" 0.2 9.0
   if optcheck "$d/f.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an out-of-bounds chosen value was allowed to PASS"; rc=1; fi
@@ -306,7 +335,7 @@ PYX
   if optcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: multiple objectives with no declared trade-off were allowed to PASS"; rc=1; fi
 
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 6 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 8 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

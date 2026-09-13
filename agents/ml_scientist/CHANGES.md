@@ -176,6 +176,35 @@ The same outside read applied to the ML side. Four changes, plus two gate promot
   it or declare why not", never "produce a number the gate likes". Presence is required; whether the value is
   acceptable stays scientific judgement, per the standing rule that gates never hold thresholds.
 
+## Follow-up 2: review part two — composite losses and the hand-off contract
+- **`ml-train-loop` §3b — when the loss is a SUM of terms.** Most scientific fits minimize a data term plus
+  residual, constraint, boundary, conservation or smoothness terms, and the total then stops being
+  diagnostic: it can fall steadily while one term never moves. The section requires every term declared with
+  its weight and its UNITS (a weight is a unit conversion and a priority, not a tuning knob), mandatory
+  per-term logging of both the raw value and the weighted contribution, and the dominant-term diagnostic at
+  the first epoch and at convergence — one term holding nearly all of the total means the others are
+  decorative, and a term at a ~0 share from the first epoch is not in the loss at all. Weights are balanced
+  at initialization and then moved for a stated reason; adaptive weighting is allowed but its trajectory is
+  logged, because a moving objective means "the loss went down" no longer carries its usual meaning. Where a
+  term is evaluated on sampled points, the validation signal is the residual on a FRESH independent set —
+  for an unlabelled term that held-out residual is the only generalization evidence there is. And the
+  composite loss is never the deliverable metric. §4's plateau test now applies per term, and the diagnostic
+  table gained the total-falls-one-term-flat signature. Nothing here is PINN-specific; that stays in the
+  prompt or a domain pack.
+- **`ml-results-package` §5b — the TUNING HAND-OFF.** Chaining to the optimizer was prose in both prompts,
+  and prose gets re-derived. The block carries `decision_variables` in the optimizer's own machine-checkable
+  shape (`{name, type, bounds, transform, unit, source}` verbatim from `opt-domain-ingest` §1, plus
+  `status`), the initial point and its provenance, the objective in its own units with the training loss
+  explicitly excluded, the MEASURED evaluation cost, constraints, identifiability notes, what is frozen, and
+  the split. The split is the point: an optimizer starting fresh will tune on whatever partition it is
+  given, and a chained result that selected on the deliverable partition is selection on the test set with
+  two agents' names on it.
+- **Gate**: the hand-off block is checked structurally when present, and only then. A prose hand-off
+  (`decision_variables` not a list) FAILs, a bound with no `source` FAILs so an assumption cannot be
+  laundered across the boundary, a missing `measured_cost_s` FAILs, and naming the same partition for
+  selection and deliverable FAILs. Three new known-answer cases plus a missing `num()` helper restored;
+  12/12 pass.
+
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.

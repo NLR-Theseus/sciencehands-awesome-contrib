@@ -128,6 +128,28 @@ Already covered, no change: the step-ordering claim (constraint handling already
 Follow-up 3 and the prompt's STEP 3), and the suggestion to add a convergence threshold to the gate (rejected
 on the standing rule that gates check structure and provenance, never scientific thresholds).
 
+## Follow-up 5: review part two — gradient verification and the hand-off contract
+The second half of the same outside read. Three items on the optimizer side.
+
+- **The objective had a known-answer test; the gradient had none.** `opt-method-select` §3b adds it: a
+  directional finite-difference sweep whose relative error must trace a V (falling, a minimum, then rising
+  into round-off), and the stronger Taylor-remainder form where the O(h^2) *rate* is the recorded evidence.
+  At two or three points including an off-centre one, in more than one direction, and in the space the
+  optimizer actually steps in — an un-chained transform derivative is the commonest adjoint error, and a
+  sign error can vanish at a symmetric point. The section also states the gradient's **noise floor**: a
+  gradient from an iterative solve is only as accurate as that solve's tolerance, so tighten the primal
+  before calling a gradient wrong, and when the floor is real, report it and pick a noise-aware method
+  rather than pushing a quasi-Newton line search through it. A wrong adjoint does not crash; it converges
+  cleanly to the wrong place, which is the whole reason this is now presence-required rather than advice.
+- **`opt-domain-ingest` §1b reads the ml_scientist hand-off block** as the starting contract when one
+  exists, and verifies rather than trusts it: the split it names is binding, the initial point is a claim
+  until evaluated (it is the first smoke test), an `assumed` bound stays assumed, `frozen` bounds the scope,
+  and any disagreement with the measured cost or bounds is recorded rather than silently overridden.
+- **Gate**: a declared gradient must have been verified. Keyed on `problem_card.gradients`, which the card
+  already carried, so a derivative-free run is asked for nothing at all. Also promoted the chosen set's
+  robustness block from WARN to FAIL with the same `not_applicable` escape used on the ML side — that
+  asymmetry was left behind by Follow-up 4 and is now closed. Two new known-answer cases; 8/8 pass.
+
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.

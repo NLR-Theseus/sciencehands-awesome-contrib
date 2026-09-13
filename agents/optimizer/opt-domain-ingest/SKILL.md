@@ -8,10 +8,12 @@ description: >
   objective that drives the search and any cheaper fidelities, noise and evaluation cost, the conditions
   the parameters must work across, the deliverable gate and its validation depth, the reference yardstick,
   resources), acquires what the task points at as LOCAL paths, and records it in opt_manifest.json.domain
-  so every other skill reads the CONTRACT and never a domain name. Also carries the template for AUTHORING
+  so every other skill reads the CONTRACT and never a domain name. Reads the ml_scientist hand-off block as
+  the starting contract when one exists — verifying it rather than trusting it, and treating the split it
+  names as binding. Also carries the template for AUTHORING
   a new opt-domain-<x> pack.
-triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective"]
-version: 2.0.0
+triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "handoff", "continuing ml_scientist work", "coupling notes"]
+version: 2.1.0
 ---
 # opt-domain-ingest — become domain-aware for ANY optimization, from the task + literature + objective
 
@@ -44,6 +46,29 @@ Write it to `opt_manifest.json.domain`. Record `decision_variables` in the machi
 catches a transform left un-inverted. A slot you cannot fill is a `GAP`, recorded as such. A bound or prior
 with no citation is marked `assumed: true` — **never invent a bound silently**, because a bound that excludes
 the true optimum turns a converged search into a confidently wrong answer.
+
+## 1b — If a HAND-OFF block exists, it is your starting contract — read it, then verify it
+When `ml_scientist` built the form and you are calibrating its values, its manifest carries
+`handoff.to_optimizer` (`ml-results-package` §5b): `decision_variables` already in the shape above, the
+`initial_point` and where it came from, the objective and its units, the measured evaluation cost, the
+constraints, what is frozen, and **the split**. Read it before filling anything in §1 — those slots are
+already answered, and re-deriving them is how the two agents end up calibrating different things.
+
+Read it, and then verify rather than trust:
+- **The split is binding.** Tune on the selection split it names. The deliverable split is not yours to
+  search on; a chained result that selected on it is selection on the test set with two agents' names
+  attached, and no amount of downstream rigour repairs it.
+- **`initial_point` is a claim until you evaluate it.** It is your first smoke test (`opt-search-loop` §2),
+  and your incumbent must end at least as good — if it does not reproduce, that is the finding, not a
+  nuisance to work around.
+- **Bounds still carry `source`.** A bound handed to you as `assumed` is still assumed; inherit the flag,
+  do not launder it into a citation by copying it.
+- **`frozen` bounds your scope.** Do not tune what it lists. If the search needs one of those to move, that
+  is a hand-back and a conversation, not a silent widening.
+- **Disagreement is recorded, never silently overridden.** If the cost you measure, a bound, or the
+  identifiability picture differs from the hand-off, keep both and say which you used and why.
+
+A missing or prose-only hand-off is a GAP: fill §1 yourself, and record that you did.
 
 ## 2 — The DELIVERABLE GATE and validation depth are READ FROM THE TASK
 - **`not_applicable`** — the task is scored offline (an official scorer, a prescribed metric on held-out
