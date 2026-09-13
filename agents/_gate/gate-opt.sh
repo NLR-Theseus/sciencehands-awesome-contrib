@@ -81,6 +81,27 @@ if not has(m.get("current_state")):
 if not has(m.get("stop_reason")):
     warns.append("no stop_reason recorded — which rule actually ended the search?")
 
+# 1b) OBJECTIVE construction, when the objective is built from more than one quantity. Structure only:
+# an unnormalized sum of quantities in different units optimizes whichever has the largest numbers, and
+# it does so with a clean trace and a convergent search. Single-quantity objectives are asked nothing.
+obj = as_dict(m.get("objective"), "objective")
+qs = obj.get("quantities") if isinstance(obj.get("quantities"), list) else None
+if qs and len(qs) > 1:
+    for q in qs:
+        if not isinstance(q, dict):
+            fails.append("objective.quantities entries must be named blocks, not bare values")
+            continue
+        nm = q.get("name") or "<unnamed>"
+        if not has(q.get("name")):
+            fails.append("an objective.quantities entry has no name")
+        nz = q.get("normalization")
+        if not has(nz):
+            fails.append(f"objective quantity '{nm}' has no declared normalization (opt-objective-design 3) — summed raw, the largest-magnitude quantity is the only one being fitted")
+        elif isinstance(nz, dict) and not has(nz.get("source")):
+            fails.append(f"objective quantity '{nm}' normalization has no source — a scale chosen silently is an undeclared weighting")
+    if not has(obj.get("failure_policy")):
+        fails.append("multi-quantity objective with no failure_policy (opt-objective-design 7) — what a failed unit contributes to the aggregate must be stated, or the aggregate is partly meaningless")
+
 # 2) the trace exists on disk (provenance for every objective value).
 tp = m.get("trace_path")
 rows = []
@@ -322,6 +343,23 @@ json.dump(m,open(sys.argv[2],"w"))
 PYX
   optcheck "$d/g2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a verified gradient manifest did not PASS"; rc=1; }
 
+  # (4d) multi-quantity objective with an un-normalized quantity -> must FAIL
+  python3 - "$d/b.json" "$d/o1.json" "$d/o2.json" <<'PYX'
+import json,sys,copy
+m=json.load(open(sys.argv[1]))
+bad=copy.deepcopy(m); bad["objective"]={"quantities":[
+  {"name":"pressure","normalization":{"kind":"rms","value":12.0,"source":"ref:dataset"}},
+  {"name":"velocity"}], "failure_policy":{"mode":"exclude"}}
+json.dump(bad,open(sys.argv[2],"w"))
+good=copy.deepcopy(bad)
+good["objective"]["quantities"][1]["normalization"]={"kind":"uncertainty","value":0.3,"source":"ref:dataset"}
+json.dump(good,open(sys.argv[3],"w"))
+PYX
+  if optcheck "$d/o1.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an un-normalized quantity in a multi-quantity objective was allowed to PASS"; rc=1; fi
+
+  # (4e) the same objective with every quantity normalized and sourced -> must PASS
+  optcheck "$d/o2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a fully declared multi-quantity objective did not PASS"; rc=1; }
+
   # (5) chosen value outside its own declared bounds -> must FAIL
   _mk "$d/f.json" "objective_plateau" 0.2 9.0
   if optcheck "$d/f.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an out-of-bounds chosen value was allowed to PASS"; rc=1; fi
@@ -335,7 +373,7 @@ PYX
   if optcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: multiple objectives with no declared trade-off were allowed to PASS"; rc=1; fi
 
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 8 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 10 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

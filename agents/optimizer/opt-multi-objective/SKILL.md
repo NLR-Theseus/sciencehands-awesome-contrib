@@ -10,9 +10,13 @@ description: >
   a mean across conditions hides a catastrophic failure at one of them, and requires per-condition reporting.
   Covers method choice, budget implications, and what the deliverable looks like. Domain-agnostic.
 triggers: ["/opt-multi-objective", "multi-objective", "several objectives", "trade-off", "Pareto", "weighted sum", "competing goals", "across conditions", "which weights", "compromise solution"]
-version: 1.0.0
+version: 1.1.0
 ---
 # opt-multi-objective — a single number is a preference you may not have been given
+
+> This skill sits **on top of** `opt-objective-design`: each objective here is one built there. If your
+> question is how to turn several residual fields into one scalar at all, that is objective design, not
+> a trade-off. Come back when you have two scalars that genuinely compete.
 
 ## 1 — First: is it really multi-objective?
 Three readings of "optimize A and B", and they are not equivalent. Choose deliberately and record which:

@@ -13,7 +13,7 @@ methodology belongs in the prompt, not in the system.** It also had only four sk
 optimization that actually decide whether the answer means anything — problem characterization, running with
 instrumentation, constraint handling, and robustness — thin or absent.
 
-## Skill set: 4 → 10 (plus 3 synced common)
+## Skill set: 4 → 11 (plus 3 synced common)
 
 | Skill | State | Concern |
 |---|---|---|
@@ -26,6 +26,7 @@ instrumentation, constraint handling, and robustness — thin or absent.
 | `opt-robustness` | **new** | repeat spread, restart/seed variance of the search, the neighbourhood (sharp vs flat = determined vs not), leave-one-condition-out, tuning→held-out generalization, parameter uncertainty and correlated directions, failure catalogue |
 | `opt-results-package` | **new** | artifact layout, the full `opt_manifest.json`, the provenance rule, the parameter card **reported in the space the values will be used in**, the coupling-recipe contract (including parameters left at defaults), running the gate, scratch-is-not-storage, report + state markers |
 | `opt-multi-objective` | **new** | test whether it is really one objective plus a constraint first; if scalarizing, normalize and declare the weights and their sensitivity; else report the Pareto front, the knee, the chosen point and what it gives up; **several operating conditions ARE several objectives** — a mean hides a catastrophic failure at one, so per-condition and worst-condition reporting are required |
+| `opt-objective-design` | **new** | the six decisions that turn reference data into a scalar: residuals against an instrument with its own uncertainty, per-quantity normalization, uncertainty weighting that makes the objective a likelihood with an interpretable value, robust residuals and the honesty rule, condition weighting and the aggregation that hides failures, what a failed evaluation contributes, and the ranking/invariance checks |
 | `opt-spec-ledger` | **new** | binds what the task SPECIFIED: verbatim ledger (free vs FIXED variables, bounds, initial point, method and settings, budget, tolerance, objective and weights), precedence, GIVEN-vs-CHOSEN labelling, the deviation protocol, and the method-vs-integrity boundary |
 | `opt-domain-cfd` | rewritten | the CFD **worked example**, re-slotted to the new contract names; the coefficient count is described as "tens — count the free ones from the actual parametrization", not baked in; worked-example numbers labelled *re-verify, not an answer key*, including the note that published values legitimately disagree |
 
@@ -149,6 +150,37 @@ The second half of the same outside read. Three items on the optimizer side.
   already carried, so a derivative-free run is asked for nothing at all. Also promoted the chosen set's
   robustness block from WARN to FAIL with the same `not_applicable` escape used on the ML side — that
   asymmetry was left behind by Follow-up 4 and is now closed. Two new known-answer cases; 8/8 pass.
+
+## Follow-up 6: opt-objective-design (new skill)
+The ML side had "choose the loss deliberately"; the optimizer had no mirror, and nearly every CALIBRATE task
+builds its objective out of several residual fields. The content that should have covered it was scattered
+across ingest, evaluate and multi-objective, and none of those owned it.
+
+The skill states the six decisions that turn reference data into a scalar — which quantities, compared where,
+normalized how, weighted by what, aggregated how, and what a failed evaluation contributes — and the failure
+each one produces when it is left implicit. The parts worth naming:
+- **Per-quantity normalization.** Residual fields in different units summed raw optimize whichever has the
+  biggest numbers, and the search converges cleanly while doing it. The normalizing scale must be fixed and
+  sourced; a model-dependent scale makes the objective a different function at every evaluation.
+- **Uncertainty weighting as a likelihood.** Dividing by the reference's own sigma turns the sum of squares
+  into a chi-squared whose *value* is interpretable — ~1 per dof means fitting to within measurement error,
+  and the residual pattern distinguishes model error from under-stated uncertainty. It also does the
+  normalization defensibly. Where sigma is unknown, say so; never silently use 1.
+- **Correlated errors.** Neighbouring points of a profile are not independent; treating N of them as N
+  observations makes every downstream uncertainty over-confident.
+- **Robust residuals with the honesty rule.** A robust loss down-weights the points that disagree most, which
+  is right when they are bad data and wrong when they are the physics. Fit both; if the parameters move, the
+  outliers ARE the result.
+- **The sentinel's value is a design decision.** A 1e12 penalty makes every failed region equally bad and
+  destroys the ranking information that would have led the search out of it.
+
+Cross-referenced from `opt-domain-ingest` (the objective slot), `opt-problem-triage` (CALIBRATE),
+`opt-search-loop` (the sentinel value) and `opt-multi-objective`, which now states that it sits on top of
+this skill rather than beside it.
+
+**Gate**: for an objective built from MORE THAN ONE quantity, each quantity needs a declared, sourced
+normalization and the objective needs a failure_policy. Single-quantity objectives are asked nothing.
+Structure only — the gate never judges which normalization is right. 10/10 known-answer cases.
 
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.

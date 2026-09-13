@@ -13,7 +13,7 @@ description: >
   names as binding. Also carries the template for AUTHORING
   a new opt-domain-<x> pack.
 triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "handoff", "continuing ml_scientist work", "coupling notes"]
-version: 2.1.0
+version: 2.2.0
 ---
 # opt-domain-ingest — become domain-aware for ANY optimization, from the task + literature + objective
 
@@ -24,7 +24,7 @@ read. They never mention a science by name; they read contract slots.
 
 | Slot | What it is | Source (priority order) |
 |---|---|---|
-| `objective` | what is being optimized, its UNITS, and the direction (min/max) | task → literature |
+| `objective` | what is being optimized, its UNITS, and the direction (min/max). Where it is BUILT from reference data rather than given, design it deliberately — `opt-objective-design` | task → literature |
 | `decision_variables` | one entry each: name, type (continuous / integer / ordinal / categorical), bounds, natural **transform** (log-scale for a positive quantity spanning decades), unit, and whether it is free or fixed | literature + task |
 | `initial_point` | the starting design — usually a published or currently-used parameter set | literature |
 | `priors` | plausible ranges or a prior distribution per variable, where the literature gives one | literature |

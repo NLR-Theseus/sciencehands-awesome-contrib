@@ -10,7 +10,7 @@ description: >
   policy, and honest stopping on a stated criterion with the reason recorded. Domain-agnostic; a value that
   is not in the trace does not exist.
 triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "checkpoint", "restart", "budget spent"]
-version: 1.2.0
+version: 1.3.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point
 
@@ -94,7 +94,9 @@ Decide the policy up front and record it:
 - **Infeasible (constraint violated, evaluable)** → record the constraint values; handle per `opt-constraints`.
 - **Failed (crash, non-convergence, no output)** → a *hidden* constraint, not a data point. Never impute a
   number for it. Either exclude it and record the exclusion, or feed the optimizer the method-appropriate
-  sentinel (a worst-case value for methods that need one), and say which you did.
+  sentinel (a worst-case value for methods that need one), and say which you did. The sentinel's *value*
+  is an objective-design decision, and an extreme one flattens the landscape it was meant to describe —
+  `opt-objective-design` §7.
 - **Timed out** → a wall-clock cap per evaluation is mandatory for expensive objectives; without one a single
   pathological point can consume the whole budget.
 - Track the failure rate, **per unit as well as in aggregate**, and record the pre-flight rate as the

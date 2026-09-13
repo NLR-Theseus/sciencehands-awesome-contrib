@@ -11,7 +11,7 @@ description: >
   variables at all. Prevents a thousand-evaluation search on three variables and vanilla surrogate methods
   on hundreds. Domain-agnostic; reads only the domain contract.
 triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "identifiability", "how many objectives", "calibration or design"]
-version: 1.0.0
+version: 1.1.0
 ---
 # opt-problem-triage — characterize the problem before you pick a method
 
@@ -24,7 +24,7 @@ The method decision is dominated by a handful of measured properties. Establish 
 | Mode | Signature | What changes |
 |---|---|---|
 | **TUNE** | a parametrization and an objective are given; find good values | the standard path |
-| **CALIBRATE** | match parameters so the model reproduces reference observations (an inverse problem) | **identifiability first** (§C); the answer may be a set, not a point; report parameter uncertainty, not just the best fit |
+| **CALIBRATE** | match parameters so the model reproduces reference observations (an inverse problem) | **identifiability first** (§C) and **build the objective deliberately** (`opt-objective-design`) — the misfit you assemble decides the answer; the result may be a set, not a point; report parameter uncertainty, not just the best fit |
 | **DESIGN** | search a design/configuration space for the best performer | constraints and feasibility usually dominate; the space may be mixed-typed |
 | **RESUME** | a prior trace exists (budget-limited stop, or new budget) | continue from the trace; never restart a search you already paid for |
 | **REVISE** | prior artifacts + a specific reviewer/judge objection | see §D |
