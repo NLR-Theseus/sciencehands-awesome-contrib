@@ -6,11 +6,12 @@ description: >
   missingness, duplicates, provenance), choosing the split along the real unit of independence
   (group/entity, time, condition, spatial block — not random rows), LOCKING the test partition, fitting
   every transform inside the fold, and the eight leakage modes that make scientific ML results
-  irreproducible. Ships two cheap controls that catch most of them in minutes: a trivial baseline that
-  every model must beat, and a shuffled-target control that must collapse to chance. Records a data card
+  irreproducible. Ships three cheap controls that catch most of them in minutes: a trivial baseline that
+  every model must beat, a shuffled-target control that must collapse to chance, and adversarial validation
+  that measures how far the held-out partition is shifted from the training one. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
-triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline"]
-version: 1.2.0
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "distribution shift", "adversarial validation"]
+version: 1.3.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
 
@@ -152,14 +153,28 @@ this cannot be forgotten between nodes.
 Record `leakage_checks` as one entry per mode: `pass | fail+fix | not_applicable+reason`. "Not assessed" is
 an admissible entry only with a stated reason; it is never left blank.
 
-## 6 — Two cheap controls that catch most of §5 (run them; they cost minutes)
+## 6 — Three cheap controls that catch most of §5 (run them; they cost minutes)
 - **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
   / the existing physical or empirical model). Report it beside every model score, always. A model that does
   not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
 - **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the
   split structure**. It must collapse to chance. If it does not, the pipeline is reading the answer from
   somewhere — find the leak before trusting anything else.
-Both go in the manifest with their run logs. They are the ML analogue of a known-answer test.
+- **Adversarial validation** (run it whenever the partitions are supposed to differ — split by group, time,
+  site, subject, campaign, or any held-out regime). Label train rows 0 and held-out rows 1, fit a cheap
+  classifier on the FEATURES ONLY, and score it by cross-validation. Interpret the AUC, do not threshold it:
+  - **≈0.5** — the partitions are exchangeable. Expect held-out performance close to validation.
+  - **clearly above chance** — there is a real distribution shift between them. That is not automatically a
+    defect: a deliberate group/time/regime split *should* be separable, and the AUC is then telling you the
+    size of the extrapolation your deliverable number is claimed under. Say so in the report, and expect the
+    held-out score to be worse than validation.
+  - **≈1.0 with one or two features carrying it** — usually an artefact, not physics: an id, a file order, a
+    batch or acquisition marker, a column that encodes the partition. Inspect the classifier's top features
+    and remove the marker before trusting any score.
+  The cost is a few minutes, it needs no labels, and it converts "I hope the split generalizes" into a
+  measured statement. Record `adversarial_validation: {auc, top_features, run_log}` — or
+  `{"status":"not_applicable","reason":...}` when the split is a plain random one and no shift is claimed.
+All three go in the manifest with their run logs. They are the ML analogue of a known-answer test.
 
 ## 7 — Determinism and provenance
 Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
@@ -180,7 +195,8 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
         upstream_transforms: ["<applied before you received the data; null if raw>"],
         readiness: {features_present: true|false, units_reconciled: true|false,
                     unit_count_matches_contract: true|false, parse_failures: <n>},
-        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log}},
+        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log},
+                   adversarial_validation: {auc, top_features, run_log} | {status:"not_applicable", reason}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }
 ```

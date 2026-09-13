@@ -18,7 +18,7 @@ places where scientific ML actually fails unaddressed: **the data split**, **rob
 |---|---|---|
 | `ml-domain-ingest` | rewritten | grounding → the DOMAIN CONTRACT; the three data domains; resource acquisition; **§6 template for authoring a new `ml-domain-<x>` pack** |
 | `ml-problem-triage` | **new** | what KIND of problem (prediction / corrective term / structure discovery / surrogate / inverse / classification / generative) × what EFFORT (implement / adapt / discover / evaluate-only / revise); the PROBLEM CARD; honest routing to `optimizer` or "no model warranted" |
-| `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and two cheap controls (trivial baseline + shuffled-target) |
+| `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and three cheap controls (trivial baseline + shuffled-target + adversarial validation) |
 | `ml-method-select` | **new** | the model-class ladder from trivial baseline to large architectures; capacity vs independent samples; imposing symmetry/admissibility **by construction > penalty > projection**; loss choice; deployment cost as a selection criterion |
 | `ml-tree-search` | rewritten | the search loop only: Draft / Debug / **Analyze (ablation-guided)** / Improve, greedy policy, journal, cheap-probe ladder, progress instrumentation, scoped memory, complexity control, the selection trap, bounded retries |
 | `ml-evaluate` | rewritten | the two-tier contract, generalized: tier A selects, tier B decides — either a LOCKED held-out/official score or an in-system result; evaluator verification; test-validity; self-refutation; robust top-k selection |
@@ -148,6 +148,33 @@ different rounds — none visible inside any single skill:
 - The gate now accepts both `uncited` and `uncited_ok` as the un-cited flag (the skills used the former).
 - Named the `gap` / `unblocked_by` keys the gate looks for on an honest-unavailable manifest.
 - Tightened two loose cross-references (`ml-robustness` §UQ → §6; the `ml-evaluate` Tier B branch).
+
+## Follow-up: external skills review
+The same outside read applied to the ML side. Four changes, plus two gate promotions.
+
+- **`ml-robustness` §1 now defines the spread and requires a PAIRED interval** — the same two fixes as
+  `opt-robustness`, for the same reason: a gap is real only when the CI on matched-unit differences excludes
+  zero, and fold-wise differences are correlated, so the CI is taken over the independence units rather than
+  over folds treated as independent samples. `ml-compare-models` §1 `decision_rule` now points at it instead
+  of repeating a vaguer form of the rule.
+- **A strong simple baseline is now required beside the trivial one** (`ml-compare-models` §7). Beating the
+  mean predictor is not a result in scientific ML: the trivial baseline says the pipeline is not broken, the
+  strong simple baseline (tuned linear/regularized, default gradient-boosted trees on tabular inputs, or the
+  accepted standard method for the domain) says whether the complex model earned its complexity.
+- **Adversarial validation added as a third cheap control** (`ml-data-discipline` §6). Label train 0 and
+  held-out 1, fit a cheap classifier on the features only, read the AUC: ~0.5 means exchangeable partitions,
+  clearly above chance quantifies the extrapolation the deliverable is claimed under, and ~1.0 carried by one
+  or two features is an artefact marker to remove. It needs no labels and costs minutes. Interpreted, never
+  thresholded — recorded as `controls.adversarial_validation`, with a `not_applicable` route for a plain
+  random split.
+- **The gate's CV route had no lockbox analogue.** Under `kfold`/`repeated_kfold`/`nested_cv` there is no
+  locked test file, so `test_ids_path` never binds and nothing required the realized folds to exist. The gate
+  now FAILs a CV protocol with no `data.split.folds_path`, and FAILs again if the recorded path is not on
+  disk — equal footing across candidates is unverifiable otherwise.
+- **Three presence checks promoted WARN -> FAIL**: the data card, the two cheap controls, and the robustness
+  block. Each carries an explicit `{"status":"not_applicable","reason":...}` escape, so the rule is "declare
+  it or declare why not", never "produce a number the gate likes". Presence is required; whether the value is
+  acceptable stays scientific judgement, per the standing rule that gates never hold thresholds.
 
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.

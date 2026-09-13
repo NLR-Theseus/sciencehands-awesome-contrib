@@ -10,7 +10,7 @@ description: >
   and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
   the difference between a number and a defensible recommendation. Domain-agnostic.
 triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
-version: 1.0.0
+version: 1.1.0
 ---
 # opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation
 
@@ -22,6 +22,20 @@ Re-evaluate the incumbent **3–5 times** (and the runner-up too). Report `objec
 rule that follows: **a difference smaller than the spread is not a difference.** This single number decides
 whether the ranking you are about to report exists at all. If the objective is deterministic, say so and show
 the identical repeats — that is also evidence.
+
+**DEFINE THE SPREAD, do not leave it to the reader.** "Spread" here means the **sample standard deviation
+across the repeats**, and you report it **with the min and max beside it** — `mean ± sd [min, max]` — because
+an sd over 3–5 runs is itself a noisy estimate and the range is what stops a single outlier hiding inside it.
+State n every time.
+
+**A difference is real only when a PAIRED interval excludes zero.** Repeats and folds are *paired*: the same
+seeds, the same folds, the same conditions, evaluated by both candidates. Compare the per-pair differences,
+not the two summaries — take the differences d_i = A_i − B_i on matched units, and report their mean with a
+confidence interval (a paired t or bootstrap CI over the units of independence). **If that interval contains
+zero, the candidates are indistinguishable on this evidence — say so and name neither a winner.** Comparing
+two independent-looking `mean ± sd` values instead is optimistic, because it throws away the pairing that
+makes the comparison sensitive, and it is the most common way a difference inside the noise gets reported as
+a result.
 
 ## 2 — Restart / seed variance of the SEARCH
 Stochastic methods give a distribution of outcomes, not an outcome. Re-run the search from ≥3 different seeds

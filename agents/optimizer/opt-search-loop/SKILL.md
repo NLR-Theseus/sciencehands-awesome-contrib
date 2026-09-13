@@ -10,17 +10,23 @@ description: >
   policy, and honest stopping on a stated criterion with the reason recorded. Domain-agnostic; a value that
   is not in the trace does not exist.
 triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "checkpoint", "restart", "budget spent"]
-version: 1.1.0
+version: 1.2.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point
 
 ## 1 — The TRACE (append-only, on disk, one row per evaluation)
 `$SCRATCH/<study>/opt_trace.jsonl`:
 ```
-{ eval_id, iter, fidelity, params:{...}, objective, objectives:{...}|null,
+{ eval_id, iter, fidelity, space: "physical|transformed", params:{...}, objective, objectives:{...}|null,
   feasible: true|false, constraint_values:{...}, status: "ok|infeasible|failed|timeout",
   n_repeats, objective_spread, seed, wall_s, eval_log, timestamp }
 ```
+**`space` says which coordinates `params` are in, and the trace records PHYSICAL values.** If the
+search runs in a transformed space (log, normalized, simplex), invert the transform before writing the row,
+or write both and mark which is which. A trace of transformed values is unreadable by anyone downstream,
+silently breaks the bounds check (bounds are declared in physical units), and is the reason a log-space value
+gets reported as a physical one — a total, silent error.
+
 Rules: append **before** you act on a value; never edit or delete a row; a failed evaluation is a row with a
 status, never a silent gap. The trace is what makes the result auditable and what makes it resumable — the
 number you report must be a row in it, and the gate re-checks exactly that.

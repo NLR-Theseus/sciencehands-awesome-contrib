@@ -101,6 +101,33 @@ is recorded.
 - Named the `gap` / `unblocked_by` keys the gate looks for on an honest-unavailable manifest.
 - Removed two duplicate trigger keywords that had the same phrase surfacing two skills.
 
+## Follow-up 4: external skills review
+An outside technical read of the skill set raised eight claims. Five were real and are fixed here; the rest
+were already covered and are recorded so they are not re-raised.
+
+- **"Spread" was used as a decision rule without ever being defined.** `opt-robustness` §1 leaned on "a
+  difference smaller than the spread is not a difference" while leaving the reader to guess the statistic.
+  It now says it: the sample standard deviation across the repeats, reported as `mean ± sd [min, max]` with n
+  stated, because an sd over 3-5 runs is itself noisy and the range is what stops one outlier hiding in it.
+- **Unpaired comparison was the default reading.** Repeats, folds and conditions are *paired* — both
+  candidates see the same ones — but the skill invited a comparison of two independent-looking summaries,
+  which discards the pairing that makes the test sensitive. §1 now requires the per-pair differences and a
+  CI over the units of independence, and states the verdict plainly when that interval contains zero.
+- **The trace did not say which coordinate system it was in.** `opt-search-loop` §1 adds
+  `space: "physical|transformed"` and requires PHYSICAL values in the row. A trace of transformed values is
+  unreadable downstream and silently invalidates the bounds check, which is declared in physical units. The
+  gate already catches the consequence (`... is OUTSIDE its own declared bounds — was a transform left
+  un-inverted?`), so no new gate rule was added: the field makes the cause explicit rather than adding
+  ceremony.
+- **Local optima were being reported as "the optimum".** `opt-results-package` report item 9 now requires the
+  claim to be stated: local or global, with the restart count, how many converged to the same basin, and the
+  spread of their final objectives. Derivative-free and gradient methods return local optima; an unqualified
+  "the optimum" reads as a global claim nobody tested.
+
+Already covered, no change: the step-ordering claim (constraint handling already precedes the run — see
+Follow-up 3 and the prompt's STEP 3), and the suggestion to add a convergence threshold to the gate (rejected
+on the standing rule that gates check structure and provenance, never scientific thresholds).
+
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
 Sub-agent skills are baked into the image, so none of this takes effect until a later rebuild.

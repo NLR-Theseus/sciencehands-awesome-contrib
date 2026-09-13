@@ -67,7 +67,7 @@ if not has(m.get("current_state")):
 # 2) DATA CARD structure (the split IS the experiment; leakage is checked, not assumed).
 data = as_dict(m.get("data"), "data")
 if not has(data):
-    warns.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
+    fails.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
 else:
     split = as_dict(data.get("split"), "data.split")
     for k in ("kind", "counts"):
@@ -78,10 +78,18 @@ else:
     ctrl = data.get("controls") or {}
     for c in ("trivial_baseline", "shuffled_target"):
         if not has(ctrl.get(c)):
-            warns.append(f"control '{c}' not recorded — the cheap control that catches most leakage was not run")
+            fails.append(f"control '{c}' not recorded — run it, or record it as {{\"status\":\"not_applicable\",\"reason\":...}} (presence is required; whether its value is acceptable is your judgement)")
     tip = split.get("test_ids_path")
     if has(tip) and not os.path.exists(tip):
         fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
+    # Under a CV protocol there is no locked test file — the realized FOLDS are the lockbox analogue.
+    proto = (split.get("protocol") or "").strip().lower()
+    if proto in ("kfold", "repeated_kfold", "nested_cv"):
+        fp = split.get("folds_path")
+        if not has(fp):
+            fails.append(f"protocol '{proto}' but data.split.folds_path not recorded — the realized folds are the lockbox on this route and every candidate must be scored on the same ones")
+        elif not os.path.exists(fp):
+            fails.append(f"data.split.folds_path does not exist on disk: {fp} (the folds are unverifiable, so equal-footing across candidates is unverifiable)")
 
 # 3) every candidate's selection metric traces to a real run_log on disk (no orphan numbers).
 cands = m.get("candidates") or []
@@ -261,7 +269,7 @@ else:
             fails.append(f"declared constraint '{c}' not recorded in chosen model validity")
     # (d) robustness evidence present (structure only — never a threshold).
     if not has(chosen.get("robustness")):
-        warns.append("no robustness block (ml-robustness) — a single-seed number with no spread is an anecdote")
+        fails.append("no robustness block (ml-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     # (e) a-posteriori: three TASK-declared modes.
     ap = chosen.get("aposteriori") or {}
     mode = str((domain.get("validation") or {}).get("aposteriori") or ap.get("status") or "unset").lower()
@@ -341,11 +349,14 @@ JSON
   cat > "$d/e.json" <<JSON
 {"tier":"implementation","current_state":"done",
  "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
-         "leakage_checks":{"pooled_preprocessing":"pass"}},
+         "leakage_checks":{"pooled_preprocessing":"pass"},
+         "controls":{"trivial_baseline":{"value":0.9,"run_log":"$d/run.log"},
+                     "shuffled_target":{"value":0.98,"run_log":"$d/run.log"}}},
  "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
  "domain":{"constraints":["symmetry"],"validation":{"aposteriori":"not_applicable"}},
  "chosen_model":{"model_path":"m.pt","validity":{"symmetry":{"mechanism":"by construction"}},
-   "deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+   "deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9},
+   "robustness":{"seeds":{"n":3,"mean":0.25,"sd":0.01,"min":0.24,"max":0.26}}}}
 JSON
   mlcheck "$d/e.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
 
