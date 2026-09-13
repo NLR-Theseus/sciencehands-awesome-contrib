@@ -10,7 +10,7 @@ description: >
   breaks the tie on cost or simplicity, and refuses to count a candidate that failed to train as evidence
   about its model class. Carries the checklist of things that void a comparison outright. Domain-agnostic.
 triggers: ["/ml-compare-models", "compare models", "model comparison", "which model is better", "fair comparison", "benchmark the models", "random forest vs", "is the difference significant", "equal budget", "shootout"]
-version: 1.2.0
+version: 1.3.0
 ---
 # ml-compare-models — the protocol is fixed before the first run, or the comparison means nothing
 
@@ -77,7 +77,9 @@ reshape linear, distance and kernel models. Feeding every candidate the same raw
 your preprocessing, not the model classes — give each candidate its FAIR, class-appropriate treatment
 (from the `ml-domain-ingest` §1b inspection), DECLARED in the §1 protocol before any candidate runs.
 A "tree beats linear by 2×" claim where linear never saw the log-transformed variable is a preprocessing
-artifact reported as a model ranking.
+artifact reported as a model ranking. The per-class transform decisions themselves are made in
+`ml-feature-representation` §4 and recorded there; this section's job is only to require that they were
+declared before the comparison ran.
 
 ## 4 — PAIR the comparison (do not compare two independent spreads)
 Because every candidate saw the same folds and seeds, compare **per fold/seed differences**, not the gap

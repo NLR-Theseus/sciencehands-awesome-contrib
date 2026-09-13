@@ -11,7 +11,7 @@ description: >
   that measures how far the held-out partition is shifted from the training one. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
 triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "distribution shift", "adversarial validation"]
-version: 1.3.0
+version: 1.4.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
 
@@ -131,7 +131,8 @@ Scaling, centring, imputation, outlier removal, feature selection, dimensionalit
 re-balancing, target transforms, tokenizer/vocabulary construction, and any threshold chosen from data
 must be fit on the TRAINING fold only and applied to validation/test. Fitting them on the pooled data is
 the most frequent single leak, and it silently improves every number downstream. Use a pipeline object so
-this cannot be forgotten between nodes.
+this cannot be forgotten between nodes. This section fixes WHERE a transform is fitted; WHICH transform
+to use, and the target-transform bias that survives a perfect split, are `ml-feature-representation`.
 
 ## 5 — The eight leakage modes (check each, record the verdict)
 1. **No genuine test set** — the reported score comes from data the model saw.

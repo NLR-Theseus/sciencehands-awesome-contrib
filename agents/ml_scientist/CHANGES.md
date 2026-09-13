@@ -12,13 +12,14 @@ turbulence terms, DNS references, named benchmark cases, realizability. A materi
 places where scientific ML actually fails unaddressed: **the data split**, **robustness/uncertainty**, and
 **packaging with provenance**.
 
-## Skill set: 4 → 13 (plus 3 synced common)
+## Skill set: 4 → 14 (plus 3 synced common)
 
 | Skill | State | Concern |
 |---|---|---|
 | `ml-domain-ingest` | rewritten | grounding → the DOMAIN CONTRACT; the three data domains; resource acquisition; **§6 template for authoring a new `ml-domain-<x>` pack** |
 | `ml-problem-triage` | **new** | what KIND of problem (prediction / corrective term / structure discovery / surrogate / inverse / classification / generative) × what EFFORT (implement / adapt / discover / evaluate-only / revise); the PROBLEM CARD; honest routing to `optimizer` or "no model warranted" |
 | `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and three cheap controls (trivial baseline + shuffled-target + adversarial validation) |
+| `ml-feature-representation` | **new** | dimensional analysis as a derived (not fitted) capacity reduction; invariances built into the FEATURES with the enforcement ladder and a test; derived features with formula/units/mechanism/availability-at-prediction-time; per-class input transforms so a comparison measures models not preprocessing; target transforms and the back-transform bias; selection inside the fold with stability reported; why importance rankings are a hypothesis, not evidence |
 | `ml-method-select` | **new** | the model-class ladder from trivial baseline to large architectures; capacity vs independent samples; imposing symmetry/admissibility **by construction > penalty > projection**; loss choice; deployment cost as a selection criterion |
 | `ml-tree-search` | rewritten | the search loop only: Draft / Debug / **Analyze (ablation-guided)** / Improve, greedy policy, journal, cheap-probe ladder, progress instrumentation, scoped memory, complexity control, the selection trap, bounded retries |
 | `ml-evaluate` | rewritten | the two-tier contract, generalized: tier A selects, tier B decides — either a LOCKED held-out/official score or an in-system result; evaluator verification; test-validity; self-refutation; robust top-k selection |
@@ -204,6 +205,37 @@ The same outside read applied to the ML side. Four changes, plus two gate promot
   laundered across the boundary, a missing `measured_cost_s` FAILs, and naming the same partition for
   selection and deliverable FAILs. Three new known-answer cases plus a missing `num()` helper restored;
   12/12 pass.
+
+## Follow-up 3: ml-feature-representation (new skill)
+`ml-method-select` rung 1 said "feature engineering is where the science actually lives" and then nothing
+covered it. The content that should have was homeless — an inspection step in `ml-domain-ingest` §1b and a
+fairness rule in `ml-compare-models` §3b, neither of which owned the craft. Those two keep the part that is
+genuinely their job and now point here for the rest.
+
+What the skill carries:
+- **Dimensional analysis first.** `n` variables over `k` dimensions give `n − k` dimensionless groups: a
+  reduction that is derived rather than fitted, so it costs no data and cannot overfit. Dimensionless inputs
+  generalize across scale; dimensional ones memorize the scale of the training set, which is the usual reason
+  a well-validated model fails at a new operating point. The reference scales ship WITH the model.
+- **Invariances belong in the features.** A feature that is already invariant cannot break the invariance.
+  The ladder — invariant features > equivariant architecture > augmentation > penalty — is the input-side
+  half of `ml-method-select` §3, and usually the cheaper half. Component-wise inputs of a vector or tensor
+  quantity teach the model the coordinate system; a fixed ordering over an interchangeable set breaks
+  permutation invariance silently. Apply the transformation to held-out inputs and check.
+- **The back-transform bias.** `E[exp(y)] ≠ exp(E[y])`: exponentiating a mean prediction from log space
+  returns roughly the median, systematically low in the original units, on every prediction, while the
+  log-space metric looks excellent. Correct it or model the original scale, and report the metric in the
+  units the deliverable is claimed in — the two spaces can disagree about which model is better.
+- **Selection inside the fold, with stability reported.** A feature chosen in three folds of ten is not a
+  finding, whatever its score in the fold that chose it.
+- **Importance under collinearity.** Shared attribution splits arbitrarily and moves with the seed; impurity
+  importances are additionally biased toward high-cardinality features; permutation under-states correlated
+  ones because the partner still carries the information. An importance ranking is a hypothesis about
+  mechanism — if the claim matters, ablate and refit rather than quoting the bar chart.
+
+**No gate rule was added.** Representation is judgement, and its checkable consequences are already gated
+elsewhere — transforms inside the fold and selection-on-test live in the data card and the leakage checks.
+A presence check here would be ceremony.
 
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.
