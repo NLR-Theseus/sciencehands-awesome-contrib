@@ -10,7 +10,7 @@ description: >
   every model must beat, and a shuffled-target control that must collapse to chance. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
 triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline"]
-version: 1.1.0
+version: 1.2.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
 
@@ -29,6 +29,21 @@ length distribution, encoding, truncation policy, duplicated documents; for sign
 alignment, baseline drift. Also estimate **label noise** by hand-checking a small random sample: an accuracy
 ceiling set by wrong labels is not a modelling problem, and finding it early saves the whole budget. Compare ranges against
 the contract's `data_domains` — if the file does not cover the stated application domain, say so NOW.
+**If the data arrives already prepared by another agent or another step, read its data card FIRST and
+inventory AGAINST it** rather than re-deriving from scratch: what was joined, what was imputed or dropped,
+what units were converted, what rows were filtered out and why. Record these as `upstream_transforms` in
+your own data card. This matters twice over: a transform already applied upstream must not be applied again
+inside the fold, and an upstream transform you do not know about is indistinguishable from leakage — a
+filter applied to the pooled data before you ever saw it leaks just as effectively as one you fit yourself.
+If prepared data arrives with no card, inventory it as raw and record that the provenance of its
+preparation is unknown.
+
+**READINESS IS AN ASSERTION, NOT AN OBSERVATION — check it before the first fit.** Every feature the
+contract names exists; units reconcile with the contract; the row/unit count matches what the contract
+declared; no records failed to parse; the identifier/grouping column is present and non-degenerate. Any
+mismatch STOPS and is reported with the specific gap — you cannot model data you have not established you
+have. A silently truncated join, a merge that dropped half the units, or a column that arrived empty all
+produce a model that trains cleanly and means nothing.
 
 ## 2 — SPLIT along the real unit of independence
 Ask: *what varies independently in this science?* Split on THAT — which is sometimes the row itself.
@@ -162,6 +177,9 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
                  selection_split: "<the partition the SEARCH selects on, e.g. val>",
                  deliverable_split: "<the partition the DELIVERABLE is claimed on — must differ>" },
         transforms: ["<fit inside fold>"], leakage_checks: {<mode>: "<verdict>"},
+        upstream_transforms: ["<applied before you received the data; null if raw>"],
+        readiness: {features_present: true|false, units_reconciled: true|false,
+                    unit_count_matches_contract: true|false, parse_failures: <n>},
         controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }
