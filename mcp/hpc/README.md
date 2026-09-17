@@ -1,4 +1,4 @@
-# NERSC MCP Server
+# HPC MCP Server
 
 A FastMCP server that exposes NERSC Slurm operations to LLM agents via the
 [Superfacility API](https://docs.nersc.gov/services/sfapi/) (`sfapi_client`).
