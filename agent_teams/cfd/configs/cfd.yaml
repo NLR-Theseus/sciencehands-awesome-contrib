@@ -61,7 +61,7 @@ hpc_docker: &hpc_docker
   args:
     - -lc
     - >-
-      cd /workspace && /agent-server/.venv/bin/python -u {package_root}/mcp/hpc/mcp_server.py
+      cd /workspace && /agent-server/.venv/bin/python -u {package_root}/thes_mcp/hpc/mcp_server.py
   timeout: 60
 
 hpc_no_docker: &hpc_no_docker
@@ -71,7 +71,7 @@ hpc_no_docker: &hpc_no_docker
     - >-
       export PROJECT_ROOT="{project_root}"
       && cd "{project_root}"
-      && .venv/bin/python -u {package_root}/mcp/hpc/mcp_server.py
+      && .venv/bin/python -u {package_root}/thes_mcp/hpc/mcp_server.py
   timeout: 60
 
 foam_agent_http: &foam_agent_http

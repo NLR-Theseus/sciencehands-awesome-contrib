@@ -9,7 +9,7 @@ schema_version 1 ``team.json`` flow this replaces, the team's role config is
 installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
 alongside the built-in ``default.yaml`` — nothing is renamed or backed up.
 ``mcp_servers`` entries copy a standalone MCP server implementation (e.g.
-``mcp/hpc``) into the installed tree's own ``mcp/`` namespace, invoked by
+``mcp/hpc``) into the installed tree's ``thes_mcp/`` namespace, invoked by
 command templates via the ``{package_root}`` placeholder rather than as a
 Python import — sidesteps needing the copied code to be pip-installable.
 A small ``_active_team.json`` manifest records which team/variation/role
@@ -115,11 +115,19 @@ def _owned_paths(ownership: dict[str, Any]) -> list[Path]:
     for path in paths:
         if path == active_team_path:
             continue  # the installer's own top-level manifest, not team-namespaced
-        if path in {Path("."), Path("agents"), Path("agents/config"), Path("agents/prompts"), Path("skills"), Path("mcp")}:
+        if path in {
+            Path("."),
+            Path("agents"),
+            Path("agents/config"),
+            Path("agents/prompts"),
+            Path("skills"),
+            Path("mcp"),
+            Path("thes_mcp"),
+        }:
             raise UnpackError(f"ownership path is too broad: {path}")
         if path.name in RESERVED_CONFIG_NAMES or path.name == OWNERSHIP_FILENAME:
             raise UnpackError(f"ownership path is protected: {path}")
-        if path.parts[0] not in {"agents", "skills", "mcp"}:
+        if path.parts[0] not in {"agents", "skills", "mcp", "thes_mcp"}:
             raise UnpackError(f"ownership path is outside generated namespaces: {path}")
     if len(paths) != len(set(paths)):
         raise UnpackError("ownership manifest contains duplicate installed paths")
@@ -403,7 +411,7 @@ def _prepare_stage(
         source = _safe_source(MCP_ROOT, source_name, tree=True)
         if not source.is_dir():
             raise UnpackError(f"missing mcp server: {source}")
-        target = Path("mcp") / target_name
+        target = Path("thes_mcp") / target_name
         shutil.copytree(source, stage / target)
         installed.append(target)
 

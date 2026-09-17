@@ -65,7 +65,7 @@ skills:
     target: cosolver/exploratory-data-analysis
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/
-# tree (source) into the installed ScienceHands mcp/ tree (target). Invoked
+# tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
 # by command templates via the {package_root} placeholder (direct script
 # path), not as a Python import — always installed.
 mcp_servers:

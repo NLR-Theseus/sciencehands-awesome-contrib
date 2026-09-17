@@ -89,6 +89,8 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 (target / "skills" / "cfd_worker" / "cfd-case-setup" / "SKILL.md").is_file()
             )
             self.assertTrue((target / "skills" / "cfd_worker" / "gate.sh").is_file())
+            self.assertTrue((target / "thes_mcp" / "hpc" / "mcp_server.py").is_file())
+            self.assertFalse((target / "mcp" / "hpc").exists())
 
             ownership = json.loads((target / OWNERSHIP_FILE).read_text(encoding="utf-8"))
             self.assertEqual(ownership["team"], "cfd")
