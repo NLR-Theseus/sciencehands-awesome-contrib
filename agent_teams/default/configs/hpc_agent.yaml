@@ -24,7 +24,7 @@ hpc_docker: &hpc_docker
     - -lc
     - >-
       set -a && source /run/secrets/secrets.env && set +a
-      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.hpc.mcp_server
+      && cd /workspace && /agent-server/.venv/bin/python -u {package_root}/mcp/hpc/mcp_server.py
   timeout: 60
 
 hpc_no_docker: &hpc_no_docker
@@ -34,7 +34,7 @@ hpc_no_docker: &hpc_no_docker
     - >-
       export PROJECT_ROOT="{project_root}"
       && cd "{project_root}"
-      && .venv/bin/python -u -m thes_mcp.hpc.mcp_server
+      && .venv/bin/python -u {package_root}/mcp/hpc/mcp_server.py
   timeout: 60
 
 # merged onto the cosolver default profile

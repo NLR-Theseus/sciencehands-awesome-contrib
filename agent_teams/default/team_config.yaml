@@ -36,6 +36,14 @@ skills:
   - source: plan_verifier/plan-verify
     target: plan_verifier
 
+# Standalone MCP server implementations to copy from the repo's shared mcp/
+# tree (source) into the installed ScienceHands mcp/ tree (target). Invoked
+# by command templates via the {package_root} placeholder (direct script
+# path), not as a Python import — always installed, regardless of variation.
+mcp_servers:
+  - source: hpc
+    target: hpc
+
 # A variation id (e.g. exported as SCIENCEHANDS_TEAM) selects which of this
 # team's identity classes get installed, and may override a subset of an
 # identity's fields (skills_dir, enabled, prompt, mcpServers).

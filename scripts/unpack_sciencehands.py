@@ -8,6 +8,10 @@ override a field on one (currently ``skills_dir`` or ``prompt``). Unlike the
 schema_version 1 ``team.json`` flow this replaces, the team's role config is
 installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
 alongside the built-in ``default.yaml`` — nothing is renamed or backed up.
+``mcp_servers`` entries copy a standalone MCP server implementation (e.g.
+``mcp/hpc``) into the installed tree's own ``mcp/`` namespace, invoked by
+command templates via the ``{package_root}`` placeholder rather than as a
+Python import — sidesteps needing the copied code to be pip-installable.
 A small ``_active_team.json`` manifest records which team/variation/role
 config is currently installed, so ScienceHands code (host and container) can
 resolve it without a second CLI argument or environment variable.
@@ -35,6 +39,7 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEAMS_ROOT = REPO_ROOT / "agent_teams"
 SKILLS_ROOT = REPO_ROOT / "skills"
+MCP_ROOT = REPO_ROOT / "mcp"
 OWNERSHIP_FILENAME = ".sciencehands-awesome-contrib.json"
 ACTIVE_TEAM_FILENAME = "_active_team.json"
 RESERVED_CONFIG_NAMES = {"default.yaml", ACTIVE_TEAM_FILENAME}
@@ -110,11 +115,11 @@ def _owned_paths(ownership: dict[str, Any]) -> list[Path]:
     for path in paths:
         if path == active_team_path:
             continue  # the installer's own top-level manifest, not team-namespaced
-        if path in {Path("."), Path("agents"), Path("agents/config"), Path("agents/prompts"), Path("skills")}:
+        if path in {Path("."), Path("agents"), Path("agents/config"), Path("agents/prompts"), Path("skills"), Path("mcp")}:
             raise UnpackError(f"ownership path is too broad: {path}")
         if path.name in RESERVED_CONFIG_NAMES or path.name == OWNERSHIP_FILENAME:
             raise UnpackError(f"ownership path is protected: {path}")
-        if path.parts[0] not in {"agents", "skills"}:
+        if path.parts[0] not in {"agents", "skills", "mcp"}:
             raise UnpackError(f"ownership path is outside generated namespaces: {path}")
     if len(paths) != len(set(paths)):
         raise UnpackError("ownership manifest contains duplicate installed paths")
@@ -387,6 +392,18 @@ def _prepare_stage(
         if not (source / "SKILL.md").is_file():
             raise UnpackError(f"missing skill: {source / 'SKILL.md'}")
         target = Path("skills") / target_name
+        shutil.copytree(source, stage / target)
+        installed.append(target)
+
+    for index, server in enumerate(manifest.get("mcp_servers", [])):
+        if not isinstance(server, dict):
+            raise UnpackError(f"mcp_servers[{index}] must be a mapping")
+        source_name = _relative_path(server.get("source"), f"mcp_servers[{index}].source")
+        target_name = _relative_path(server.get("target"), f"mcp_servers[{index}].target")
+        source = _safe_source(MCP_ROOT, source_name, tree=True)
+        if not source.is_dir():
+            raise UnpackError(f"missing mcp server: {source}")
+        target = Path("mcp") / target_name
         shutil.copytree(source, stage / target)
         installed.append(target)
 
