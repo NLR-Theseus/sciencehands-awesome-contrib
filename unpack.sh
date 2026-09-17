@@ -18,9 +18,12 @@
 #
 # Options:
 #   --team NAME         Install one agent_teams/NAME contribution into ScienceHands.
+#   --variation ID       Variation id to install (e.g. SH_CFD_TEAM_0). Defaults
+#                        to the team's first declared variation when omitted;
+#                        may be passed without --team to search all teams.
 #   --sciencehands-root PATH
 #                       ScienceHands package root containing agents/ and skills/.
-#   --restore           Remove the managed team overlay and restore default.old.
+#   --restore           Remove the managed team overlay.
 #   --root PATH          Workdir root that holds .claude/skills and/or
 #                        .agents/skills. Default: nearest enclosing .claude or
 #                        .agents ancestor of this clone, else $PWD.
@@ -43,7 +46,7 @@ SOURCE_ROOT="$SCRIPT_DIR/skills"
 # discovery. Keep that implementation isolated and leave the legacy CLI intact.
 for arg in "$@"; do
   case "$arg" in
-    --team|--team=*|--sciencehands-root|--sciencehands-root=*|--restore)
+    --team|--team=*|--variation|--variation=*|--sciencehands-root|--sciencehands-root=*|--restore)
       exec python3 "$SCRIPT_DIR/scripts/unpack_sciencehands.py" "$@"
       ;;
   esac

@@ -1,0 +1,40 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
+# not by filename) and built by ScienceHandsAgent.
+# The human-readable member name is the `identity` the coadvisor assigns when recruiting
+# (a path-safe id like `ChemistryLiteratureAgent`); this file is just the template.
+#
+# Fields consumed:
+#   list_available_roles:  identity_class, description, consult_on
+#   agent build (capability overlay, all optional):
+#     model                 - working-agent LiteLLM alias
+#     condenser_model       - summarizing-condenser LiteLLM alias
+#     prompt                - Identity Class prompt, layered onto the base cosolver
+#                             prompt (path under agents/prompts/cosolver/)
+#     skills_dir            - REPLACES the execution environment's skills (string or list; [] = none)
+#     openhands_tools       - REPLACES the execution environment's tool list (omit an entry to drop it)
+#     mcpServers            - MERGED onto the execution environment's MCP servers
+#     omit_prompt_includes  - base shared prompt sections to drop (e.g. coding_filename)
+identity_class: literature_agent
+description: >
+  Reviews prior work and related methods; finds, reads, and synthesizes citations
+  and literature relevant to the research question or task.
+consult_on: prior work, related methods, citations, literature gaps
+known_limitations: does not run experiments or analyze datasets
+
+# --- capability overlay ---
+prompt: identity_classes/literature_agent.j2
+# A Literature Agent reviews and synthesizes; it does not write or run code, so drop
+# the coding guidance section inherited from the base cosolver prompt.
+omit_prompt_includes:
+  - coding_filename
+# A Literature Agent is a leaf specialist: it reads, synthesizes, and writes a report.
+# It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
+# inappropriate for this task and a hang risk while their MCP servers start). It keeps
+# `terminal` (git/ls) and `file_editor` (write the report).
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+# Optional (examples): further customize this class.
+
+#skills_dir: skills/literature   # or [] for no skills

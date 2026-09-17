@@ -1,0 +1,39 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
+# not by filename) and built by ScienceHandsAgent.
+# The human-readable member name is the `identity` the coadvisor assigns when recruiting
+# (a path-safe id like `FishGenomicsDataAnalysisAgent`); this file is just the template.
+#
+# Fields consumed:
+#   list_available_roles:  identity_class, description, consult_on
+#   agent build (capability overlay, all optional):
+#     model                 - working-agent LiteLLM alias
+#     condenser_model       - summarizing-condenser LiteLLM alias
+#     prompt                - Identity Class prompt, layered onto the base cosolver
+#                             prompt (path under agents/prompts/cosolver/)
+#     skills_dir            - REPLACES the execution environment's skills (string or list; [] = none)
+#     openhands_tools       - REPLACES the execution environment's tool list (omit an entry to drop it)
+#     mcpServers            - MERGED onto the execution environment's MCP servers
+#     omit_prompt_includes  - base shared prompt sections to drop (e.g. coding_filename)
+identity_class: data_analysis_agent
+description: >
+  Analyzes datasets to produce reproducible, evidence-backed findings; writes and runs
+  analysis code (statistics, modeling, visualization) and commits it so results reproduce.
+consult_on: data cleaning, statistics, modeling, visualization, reproducible analysis
+known_limitations: not a literature specialist; does not survey prior work in depth
+
+# --- capability overlay ---
+prompt: identity_classes/data_analysis_agent.j2
+# A Data Analysis Agent writes and runs code, so it KEEPS the base cosolver `coding`
+# guidance (unlike the Literature Agent, which drops it).
+# It is a leaf specialist: it does the analysis itself and must NOT sub-delegate, so drop
+# the base `delegate` tool (spawning sub-agents is inappropriate here and a hang risk while
+# their MCP servers start). It keeps `terminal` (run code, git) and `file_editor` (write
+# scripts/notebooks and the report).
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+skills_dir: skills/exploratory-data-analysis   # or [] for no skills
+# mcpServers:
+#   data_tools: { command: ..., args: [...], tools: {...} }
+# model                 - working-agent LiteLLM alias

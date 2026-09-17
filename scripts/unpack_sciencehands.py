@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
-"""Materialize one contributed agent team into a ScienceHands source tree."""
+"""Materialize a contributed agent-team variation into a ScienceHands source tree.
+
+Reads a team's ``team_config.yaml`` manifest (schema_version 2): a map of
+installable identity classes plus named "variations" (config ids, e.g.
+``SH_CFD_TEAM_0``) that each select a subset of those identities and may
+override a field on one (currently ``skills_dir`` or ``prompt``). Unlike the
+schema_version 1 ``team.json`` flow this replaces, the team's role config is
+installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
+alongside the built-in ``default.yaml`` — nothing is renamed or backed up.
+A small ``_active_team.json`` manifest records which team/variation/role
+config is currently installed, so ScienceHands code (host and container) can
+resolve it without a second CLI argument or environment variable.
+"""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -15,34 +26,30 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+try:
+    import yaml
+except ImportError:
+    yaml = None  # checked lazily in _require_yaml(), only needed for team_config.yaml
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEAMS_ROOT = REPO_ROOT / "agent_teams"
 SKILLS_ROOT = REPO_ROOT / "skills"
 OWNERSHIP_FILENAME = ".sciencehands-awesome-contrib.json"
-RESERVED_CONFIG_NAMES = {"default.yaml", "default.old"}
+ACTIVE_TEAM_FILENAME = "_active_team.json"
+RESERVED_CONFIG_NAMES = {"default.yaml", ACTIVE_TEAM_FILENAME}
+SUPPORTED_OVERRIDE_KEYS = {"skills_dir", "prompt"}
 
 
 class UnpackError(RuntimeError):
     pass
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _load_json(path: Path, description: str) -> dict[str, Any]:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise UnpackError(f"invalid {description} at {path}: {error}") from error
-    if not isinstance(value, dict):
-        raise UnpackError(f"invalid {description} at {path}: expected an object")
-    return value
+def _require_yaml() -> None:
+    if yaml is None:
+        raise UnpackError(
+            "PyYAML is required to parse team_config.yaml (pip install pyyaml)"
+        )
 
 
 def _yaml_scalar_values(text: str, key: str) -> list[str]:
@@ -99,7 +106,10 @@ def _owned_paths(ownership: dict[str, Any]) -> list[Path]:
     if not isinstance(values, list):
         raise UnpackError("invalid ownership manifest: installed_paths must be a list")
     paths = [_relative_path(value, "installed_paths") for value in values]
+    active_team_path = Path(ACTIVE_TEAM_FILENAME)
     for path in paths:
+        if path == active_team_path:
+            continue  # the installer's own top-level manifest, not team-namespaced
         if path in {Path("."), Path("agents"), Path("agents/config"), Path("agents/prompts"), Path("skills")}:
             raise UnpackError(f"ownership path is too broad: {path}")
         if path.name in RESERVED_CONFIG_NAMES or path.name == OWNERSHIP_FILENAME:
@@ -109,13 +119,6 @@ def _owned_paths(ownership: dict[str, Any]) -> list[Path]:
     if len(paths) != len(set(paths)):
         raise UnpackError("ownership manifest contains duplicate installed paths")
     return sorted(paths, key=lambda path: len(path.parts), reverse=True)
-
-
-def _string_list(manifest: dict[str, Any], field: str) -> list[Path]:
-    values = manifest.get(field)
-    if not isinstance(values, list) or not values:
-        raise UnpackError(f"manifest field '{field}' must be a non-empty list")
-    return [_relative_path(value, field) for value in values]
 
 
 def _copy_tree_contents(source: Path, target: Path) -> None:
@@ -144,8 +147,7 @@ def _copy_common_skills(domain: str, target: Path) -> None:
 
 
 def _validate_skill_tree(path: Path) -> None:
-    skill_files = list(path.rglob("SKILL.md"))
-    if not skill_files:
+    if not list(path.rglob("SKILL.md")):
         raise UnpackError(f"skill target contains no SKILL.md: {path}")
 
 
@@ -170,91 +172,196 @@ def _source_revision() -> str | None:
     return revision
 
 
-def _validate_target(root: Path, role: str) -> tuple[Path, Path, Path]:
+def _validate_target(root: Path, role: str) -> tuple[Path, Path]:
     if Path(role).name != role or role in {".", ".."}:
         raise UnpackError(f"manifest role must be a safe path component: {role}")
     config_dir = _safe_target(root, Path("agents/config") / role)
     prompt_dir = _safe_target(root, Path("agents/prompts") / role)
-    default_config = config_dir / "default.yaml"
     if not config_dir.is_dir() or not prompt_dir.is_dir():
         raise UnpackError(
             f"not a ScienceHands source root: expected {config_dir} and {prompt_dir}"
         )
-    if not default_config.is_file():
-        raise UnpackError(f"missing built-in role config: {default_config}")
-    return config_dir, prompt_dir, default_config
+    if not (config_dir / "default.yaml").is_file():
+        raise UnpackError(f"missing built-in role config: {config_dir / 'default.yaml'}")
+    return config_dir, prompt_dir
 
 
-def _load_manifest(team: str) -> tuple[Path, dict[str, Any]]:
-    if not team or Path(team).name != team:
-        raise UnpackError(f"invalid team name: {team!r}")
-    team_root = TEAMS_ROOT / team
-    manifest_path = team_root / "team.json"
-    if not team_root.is_dir():
-        raise UnpackError(f"unknown team: {team}")
-    manifest = _load_json(manifest_path, "team manifest")
-    if manifest.get("schema_version") != 1:
-        raise UnpackError(f"unsupported manifest schema in {manifest_path}")
-    return team_root, manifest
+# ---------------------------------------------------------------------------
+# team_config.yaml loading + variation resolution
+# ---------------------------------------------------------------------------
+def _load_team_config(team_root: Path) -> dict[str, Any]:
+    _require_yaml()
+    manifest_path = team_root / "team_config.yaml"
+    if not manifest_path.is_file():
+        raise UnpackError(f"missing team_config.yaml: {manifest_path}")
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise UnpackError(f"invalid team_config.yaml: expected a mapping: {manifest_path}")
+    if manifest.get("schema_version") != 2:
+        raise UnpackError(f"unsupported team_config.yaml schema_version in {manifest_path}")
+    for field in ("team", "role", "role_config", "identity_classes", "variations"):
+        if field not in manifest:
+            raise UnpackError(f"team_config.yaml missing required field '{field}': {manifest_path}")
+    return manifest
 
 
-def _prepare_stage(team_root: Path, manifest: dict[str, Any], stage: Path) -> list[Path]:
-    role = manifest.get("role")
-    if not isinstance(role, str) or not role:
-        raise UnpackError("manifest field 'role' must be a non-empty string")
+def _discover_team_configs() -> dict[str, Path]:
+    if not TEAMS_ROOT.is_dir():
+        return {}
+    found: dict[str, Path] = {}
+    for team_dir in sorted(TEAMS_ROOT.iterdir()):
+        manifest_path = team_dir / "team_config.yaml"
+        if team_dir.is_dir() and manifest_path.is_file():
+            found[team_dir.name] = team_dir
+    return found
 
-    role_config = _relative_path(manifest.get("role_config"), "role_config")
-    role_config_source = _safe_source(team_root, role_config)
+
+def _resolve_team_and_variation(
+    team: str | None, variation: str | None
+) -> tuple[str, Path, dict[str, Any], str, dict[str, Any]]:
+    """Return (team_name, team_root, manifest, variation_id, variation_dict)."""
+    candidates: dict[str, Path]
+    if team:
+        team_root = TEAMS_ROOT / team
+        if not team_root.is_dir():
+            raise UnpackError(f"unknown team: {team}")
+        candidates = {team: team_root}
+    else:
+        candidates = _discover_team_configs()
+        if not candidates:
+            raise UnpackError(f"no team_config.yaml found under {TEAMS_ROOT}")
+
+    matches: list[tuple[str, Path, dict[str, Any], str]] = []
+    for team_name, team_root in candidates.items():
+        manifest = _load_team_config(team_root)
+        variations = manifest.get("variations")
+        if not isinstance(variations, dict) or not variations:
+            raise UnpackError(f"team_config.yaml has no variations: {team_root}")
+        if variation:
+            if variation in variations:
+                matches.append((team_name, team_root, manifest, variation))
+        else:
+            # No --variation given: use the team's first declared variation.
+            first_id = next(iter(variations))
+            matches.append((team_name, team_root, manifest, first_id))
+
+    if variation and not matches:
+        raise UnpackError(f"no team declares variation id: {variation}")
+    if variation and len(matches) > 1:
+        names = ", ".join(name for name, *_ in matches)
+        raise UnpackError(f"variation id '{variation}' is ambiguous across teams: {names}")
+    if not variation and len(matches) > 1:
+        raise UnpackError(
+            "multiple teams available; pass --team or --variation to disambiguate "
+            f"({', '.join(candidates)})"
+        )
+
+    team_name, team_root, manifest, resolved_variation_id = matches[0]
+    variation_dict = manifest["variations"][resolved_variation_id]
+    return team_name, team_root, manifest, resolved_variation_id, variation_dict
+
+
+def _apply_scalar_override(text: str, key: str, value: str) -> str:
+    """Remove any active (uncommented) top-level `key:` line, then append the override."""
+    pattern = re.compile(rf"^[ \t]*{re.escape(key)}:[^\r\n]*\r?\n?", re.MULTILINE)
+    text = pattern.sub("", text)
+    if not text.endswith("\n"):
+        text += "\n"
+    return f"{text}{key}: {value}\n"
+
+
+# ---------------------------------------------------------------------------
+# Staging
+# ---------------------------------------------------------------------------
+def _prepare_stage(
+    team_root: Path,
+    manifest: dict[str, Any],
+    variation_id: str,
+    variation: dict[str, Any],
+    stage: Path,
+    root: Path,
+) -> list[Path]:
+    role = manifest["role"]
+    config_target_dir = Path("agents/config") / role
+    prompt_target_dir = Path("agents/prompts") / role
+
+    role_config_relative = _relative_path(manifest["role_config"], "role_config")
+    role_config_source = _safe_source(team_root, role_config_relative)
     if not role_config_source.is_file():
         raise UnpackError(f"missing role config: {role_config_source}")
     role_config_text = role_config_source.read_text(encoding="utf-8")
     if _yaml_scalar_values(role_config_text, "role") != [role]:
         raise UnpackError(f"role config does not declare 'role: {role}': {role_config_source}")
 
-    installed: list[Path] = []
-    config_target = Path("agents/config") / role
-    prompt_target = Path("agents/prompts") / role
-    shutil.copy2(role_config_source, stage / "default.yaml")
+    role_config_filename = role_config_relative.name
+    if role_config_filename in RESERVED_CONFIG_NAMES:
+        raise UnpackError(f"role_config uses a reserved filename: {role_config_filename}")
+    role_config_target = config_target_dir / role_config_filename
+    (stage / role_config_target).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(role_config_source, stage / role_config_target)
+    installed: list[Path] = [role_config_target]
 
-    identity_config_sources = _string_list(manifest, "identity_configs")
-    for source_relative in identity_config_sources:
-        source = _safe_source(team_root, source_relative)
-        if not source.is_file():
-            raise UnpackError(f"missing identity config: {source}")
-        if source.name in RESERVED_CONFIG_NAMES:
-            raise UnpackError(f"identity config uses a reserved name: {source.name}")
-        target = config_target / source.name
-        (stage / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, stage / target)
-        installed.append(target)
+    identity_classes = manifest["identity_classes"]
+    if not isinstance(identity_classes, dict):
+        raise UnpackError("team_config.yaml field 'identity_classes' must be a mapping")
+    identities = variation.get("identities")
+    if not isinstance(identities, list) or not identities:
+        raise UnpackError(f"variation '{variation_id}' has no 'identities' list")
+    overrides = variation.get("overrides") or {}
+    if not isinstance(overrides, dict):
+        raise UnpackError(f"variation '{variation_id}' field 'overrides' must be a mapping")
 
-    for source_relative in _string_list(manifest, "identity_classes"):
-        source = _safe_source(team_root, source_relative)
-        if not source.is_file():
-            raise UnpackError(f"missing identity class: {source}")
-        target = prompt_target / "identity_classes" / source.name
-        (stage / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, stage / target)
-        installed.append(target)
+    for name in identities:
+        entry = identity_classes.get(name)
+        if not isinstance(entry, dict):
+            raise UnpackError(f"variation '{variation_id}' references unknown identity class: {name}")
+        identity_overrides = overrides.get(name, {}) or {}
+        if not isinstance(identity_overrides, dict):
+            raise UnpackError(f"overrides for identity '{name}' must be a mapping")
+        unknown_keys = set(identity_overrides) - SUPPORTED_OVERRIDE_KEYS
+        if unknown_keys:
+            raise UnpackError(
+                f"unsupported override key(s) for identity '{name}': {sorted(unknown_keys)}"
+            )
 
-    for source_relative in _string_list(manifest, "prompts"):
+        prompt_relative = _relative_path(
+            identity_overrides.get("prompt", entry.get("prompt")), f"identity_classes.{name}.prompt"
+        )
+        prompt_source = _safe_source(team_root, prompt_relative)
+        if not prompt_source.is_file():
+            raise UnpackError(f"missing identity prompt: {prompt_source}")
+        prompt_target = prompt_target_dir / "identity_classes" / f"{name}{prompt_source.suffix}"
+        (stage / prompt_target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(prompt_source, stage / prompt_target)
+        installed.append(prompt_target)
+
+        config_relative = _relative_path(entry.get("config"), f"identity_classes.{name}.config")
+        config_source = _safe_source(team_root, config_relative)
+        if not config_source.is_file():
+            raise UnpackError(f"missing identity config: {config_source}")
+        config_text = config_source.read_text(encoding="utf-8")
+        if "skills_dir" in identity_overrides:
+            config_text = _apply_scalar_override(config_text, "skills_dir", identity_overrides["skills_dir"])
+        config_target = config_target_dir / f"{name}.yaml"
+        (stage / config_target).parent.mkdir(parents=True, exist_ok=True)
+        (stage / config_target).write_text(config_text, encoding="utf-8")
+        installed.append(config_target)
+
+    for source_relative in [_relative_path(v, "prompts") for v in manifest.get("prompts", [])]:
         source = _safe_source(team_root, source_relative)
         if not source.is_file():
             raise UnpackError(f"missing prompt: {source}")
-        target = prompt_target / source.name
+        target = prompt_target_dir / source.name
         (stage / target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, stage / target)
         installed.append(target)
 
-    packs = manifest.get("skill_packs")
-    if not isinstance(packs, list) or not packs:
-        raise UnpackError("manifest field 'skill_packs' must be a non-empty list")
-    for index, entry in enumerate(packs):
-        if not isinstance(entry, dict):
-            raise UnpackError(f"skill_packs[{index}] must be an object")
-        source_name = _relative_path(entry.get("source"), f"skill_packs[{index}].source")
-        target_name = _relative_path(entry.get("target"), f"skill_packs[{index}].target")
-        domain = entry.get("domain")
+    for index, pack in enumerate(manifest.get("skill_packs", [])):
+        if not isinstance(pack, dict):
+            raise UnpackError(f"skill_packs[{index}] must be a mapping")
+        source_name = _relative_path(pack.get("source"), f"skill_packs[{index}].source")
+        target_name = _relative_path(pack.get("target"), f"skill_packs[{index}].target")
+        domain = pack.get("domain")
         if domain not in {"cfd", "ml", "opt"}:
             raise UnpackError(f"skill_packs[{index}].domain must be cfd, ml, or opt")
         source = _safe_source(SKILLS_ROOT, source_name, tree=True)
@@ -272,14 +379,11 @@ def _prepare_stage(team_root: Path, manifest: dict[str, Any], stage: Path) -> li
         _validate_skill_tree(staged_target)
         installed.append(target)
 
-    skills = manifest.get("skills", [])
-    if not isinstance(skills, list):
-        raise UnpackError("manifest field 'skills' must be a list")
-    for index, entry in enumerate(skills):
-        if not isinstance(entry, dict):
-            raise UnpackError(f"skills[{index}] must be an object")
-        source_name = _relative_path(entry.get("source"), f"skills[{index}].source")
-        target_name = _relative_path(entry.get("target"), f"skills[{index}].target")
+    for index, skill in enumerate(manifest.get("skills", [])):
+        if not isinstance(skill, dict):
+            raise UnpackError(f"skills[{index}] must be a mapping")
+        source_name = _relative_path(skill.get("source"), f"skills[{index}].source")
+        target_name = _relative_path(skill.get("target"), f"skills[{index}].target")
         source = _safe_source(SKILLS_ROOT, source_name, tree=True)
         if not (source / "SKILL.md").is_file():
             raise UnpackError(f"missing skill: {source / 'SKILL.md'}")
@@ -287,29 +391,41 @@ def _prepare_stage(team_root: Path, manifest: dict[str, Any], stage: Path) -> li
         shutil.copytree(source, stage / target)
         installed.append(target)
 
+    # Validate that every path referenced by the role config / identity configs
+    # actually resolves — either in the staged tree (this team supplies it) or
+    # in the existing root (a ScienceHands built-in, e.g. skills/cosolver).
+    def _resolves(relative: Path) -> bool:
+        return (stage / relative).exists() or (root / relative).exists()
+
     for value in _yaml_scalar_values(role_config_text, "system_prompt"):
         prompt = _relative_path(value, "system_prompt")
-        if not (stage / prompt_target / prompt).is_file():
+        if not _resolves(prompt_target_dir / prompt):
             raise UnpackError(f"subagent prompt does not resolve: {prompt}")
-
     for value in _yaml_scalar_values(role_config_text, "skills_dir"):
         skills_dir = _relative_path(value, "skills_dir")
-        if not (stage / skills_dir).is_dir():
+        if not _resolves(skills_dir):
             raise UnpackError(f"skills_dir does not resolve: {skills_dir}")
-
-    for source_relative in identity_config_sources:
-        source = _safe_source(team_root, source_relative)
-        identity_text = source.read_text(encoding="utf-8")
-        prompts = _yaml_scalar_values(identity_text, "prompt")
-        if len(prompts) != 1:
-            raise UnpackError(f"identity config must declare one prompt: {source}")
-        prompt = _relative_path(prompts[0], "identity prompt")
-        if not (stage / prompt_target / prompt).is_file():
-            raise UnpackError(f"identity prompt does not resolve: {prompt}")
+    for name in identities:
+        installed_config = stage / config_target_dir / f"{name}.yaml"
+        identity_text = installed_config.read_text(encoding="utf-8")
         for value in _yaml_scalar_values(identity_text, "skills_dir"):
-            skills_path = _relative_path(value, "identity skills_dir")
-            if not (stage / skills_path).is_dir():
-                raise UnpackError(f"identity skills_dir does not resolve: {skills_path}")
+            skills_path = _relative_path(value, f"identity '{name}' skills_dir")
+            if not _resolves(skills_path):
+                raise UnpackError(f"identity '{name}' skills_dir does not resolve: {skills_path}")
+
+    active_team = {
+        "schema_version": 1,
+        "team": manifest["team"],
+        "variation_id": variation_id,
+        "role": role,
+        "role_config": role_config_filename,
+        "installed_identities": identities,
+    }
+    active_team_path = Path(ACTIVE_TEAM_FILENAME)
+    (stage / active_team_path).write_text(
+        json.dumps(active_team, indent=2) + "\n", encoding="utf-8"
+    )
+    installed.append(active_team_path)
 
     return installed
 
@@ -331,98 +447,50 @@ def _copy_path(source: Path, target: Path) -> None:
         shutil.copy2(source, target)
 
 
-def _rollback_install(
-    root: Path,
-    default_config: Path,
-    backup: Path,
-    ownership: dict[str, Any] | None,
-    installed: list[Path],
-    rollback_root: Path,
-) -> None:
-    prior_paths = [] if ownership is None else _owned_paths(ownership)
-    for relative in {*(installed), *prior_paths}:
-        target = _safe_target(root, relative)
-        if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
-        elif target.exists() or target.is_symlink():
-            target.unlink()
-
-    _copy_path(rollback_root / "default.yaml", default_config)
-    for relative in prior_paths:
-        snapshot = rollback_root / relative
-        if snapshot.exists() or snapshot.is_symlink():
-            _copy_path(snapshot, _safe_target(root, relative))
-    if ownership is None and backup.exists():
-        backup.unlink()
-
-
-def install(team: str, root: Path, mode: str) -> None:
+def install(team: str | None, variation: str | None, root: Path, mode: str) -> None:
     root = root.resolve()
     if mode != "copy":
         raise UnpackError("ScienceHands team mode currently requires --mode copy")
-    team_root, manifest = _load_manifest(team)
-    role = manifest.get("role")
-    if not isinstance(role, str):
-        raise UnpackError("manifest field 'role' must be a string")
-    config_dir, _, default_config = _validate_target(root, role)
-    backup = config_dir / "default.old"
+    team_name, team_root, manifest, resolved_variation_id, variation_dict = (
+        _resolve_team_and_variation(team, variation)
+    )
+    role = manifest["role"]
+    _validate_target(root, role)
     ownership_path = root / OWNERSHIP_FILENAME
-    ownership = _load_json(ownership_path, "ownership manifest") if ownership_path.exists() else None
-
-    if ownership is None and backup.exists():
-        raise UnpackError(f"refusing to overwrite unowned backup: {backup}")
-    if ownership is not None:
-        backup_relative = _relative_path(ownership.get("backup_path"), "backup_path")
-        if root / backup_relative != backup:
-            raise UnpackError("ownership manifest points to an unexpected backup path")
-        expected_hash = ownership.get("backup_sha256")
-        if not backup.is_file() or expected_hash != _sha256(backup):
-            raise UnpackError(f"protected backup is missing or modified: {backup}")
+    ownership = (
+        json.loads(ownership_path.read_text(encoding="utf-8")) if ownership_path.exists() else None
+    )
+    prior_paths = _owned_paths(ownership) if ownership is not None else []
 
     with tempfile.TemporaryDirectory(prefix="sciencehands-team-") as tmp_dir:
         stage = Path(tmp_dir)
-        installed = _prepare_stage(team_root, manifest, stage)
+        installed = _prepare_stage(team_root, manifest, resolved_variation_id, variation_dict, stage, root)
+
         rollback_root = stage / "rollback"
         rollback_root.mkdir()
-        shutil.copy2(default_config, rollback_root / "default.yaml")
-
-        prior_paths: list[Path] = []
-        if ownership is not None:
-            prior_paths = _owned_paths(ownership)
-            for relative in prior_paths:
-                current = _safe_target(root, relative)
-                if current.exists() or current.is_symlink():
-                    _copy_path(current, rollback_root / relative)
+        for relative in prior_paths:
+            current = _safe_target(root, relative)
+            if current.exists() or current.is_symlink():
+                _copy_path(current, rollback_root / relative)
 
         for relative in installed:
             target = _safe_target(root, relative)
-            previously_owned = relative in prior_paths
-            if target.exists() and not previously_owned:
+            if target.exists() and relative not in prior_paths:
                 raise UnpackError(f"refusing to overwrite unowned path: {target}")
 
-        backup_checksum = _sha256(backup if ownership is not None else default_config)
         payload = {
             "schema_version": 1,
-            "team": team,
+            "team": team_name,
+            "variation_id": resolved_variation_id,
             "source_revision": _source_revision(),
-            "logical_role_config": manifest["role_config"],
-            "installed_role_config": str(default_config.relative_to(root)),
-            "backup_path": str(backup.relative_to(root)),
-            "backup_sha256": backup_checksum,
             "installed_paths": [str(path) for path in installed],
         }
         staged_ownership = stage / OWNERSHIP_FILENAME
-        staged_ownership.write_text(
-            json.dumps(payload, indent=2) + "\n", encoding="utf-8"
-        )
+        staged_ownership.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
         try:
-            if ownership is None:
-                os.replace(default_config, backup)
-            else:
+            if ownership is not None:
                 _remove_owned(root, ownership)
-
-            shutil.copy2(stage / "default.yaml", default_config)
             for relative in installed:
                 source = stage / relative
                 target = _safe_target(root, relative)
@@ -432,20 +500,27 @@ def install(team: str, root: Path, mode: str) -> None:
                     else:
                         target.unlink()
                 _copy_path(source, target)
-            os.replace(staged_ownership, ownership_path)
+            shutil.copy2(staged_ownership, ownership_path)
         except Exception:
-            _rollback_install(
-                root,
-                default_config,
-                backup,
-                ownership,
-                installed,
-                rollback_root,
-            )
+            # Roll back to the pre-install state: drop everything just staged,
+            # then restore whatever a prior install had put there.
+            for relative in {*installed, *prior_paths}:
+                target = _safe_target(root, relative)
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                elif target.exists() or target.is_symlink():
+                    target.unlink()
+            for relative in prior_paths:
+                snapshot = rollback_root / relative
+                if snapshot.exists() or snapshot.is_symlink():
+                    _copy_path(snapshot, _safe_target(root, relative))
             raise
 
-    print(f"unpacked ScienceHands team '{team}' (copy) -> {root}")
-    print("team role config is active as agents/config/cosolver/default.yaml")
+    print(
+        f"unpacked ScienceHands team '{team_name}' variation '{resolved_variation_id}' "
+        f"(copy) -> {root}"
+    )
+    print(f"role config active as agents/config/{role}/{Path(manifest['role_config']).name}")
 
 
 def restore(root: Path) -> None:
@@ -453,36 +528,28 @@ def restore(root: Path) -> None:
     ownership_path = root / OWNERSHIP_FILENAME
     if not ownership_path.is_file():
         raise UnpackError(f"no managed ScienceHands overlay found at {root}")
-    ownership = _load_json(ownership_path, "ownership manifest")
-    backup = _safe_target(
-        root, _relative_path(ownership.get("backup_path"), "backup_path")
-    )
-    default_config = _safe_target(
-        root,
-        _relative_path(ownership.get("installed_role_config"), "installed_role_config"),
-    )
-    expected_hash = ownership.get("backup_sha256")
-    if not backup.is_file() or _sha256(backup) != expected_hash:
-        raise UnpackError(f"protected backup is missing or modified: {backup}")
-
-    with tempfile.TemporaryDirectory(prefix="sciencehands-restore-") as tmp_dir:
-        restored_config = Path(tmp_dir) / "default.yaml"
-        shutil.copy2(backup, restored_config)
-        os.replace(restored_config, default_config)
+    ownership = json.loads(ownership_path.read_text(encoding="utf-8"))
     _remove_owned(root, ownership)
-    backup.unlink()
     ownership_path.unlink()
-    print(f"restored built-in ScienceHands role config at {default_config}")
+    print(f"restored ScienceHands source tree at {root} (removed managed team overlay)")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     operation = parser.add_mutually_exclusive_group(required=True)
-    operation.add_argument("--team")
+    operation.add_argument("--team", help="Team directory name under agent_teams/")
     operation.add_argument("--restore", action="store_true")
+    parser.add_argument(
+        "--variation",
+        help="Variation id to install (e.g. SH_CFD_TEAM_0). Defaults to the "
+        "team's first declared variation when omitted.",
+    )
     parser.add_argument("--sciencehands-root", required=True, type=Path)
     parser.add_argument("--mode", choices=("copy", "symlink"), default="copy")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.restore and (args.team or args.variation):
+        parser.error("--restore cannot be combined with --team/--variation")
+    return args
 
 
 def main() -> int:
@@ -492,7 +559,7 @@ def main() -> int:
         if args.restore:
             restore(root)
         else:
-            install(args.team, root, args.mode)
+            install(args.team, args.variation, root, args.mode)
     except UnpackError as error:
         print(f"unpack.sh: {error}", file=sys.stderr)
         return 1

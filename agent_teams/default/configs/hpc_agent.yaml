@@ -1,0 +1,42 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
+# not by filename) and built by ScienceHandsAgent.
+identity_class: hpc_agent
+description: >
+  Expert in managing high-performance computing (HPC) environments and orchestrating computational science simulations and machine learning tasks requiring CPU/GPU compute nodes.
+consult_on: Machine learning tasks requiring GPU compute nodes on HPC, HPC simulation, SLURM
+known_limitations: 
+
+prompt: identity_classes/hpc_agent.j2
+
+# No dedicated skill pack yet (common/hpc-skills has platform reference material but
+# isn't wired as an installable skill_pack) — inherits the base cosolver skills.
+#skills_dir: []
+
+openhands_tools:
+- name: terminal
+- name: file_editor
+- name: task_tracker
+
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      set -a && source /run/secrets/secrets.env && set +a
+      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+
+hpc_no_docker: &hpc_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PROJECT_ROOT="{project_root}"
+      && cd "{project_root}"
+      && .venv/bin/python -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+
+# merged onto the cosolver default profile
+mcpServers:
+  hpc: *hpc_docker

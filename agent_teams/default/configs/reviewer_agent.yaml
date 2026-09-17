@@ -1,0 +1,20 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
+# not by filename) and built by ScienceHandsAgent.
+identity_class: reviewer_agent
+description: >
+  Specializes in scientific artifact review: hypotheses, claims, findings, papers, code, and other research outputs
+consult_on: the significance, quality, validity of a scientific artifact
+known_limitations: the reviewer itself possesses knowledge gaps; these should be uncovered and considered when evaluating its assessments.
+
+# --- capability overlay ---
+prompt: identity_classes/reviewer_agent.j2
+
+# A Reviewer Agent is a leaf specialist: it reads, synthesizes, and writes a report.
+# It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
+# inappropriate for this task and a hang risk while their MCP servers start). It keeps
+# `terminal` (git/ls) and `file_editor` (write the report).
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+#skills_dir: skills/reviewer   # or [] for no skills
