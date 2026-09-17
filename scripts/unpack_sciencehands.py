@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Materialize a contributed agent-team variation into a ScienceHands source tree.
+"""Materialize a contributed agent-team variation into a ScienceHands checkout.
 
 Reads a team's ``team_config.yaml`` manifest (schema_version 2): a map of
 installable identity classes plus named "variations" (config ids, e.g.
@@ -13,8 +13,9 @@ alongside the built-in ``default.yaml`` — nothing is renamed or backed up.
 command templates via the ``{package_root}`` placeholder rather than as a
 Python import — sidesteps needing the copied code to be pip-installable.
 A small ``_active_team.json`` manifest records which team/variation/role
-config is currently installed, so ScienceHands code (host and container) can
-resolve it without a second CLI argument or environment variable.
+config is currently installed. In Developer overlay mode, ScienceHands reads
+that manifest from the host checkout and from the same checkout mounted into
+the agent-server container.
 """
 
 from __future__ import annotations
