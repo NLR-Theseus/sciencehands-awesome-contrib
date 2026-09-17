@@ -279,7 +279,6 @@ def _prepare_stage(
     variation_id: str,
     variation: dict[str, Any],
     stage: Path,
-    root: Path,
 ) -> list[Path]:
     role = manifest["role"]
     config_target_dir = Path("agents/config") / role
@@ -391,26 +390,21 @@ def _prepare_stage(
         shutil.copytree(source, stage / target)
         installed.append(target)
 
-    # Validate that every path referenced by the role config / identity configs
-    # actually resolves — either in the staged tree (this team supplies it) or
-    # in the existing root (a ScienceHands built-in, e.g. skills/cosolver).
-    def _resolves(relative: Path) -> bool:
-        return (stage / relative).exists() or (root / relative).exists()
-
+    # Validate that every path this team itself supplies actually resolves in
+    # the staged tree. The role config's own base `skills_dir` (e.g.
+    # `skills/cosolver`) is NOT checked here: it's a built-in ScienceHands
+    # path the team doesn't own, and ScienceHandsAgent already tolerates it
+    # being absent at runtime (skipped with a warning, no skills loaded).
     for value in _yaml_scalar_values(role_config_text, "system_prompt"):
         prompt = _relative_path(value, "system_prompt")
-        if not _resolves(prompt_target_dir / prompt):
+        if not (stage / prompt_target_dir / prompt).is_file():
             raise UnpackError(f"subagent prompt does not resolve: {prompt}")
-    for value in _yaml_scalar_values(role_config_text, "skills_dir"):
-        skills_dir = _relative_path(value, "skills_dir")
-        if not _resolves(skills_dir):
-            raise UnpackError(f"skills_dir does not resolve: {skills_dir}")
     for name in identities:
         installed_config = stage / config_target_dir / f"{name}.yaml"
         identity_text = installed_config.read_text(encoding="utf-8")
         for value in _yaml_scalar_values(identity_text, "skills_dir"):
             skills_path = _relative_path(value, f"identity '{name}' skills_dir")
-            if not _resolves(skills_path):
+            if not (stage / skills_path).is_dir():
                 raise UnpackError(f"identity '{name}' skills_dir does not resolve: {skills_path}")
 
     active_team = {
@@ -464,7 +458,7 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
 
     with tempfile.TemporaryDirectory(prefix="sciencehands-team-") as tmp_dir:
         stage = Path(tmp_dir)
-        installed = _prepare_stage(team_root, manifest, resolved_variation_id, variation_dict, stage, root)
+        installed = _prepare_stage(team_root, manifest, resolved_variation_id, variation_dict, stage)
 
         rollback_root = stage / "rollback"
         rollback_root.mkdir()
