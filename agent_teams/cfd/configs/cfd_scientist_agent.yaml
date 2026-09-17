@@ -1,0 +1,41 @@
+identity_class: cfd_scientist_agent
+description: >
+  Orchestrates computational fluid dynamics (CFD) simulation workflows using sub-agents, with expertise in setting up simulations, executing them, analyzing results, and ensuring adherence to best practices.
+consult_on: Any CFD/OpenFoam task
+known_limitations: 
+
+
+prompt: identity_classes/cfd_scientist_agent.j2
+
+# Optional LiteLLM aliases. Identity classes may override either field.
+#model: litellm_proxy/gpt-5-mini
+#condenser_model: litellm_proxy/gpt-5-mini
+
+openhands_tools:
+- name: terminal
+- name: file_editor
+- name: delegate
+#- name: task_tracker
+
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      set -a && source /run/secrets/secrets.env && set +a
+      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+
+hpc_no_docker: &hpc_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PYTHONPATH={workspace_root}:$PYTHONPATH && export PROJECT_ROOT={project_root}
+      && source {secrets_env}
+      && /work/science_hands_rabi_branch/.venv/bin/python3 -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+  
+# merged onto the cosolver default profile
+mcpServers:
+  hpc: *hpc_docker

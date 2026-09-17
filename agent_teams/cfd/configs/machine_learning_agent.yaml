@@ -1,0 +1,38 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles and built by ScienceHandsAgent. One file per class
+# under sciencehands/agents/config/cosolver/ (excluding the default* role config).
+# The human-readable member name is the `identity` the coadvisor assigns when recruiting
+# (a path-safe id like `ChemistryLiteratureAgent`); this file is just the template.
+#
+# Fields consumed:
+#   list_available_roles:  identity_class, description, consult_on
+#   agent build (capability overlay, all optional):
+#     model                 - working-agent LiteLLM alias
+#     condenser_model       - summarizing-condenser LiteLLM alias
+#     prompt                - Identity Class prompt, layered onto the base cosolver
+#                             prompt (path under agents/prompts/cosolver/)
+#     skills_dir            - REPLACES the execution environment's skills (string or list; [] = none)
+#     openhands_tools       - REPLACES the execution environment's tool list (omit an entry to drop it)
+#     mcpServers            - MERGED onto the execution environment's MCP servers
+#     omit_prompt_includes  - base shared prompt sections to drop (e.g. coding_filename)
+identity_class: machine_learning_agent
+description: >
+  Specializes in tasks that require learning, fitting, or discovering a model from data.
+consult_on: any modeling work even when it looks small---supervised prediction, corrective-term learning, structure/equation discovery, surrogate emulation,
+  inverse/parameter inference, classification/detection, generative/sampling
+known_limitations: does not tune parameters-only handles form, 
+
+# --- capability overlay ---
+prompt: identity_classes/machine_learning_agent.j2
+
+
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+# Optional (examples): further customize this class.
+
+skills_dir: skills/ml_scientist   # or [] for no skills
+# mcpServers:
+#   lit_search: { command: ..., args: [...], tools: {...} }
+# model                 - working-agent LiteLLM alias
+# condenser_model       - summarizing-condenser LiteLLM alias

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "role": "cosolver",
+  "role_config": "configs/cfd.yaml",
+  "identity_configs": [
+    "configs/cfd_scientist_agent.yaml",
+    "configs/machine_learning_agent.yaml",
+    "configs/parameter_tuning_agent.yaml"
+  ],
+  "identity_classes": [
+    "identity_classes/cfd_scientist_agent.j2",
+    "identity_classes/machine_learning_agent.j2",
+    "identity_classes/parameter_tuning_agent.j2"
+  ],
+  "prompts": [
+    "prompts/cfd_analyst_system_prompt.j2",
+    "prompts/cfd_architect_system_prompt.j2",
+    "prompts/cfd_judge_system_prompt.j2",
+    "prompts/cfd_worker_system_prompt.j2"
+  ],
+  "skill_packs": [
+    {"source": "cfd_analyst", "target": "cfd_analyst", "domain": "cfd"},
+    {"source": "cfd_architect", "target": "cfd_architect", "domain": "cfd"},
+    {"source": "cfd_judge", "target": "cfd_judge", "domain": "cfd"},
+    {"source": "cfd_literature", "target": "cfd_literature", "domain": "cfd"},
+    {"source": "cfd_worker", "target": "cfd_worker", "domain": "cfd"},
+    {"source": "ml_scientist", "target": "ml_scientist", "domain": "ml"},
+    {"source": "optimizer", "target": "optimizer", "domain": "opt"},
+    {"source": "plan_verifier", "target": "plan_verifier", "domain": "cfd"}
+  ],
+  "skills": [
+    {
+      "source": "exploratory-data-analysis",
+      "target": "cosolver/exploratory-data-analysis"
+    }
+  ]
+}

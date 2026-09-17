@@ -17,6 +17,10 @@
 #   multi-agent-systems.
 #
 # Options:
+#   --team NAME         Install one agent_teams/NAME contribution into ScienceHands.
+#   --sciencehands-root PATH
+#                       ScienceHands package root containing agents/ and skills/.
+#   --restore           Remove the managed team overlay and restore default.old.
 #   --root PATH          Workdir root that holds .claude/skills and/or
 #                        .agents/skills. Default: nearest enclosing .claude or
 #                        .agents ancestor of this clone, else $PWD.
@@ -34,6 +38,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_ROOT="$SCRIPT_DIR/skills"
+
+# Team overlays have a different directory contract from generic client skill
+# discovery. Keep that implementation isolated and leave the legacy CLI intact.
+for arg in "$@"; do
+  case "$arg" in
+    --team|--team=*|--sciencehands-root|--sciencehands-root=*|--restore)
+      exec python3 "$SCRIPT_DIR/scripts/unpack_sciencehands.py" "$@"
+      ;;
+  esac
+done
 
 MODE="symlink"
 HARNESS="claude"

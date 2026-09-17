@@ -1,0 +1,134 @@
+role: cosolver
+
+shared: &shared
+  # Optional LiteLLM aliases. Identity classes may override either field.
+  #model: litellm_proxy/gpt-5-mini
+  #condenser_model: litellm_proxy/gpt-5-mini
+  system_prompt:
+    filename: system_prompt.j2
+    kwargs:
+      coding_filename: coding.j2
+      github_research_filename: github_research.j2
+      version_control_filename: version_control.j2
+      communication_filename: communication.j2
+  skills_dir: skills/cosolver # relative to sciencehands/sciencehands
+  openhands_tools:
+  - name: terminal
+  - name: file_editor
+  - name: delegate
+  #- name: task_tracker
+
+### MCP servers
+
+cosolver_docker: &cosolver_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PYTHONPATH={workspace_root}:$PYTHONPATH && export PROJECT_ROOT={project_root}
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+cosolver_no_docker: &cosolver_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PROJECT_ROOT="{project_root}"
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && .venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+odr_docker: &odr_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.shared.odr.mcp_server
+  timeout: 300
+
+odr_no_docker: &odr_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    thes_mcp/shared/odr/.venv/bin/python -u {project_root}/thes_mcp/shared/odr/mcp_server.py
+  timeout: 300
+
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+
+hpc_no_docker: &hpc_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PROJECT_ROOT="{project_root}"
+      && cd "{project_root}"
+      && .venv/bin/python -u -m thes_mcp.hpc.mcp_server
+  timeout: 60
+
+foam_agent_http: &foam_agent_http
+  # FoamAgent MCP server (case generation) running on the host at :7860/mcp.
+  # 172.17.0.1 is the docker-bridge host gateway (same address the agent uses for litellm).
+  url: "http://172.17.0.1:7860/mcp"
+  transport: "http"
+  timeout: 600000
+
+#### PROFILES #####
+
+default:  
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_docker
+
+default_no_docker:  # coordinator profile
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_no_docker
+
+
+with_hpc_no_docker:  # test profile — top-level agent with only NERSC MCP
+  <<: *shared
+  mcpServers:
+    hpc: *hpc_no_docker
+
+
+#### SUBAGENTS ####
+
+cosolver_subagents:
+  - name: cfd_architect
+    description: >
+      A sub-agent that acts as a senior CFD researcher who plans a validation/simulation task. Runs first, before compute. 
+    system_prompt: cfd_architect_system_prompt.j2
+    mcpServers:
+      hpc: *hpc_docker
+    skills_dir: skills/cfd_architect
+  - name: cfd_worker
+    description: > 
+      A sub-agent that owns the end-to-end computational loop for OpenFOAM CFD simulations on HPC, from case setup to parallel job submission, monitoring, convergence checking, and result reporting.
+    system_prompt: cfd_worker_system_prompt.j2
+    mcpServers:
+      hpc: *hpc_docker
+      foam_agent: *foam_agent_http
+    skills_dir: skills/cfd_worker
+  - name: cfd_analyst
+    description: >
+      A sub-agent that analyzes the results of CFD simulations and produces a comparative deliverable for evaluated models.
+    system_prompt: cfd_analyst_system_prompt.j2
+    mcpServers:
+      hpc: *hpc_docker
+    skills_dir: skills/cfd_analyst
+  - name: cfd_judge
+    description: >
+      A sub-agent that conducts independent, adversarial review of the CFD deliverable. 
+    system_prompt: cfd_judge_system_prompt.j2
+    mcpServers:
+      hpc: *hpc_docker
+    skills_dir: skills/cfd_judge
