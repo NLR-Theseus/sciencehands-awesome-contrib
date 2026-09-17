@@ -547,19 +547,22 @@ def restore(root: Path) -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    operation = parser.add_mutually_exclusive_group(required=True)
+    operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--team", help="Team directory name under agent_teams/")
     operation.add_argument("--restore", action="store_true")
     parser.add_argument(
         "--variation",
         help="Variation id to install (e.g. SH_CFD_TEAM_0). Defaults to the "
-        "team's first declared variation when omitted.",
+        "team's first declared variation when omitted; may be passed alone "
+        "to search all teams for a matching variation id.",
     )
     parser.add_argument("--sciencehands-root", required=True, type=Path)
     parser.add_argument("--mode", choices=("copy", "symlink"), default="copy")
     args = parser.parse_args()
     if args.restore and (args.team or args.variation):
         parser.error("--restore cannot be combined with --team/--variation")
+    if not args.restore and not args.team and not args.variation:
+        parser.error("one of --team, --variation, or --restore is required")
     return args
 
 
