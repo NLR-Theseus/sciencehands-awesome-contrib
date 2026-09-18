@@ -103,7 +103,6 @@ configs are installed under their own filenames alongside the built-in
 ```text
 sciencehands-awesome-contrib/
 ├── README.md
-├── unpack.sh                            # flatten skills or install a ScienceHands team
 ├── skill-search/                        # helper catalog discovery skill
 ├── skills/
 │   ├── _common/
@@ -129,11 +128,15 @@ sciencehands-awesome-contrib/
 │       ├── identity_classes/
 │       ├── prompts/
 │       └── ...
-├── agents/
 ├── common/
 ├── mcp/                                  # standalone MCP server implementations
-├── examples/
+│   ├── hpc/
+│   │   ├── mcp_server.py
+│   │   └── ... 
+├── docs/
 ├── scripts/
+│   ├── unpack.sh                          # flatten skills or install a ScienceHands team
+│   ├── unpack_sciencehands.py              # installer for ScienceHands teams
 ├── tests/
 ├── third_party/
 ├── LICENSE
@@ -150,9 +153,10 @@ Each leaf skill directory contains a `SKILL.md` entry point and the supporting f
 The current team install path is intentionally ScienceHands-specific:
 
 - team manifests live under `agent_teams/<team>/team_config.yaml`
-- the installer copies the logical role config and supporting runtime files into `agents/config/...` and `agents/prompts/...`
-- the generated overlay is tracked by a repository-owned manifest file (`.sciencehands-awesome-contrib.json`)
-- the active team and variation are recorded in `_active_team.json`; `--restore` removes only paths owned by the overlay
+- the installer copies the logical role config and supporting runtime files into `sciencehands/agents/config/...` and `sciencehands/agents/prompts/...` and MCP servers under `thes_mcp/...`
+- the generated overlay is tracked by a .gitignored, repository-owned manifest file (`.sciencehands-awesome-contrib.json`)
+- the active team and variation are recorded in `_active_team.json`
+- `unpack_sciencehands.py --restore` removes only paths owned by the overlay
 
 This is the behavior that the repo currently enforces in `scripts/unpack_sciencehands.py` and validated by the tests in `tests/test_unpack_sciencehands.py`.
 

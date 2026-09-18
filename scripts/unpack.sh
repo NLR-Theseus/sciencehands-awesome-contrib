@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-#
-# unpack.sh — flatten genesis skills up to an agent's skills directory.
-#
 # Agent clients commonly discover skills as *direct children* of a configured
 # skills directory (without recursion). This repo keeps skills nested by domain
 # (skills/<domain>/<skill>/SKILL.md) for browsing, so a plain copy is invisible
