@@ -89,7 +89,10 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 (target / "skills" / "cfd_worker" / "cfd-case-setup" / "SKILL.md").is_file()
             )
             self.assertTrue((target / "skills" / "cfd_worker" / "gate.sh").is_file())
-            self.assertTrue((target / "thes_mcp" / "hpc" / "mcp_server.py").is_file())
+            self.assertTrue(
+                (target.parent / "thes_mcp" / "hpc" / "mcp_server.py").is_file()
+            )
+            self.assertFalse((target / "thes_mcp").exists())
             self.assertFalse((target / "mcp" / "hpc").exists())
 
             ownership = json.loads((target / OWNERSHIP_FILE).read_text(encoding="utf-8"))
@@ -167,8 +170,25 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             self.assertFalse((config_dir / "cfd.yaml").exists())
             self.assertFalse((config_dir / "cfd_scientist_agent.yaml").exists())
             self.assertFalse((target / "skills" / "cfd_worker").exists())
+            self.assertFalse((target.parent / "thes_mcp" / "hpc").exists())
             self.assertFalse((target / OWNERSHIP_FILE).exists())
             self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+
+    def test_restore_removes_legacy_in_tree_mcp_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+            legacy_mcp = target / "thes_mcp" / "hpc"
+            shutil.copytree(REPO_ROOT / "mcp" / "hpc", legacy_mcp)
+            (target / OWNERSHIP_FILE).write_text(
+                json.dumps({"installed_paths": ["thes_mcp/hpc"]}) + "\n",
+                encoding="utf-8",
+            )
+
+            restored = self._run("--restore", "--sciencehands-root", str(target))
+
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertFalse(legacy_mcp.exists())
+            self.assertFalse((target / "thes_mcp").exists())
 
     def test_unknown_team_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -89,6 +89,19 @@ def _safe_target(root: Path, relative: Path) -> Path:
     return current
 
 
+def _safe_install_target(root: Path, relative: Path, *, mcp_root: str = "sibling") -> Path:
+    if relative.parts and relative.parts[0] == "thes_mcp" and mcp_root == "sibling":
+        return _safe_target(root.parent, relative)
+    return _safe_target(root, relative)
+
+
+def _ownership_mcp_root(ownership: dict[str, Any]) -> str:
+    mcp_root = ownership.get("mcp_root", "package")
+    if mcp_root not in {"package", "sibling"}:
+        raise UnpackError(f"invalid ownership manifest: unsupported mcp_root: {mcp_root}")
+    return mcp_root
+
+
 def _safe_source(root: Path, relative: Path, *, tree: bool = False) -> Path:
     root = root.resolve()
     current = root
@@ -451,12 +464,18 @@ def _prepare_stage(
 
 
 def _remove_owned(root: Path, ownership: dict[str, Any]) -> None:
+    mcp_root = _ownership_mcp_root(ownership)
     for relative in _owned_paths(ownership):
-        target = _safe_target(root, relative)
+        target = _safe_install_target(root, relative, mcp_root=mcp_root)
         if target.is_dir() and not target.is_symlink():
             shutil.rmtree(target)
         elif target.exists() or target.is_symlink():
             target.unlink()
+        namespace_root = root.parent if mcp_root == "sibling" else root
+        parent = target.parent
+        while parent != namespace_root and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
 
 
 def _copy_path(source: Path, target: Path) -> None:
@@ -481,6 +500,7 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
         json.loads(ownership_path.read_text(encoding="utf-8")) if ownership_path.exists() else None
     )
     prior_paths = _owned_paths(ownership) if ownership is not None else []
+    prior_mcp_root = _ownership_mcp_root(ownership) if ownership is not None else "sibling"
 
     with tempfile.TemporaryDirectory(prefix="sciencehands-team-") as tmp_dir:
         stage = Path(tmp_dir)
@@ -489,12 +509,12 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
         rollback_root = stage / "rollback"
         rollback_root.mkdir()
         for relative in prior_paths:
-            current = _safe_target(root, relative)
+            current = _safe_install_target(root, relative, mcp_root=prior_mcp_root)
             if current.exists() or current.is_symlink():
                 _copy_path(current, rollback_root / relative)
 
         for relative in installed:
-            target = _safe_target(root, relative)
+            target = _safe_install_target(root, relative)
             if target.exists() and relative not in prior_paths:
                 raise UnpackError(f"refusing to overwrite unowned path: {target}")
 
@@ -503,6 +523,7 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
             "team": team_name,
             "variation_id": resolved_variation_id,
             "source_revision": _source_revision(),
+            "mcp_root": "sibling",
             "installed_paths": [str(path) for path in installed],
         }
         staged_ownership = stage / OWNERSHIP_FILENAME
@@ -513,7 +534,7 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
                 _remove_owned(root, ownership)
             for relative in installed:
                 source = stage / relative
-                target = _safe_target(root, relative)
+                target = _safe_install_target(root, relative)
                 if target.exists() or target.is_symlink():
                     if target.is_dir() and not target.is_symlink():
                         shutil.rmtree(target)
@@ -525,7 +546,8 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
             # Roll back to the pre-install state: drop everything just staged,
             # then restore whatever a prior install had put there.
             for relative in {*installed, *prior_paths}:
-                target = _safe_target(root, relative)
+                mcp_root = "sibling" if relative in installed else prior_mcp_root
+                target = _safe_install_target(root, relative, mcp_root=mcp_root)
                 if target.is_dir() and not target.is_symlink():
                     shutil.rmtree(target)
                 elif target.exists() or target.is_symlink():
@@ -533,7 +555,10 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
             for relative in prior_paths:
                 snapshot = rollback_root / relative
                 if snapshot.exists() or snapshot.is_symlink():
-                    _copy_path(snapshot, _safe_target(root, relative))
+                    _copy_path(
+                        snapshot,
+                        _safe_install_target(root, relative, mcp_root=prior_mcp_root),
+                    )
             raise
 
     print(
@@ -584,7 +609,7 @@ def main() -> int:
         else:
             install(args.team, args.variation, root, args.mode)
     except UnpackError as error:
-        print(f"unpack.sh: {error}", file=sys.stderr)
+        print(f"unpack_sciencehands.py: {error}", file=sys.stderr)
         return 1
     return 0
 
