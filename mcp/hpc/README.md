@@ -53,7 +53,7 @@ Set the path to your organization’s root/intermediate PEM bundle in
 
 ```bash
 # Example: corporate proxy / TLS-inspection CA bundle
-export CORPORATE_SSL_PATH="/Users/$USER/Workspace/NLR-Theseus/cfd-on-hpc/thes_mcp/hpc/corporate-ca.pem"
+export CORPORATE_SSL_PATH="/Users/$USER/Workspace/NLR-Theseus/cfd-on-hpc/thes_mcp/third_party/hpc/corporate-ca.pem"
 ```
 
 When `CORPORATE_SSL_PATH` is present, the server merges that certificate bundle
@@ -70,10 +70,10 @@ an updated corporate certificate chain before retrying.
 
 ```bash
 # stdio (default — for MCP clients launching a subprocess)
-python -m thes_mcp.hpc.mcp_server
+python -m thes_mcp.third_party.hpc.mcp_server
 
 # HTTP — useful when running on Perlmutter and tunneling back over SSH
-python -m thes_mcp.hpc.mcp_server --http --port 5962
+python -m thes_mcp.third_party.hpc.mcp_server --http --port 5962
 ```
 
 ## Tools
@@ -168,7 +168,7 @@ process — which is what the sciencehands agent does in production.
 
 - **SSL certificate verification errors / corporate MITM CA issue** — set
   `CORPORATE_SSL_PATH` to your organization's CA bundle (for example,
-  `thes_mcp/hpc/corporate-ca.pem`). The server merges it with the default
+  `thes_mcp/third_party/hpc/corporate-ca.pem`). The server merges it with the default
   `certifi` bundle before creating the `sfapi_client`, which fixes the common
   `CERTIFICATE_VERIFY_FAILED` / `SSLCertVerificationError` problem behind
   enterprise proxies.

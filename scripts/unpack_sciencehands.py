@@ -129,6 +129,8 @@ def _owned_paths(ownership: dict[str, Any]) -> list[Path]:
     for path in paths:
         if path == active_team_path:
             continue  # the installer's own top-level manifest, not team-namespaced
+        if path == Path("thes_mcp/hpc"):
+            raise UnpackError(f"legacy MCP path is no longer supported: {path}")
         if path in {
             Path("."),
             Path("agents"),

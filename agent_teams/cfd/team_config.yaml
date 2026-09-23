@@ -70,7 +70,7 @@ skills:
 # path), not as a Python import — always installed.
 mcp_servers:
   - source: hpc
-    target: hpc
+    target: third_party/hpc
 
 # A variation id (e.g. exported as SCIENCEHANDS_TEAM) selects which of this
 # team's identity classes get installed, and may override a subset of an

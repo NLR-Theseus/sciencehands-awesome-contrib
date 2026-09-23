@@ -1,7 +1,7 @@
 """Interactive chatbot version of test_hpc_mcp_runner.py.
 
 Builds a ScienceHandsAgent with the cosolver 'with_hpc_no_docker' profile
-(launches thes_mcp/hpc/mcp_server.py in-process, materialized by a team install
+(launches thes_mcp/third_party/hpc/mcp_server.py in-process, materialized by a team install
 from sciencehands-awesome-contrib — no Docker) and drops into
 a chat loop so you can iterate on NERSC MCP tool calls without re-launching.
 

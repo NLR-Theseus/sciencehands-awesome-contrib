@@ -45,7 +45,7 @@ odr_docker: &odr_docker
   args:
   - -lc
   - >-
-    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.shared.odr.mcp_server
+    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
   timeout: 300
 
 odr_no_docker: &odr_no_docker
@@ -53,7 +53,7 @@ odr_no_docker: &odr_no_docker
   args:
   - -lc
   - >-
-    thes_mcp/shared/odr/.venv/bin/python -u {project_root}/thes_mcp/shared/odr/mcp_server.py
+    thes_mcp/third_party/odr/.venv/bin/python -u {project_root}/thes_mcp/third_party/odr/mcp_server.py
   timeout: 300
 
 #### PROFILES #####
