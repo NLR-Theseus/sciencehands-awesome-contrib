@@ -44,7 +44,7 @@ SOURCE_ROOT="$SCRIPT_DIR/skills"
 for arg in "$@"; do
   case "$arg" in
     --team|--team=*|--variation|--variation=*|--sciencehands-root|--sciencehands-root=*|--restore)
-      exec python3 "$SCRIPT_DIR/scripts/unpack_sciencehands.py" "$@"
+      exec python3 "$SCRIPT_DIR/unpack_sciencehands.py" "$@"
       ;;
   esac
 done
