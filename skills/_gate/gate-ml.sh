@@ -107,10 +107,15 @@ if has(ho):
                 fails.append(f"handoff decision_variables[{i}] is not a named entry")
                 continue
             b = dv.get("bounds")
-            if not (isinstance(b, (list, tuple)) and len(b) == 2 and num(b[0]) and num(b[1])):
-                fails.append(f"handoff decision_variable '{dv.get('name')}' has no [lo,hi] bounds — the optimizer's bounds check reads this field")
-            elif b[0] >= b[1]:
-                fails.append(f"handoff decision_variable '{dv.get('name')}' bounds {list(b)} are not lo<hi")
+            kind = str(dv.get("type") or "continuous").strip().lower()
+            if not has(b):
+                fails.append(f"handoff decision_variable '{dv.get('name')}' has no bounds — the optimizer's bounds check reads this field")
+            elif kind in ("continuous", "integer"):
+                # Numeric variables need a real [lo, hi]; categorical/ordinal carry a value set instead.
+                if not (isinstance(b, (list, tuple)) and len(b) == 2 and num(b[0]) and num(b[1])):
+                    fails.append(f"handoff decision_variable '{dv.get('name')}' is {kind} but its bounds are not a numeric [lo,hi]")
+                elif b[0] >= b[1]:
+                    fails.append(f"handoff decision_variable '{dv.get('name')}' bounds {list(b)} are not lo<hi")
             if not has(dv.get("source")):
                 fails.append(f"handoff decision_variable '{dv.get('name')}' has no bounds source (ref_id|assumed) — an assumed bound must not be laundered across the hand-off")
     sp = as_dict(ho.get("split"), "handoff.to_optimizer.split")
@@ -118,8 +123,12 @@ if has(ho):
         fails.append("handoff.to_optimizer.split must name BOTH selection_split and deliverable_split — carrying the split is what stops the optimizer tuning on your deliverable partition")
     elif sp.get("selection_split") == sp.get("deliverable_split"):
         fails.append(f"handoff split names the same partition for selection and deliverable ('{sp.get('selection_split')}') — that hands the far side a licence to select on the test set")
-    if not has((ho.get("evaluation_interface") or {}).get("measured_cost_s") if isinstance(ho.get("evaluation_interface"), dict) else None):
+    ei = as_dict(ho.get("evaluation_interface"), "handoff.to_optimizer.evaluation_interface")
+    cost = ei.get("measured_cost_s")
+    if not has(cost):
         fails.append("handoff.to_optimizer.evaluation_interface.measured_cost_s not recorded — the optimizer sizes its whole budget from that number, and an estimate becomes an unfinishable campaign")
+    elif not num(cost) or cost <= 0:
+        fails.append(f"handoff measured_cost_s must be a positive number of seconds, got {cost!r} — a budget cannot be sized from prose")
 
 # 3) every candidate's selection metric traces to a real run_log on disk (no orphan numbers).
 cands = m.get("candidates") or []
@@ -421,6 +430,34 @@ json.dump(m,open(sys.argv[2],"w"))
 PYX
   if mlcheck "$d/h3.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a hand-off bound with no source was allowed to PASS"; rc=1; fi
 
+  # (4e) a CATEGORICAL hand-off variable carries a value set, not [lo,hi] -> must PASS
+  python3 - "$d/h1.json" "$d/h6.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["decision_variables"]=[
+  {"name":"solver","type":"categorical","bounds":["cg","gmres","bicgstab"],"source":"ref:smith2020"}]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  mlcheck "$d/h6.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a categorical hand-off variable was rejected"; rc=1; }
+
+  # (4f) a CONTINUOUS variable whose bounds are not numeric -> must FAIL
+  python3 - "$d/h1.json" "$d/h7.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["decision_variables"][0]["bounds"]=["lo","hi"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h7.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a continuous variable with non-numeric bounds was allowed to PASS"; rc=1; fi
+
+  # (4g) measured_cost_s as prose instead of a number -> must FAIL
+  python3 - "$d/h1.json" "$d/h8.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["evaluation_interface"]["measured_cost_s"]="about 3 seconds"
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h8.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a non-numeric measured_cost_s was allowed to PASS"; rc=1; fi
+
   # (5) a bare scalar deliverable metric (no run_log, no split) -> must FAIL
   cat > "$d/f.json" <<JSON
 {"tier":"implementation","current_state":"done",
@@ -482,7 +519,7 @@ JSON
   if mlcheck "$d/j.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an undeclared spec substitution was allowed to PASS"; rc=1; fi
 
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 12 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 15 known-answer cases" \
                   || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

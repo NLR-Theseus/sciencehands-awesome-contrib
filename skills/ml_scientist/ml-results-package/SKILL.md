@@ -12,7 +12,7 @@ description: >
   text report — what it must quote, the honest-unavailable path, and the state markers the cosolver reads.
   Domain-agnostic; the report never contains a number the manifest cannot source.
 triggers: ["/ml-results-package", "hand off to the optimizer", "tuning handoff", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
-version: 1.4.0
+version: 1.5.0
 ---
 # ml-results-package — the deliverable is the manifest plus the artifacts, not the prose
 
@@ -120,6 +120,8 @@ bounds change, the split is forgotten, and the two agents end up calibrating dif
 handoff: { to_optimizer: {
     decision_variables: [{name, type: "continuous|integer|ordinal|categorical", bounds: [lo,hi],
                           transform, unit, source: "ref_id|assumed", status: "free|fixed"}],
+                         # continuous/integer: bounds are a numeric [lo,hi]; categorical/ordinal
+                         # carry the admissible value set instead
     initial_point: {<name>: <value>}, initial_point_source: "<fit | cited | default>",
     objective: {description, units, direction: "minimize|maximize",
                 do_not_use: "<your training loss — mixed units, training machinery>"},
@@ -140,8 +142,9 @@ Four rules make it worth writing:
   will happily tune on the partition your deliverable metric was claimed on, and the chained result is then
   selection on the test set with two agents' names on it. Name the selection split and the deliverable split
   explicitly, and say which the optimizer may use.
-- **State the cost you MEASURED**, not an estimate. The optimizer sizes its entire budget from that one
-  number (`opt-method-select` §5); an optimistic figure becomes an unfinishable campaign.
+- **State the cost you MEASURED**, not an estimate — as a positive number of seconds, not prose. The
+  optimizer sizes its entire budget from that one number (`opt-method-select` §5); an optimistic figure
+  becomes an unfinishable campaign, and "a few seconds" cannot be arithmetic.
 - **Say what is frozen.** Without it, scope quietly widens — the optimizer starts tuning the features or the
   architecture you had already selected, and the comparison that justified them no longer holds.
 
