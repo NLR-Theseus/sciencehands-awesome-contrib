@@ -64,14 +64,27 @@ the same point 3–5 times), and feasibility rate.** Record it all in `opt_manif
 depth is READ FROM THE TASK, never assumed.** A bound with no citation is marked `assumed` — a bound that
 excludes the true optimum turns a converged search into a confidently wrong answer.
 
+**If you are ASSEMBLING the objective rather than being handed one — and every calibration against reference
+data assembles one — design it deliberately first (skill `opt-objective-design`), because its design decides
+the cost and noise you are about to measure.** Six choices, each of which moves the optimum: which reference
+quantities enter, where they are compared, how each is NORMALIZED (summed raw, the largest-magnitude field is
+the only one being fitted), what weights they carry (dividing by the reference's own uncertainty makes the
+objective a likelihood whose value is interpretable), how conditions are AGGREGATED (a mean lets one
+catastrophic condition hide behind many good ones), and what a FAILED evaluation contributes (a 1e12 penalty
+flattens the landscape it was meant to describe). Then verify it before the budget is spent: it must rank a
+known-better parameter set correctly, and must not move under a change that cannot matter.
+
 **STEP 0b — CLASSIFY THE MODE FIRST (it decides your whole workflow).** Key the decision on WHAT IS UNKNOWN
 and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the topic's name. Skill
 `opt-problem-triage` gives the full card; these are the shapes:
 - **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path.
 - **MODE C — CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
-  problem). → **identifiability comes first**: screen each variable's sensitivity, fix the ones the data
-  cannot constrain at their cited values and SAY SO. The deliverable is a parameter *and its uncertainty* —
-  possibly a set rather than a point.
+  problem). → **identifiability comes first**: screen each variable's sensitivity and fix the ones the
+  data cannot constrain at their cited values, saying so. Use the budget-tiered ladder in
+  `opt-problem-triage` §C (one-at-a-time, then Morris/Sobol screening, then Jacobian rank and profile
+  likelihood) and record WHICH rung you reached. **The misfit you assemble decides the answer**, so build
+  it deliberately (`opt-objective-design`). The deliverable is a parameter *and its uncertainty* — a
+  confidence region, possibly a set rather than a point.
 - **MODE D — DESIGN.** Search a design/configuration space. → feasibility and constraints usually dominate;
   the space is often mixed-typed, which rules out several otherwise-obvious methods.
 - **MODE S — RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
