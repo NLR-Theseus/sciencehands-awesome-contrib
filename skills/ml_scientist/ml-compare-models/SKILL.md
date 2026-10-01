@@ -29,7 +29,8 @@ protocol: { candidates: ["<name + ref_id each>"],
             tuning_budget_per_candidate: {trials|compute|"defaults-for-all"},
             metric: {name, direction}, secondary_metrics: [...],
             cost_measures: ["train time","inference time","memory"],
-            decision_rule: "winner only if the PAIRED CI on matched units excludes zero (see ml-robustness §1); else indistinguishable" }
+            decision_rule: "winner only if the PAIRED CI on matched units excludes zero
+                            (ml-robustness §1); else indistinguishable" }
 ```
 
 ## 2 — THE EQUAL-BUDGET RULE (the single most common invalidator)

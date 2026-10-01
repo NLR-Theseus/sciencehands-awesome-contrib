@@ -9,7 +9,8 @@ description: >
   irreproducible. Ships three cheap controls that catch most of them in minutes: a trivial baseline that
   every model must beat, a shuffled-target control that must collapse to chance, and adversarial validation
   that measures how far the held-out partition is shifted from the training one. Records a data card
-  in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
+  in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence
+  units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
 triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
 version: 1.5.0
 ---

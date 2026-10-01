@@ -100,10 +100,12 @@ A fit is converged **iff both** hold, each over a stated window:
 2. the **validation metric** has plateaued (or has begun to worsen, which is the stopping point, not
    convergence of the loss).
 For a composite loss, both tests are applied **per term** as well as to the total (§3b) — a plateaued total
-can hide a term that never descended. **An epoch count is not convergence.** "Trained for 200 epochs" is a budget statement; if the loss was still
-descending, the run is **undertrained** and must be reported that way, not as a converged result. Record which
-criterion was met and its measured value — the same discipline the optimizer agent applies to a search, and
-for the same reason: a number from an unconverged run says nothing about the model.
+can hide a term that never descended.
+
+**An epoch count is not convergence.** "Trained for 200 epochs" is a budget statement; if the loss was still
+descending, the run is **undertrained** and must be reported that way, not as a converged result. Record
+which criterion was met and its measured value — the same discipline the optimizer agent applies to a
+search, and for the same reason: a number from an unconverged run says nothing about the model.
 
 ## 5 — Diagnostic signatures (read the curves before changing anything)
 | What you see | What it means | First move |

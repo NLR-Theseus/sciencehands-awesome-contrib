@@ -105,7 +105,7 @@ named, instead of picking whichever fit you prefer.
 ## 6 — Condition weighting and aggregation
 Which operating conditions / cases / datasets enter the objective, and with what weight, is a statement about
 where the model is required to work. **Equal weighting is a choice**, and often a poor one when the pool is
-unbalanced — five variants of one regime and one of another is a four-to-one preference nobody declared.
+unbalanced — five variants of one regime and one of another is a five-to-one preference nobody declared.
 - **The aggregation matters more than the weights.** A mean lets one catastrophic condition hide behind many
   good ones; a max fixates on the hardest; a high quantile is often the honest middle. Choose deliberately
   and record it. Report **per-condition values always**, not only the aggregate. Where the conditions are
