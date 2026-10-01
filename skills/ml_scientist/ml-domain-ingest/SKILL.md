@@ -11,7 +11,7 @@ description: >
   plugs in without touching the general skills. Use whenever grounding a task, running standalone on a
   non-CFD problem, or when no domain pack exists.
 triggers: ["/ml-domain-ingest", "ground the agent", "domain contract", "what domain is this", "no domain skill", "standalone use", "new domain pack", "what is the target", "what data do we have"]
-version: 2.1.0
+version: 2.2.0
 ---
 # ml-domain-ingest — become domain-aware for ANY science, from the task + literature + data
 
@@ -51,6 +51,10 @@ Two cheap checks that change models and interpretation, in any domain:
   importance ranking, and note whether it is constant within independence units (see `ml-data-discipline`
   §2 group-fingerprint note).
 A transform or collinearity you noticed but did not act on is a recorded decision, not an omission.
+
+This is an INSPECTION, not the design. What to build from what you find — dimensional reduction,
+invariant features, derived quantities, per-class transforms, target transforms and their
+back-transform bias — is `ml-feature-representation`.
 
 ## 2 — The DELIVERABLE GATE and validation depth are READ FROM THE TASK
 Nothing about depth is hardcoded. Set it from what the task, the literature, and the provided resources

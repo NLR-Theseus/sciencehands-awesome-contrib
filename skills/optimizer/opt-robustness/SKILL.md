@@ -10,7 +10,7 @@ description: >
   and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
   the difference between a number and a defensible recommendation. Domain-agnostic.
 triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
-version: 1.0.0
+version: 1.2.0
 ---
 # opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation
 
@@ -22,6 +22,20 @@ Re-evaluate the incumbent **3–5 times** (and the runner-up too). Report `objec
 rule that follows: **a difference smaller than the spread is not a difference.** This single number decides
 whether the ranking you are about to report exists at all. If the objective is deterministic, say so and show
 the identical repeats — that is also evidence.
+
+**DEFINE THE SPREAD, do not leave it to the reader.** "Spread" here means the **sample standard deviation
+across the repeats**, and you report it **with the min and max beside it** — `mean ± sd [min, max]` — because
+an sd over 3–5 runs is itself a noisy estimate and the range is what stops a single outlier hiding inside it.
+State n every time.
+
+**A difference is real only when a PAIRED interval excludes zero.** Repeats and folds are *paired*: the same
+seeds, the same folds, the same conditions, evaluated by both candidates. Compare the per-pair differences,
+not the two summaries — take the differences d_i = A_i − B_i on matched units, and report their mean with a
+confidence interval (a paired t or bootstrap CI over the units of independence). **If that interval contains
+zero, the candidates are indistinguishable on this evidence — say so and name neither a winner.** Comparing
+two independent-looking `mean ± sd` values instead is optimistic, because it throws away the pairing that
+makes the comparison sensitive, and it is the most common way a difference inside the noise gets reported as
+a result.
 
 ## 2 — Restart / seed variance of the SEARCH
 Stochastic methods give a distribution of outcomes, not an outcome. Re-run the search from ≥3 different seeds
@@ -62,6 +76,13 @@ whose objective lies within the noise of the best); a local curvature estimate a
 posterior if the budget allows. Also report **correlated directions** — pairs or combinations that trade off
 against each other, so only their combination is determined. A single point estimate with no uncertainty
 misrepresents what was learned.
+
+Close the loop with the pre-search screen: `opt-problem-triage` §C ran an identifiability ladder and recorded
+which rung it reached. **The variables it flagged as non-identifiable or redundant must appear here as such**
+— a variable the screen could not determine does not acquire an interval because the search returned a value
+for it. Where §C reached rung 3, its profile-likelihood intervals ARE this section's answer for those
+variables; where it only reached rung 1, say that the uncertainty is bounded below by what a local screen can
+see.
 
 ## 7 — Failure catalogue for the deployed parameters
 Where do these parameters stop working — which conditions, which ranges — and does the failure announce

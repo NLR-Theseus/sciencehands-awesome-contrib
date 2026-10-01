@@ -10,7 +10,7 @@ description: >
   and picking a form that can carry uncertainty or be inspected when the deliverable demands it. Emits a
   cited method decision; never invents an architecture the literature does not support. Domain-agnostic.
 triggers: ["/ml-method-select", "which model", "which architecture", "model class", "how much capacity", "impose constraints", "invariance", "symbolic regression", "sparse regression", "which loss", "small data"]
-version: 1.0.0
+version: 1.2.0
 ---
 # ml-method-select — the smallest form that can express the science, constrained by construction
 
@@ -30,9 +30,9 @@ is scored against the rung below it, and against the trivial baseline from `ml-d
 | Rung | Class | Take it when | Watch for |
 |---|---|---|---|
 | 0 | existing/analytic model, or trivial predictor | always run it — it is the floor | if nothing beats it, that is the finding |
-| 1 | linear / generalised-linear on domain features | few samples, need interpretability, effects plausibly additive | feature engineering is where the science actually lives |
-| 2 | **sparse regression over a candidate library** (L1 / elastic net / thresholded ridge) | the FORM is unknown but expressible as a sparse combination of interpretable terms | the library defines what is discoverable; state it |
-| 2b | **symbolic regression** | you need a compact closed-form expression, not just coefficients | huge search space — constrain operators, complexity, and dimensional consistency |
+| 1 | linear / generalised-linear on domain features | few samples, need interpretability, effects plausibly additive | feature engineering is where the science actually lives — `ml-feature-representation` |
+| 2 | **sparse regression over a candidate library** (L1 / elastic net / thresholded ridge) | the FORM is unknown but expressible as a sparse combination of interpretable terms | the library defines what is discoverable; run the whole workflow from `ml-structure-discovery` |
+| 2b | **symbolic regression** | you need a compact closed-form expression, not just coefficients | huge search space — constrain operators, complexity, and dimensional consistency; `ml-structure-discovery` |
 | 3 | kernel / Gaussian process | small-to-medium data, smooth response, uncertainty wanted for free | cost grows steeply with sample count |
 | 4 | tree ensemble (boosted / random forest) | heterogeneous tabular features, robust strong default | cannot extrapolate outside the training range at all |
 | 5 | small network (MLP) on engineered/invariant inputs | moderate data, smooth nonlinearity, must be cheap to call | the default over-choice; justify it against rungs 1–4 |

@@ -5,12 +5,14 @@ description: >
   the artifact layout on scratch, the complete ml_manifest.json (contract, problem card, data card,
   candidates, chosen model, robustness, coupling recipe, current_state), the provenance rule that every
   reported number resolves to a captured run, the model card a downstream consumer needs, the coupling
-  recipe contract when the deliverable must run inside a real system, running gate.sh mlcheck yourself and
+  recipe contract when the deliverable must run inside a real system, the TUNING HAND-OFF block that carries
+  decision variables, the measured evaluation cost and the SPLIT across to the optimizer agent in its own
+  machine-checkable shape, running gate.sh mlcheck yourself and
   fixing every FAIL before returning, committing work products out of purge-eligible scratch, and the final
   text report — what it must quote, the honest-unavailable path, and the state markers the cosolver reads.
   Domain-agnostic; the report never contains a number the manifest cannot source.
-triggers: ["/ml-results-package", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
-version: 1.2.0
+triggers: ["/ml-results-package", "hand off to the optimizer", "tuning handoff", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
+version: 1.5.0
 ---
 # ml-results-package — the deliverable is the manifest plus the artifacts, not the prose
 
@@ -43,6 +45,7 @@ $SCRATCH/<study>/
   "candidates": [ {"id","selection_metric","run_log","seed_ref","is_buggy"}, ... ],
   "chosen_model": { "model_path", "deliverable_metric" (incl. "produced_by" + "spread_sources"),
                     "validity", "robustness", "coupling_recipe", "aposteriori": {"status": ...} },
+  "handoff":      { ...to_optimizer, per 5b; present only when another agent continues this work... },
   "artifacts":  [ "<path of each committed file the manifest refers to — every one must exist>" ],
   "shortlist":  [ "<node ids of the top-k, with why the chosen one won>" ],
   "limitations":[ "<what this result does NOT establish>" ],
@@ -68,6 +71,31 @@ coverage that was measured; its per-call cost; its known failure modes and wheth
 its licence/citation lineage. Anyone reading only this section should be able to decide correctly whether to
 use the model.
 
+## 4b — If the deliverable is a SURROGATE, the speedup is a number you must earn
+A surrogate's whole justification is that it is cheaper. That makes the cost saving a **deliverable quantity
+with the same provenance rules as the accuracy**, not a sentence in the summary.
+- **Report the speedup with its training cost amortized.** `cost_per_call_original / cost_per_call_surrogate`
+  is the headline; alongside it, the total cost of generating the training data plus fitting, and the
+  **break-even number of calls** at which the surrogate has paid for itself. A 1000× speedup that needed
+  50,000 runs to build has not saved anything until the outer loop asks for the 50,000-and-first.
+- **Accuracy is reported per application region, not as one number.** A mean error over a space-filling
+  design is dominated by the easy interior. Report it where the outer loop will actually query — near
+  boundaries, in the regime of interest, and outside the sampled box if anyone might go there
+  (`ml-data-discipline` §1b records that box).
+- **Propagate the error into the outer loop, or say you did not.** The consumer's question is not "how
+  accurate is the surrogate" but "what does its error do to my answer". Where it is cheap, push the surrogate
+  error through: perturb predictions by the measured error and re-run the downstream decision, or evaluate
+  the outer result at both the surrogate and a handful of true evaluations. Where it is not cheap, state
+  plainly that the propagation was not done — that is an honest limitation, and silently omitting it reads
+  as a claim that the error does not matter.
+- **The cheapest honest check is the finalists.** Whatever the outer loop concludes, re-evaluate its answer
+  with the real computation. A surrogate-optimal point confirmed at full cost is a result; one that was never
+  confirmed is a hypothesis about the surrogate.
+
+Record `surrogate: {speedup, cost_per_call: {original, surrogate}, build_cost, break_even_calls,
+accuracy_by_region: {<region>: {metric, n}}, sampled_box, error_propagation: {done: bool, method|reason},
+finalists_confirmed: {n, agreement}}`.
+
 ## 5 — The COUPLING RECIPE (required when the deliverable gate is in-system)
 Precise enough that the downstream worker never has to ask you a question:
 1. **Interface** — inputs (names, units, frame, ordering), outputs (same), the serialization format and the
@@ -82,6 +110,46 @@ Precise enough that the downstream worker never has to ask you a question:
 6. **Expected signature** — what the QoI should do if it is wired correctly, and the specific symptom of the
    most likely mis-wiring, so the worker recognises it in the first minutes rather than the last hour.
 7. **A minimal self-check** the worker can run before spending real compute.
+
+## 5b — The TUNING HANDOFF (required when an optimizer will calibrate what you built)
+When the FORM is yours and the VALUES are to be fitted by the `optimizer` agent, the hand-off is a **block in
+the manifest, not a sentence in the report**. Prose hand-offs are re-derived, and re-derivation is where the
+bounds change, the split is forgotten, and the two agents end up calibrating different things. Emit
+`handoff.to_optimizer`:
+```
+handoff: { to_optimizer: {
+    decision_variables: [{name, type: "continuous|integer|ordinal|categorical", bounds: [lo,hi],
+                          transform, unit, source: "ref_id|assumed", status: "free|fixed"}],
+                         # continuous/integer: bounds are a numeric [lo,hi]; categorical/ordinal
+                         # carry the admissible value set instead
+    initial_point: {<name>: <value>}, initial_point_source: "<fit | cited | default>",
+    objective: {description, units, direction: "minimize|maximize",
+                do_not_use: "<your training loss — mixed units, training machinery>"},
+    evaluation_interface: {entry_point, inputs, outputs, measured_cost_s},
+    constraints: [{name, condition, mechanism}],
+    identifiability_notes: {weakly_determined: [...], correlated_pairs: [...]},
+    frozen: ["<architecture, features, basis — what is NOT up for tuning>"],
+    split: {selection_split, deliverable_split, folds_path|test_ids_path},
+    provenance: {ml_manifest, model_path} } }
+```
+
+Four rules make it worth writing:
+- **`decision_variables` uses the optimizer's own shape, exactly** — `{name, type, bounds, transform, unit,
+  source}` verbatim from `opt-domain-ingest` §1, plus `status`. That is the field its gate reads for the
+  bounds check. A different shape is not a stylistic difference — it silently disables
+  a check on the other side.
+- **Carry the SPLIT across.** This is the leak the hand-off exists to prevent: the optimizer, starting fresh,
+  will happily tune on the partition your deliverable metric was claimed on, and the chained result is then
+  selection on the test set with two agents' names on it. Name the selection split and the deliverable split
+  explicitly, and say which the optimizer may use.
+- **State the cost you MEASURED**, not an estimate — as a positive number of seconds, not prose. The
+  optimizer sizes its entire budget from that one number (`opt-method-select` §5); an optimistic figure
+  becomes an unfinishable campaign, and "a few seconds" cannot be arithmetic.
+- **Say what is frozen.** Without it, scope quietly widens — the optimizer starts tuning the features or the
+  architecture you had already selected, and the comparison that justified them no longer holds.
+
+If you cannot fill `decision_variables` in that shape, the hand-off is not ready: say so and name the gap,
+rather than handing over prose and letting the other agent guess.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
 First **STAGE the gate next to the manifest**: copy `gate.sh` from your skills directory
