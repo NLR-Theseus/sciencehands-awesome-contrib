@@ -13,7 +13,7 @@ methodology belongs in the prompt, not in the system.** It also had only four sk
 optimization that actually decide whether the answer means anything — problem characterization, running with
 instrumentation, constraint handling, and robustness — thin or absent.
 
-## Skill set: 4 → 11 (plus 3 synced common)
+## Skill set: 4 → 12 (plus 3 synced common)
 
 | Skill | State | Concern |
 |---|---|---|

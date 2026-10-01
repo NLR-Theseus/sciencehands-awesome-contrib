@@ -11,7 +11,7 @@ description: >
   before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and an objective
   assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
 triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "residual", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
-version: 1.1.0
+version: 1.0.0
 ---
 # opt-objective-design — the objective IS the science; the optimizer only obeys it
 
