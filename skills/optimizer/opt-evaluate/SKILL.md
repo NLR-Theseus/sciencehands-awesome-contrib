@@ -11,7 +11,7 @@ description: >
   the manifest schema the optcheck gate reads. Domain-agnostic; an optimum that fails tier B is a failed
   deliverable reported honestly.
 triggers: ["/opt-evaluate", "objective function", "did it converge", "is the optimum real", "cheap objective", "held-out conditions", "deliverable gate", "proxy", "overfitting the objective", "convergence criterion"]
-version: 2.3.0
+version: 2.4.0
 ---
 # opt-evaluate — the search runs on the cheap objective; the deliverable is decided elsewhere
 
@@ -39,6 +39,8 @@ relative to the parameters already in use.
 - **Validate the ARTIFACT, not a replica.** Score the parameters through the same code path the deliverable
   will use. A separate re-implementation is a cross-check, never the source of the reported number.
 - Use the task's official scorer where one exists, exactly as specified.
+- These check what the objective RETURNS. The checks on how it was BUILT — invariance under a change
+  that cannot matter, and each quantity's share of the total — are `opt-objective-design` §9.
 
 ## The PROXY-AGREEMENT check (do this early; it is cheap and decisive)
 The cheap objective is a proxy for what you actually care about. Verify the proxy before trusting a search

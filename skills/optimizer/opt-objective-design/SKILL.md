@@ -11,7 +11,7 @@ description: >
   before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and an objective
   assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
 triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "residual", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
-version: 1.0.0
+version: 1.1.0
 ---
 # opt-objective-design — the objective IS the science; the optimizer only obeys it
 
@@ -131,14 +131,20 @@ errors in their own physical units, and never in place of them. "The weighted mi
 a statement about your cost function; the deliverable is the task's metric on the held-out conditions
 (`opt-evaluate` Tier B). A report that leads with the objective value is reporting the tool.
 
-## 9 — Verify the objective before its values count
-Two checks, minutes each, before the budget is spent (see also `opt-evaluate`, *verify the objective*):
-- **Ranking check.** Evaluate a parameter set already known to be better or worse — the published values, the
-  current production settings, a deliberately degraded set. The objective must rank them the way the science
-  says. An objective that cannot order known cases correctly cannot order unknown ones.
-- **Invariance check.** Change something that must not matter — the ordering of points, the grid resolution
-  within its tolerance, the units in and back out — and confirm the objective does not move. This catches
-  mismatched orderings and half-applied conversions, which are otherwise perfectly silent.
+## 9 — Two CONSTRUCTION checks before the budget is spent
+The known-answer test — evaluate at the reference parameters, at a deliberately wrong point, and at the data
+itself where that is constructible — belongs to `opt-evaluate`, *verify the objective*, and it is the first
+thing to run. Two further checks belong here, because they test what you BUILT rather than what it returns:
+
+- **Invariance.** Change something that must not matter — the ordering of points, the grid resolution within
+  its tolerance, the units in and back out — and confirm the objective does not move. This is what catches a
+  mismatched ordering or a half-applied conversion, which are otherwise perfectly silent and survive every
+  check that only looks at values.
+- **Share-at-initial.** Print each quantity's contribution at the initial point (§3). One quantity holding
+  nearly all of the total means the others are decorative, and you are entitled to claim only what the
+  dominant one measures — whatever the objective was called.
+
+Record both in the objective card; a check you did not run is not a check someone else can assume.
 
 ## 10 — Emit (into `opt_manifest.json.objective`)
 ```
@@ -152,7 +158,8 @@ objective: { description, direction: "minimize|maximize", units,
              conditions: {included: [...], weights: {...}, aggregation: "mean|max|q<p>",
                           held_out: [...]},
              failure_policy: {mode: "exclude|sentinel", sentinel_value, rationale},
-             checks: {ranking: {run_log, verdict}, invariance: {run_log, verdict}} }
+             checks: {known_answer: {run_log, verdict},   # opt-evaluate
+                      invariance: {run_log, verdict}, share_at_initial: {run_log, verdict}} }
 ```
 Every field is a decision you made. A `null` with a reason is an answer; a missing field is a decision that
 made itself.
