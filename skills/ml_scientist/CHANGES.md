@@ -32,7 +32,7 @@ places where scientific ML actually fails unaddressed: **the data split**, **rob
 | `ml-spec-ledger` | **new** | binds what the task SPECIFIED: verbatim ledger, precedence (instruction > plan/method_contract > literature > agent default), specified values FROZEN out of tuning, GIVEN-vs-CHOSEN labelling, the deviation protocol, and the design-vs-integrity boundary |
 | `ml-domain-cfd` | rewritten | the CFD **worked example** of the contract, re-slotted to the new contract names; worked-example numbers explicitly labelled *re-verify, not an answer key* |
 
-**Zero case-specific content in the general skills** — verified mechanically (no named case, Reynolds number,
+**Zero domain-specific content in the general skills** — verified mechanically (no named case, Reynolds number,
 reference dataset, or physical quantity outside the `-domain-` pack). A new science is added by writing an
 `ml-domain-<x>` sibling; if adding one would require editing a general skill, that general skill is
 under-abstracted and gets fixed instead (stated as a rule in `ml-domain-ingest` §6).

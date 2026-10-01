@@ -30,7 +30,10 @@ instrumentation, constraint handling, and robustness — thin or absent.
 | `opt-spec-ledger` | **new** | binds what the task SPECIFIED: verbatim ledger (free vs FIXED variables, bounds, initial point, method and settings, budget, tolerance, objective and weights), precedence, GIVEN-vs-CHOSEN labelling, the deviation protocol, and the method-vs-integrity boundary |
 | `opt-domain-cfd` | rewritten | the CFD **worked example**, re-slotted to the new contract names; the coefficient count is described as "tens — count the free ones from the actual parametrization", not baked in; worked-example numbers labelled *re-verify, not an answer key*, including the note that published values legitimately disagree |
 
-**Zero case-specific content in the general skills** — verified mechanically. A new science is added by
+**Zero domain-specific content in the general skills** — verified mechanically (no named case, reference
+dataset, or physical quantity outside the `-domain-` pack; labelled `observed live:` failure anecdotes are
+deliberate — a concrete past error anchors a rule better than an abstraction, and no reader can mistake one
+for a parameter). A new science is added by
 writing an `opt-domain-<x>` sibling; if adding one would require editing a general skill, that general skill
 is under-abstracted and gets fixed instead (`opt-domain-ingest` §6).
 
