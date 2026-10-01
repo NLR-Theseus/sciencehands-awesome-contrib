@@ -72,8 +72,11 @@ and WHAT IS PROVIDED — a path you can verify, a citation you can read — neve
   our data/conditions. → 1–2 drafts plus a few attributed improvements. Most of the risk is in the DATA
   (`ml-data-discipline`), not the model.
 - **MODE D — DISCOVER the model.** The FORM itself is the research question ("find a correction/law that
-  explains this"). → the full sized search (`ml-tree-search`), sparse/symbolic forms considered first if
-  interpretability is part of the deliverable. This is the only mode that earns a large budget.
+  explains this"). → the full sized search (`ml-tree-search`), and where the deliverable is an EXPRESSION a
+  human will read, run it through `ml-structure-discovery`: the candidate library is the hypothesis space, the
+  sparsity path is a complexity-vs-error curve rather than one cross-validated pick, a term counts only if it
+  survives resampling, and the equation is validated by being USED — substituted into the system and run —
+  never by its fit quality. This is the only mode that earns a large budget.
 - **MODE C — COMPARE named candidates.** The task names two or more models and asks which is better
   ("compare a random forest, a Gaussian process and a two-hidden-layer network on this data"). → run each
   ONCE under a SINGLE protocol fixed before any of them runs (skill `ml-compare-models`): identical folds and
@@ -140,6 +143,15 @@ see STEP 4); fit every transform inside the fold; check the eight leakage modes 
 the two cheap controls — the **trivial baseline** every model must beat, and the **shuffled-target control**
 that must collapse to chance. Record the data card. **Treat an unusually good score as a leakage suspect
 until cleared**; leakage makes the metric look better, never worse.
+
+**STEP 1b — DECIDE THE REPRESENTATION (skill `ml-feature-representation`).** What goes IN sets the ceiling
+the model can only approach, and no sweep later recovers a representation that cannot express the mechanism.
+Reduce by dimensional analysis first — it is derived, not fitted, so it costs no data; build the contract's
+required invariances into the FEATURES rather than hoping the model learns them; state each derived feature's
+formula, units, mechanism and whether it is computable at prediction time; match input transforms to each
+model class so a later comparison measures models and not your preprocessing; and if you transform the
+TARGET, correct the back-transform bias and report the metric in the units the deliverable is claimed in.
+Feature selection is selection: it runs inside the fold, and its stability across folds is reported.
 
 **STEP 2 — SELECT THE FORM (skill `ml-method-select`).** Climb the ladder from the lowest rung that could
 work; impose the contract's symmetries and admissibility **by construction** where possible, by penalty or
