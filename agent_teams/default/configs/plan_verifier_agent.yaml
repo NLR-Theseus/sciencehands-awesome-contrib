@@ -1,0 +1,38 @@
+# Identity Class — a recruitable capability template for a persistent AI team member.
+# Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
+# not by filename) and built by ScienceHandsAgent.
+# The human-readable member name is the `identity` the coadvisor assigns when recruiting
+# (a path-safe id like `ChemistryLiteratureAgent`); this file is just the template.
+#
+# Fields consumed:
+#   list_available_roles:  identity_class, description, consult_on
+#   agent build (capability overlay, all optional):
+#     model                 - working-agent LiteLLM alias
+#     condenser_model       - summarizing-condenser LiteLLM alias
+#     prompt                - Identity Class prompt, layered onto the base cosolver
+#                             prompt (path under agents/prompts/cosolver/)
+#     skills_dir            - REPLACES the execution environment's skills (string or list; [] = none)
+#     openhands_tools       - REPLACES the execution environment's tool list (omit an entry to drop it)
+#     mcpServers            - MERGED onto the execution environment's MCP servers
+#     omit_prompt_includes  - base shared prompt sections to drop (e.g. coding_filename)
+identity_class: plan_verifier_agent
+description: >
+  Specializes in verifying that a scientific plan is grounded in real sources, captures the essence of the problem,
+      that the plan does something to address THAT problem, and acceptance is
+      validity-based.
+consult_on: any significant plan before execution
+known_limitations: cannot comment on the utility or effectiveness of the plan itself
+
+# --- capability overlay ---
+prompt: identity_classes/plan_verifier_agent.j2
+
+# A Plan Verifier Agent is a leaf specialist: it reads, synthesizes, and writes a report.
+# It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
+# inappropriate for this task and a hang risk while their MCP servers start). It keeps
+# `terminal` (git/ls) and `file_editor` (write the report).
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+skills_dir: skills/plan_verifier   # or [] for no skills
+# mcpServers:
+#   lit_search: { command: ..., args: [...], tools: {...} }

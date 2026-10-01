@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-#
-# unpack.sh — flatten genesis skills up to an agent's skills directory.
-#
 # Agent clients commonly discover skills as *direct children* of a configured
 # skills directory (without recursion). This repo keeps skills nested by domain
 # (skills/<domain>/<skill>/SKILL.md) for browsing, so a plain copy is invisible
@@ -17,6 +14,13 @@
 #   multi-agent-systems.
 #
 # Options:
+#   --team NAME         Install one agent_teams/NAME contribution into ScienceHands.
+#   --variation ID       Variation id to install (e.g. SH_CFD_TEAM_0). Defaults
+#                        to the team's first declared variation when omitted;
+#                        may be passed without --team to search all teams.
+#   --sciencehands-root PATH
+#                       ScienceHands package root containing agents/ and skills/.
+#   --restore           Remove the managed team overlay.
 #   --root PATH          Workdir root that holds .claude/skills and/or
 #                        .agents/skills. Default: nearest enclosing .claude or
 #                        .agents ancestor of this clone, else $PWD.
@@ -34,6 +38,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_ROOT="$SCRIPT_DIR/skills"
+
+# Team overlays have a different directory contract from generic client skill
+# discovery. Keep that implementation isolated and leave the legacy CLI intact.
+for arg in "$@"; do
+  case "$arg" in
+    --team|--team=*|--variation|--variation=*|--sciencehands-root|--sciencehands-root=*|--restore)
+      exec python3 "$SCRIPT_DIR/unpack_sciencehands.py" "$@"
+      ;;
+  esac
+done
 
 MODE="symlink"
 HARNESS="claude"

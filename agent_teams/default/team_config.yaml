@@ -1,0 +1,60 @@
+# Team overlay manifest — declares which config/prompt/skill files this team
+# contributes, and which named "variations" (config ids) select/override a
+# subset of its identity classes. Installed via unpack_sciencehands.py.
+schema_version: 2
+team: default
+role: cosolver
+role_config: configs/default_team.yaml
+
+# One entry per identity class this team can install. `config`/`prompt` are
+# paths relative to this team directory.
+identity_classes:
+  data_analysis_agent:
+    config: configs/data_analysis_agent.yaml
+    prompt: identity_classes/data_analysis_agent.j2
+  literature_agent:
+    config: configs/literature_agent.yaml
+    prompt: identity_classes/literature_agent.j2
+  hpc_agent:
+    config: configs/hpc_agent.yaml
+    prompt: identity_classes/hpc_agent.j2
+  plan_verifier_agent:
+    config: configs/plan_verifier_agent.yaml
+    prompt: identity_classes/plan_verifier_agent.j2
+  reviewer_agent:
+    config: configs/reviewer_agent.yaml
+    prompt: identity_classes/reviewer_agent.j2
+
+# Individual skills to copy from the repo's shared skills/ tree (source) into
+# the installed ScienceHands skills/ tree (target). Always installed,
+# regardless of which variation is selected. `plan_verifier` upstream is a
+# domain-organized skill pack (adds CFD-specific _common skills when installed
+# via skill_packs) — the default team wants just its leaf skill, flattened.
+skills:
+  - source: exploratory-data-analysis
+    target: exploratory-data-analysis
+  - source: plan_verifier/plan-verify
+    target: plan_verifier
+
+# Standalone MCP server implementations to copy from the repo's shared mcp/
+# tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
+# by command templates via the {package_root} placeholder (direct script
+# path), not as a Python import — always installed, regardless of variation.
+mcp_servers:
+  - source: hpc
+    target: third_party/hpc
+
+# A variation id (e.g. exported as SCIENCEHANDS_TEAM) selects which of this
+# team's identity classes get installed, and may override a subset of an
+# identity's fields (skills_dir, enabled, prompt, mcpServers).
+variations:
+  SH_DEFAULT_TEAM_0:
+    description: >
+      Full default team: all five general-purpose identity classes enabled,
+      no overrides.
+    identities:
+      - data_analysis_agent
+      - literature_agent
+      - hpc_agent
+      - plan_verifier_agent
+      - reviewer_agent

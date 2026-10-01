@@ -1,0 +1,69 @@
+role: cosolver
+
+shared: &shared
+  # Optional LiteLLM aliases. Identity classes may override either field.
+  #model: litellm_proxy/gpt-5-mini
+  #condenser_model: litellm_proxy/gpt-5-mini
+  system_prompt:
+    filename: system_prompt.j2
+    kwargs:
+      coding_filename: coding.j2
+      github_research_filename: github_research.j2
+      version_control_filename: version_control.j2
+      communication_filename: communication.j2
+  skills_dir: skills/cosolver # relative to sciencehands/sciencehands
+  openhands_tools:
+  - name: terminal
+  - name: file_editor
+  - name: delegate
+  #- name: task_tracker
+
+### MCP servers
+
+cosolver_docker: &cosolver_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PYTHONPATH={workspace_root}:$PYTHONPATH && export PROJECT_ROOT={project_root}
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+cosolver_no_docker: &cosolver_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PROJECT_ROOT="{project_root}"
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && .venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+odr_docker: &odr_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
+  timeout: 300
+
+odr_no_docker: &odr_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    thes_mcp/third_party/odr/.venv/bin/python -u {project_root}/thes_mcp/third_party/odr/mcp_server.py
+  timeout: 300
+
+#### PROFILES #####
+
+default:
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_docker
+
+default_no_docker:  # coordinator profile
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_no_docker

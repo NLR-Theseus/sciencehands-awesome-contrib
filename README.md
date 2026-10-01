@@ -1,187 +1,174 @@
-# ScienceHands Skills
+# sciencehands-awesome-contrib
 
-**Portable AI-agent workflows for science and engineering**
+A curated collection of reusable ScienceHands skills and contributed multi-agent teams for scientific workflows.
 
-Genesis Skills is a collection of reusable [Agent Skills](https://agentskills.io) for scientific discovery and engineering workflows. Part of the [Genesis Mission](https://gitlab.osti.gov/genesis), the catalog can be used with Claude Code, Codex, Cursor, OpenCode, Gemini CLI, and LangChain Deep Agents. Individual skills may still depend on client-specific features or external tools.
-
-Skills encode domain expertise, connect to scientific data sources, and provide reproducible patterns for computational research.
+This repository packages reusable skill trees under `skills/` and team overlays under `agent_teams/`. The helper installer can either flatten skills for direct client discovery or materialize a selected team into a ScienceHands source checkout.
 
 ---
 
-## What Are Skills?
+## What is in this repo?
 
-Skills are markdown files (`SKILL.md`) with YAML frontmatter that teach an AI agent how to handle domain-specific tasks. Each skill provides:
+### Skill catalog
 
-- **Domain expertise** — Specialized knowledge for literature, HPC, plasma simulation, scientific-data metadata, and AI-system evaluation
-- **Tool access** — Permissions to use specific tools (Bash commands, file operations, web APIs)
-- **Structured workflows** — Step-by-step instructions for complex scientific tasks
-- **Supporting resources** — Scripts, templates, and reference materials the agent can use
+The skill catalog lives in `skills/` and is organized by domain and role. The current tree includes:
 
-Agents can select a skill from a natural-language request. Client-specific menus and explicit invocation shortcuts vary by agent.
+- `cfd_analyst/` — CFD analysis and interpretation skills
+- `cfd_architect/` — case planning and system design skills
+- `cfd_judge/` — review, validation, and cross-check skills
+- `cfd_literature/` — literature ingestion and scanning for CFD tasks
+- `cfd_worker/` — execution-focused CFD skills for cases, HPC setup, and post-processing
+- `ml_scientist/` — ML workflow and model-evaluation skills
+- `optimizer/` — optimization and robustness assessment skills
+- `plan_verifier/` — plan validation and verification support
+- `exploratory-data-analysis/` — scientific data analysis helper material
+- `_common/` — shared CFD and HPC support skills
+- `skill-search/` — helper for browsing a central catalog of skills
+
+### Contributed teams
+
+The repo also contains full team contributions under `agent_teams/<team>/`. The currently supported teams are:
+
+- `agent_teams/default/` — the general-purpose default ScienceHands team
+- `agent_teams/cfd/` — a CFD-focused ScienceHands team with role config, prompts, identity classes, and a manifest of skills to install
+
+The team installer uses a `team_config.yaml` manifest to materialize config,
+prompt, identity, skill, and MCP-server files directly into a ScienceHands
+source tree.
 
 ---
 
-## Quick Start
+## Quick start
 
-There's nothing to compile: clone the repo, then expose the skills to your agent.
-The repository groups skills by domain (`skills/<domain>/<skill>/`), while agent
-clients generally expect each skill to be a direct child of a configured skills
-directory. `unpack.sh` flattens that layout. LangChain Deep Agents receive a
-catalog path in code instead of discovering a user-level directory automatically.
+### 1) List the available skills or domains
 
 ```bash
-git clone https://gitlab.osti.gov/genesis/genesis-skills.git
-cd genesis-skills
+./unpack.sh --list
 ```
 
-### Method 1 — Flatten skills into place (`unpack.sh`)
+This prints the discoverable nested skill set and is the easiest way to check what the catalog exposes.
 
-Choose the skills directory documented by your client, then let `unpack.sh`
-flatten every skill into it:
+### 2) Flatten skills into an agent skills dir
+
+If you want each skill available as a direct child of a managed skills directory:
 
 ```bash
-export SKILLS_DIR="$HOME/.agents/skills"  # Codex, Cursor, OpenCode, Gemini CLI
-# export SKILLS_DIR="$HOME/.claude/skills"  # Claude Code
-./unpack.sh --target "$SKILLS_DIR" --mode copy
+./unpack.sh --target "$HOME/.agents/skills" --mode symlink
 ```
 
-Use `--mode symlink` for live links back to the clone, `./unpack.sh hpc-skills`
-for one domain, `./unpack.sh --list` to preview, or `./unpack.sh --help` for all
-options. The legacy default remains `.claude/skills`; an explicit `--target` is
-the client-neutral choice. Existing same-named destination entries are replaced.
-
-### Method 2 — Point the `skill-search` skill at the catalog
-
-Expose just the bundled `skill-search` skill; it discovers the whole nested catalog
-on demand, either via standard progressive disclosure or a keyword search tool:
+Useful options:
 
 ```bash
-mkdir -p "$SKILLS_DIR"
-ln -s "$PWD/skill-search" "$SKILLS_DIR/skill-search"
+./unpack.sh --help
+./unpack.sh --mode copy --target "$SKILLS_DIR"
+./unpack.sh --list
 ```
 
-`skill-search` finds the catalog automatically (sibling `skills/`), or set
-`SKILL_SEARCH_CENTRAL_ROOT` / pass `--central-root` to point at a shared clone.
+The script supports optional `--root`, `--harness`, and `--list`; it keeps the install semantics compatible with either `.claude/skills` or `.agents/skills` deployment styles.
 
-### Use a Skill
+### 3) Install a ScienceHands team overlay
 
-Ask naturally, for example: “Find recent papers on machine-learning interatomic
-potentials” or “Draft a Slurm script for four GPUs.” Your client can select the
-matching skill from its description. If a newly installed skill is not noticed
-immediately, follow the client's documented refresh behavior.
+To materialize the default team into a ScienceHands source tree:
 
----
-
-## Available Skills
-
-**25 included skills** organized by domain. The auxiliary `skill-search` helper is
-not part of this count.
-
-### Genesis Core (3 skills)
-- `literature-search` — Search scientific literature across arXiv, PubMed, Semantic Scholar, and Google Scholar
-- `academy` — Academy agent framework for distributed scientific computing
-- `multi-agent-systems` — Disciplined build process for multi-agent systems: spec → agent roles, action interfaces, wiring, and verified behavior
-
-### BaseSAFE Skills (5 skills)
-AI-system fingerprinting, uncertainty metrics, and red/blue-team safety workflows.
-
-### HPC Skills (5 skills)
-Slurm, PBS, and workflows for the Frontier, Perlmutter, and Aurora leadership systems.
-
-### Plasma Simulation Skills (2 skills)
-GS2 and Gkeyll simulation tools.
-
-### ModCon Data Skills (4 skills)
-Croissant validation, HDMF schemas, data cards, and Well conversion.
-
-### AmSC Skills (6 skills)
-American Science Cloud platform access: data movement, the AmSC Python SDK,
-Globus Compute job submission, the i2 LLM API, the IRI facility API, and
-cross-repository skill discovery. Contributed by the AmSC Intelligent Interfaces
-Team.
-
-### Discovery Helper
-- `skill-search` — Discover and explore available skills by capability
-
----
-
-## Helpful Third-Party Skills
-
-These independently maintained skill collections complement the Genesis Skills
-catalog. Consult each project for its own installation instructions and license
-terms:
-
-- [Anthropic Skills](https://github.com/anthropics/skills)
-- [OpenAI Skills](https://github.com/openai/skills)
-- [LangChain Skills](https://github.com/langchain-ai/langchain-skills)
-- [Superpowers](https://github.com/obra/superpowers)
-- [Google DeepMind Science Skills](https://github.com/google-deepmind/science-skills)
-- [Hugging Face Skills](https://github.com/huggingface/skills)
-
----
-
-## Repository Structure
-
+```bash
+./unpack.sh \
+  --team default \
+  --sciencehands-root /path/to/sciencehands/sciencehands \
+  --mode copy
 ```
-genesis-skills/
-├── unpack.sh                  # flatten skills into an agent's skills dir (Method 1)
-├── skill-search/              # the upper-level discovery skill (Method 2)
-│   ├── SKILL.md
-│   └── scripts/skill_search.py
-├── skills/
-│   ├── academy/SKILL.md
-│   ├── literature-search/SKILL.md
-│   ├── multi-agent-systems/SKILL.md
-│   ├── basesafe-skills/        # AI safety analysis workflows (5)
-│   ├── hpc-skills/             # slurm, pbs, frontier, perlmutter, aurora (5)
-│   ├── plasma-sim-skills/      # gs2, gkeyll (2)
-│   ├── modcon-data-skills/     # croissant-validator, datacard-generator, hdmf-schema-builder, well-convert (4)
-│   └── amsc-skills/            # amsc-python-client, iri-api, i2-api, globus-compute, ... (6)
-├── CONTRIBUTING.md
-├── LICENSE
-├── NOTICE                     # third-party licensing and attribution inventory
+
+This copies the team configuration, identity classes, prompt templates, required
+skills, and MCP servers into the target ScienceHands package. It also writes a
+managed ownership manifest so reruns and team switches only remove paths
+generated by the previous install. Pass `--variation SH_CFD_TEAM_0` to install
+the full CFD team, or `--variation SH_CFD_TEAM_1` for its lean variation. A
+variation can be supplied without `--team`; the installer searches all teams.
+
+The default team variation is `SH_DEFAULT_TEAM_0`. The installer uses the first
+declared variation when `--team` is supplied without `--variation`.
+
+To restore the original role config and remove the managed overlay:
+
+```bash
+./unpack.sh --restore --sciencehands-root /path/to/sciencehands/sciencehands
+```
+
+The installer intentionally refuses to overwrite unowned files. Team role
+configs are installed under their own filenames alongside the built-in
+`default.yaml`, and `_active_team.json` records the active variation.
+
+---
+
+## Current repository structure
+
+```text
+sciencehands-awesome-contrib/
 ├── README.md
-└── skill_spec.md              # Agent Skills format specification
+├── skill-search/                        # helper catalog discovery skill
+├── skills/
+│   ├── _common/
+│   ├── _gate/
+│   ├── cfd_analyst/
+│   ├── cfd_architect/
+│   ├── cfd_judge/
+│   ├── cfd_literature/
+│   ├── cfd_worker/
+│   ├── exploratory-data-analysis/
+│   ├── ml_scientist/
+│   ├── optimizer/
+│   ├── plan_verifier/
+│   └── ...
+├── agent_teams/
+│   ├── default/
+│   │   ├── team_config.yaml
+│   │   ├── configs/
+│   │   └── identity_classes/
+│   └── cfd/
+│       ├── team_config.yaml
+│       ├── configs/
+│       ├── identity_classes/
+│       ├── prompts/
+│       └── ...
+├── common/
+├── mcp/                                  # standalone MCP server implementations
+│   ├── hpc/
+│   │   ├── mcp_server.py
+│   │   └── ... 
+├── docs/
+├── scripts/
+│   ├── unpack.sh                          # flatten skills or install a ScienceHands team
+│   ├── unpack_sciencehands.py              # installer for ScienceHands teams
+├── tests/
+├── third_party/
+├── LICENSE
+├── skill_spec.md
+└── ...
 ```
 
-Each skill is a directory containing:
-- `SKILL.md` — Required entry point with frontmatter and instructions
-- Supporting files — Optional templates, scripts, and reference docs
+Each leaf skill directory contains a `SKILL.md` entry point and the supporting files needed for that workflow.
 
 ---
 
-## The Genesis Mission
+## Team installation notes
 
-Genesis is building the next generation of AI-powered tools for science and engineering. Our goals:
+The current team install path is intentionally ScienceHands-specific:
 
-1. **Democratize AI for Science** — Make advanced AI capabilities accessible to researchers regardless of ML expertise
-2. **Accelerate Discovery** — Reduce time from hypothesis to insight through intelligent automation
-3. **Ensure Reproducibility** — Build tools that produce reliable, validated, and reproducible results
-4. **Foster Collaboration** — Create a shared ecosystem where domain experts contribute and benefit from collective capabilities
+- team manifests live under `agent_teams/<team>/team_config.yaml`
+- the installer copies the logical role config and supporting runtime files into `sciencehands/agents/config/...` and `sciencehands/agents/prompts/...` and MCP servers under `thes_mcp/...`
+- the generated overlay is tracked by a .gitignored, repository-owned manifest file (`.sciencehands-awesome-contrib.json`)
+- the active team and variation are recorded in `_active_team.json`
+- `unpack_sciencehands.py --restore` removes only paths owned by the overlay
+
+This is the behavior that the repo currently enforces in `scripts/unpack_sciencehands.py` and validated by the tests in `tests/test_unpack_sciencehands.py`.
 
 ---
 
-## Contributing
+## Notes on the catalog helper
 
-We welcome contributions from the scientific community. See the [Contributing Guide](CONTRIBUTING.md) for details on:
-- Skill specification format
-- Testing guidelines
-- Review process
+The `skill-search` helper is a lightweight stdlib-only discovery tool. It can point at a central `skills/` catalog and optionally merge in user-provided roots, returning structured JSON for catalog load or iterative search. It is intended to support environment-specific deployments without requiring a full package install.
 
 ---
 
 ## License
 
-Genesis Skills is licensed under the **Apache License, Version 2.0** — see [LICENSE](LICENSE).
+This repository is licensed under the Apache License, Version 2.0. See the root `LICENSE` file for details.
 
-Some skills under `skills/` are sourced from third parties. Where a `LICENSE`
-(or `LICENSE.txt`) file is present in a subdirectory, that license governs the
-contents of that subdirectory and supersedes the root license for that subtree.
-See [NOTICE](NOTICE) and the attribution file in each identified subtree for the
-licensing information supplied with that content.
-
-## Contact
-
-- **GitLab Issues**: [genesis/genesis-skills/issues](https://gitlab.osti.gov/genesis/genesis-skills/-/issues)
-- **Genesis Team**: genesis@osti.gov
-# genesis-skills

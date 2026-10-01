@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import json
+import importlib.util
+import subprocess
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+UNPACK_SCRIPT = REPO_ROOT / "scripts" / "unpack_sciencehands.py"
+OWNERSHIP_FILE = ".sciencehands-awesome-contrib.json"
+ACTIVE_TEAM_FILE = "_active_team.json"
+
+
+def _load_unpack_module():
+    module_path = REPO_ROOT / "scripts" / "unpack_sciencehands.py"
+    spec = importlib.util.spec_from_file_location("unpack_sciencehands", module_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"could not load {module_path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class ScienceHandsUnpackTests(unittest.TestCase):
+    def _target(self, root: Path) -> Path:
+        target = root / "sciencehands"
+        config_dir = target / "agents" / "config" / "cosolver"
+        prompt_dir = target / "agents" / "prompts" / "cosolver"
+        skills_dir = target / "skills" / "cosolver"
+        config_dir.mkdir(parents=True)
+        prompt_dir.mkdir(parents=True)
+        skills_dir.mkdir(parents=True)
+        (config_dir / "default.yaml").write_text(
+            "role: cosolver\noriginal: true\n", encoding="utf-8"
+        )
+        (prompt_dir / "system_prompt.j2").write_text(
+            "Built-in prompt\n", encoding="utf-8"
+        )
+        return target
+
+    def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        # Invoke the installer directly with the interpreter running these
+        # tests (guaranteed to have PyYAML), rather than through unpack.sh's
+        # `exec python3 ...`, which resolves whatever `python3` is first on
+        # PATH and may not have it installed.
+        return subprocess.run(
+            [sys.executable, str(UNPACK_SCRIPT), *arguments],
+            cwd=REPO_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_cfd_variation_is_materialized_alongside_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            config_dir = target / "agents" / "config" / "cosolver"
+            # The built-in default.yaml is never touched.
+            self.assertEqual(
+                (config_dir / "default.yaml").read_text(encoding="utf-8"),
+                "role: cosolver\noriginal: true\n",
+            )
+            self.assertEqual(
+                (config_dir / "cfd.yaml").read_bytes(),
+                (REPO_ROOT / "agent_teams" / "cfd" / "configs" / "cfd.yaml").read_bytes(),
+            )
+            self.assertTrue((config_dir / "cfd_scientist_agent.yaml").is_file())
+            self.assertTrue((config_dir / "parameter_tuning_agent.yaml").is_file())
+            self.assertTrue(
+                (
+                    target / "agents" / "prompts" / "cosolver" / "identity_classes"
+                    / "cfd_scientist_agent.j2"
+                ).is_file()
+            )
+            self.assertTrue(
+                (target / "skills" / "cfd_worker" / "cfd-case-setup" / "SKILL.md").is_file()
+            )
+            self.assertTrue((target / "skills" / "cfd_worker" / "gate.sh").is_file())
+            self.assertTrue(
+                (
+                    target.parent / "thes_mcp" / "third_party" / "hpc" / "mcp_server.py"
+                ).is_file()
+            )
+            self.assertFalse((target / "thes_mcp").exists())
+            self.assertFalse((target / "mcp" / "hpc").exists())
+
+            ownership = json.loads((target / OWNERSHIP_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(ownership["team"], "cfd")
+            self.assertEqual(ownership["variation_id"], "SH_CFD_TEAM_0")
+
+            active_team = json.loads((target / ACTIVE_TEAM_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(active_team["team"], "cfd")
+            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0")
+            self.assertEqual(active_team["role_config"], "cfd.yaml")
+            self.assertIn("parameter_tuning_agent", active_team["installed_identities"])
+
+    def test_variation_disables_an_identity_and_overrides_skills_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_1",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            config_dir = target / "agents" / "config" / "cosolver"
+            self.assertFalse((config_dir / "parameter_tuning_agent.yaml").exists())
+            ml_config = (config_dir / "machine_learning_agent.yaml").read_text(encoding="utf-8")
+            self.assertIn("skills_dir: skills/optimizer", ml_config)
+            self.assertNotIn("skills_dir: skills/ml_scientist", ml_config)
+
+    def test_switching_variation_removes_the_previously_installed_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+            arguments_common = (
+                "--team", "cfd", "--sciencehands-root", str(target), "--mode", "copy",
+            )
+            first = self._run(*arguments_common, "--variation", "SH_CFD_TEAM_0")
+            self.assertEqual(first.returncode, 0, first.stderr)
+            config_dir = target / "agents" / "config" / "cosolver"
+            self.assertTrue((config_dir / "parameter_tuning_agent.yaml").exists())
+
+            second = self._run(*arguments_common, "--variation", "SH_CFD_TEAM_1")
+
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertFalse((config_dir / "parameter_tuning_agent.yaml").exists())
+            self.assertTrue((config_dir / "cfd_scientist_agent.yaml").exists())
+
+    def test_team_without_variation_flag_uses_first_declared_variation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+
+            completed = self._run(
+                "--team", "cfd", "--sciencehands-root", str(target), "--mode", "copy"
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            active_team = json.loads((target / ACTIVE_TEAM_FILE).read_text(encoding="utf-8"))
+            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0")
+
+    def test_restore_removes_the_overlay_and_leaves_default_untouched(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+            install = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+            self.assertEqual(install.returncode, 0, install.stderr)
+
+            restored = self._run("--restore", "--sciencehands-root", str(target))
+
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            config_dir = target / "agents" / "config" / "cosolver"
+            self.assertEqual(
+                (config_dir / "default.yaml").read_text(encoding="utf-8"),
+                "role: cosolver\noriginal: true\n",
+            )
+            self.assertFalse((config_dir / "cfd.yaml").exists())
+            self.assertFalse((config_dir / "cfd_scientist_agent.yaml").exists())
+            self.assertFalse((target / "skills" / "cfd_worker").exists())
+            self.assertFalse((target.parent / "thes_mcp" / "third_party" / "hpc").exists())
+            self.assertFalse((target / OWNERSHIP_FILE).exists())
+            self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+
+    def test_restore_rejects_legacy_in_tree_mcp_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+            legacy_mcp = target / "thes_mcp" / "hpc"
+            shutil.copytree(REPO_ROOT / "mcp" / "hpc", legacy_mcp)
+            (target / OWNERSHIP_FILE).write_text(
+                json.dumps({"installed_paths": ["thes_mcp/hpc"]}) + "\n",
+                encoding="utf-8",
+            )
+
+            restored = self._run("--restore", "--sciencehands-root", str(target))
+
+            self.assertNotEqual(restored.returncode, 0)
+            self.assertIn("legacy MCP path is no longer supported", restored.stderr)
+            self.assertTrue(legacy_mcp.exists())
+
+    def test_unknown_team_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+
+            completed = self._run(
+                "--team", "missing", "--sciencehands-root", str(target), "--mode", "copy"
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn("unknown team", completed.stderr.lower())
+
+    def test_unknown_variation_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+
+            completed = self._run(
+                "--team", "cfd", "--variation", "NOT_A_REAL_VARIATION",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+
+    def test_unowned_skill_directory_is_not_replaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir))
+            local_file = target / "skills" / "cfd_worker" / "local-only.txt"
+            local_file.parent.mkdir(parents=True)
+            local_file.write_text("preserve me\n", encoding="utf-8")
+
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn("refusing to overwrite unowned path", completed.stderr)
+            self.assertEqual(local_file.read_text(encoding="utf-8"), "preserve me\n")
+
+    def test_symlinked_skills_root_is_rejected_without_touching_external_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root)
+            external = root / "external-skills"
+            worker = external / "cfd_worker"
+            worker.mkdir(parents=True)
+            marker = worker / "local-only.txt"
+            marker.write_text("outside target\n", encoding="utf-8")
+            shutil.rmtree(target / "skills")
+            (target / "skills").symlink_to(external, target_is_directory=True)
+
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn("symlink", completed.stderr.lower())
+            self.assertEqual(marker.read_text(encoding="utf-8"), "outside target\n")
+
+    def test_copy_failure_rolls_back_original_tree(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = self._target(Path(tmp_dir)).resolve()
+            original_copy2 = module.shutil.copy2
+
+            def fail_on_live_prompt(source, destination, *args, **kwargs):
+                destination_path = Path(destination)
+                if target in destination_path.parents and destination_path.suffix == ".j2":
+                    raise OSError("injected live-copy failure")
+                return original_copy2(source, destination, *args, **kwargs)
+
+            with mock.patch.object(module.shutil, "copy2", side_effect=fail_on_live_prompt):
+                with self.assertRaises(OSError):
+                    module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+
+            config_dir = target / "agents" / "config" / "cosolver"
+            self.assertEqual(
+                (config_dir / "default.yaml").read_text(encoding="utf-8"),
+                "role: cosolver\noriginal: true\n",
+            )
+            self.assertFalse((config_dir / "cfd.yaml").exists())
+            self.assertFalse((config_dir / "cfd_scientist_agent.yaml").exists())
+            self.assertFalse((target / OWNERSHIP_FILE).exists())
+            self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

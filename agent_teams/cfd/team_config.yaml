@@ -1,0 +1,99 @@
+# Team overlay manifest — declares which config/prompt/skill files this team
+# contributes, and which named "variations" (config ids) select/override a
+# subset of its identity classes. Installed via unpack_sciencehands.py.
+schema_version: 2
+team: cfd
+role: cosolver
+role_config: configs/cfd.yaml
+
+# One entry per identity class this team can install. `config`/`prompt` are
+# paths relative to this team directory.
+identity_classes:
+  cfd_scientist_agent:
+    config: configs/cfd_scientist_agent.yaml
+    prompt: identity_classes/cfd_scientist_agent.j2
+  machine_learning_agent:
+    config: configs/machine_learning_agent.yaml
+    prompt: identity_classes/machine_learning_agent.j2
+  parameter_tuning_agent:
+    config: configs/parameter_tuning_agent.yaml
+    prompt: identity_classes/parameter_tuning_agent.j2
+  data_analysis_agent:
+    config: configs/data_analysis_agent.yaml
+    prompt: identity_classes/data_analysis_agent.j2
+
+# Subagent system prompts referenced by cfd.yaml's cosolver_subagents. Always
+# installed, regardless of which variation is selected.
+prompts:
+  - prompts/cfd_analyst_system_prompt.j2
+  - prompts/cfd_architect_system_prompt.j2
+  - prompts/cfd_judge_system_prompt.j2
+  - prompts/cfd_worker_system_prompt.j2
+
+# Domain skill packs (each copied wholesale, plus auto-included _common skills
+# and a domain gate script — see unpack_sciencehands.py's _copy_common_skills).
+skill_packs:
+  - source: cfd_analyst
+    target: cfd_analyst
+    domain: cfd
+  - source: cfd_architect
+    target: cfd_architect
+    domain: cfd
+  - source: cfd_judge
+    target: cfd_judge
+    domain: cfd
+  - source: cfd_literature
+    target: cfd_literature
+    domain: cfd
+  - source: cfd_worker
+    target: cfd_worker
+    domain: cfd
+  - source: ml_scientist
+    target: ml_scientist
+    domain: ml
+  - source: optimizer
+    target: optimizer
+    domain: opt
+  - source: plan_verifier
+    target: plan_verifier
+    domain: cfd
+
+# Individual skills to copy from the repo's shared skills/ tree (source) into
+# the installed ScienceHands skills/ tree (target). Always installed.
+skills:
+  - source: exploratory-data-analysis
+    target: cosolver/exploratory-data-analysis
+
+# Standalone MCP server implementations to copy from the repo's shared mcp/
+# tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
+# by command templates via the {package_root} placeholder (direct script
+# path), not as a Python import — always installed.
+mcp_servers:
+  - source: hpc
+    target: third_party/hpc
+
+# A variation id (e.g. exported as SCIENCEHANDS_TEAM) selects which of this
+# team's identity classes get installed, and may override a subset of an
+# identity's fields (skills_dir, enabled, prompt, mcpServers).
+variations:
+  SH_CFD_TEAM_0:
+    description: >
+      Full CFD team: all four identity classes enabled, no overrides.
+    identities:
+      - cfd_scientist_agent
+      - machine_learning_agent
+      - parameter_tuning_agent
+      - data_analysis_agent
+  SH_CFD_TEAM_1:
+    description: >
+      Lean CFD team: parameter tuning is disabled, and the machine-learning
+      agent uses the optimizer skill pack instead of ml_scientist (demonstrates
+      both the "disable an identity" and "swap an identity's skills_dir"
+      override kinds).
+    identities:
+      - cfd_scientist_agent
+      - machine_learning_agent
+      - data_analysis_agent
+    overrides:
+      machine_learning_agent:
+        skills_dir: skills/optimizer
