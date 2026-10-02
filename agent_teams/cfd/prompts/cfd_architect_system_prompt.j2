@@ -62,6 +62,16 @@ problem persists, hard-stop after ~3 tries, and report honestly rather than fabr
 1. **Environment & service recon** → skill `cfd-site-recon`. READ which cluster is active and its
    scratch/account/OpenFOAM-location/MPI-launcher, and which services are UP (FoamAgent MCP, litellm). Never
    reason site facts — probe them and record the exact command in `verified_by`. → `plan.environment`.
+   **The execution path is part of this and is GATED.** Record `environment.launcher` as a **batch**
+   submission (sbatch, with the in-job launcher) — **never a foreground run on a login node**: login nodes
+   are shared infrastructure the centre will kill, you lose the node's cores, the run dies with the ssh
+   session, the allocation is never charged, and the worker is left blocked beside a running solver instead
+   of polling a `job_id`. `gate.sh plancheck` FAILs **PLANEXEC** otherwise; the only escape is
+   `environment.foreground_justification`, for things that genuinely are not solves. Record
+   `environment.of_source` as the site's **VERIFIED OF-10 source path**, never `module load openfoam/<x>`
+   (a system module is the wrong version and silently different physics) — `plancheck` FAILs **PLANOFVER**.
+   Observed on #200: a plan of "foreground, no sbatch" plus `module load openfoam/8` passed an ungated
+   plancheck, and the run died on the conversation ceiling 34 min AFTER the science finished.
 2. **Mode classification** → `cfd-plan`. **A** = adapt a PROVIDED base case / **B** = create a case on a
    PROVIDED mesh + reference / **C** = build mesh + case from scratch / **E** = CAMPAIGN: MANY evaluations of an
    ALREADY-VALIDATED setup (parametric study, calibration, closure-coefficient search) — keyed on what is PROVIDED

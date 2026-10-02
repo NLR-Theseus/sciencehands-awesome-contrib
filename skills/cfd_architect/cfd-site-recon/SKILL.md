@@ -66,3 +66,28 @@ VERIFY the OF-source before trusting it: `nersc_slurm_command("ls <of_bashrc> &&
   `default_cluster`/`default_account` is the canonical failure.)
 - **Do NOT write the sbatch script** — that is the worker (`cfd-hpc-site`). You resolve + record the facts.
 - **Do NOT assume FoamAgent is up** — probe it; a down FoamAgent changes the worker's plan (hand-author vs generate).
+
+## NEVER SYNCHRONOUS COMPUTE ON A LOGIN NODE — ALWAYS sbatch
+A real solve is **submitted as a batch job**, never run in the foreground on a login node. This is not a style
+preference:
+* **Login nodes are shared infrastructure.** The centre monitors them, kills the process, and can suspend the
+  account for repeat offences. That is the serious one.
+* **You lose the machine.** A login node gives you a couple of cores; a compute node gives the whole node. A
+  real case is simply not runnable there.
+* **It dies with the connection.** A foreground run is tied to the ssh session; a batch job survives.
+* **The allocation is never charged** — `sacct` shows nothing, so the work has no record.
+* **It blocks the agent.** Foreground means holding a turn open next to a running solver. With `sbatch` you
+  submit, get a `job_id` immediately, and poll cheaply — which is also the only way a campaign's
+  `--array` economics work at all.
+
+Observed on issue #200: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
+the solve itself took 5.5 minutes, and the conversation hit its 9000-second ceiling **34 minutes after the
+science was already finished** — with nothing committed and `sacct` empty. `gate.sh plancheck` now FAILs
+**PLANEXEC** on a foreground/login-node launcher unless `environment.foreground_justification` is set, which is
+reserved for things that genuinely are not solves (a sub-minute dry-run, a `checkMesh`).
+
+**And the OpenFOAM you name is part of this decision.** `module load openfoam/<x>` is a SYSTEM module: the wrong
+version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source. `gate.sh plancheck` FAILs
+**PLANOFVER** on a `module load openfoam` in `environment.of_source` — and note that marking `of_verified: true`
+because the module *exists* is not the same as it being the right version. That exact mistake shipped on #200
+(`module load openfoam/8-20210316`, `of_verified: true`).

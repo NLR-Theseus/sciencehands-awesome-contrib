@@ -296,6 +296,36 @@ def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
 mode=p.get("mode"); emit("PLANMODE", mode in ("A","B","C","E"), f"mode={mode}" if mode in ("A","B","C","E") else f"mode must be A/B/C/E (got {mode!r})")
 env=p.get("environment") or {}; need=[k for k in ("site","scratch","launcher") if not env.get(k)]; vb=env.get("verified_by") or []
 emit("PLANENV", (not need) and bool(vb), (f"site={env.get('site')} launcher={env.get('launcher')} ({len(vb)} verified_by cmds)") if (not need and vb) else f"environment unresolved: missing {need or ['verified_by']} — never guess site facts (Foam-Agent fabricated-defaults failure)")
+# --- PLANEXEC: HOW the solve will be submitted. A plan that schedules a real solve in the
+# FOREGROUND on a LOGIN NODE is not a style choice: login nodes are shared infrastructure
+# (centres kill the process and can suspend the account), you get a couple of cores instead
+# of a whole node, the run dies with the ssh session, the allocation is never charged, and the
+# AGENT is blocked babysitting the solver instead of polling a queue cheaply. Observed on
+# issue #200: the plan said "foreground, no sbatch", plancheck had no row for it and PASSed
+# 6/6, and the conversation hit its 9000s ceiling 34 minutes AFTER the science was finished.
+_lx=str(env.get("launcher","")).lower()
+_fg=any(k in _lx for k in ("foreground","login node","login-node","no sbatch","not slurm","not slurm-batch","local-only","interactive"))
+_batch=any(k in _lx for k in ("sbatch","srun","mpirun","slurm_submit","array"))
+_just=str(env.get("foreground_justification","")).strip()
+if _fg and not _just:
+    emit("PLANEXEC", False, f"launcher schedules a FOREGROUND/login-node run ({str(env.get('launcher',''))[:70]!r}) with no `environment.foreground_justification` — never synchronous compute on a login node: ALWAYS sbatch. Login nodes are shared (the centre kills it and can suspend the account), you lose the node's cores, the run dies with the ssh session, the allocation is not charged, and the agent is blocked waiting instead of polling a job_id. If this genuinely is not a solve (a <1min dry-run, a mesh check), say so in `foreground_justification`.")
+elif _fg and _just:
+    emit("PLANEXEC", True, f"foreground declared AND justified: {_just[:80]}")
+elif _batch:
+    emit("PLANEXEC", True, f"batch/parallel launcher declared: {str(env.get('launcher',''))[:60]}")
+else:
+    emit("PLANEXEC", False, f"launcher does not state HOW the solve is submitted ({str(env.get('launcher',''))[:60]!r}) — name the sbatch path (or justify a non-solve foreground run in `foreground_justification`)")
+# --- PLANOFVER: the OpenFOAM the plan commits to. `ofcheck` already FAILs a case that does
+# `module load openfoam` (a system module is the WRONG version -> invalid physics) but it runs
+# on the CASE, so a PLAN could declare openfoam/8 and pass. Observed on issue #200:
+# of_source="module load openfoam/8-20210316", of_verified=True ("the module exists"), PASSed.
+_ofs=str(env.get("of_source","")).lower()
+if "module load openfoam" in _ofs:
+    emit("PLANOFVER", False, f"plan commits to a SYSTEM OpenFOAM module ({str(env.get('of_source',''))[:60]!r}) — that is the WRONG version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or `source ~/OpenFOAM-10/etc/bashrc`). `of_verified:true` meaning 'the module exists' is not the same as the right version.")
+elif ("etc/bashrc" in _ofs) or _ofs.startswith("source "):
+    emit("PLANOFVER", True, f"OF source is a verified source path: {str(env.get('of_source',''))[:60]}")
+else:
+    emit("PLANOFVER", False, f"of_source does not resolve to a verified OF-10 source path ({str(env.get('of_source',''))[:60]!r}) — state the site's VERIFIED source, never a system module")
 inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
 emit("PLANASK", not ask, "no open must_ask" if not ask else f"{len(ask)} open must_ask question(s) — return NEEDS_INFO, do NOT hand off an under-specified plan")
 pm=p.get("physics_and_modeling") or {}
