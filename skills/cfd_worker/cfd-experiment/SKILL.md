@@ -359,3 +359,37 @@ a-priori checks): run **directly on the login node, serial, detached**
 the log/flag. Reserve `sbatch`/parallel for production-scale runs. Measured: identical information at
 ~1 min/cycle vs 15–40 min/cycle through the queue. This does NOT relax the never-synchronous-compute
 rule — the detach pattern is what preserves it.
+
+## Bounded sweep (this skill) vs iterative CAMPAIGN (`cfd-evaluator-build`)
+Both this skill and `cfd-evaluator-build` answer to "parameter sweep", so pick deliberately:
+
+| The task | Route |
+|---|---|
+| an **enumerated** list of values decided up front (e.g. SA `Cb1` over {0.128, 0.135, 0.142}) | **this skill** — one array, dry-run gated, report the N results |
+| an **iterative** search where the next points depend on the last results (calibration, optimisation, "find the best coefficients") | **`cfd-evaluator-build`** + `cfd-campaign-lib`, planned as **MODE E** by `cfd-campaign-design` |
+
+The distinction is whether the point list is **fixed before you start**. A bounded sweep is one array and done; a
+calibration is generations, and running generations through this skill means re-deriving the loop each time and
+spending an agent turn per case, which is what makes a long campaign unaffordable.
+
+If the task says *calibrate*, *optimise*, *find the best*, or implies more evaluations than you can enumerate,
+it is MODE E — say so and let the architect plan it, rather than starting an open-ended sweep here.
+
+## Where RAS model coefficients live — change them WITHOUT recompiling
+A turbulence model's constants (SA `Cb1`, `Cb2`, `sigmaNut`, `kappa`, `Cw2`, `Cv1`; kOmegaSST `a1`, `betaStar`, …)
+are **runtime-read dictionary entries**, not compiled constants. In OpenFOAM-10 they are optional entries in the
+RAS model's coefficient dictionary inside `constant/momentumTransport`, looked up with a
+`lookupOrDefault`-style read — so **adding an entry overrides the compiled default with no `wmake`**.
+
+This matters enormously for a sweep or a campaign: recompiling per evaluation costs minutes each and would
+dominate the whole budget. **Never reach for `cfd-code-modify` just to change a model constant** — that skill is
+for changing the model's *equations*, not its numbers.
+
+**VERIFY it took effect, do not assume.** The exact key name and nesting vary between OpenFOAM versions and
+models, and a mis-named entry is silently IGNORED — the solver runs happily with the compiled default and you
+get a sweep in which nothing actually changed. So before the full set:
+1. write the entry, run **one** short case at a clearly off-nominal value,
+2. confirm the QoI MOVED relative to the baseline (and/or that the solver echoes the value in its header),
+3. only then stage the rest.
+A sweep whose parameter never reached the solver is the most expensive kind of null result, because every case
+converges cleanly and the numbers all look reasonable.

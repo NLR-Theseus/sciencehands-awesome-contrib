@@ -31,6 +31,12 @@ Your turns go into building and proving this once, then **one turn per generatio
 plan hands you an unvalidated base case, **STOP and say so**: a campaign over a broken case is N wrong answers
 delivered confidently, which is worse than no answer. Validate one case through the normal path first.
 
+## Not every sweep is a campaign
+An **enumerated** list of values fixed before you start (3 values of one coefficient) is a bounded sweep —
+`cfd-experiment` handles that with one array and is the right route. This skill is for an **iterative**
+search where the next points depend on the last results. If the point list is fixed up front, you do not
+need an evaluator or generations.
+
 ## Step 1 — make the varied quantities RUNTIME-read
 This is the step that decides whether the campaign is affordable at all.
 

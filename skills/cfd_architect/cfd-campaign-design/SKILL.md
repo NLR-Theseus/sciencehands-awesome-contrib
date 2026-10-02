@@ -25,6 +25,18 @@ Not "is it hard" but **"is it the same validated setup many times?"**
 If the base case is not yet validated, **MODE E is not yet available.** Plan the single validating case first and
 say so. A campaign over an unvalidated case is N wrong answers.
 
+## Bounded sweep or iterative campaign? Decide it here
+If the point list is **fixed before the run starts** (an enumerated set of values), it is a bounded sweep:
+plan it as an ordinary MODE A/B/C task and let `cfd-experiment` run it as one array. MODE E is for an
+**iterative** search whose next points depend on the last results — a calibration, an optimisation, "find the best coefficients". Getting this wrong in either direction is costly: a bounded sweep dressed as a
+campaign pays for machinery it never uses, and a calibration dressed as a sweep re-derives its loop and
+spends an agent turn per case.
+
+Note that **changing a model CONSTANT needs no code modification** — SA `Cb1`, kOmegaSST `a1` and the rest
+are runtime-read entries in the RAS coefficient dict in `constant/momentumTransport`. Do not plan a
+`cfd-code-modify` phase for a coefficient calibration; that phase is only for changing the model's
+equations. Do plan the verification that the entry actually reached the solver (see `cfd-experiment`).
+
 ## Stay in lane
 You **decide and record**. You do not build the evaluator, write case directories, or submit jobs — the worker does
 that via `cfd-evaluator-build`. The reason is structural: you have no compute and no FoamAgent, so you cannot test
