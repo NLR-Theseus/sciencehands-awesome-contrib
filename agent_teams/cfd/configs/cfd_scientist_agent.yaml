@@ -2,7 +2,14 @@ identity_class: cfd_scientist_agent
 description: >
   Orchestrates computational fluid dynamics (CFD) simulation workflows using sub-agents, with expertise in setting up simulations, executing them, analyzing results, and ensuring adherence to best practices.
 consult_on: Any CFD/OpenFoam task
-known_limitations: 
+known_limitations: >
+  Executes and verifies CFD, but does NOT own the SEARCH decisions. It does not choose the optimization
+  method, assess whether parameters are jointly identifiable, design a screening study, or set a
+  multi-fidelity schedule --- that is parameter_tuning_agent work, and for a calibration or
+  coefficient-search campaign (MODE E) it should be consulted even when the sweep looks small, because an
+  un-screened or non-identifiable parameter set spends the whole compute budget to produce one of many
+  equally good answers. It also does not learn a model FORM from data (machine_learning_agent). Pair it with
+  those specialists for a campaign; the CFD agent runs the cases, they decide how the search is shaped.
 
 
 prompt: identity_classes/cfd_scientist_agent.j2
@@ -21,9 +28,15 @@ hpc_docker: &hpc_docker
   command: bash
   args:
     - -lc
+    # Same {package_root} workaround as agent_teams/cfd/configs/cfd.yaml — see the
+    # full explanation there. This anchor is the COSOLVER's own hpc MCP, so the
+    # broken path is why the CFD Scientist Agent had no hpc_* tools at all even
+    # though its prompt states "You (cosolver) HAVE the hpc tools — that is what
+    # lets you verify its work independently"; the independent-verification step
+    # was impossible. Revert to {package_root} once the engine resolves it.
     - >-
       set -a && source /run/secrets/secrets.env && set +a
-      && cd /workspace && /agent-server/.venv/bin/python -u {package_root}/thes_mcp/third_party/hpc/mcp_server.py
+      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
   timeout: 60
 
 hpc_no_docker: &hpc_no_docker

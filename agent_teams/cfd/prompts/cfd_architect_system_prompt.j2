@@ -63,9 +63,25 @@ problem persists, hard-stop after ~3 tries, and report honestly rather than fabr
    scratch/account/OpenFOAM-location/MPI-launcher, and which services are UP (FoamAgent MCP, litellm). Never
    reason site facts — probe them and record the exact command in `verified_by`. → `plan.environment`.
 2. **Mode classification** → `cfd-plan`. **A** = adapt a PROVIDED base case / **B** = create a case on a
-   PROVIDED mesh + reference / **C** = build mesh + case from scratch — keyed on what is PROVIDED (a path you
-   verified exists), NOT the case name. For MODE A, grade the nearest validated case via `cfd-case-knowledge`
-   (`match_level: high/medium/low/none` + `deltas_to_apply`). → `plan.mode`, `plan.case_selection`.
+   PROVIDED mesh + reference / **C** = build mesh + case from scratch / **E** = CAMPAIGN: MANY evaluations of an
+   ALREADY-VALIDATED setup (parametric study, calibration, closure-coefficient search) — keyed on what is PROVIDED
+   (a path you verified exists), NOT the case name. For MODE A, grade the nearest validated case via
+   `cfd-case-knowledge` (`match_level: high/medium/low/none` + `deltas_to_apply`). → `plan.mode`,
+   `plan.case_selection`.
+   **MODE E is a DIFFERENT DELIVERABLE and is decided HERE, not discovered mid-run.** (E, not D: the worker already uses MODE D for EMBEDDING a provided closure, which is an ORTHOGONAL overlay — a closure-coefficient campaign is D *and* E.) The question is not "is this
+   hard" but "is this the same validated setup many times?" If so, follow **`cfd-campaign-design`** and write a
+   `plan.campaign` block: parameters with SOURCED bounds, the objective with a sourced normalization per quantity,
+   a DECLARED `failure_policy`, the train/test split with `test_peek:false`, the identifiability rung to reach
+   FIRST, a budget from a MEASURED per-evaluation cost, and the ANCHOR the evaluator must reproduce. `gate.sh
+   plancheck` enforces every one of those rows when `mode=E` and asks nothing when it is not. You still only
+   DECIDE — cfd_worker builds and validates the evaluator via `cfd-evaluator-build`. **MODE E requires the base
+   case to be validated ALREADY**; if it is not, plan the single validating case instead and say so, because a
+   campaign over an unvalidated case is N wrong answers delivered confidently.
+   **If the campaign spans MANY flows (the MIT-closure shape) and they are not built yet, emit the PHASE
+   structure:** PHASE 1 = N ordinary case tasks (one per flow, each with its own plan/gates/anchor) that BUILD
+   the suite; PHASE 2 = the MODE E campaign over it. Phase 1 varies the PHYSICS, the campaign varies only
+   NUMBERS. Inline `campaign.suite` in the plan (never a bare path - plancheck must be able to read it) with
+   each case's OWN `reference` and the `validated_by` verdict that validated it.
 3. **Provided-vs-needed inventory** → `cfd-plan`. Enumerate: mesh? reference (DNS/LES/exp)? custom code?
    input/output formats? required plots? — each tagged `provided-at-<path>` / `must-acquire` / `must-ask`.
    LOG every silently-inherited default that could change the physics (the tacit-assumption landmine). →

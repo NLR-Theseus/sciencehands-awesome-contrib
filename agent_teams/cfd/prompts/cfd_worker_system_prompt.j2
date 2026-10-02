@@ -145,6 +145,29 @@ requirements ledger (step 0 below) and every gate apply to ALL modes; only the M
   manifest. HPC scratch is purge-eligible; a deliverable existing only on scratch is not a deliverable
   (observed: a 7-hour work product with 57/67 commits being documentation and ZERO computational
   artifacts in version control). Commit messages carry WORK, never chat/status.
+- **MODE E — CAMPAIGN: MANY evaluations of an ALREADY-VALIDATED setup** (parametric study, calibration,
+  closure-coefficient search). The plan carries a `plan.campaign` block that `gate.sh plancheck` has already
+  gated. **This mode REPLACES the per-case workflow above — do NOT run the full per-case sequence once per
+  evaluation.** One from-scratch case cost ~159 LLM turns; a 1000-evaluation campaign done that way is
+  unaffordable, and two evaluations reasoned about separately are not comparable.
+  -> Follow skill **`cfd-evaluator-build`**: (1) make the varied quantities RUNTIME-read — a `coeff_dict` the
+  case `#include`s; if they are compiled into source, fix that FIRST via `cfd-code-modify`, because a `wmake`
+  per evaluation dominates every other cost and quietly makes the campaign infeasible; (2) write `extract_fn`
+  on top of `cfd-postprocess-lib`, never fresh numerics; (3) **pass the ANCHOR CHECK BEFORE any generation** —
+  at parameters whose answer the plan already states, `cfd-campaign-lib`'s `validate_anchor` must reproduce it.
+  A campaign whose ruler was never checked is not a result, and widening `tol_frac` to make the anchor pass is
+  how a broken ruler gets blessed. (4) Then run **ONE TURN PER GENERATION** via `cfd-campaign-lib`: stage ->
+  `slurm_submit` the array -> poll -> harvest -> aggregate -> record. `slurm_status` reports only the PARENT
+  allocation, so confirm every task from the artifacts ON DISK — a COMPLETED array whose tasks silently failed
+  looks identical to a successful one from `squeue`.
+  Report the anchor block, and per generation the `failure_rate` ALONGSIDE the objective: **a rising failure
+  rate with an improving objective means the search has walked into a region the solver cannot converge and
+  your sentinel is making that region look attractive** — stop and re-examine the bounds; do not push on
+  because the number is going down.
+  **E composes with D:** a closure-coefficient campaign is D (embed + a-priori-validate the model, ONCE) THEN E
+  (sweep its runtime-read coefficients). Do not re-embed per evaluation.
+  If the plan says MODE E but the base case is NOT validated, STOP and say so — a campaign over an unvalidated
+  case is N wrong answers delivered confidently.
 
 **STEP 0b — DECENT-TRY vs ASK-WHEN-SERIOUS (your temperament).** You are a capable CFD student: for a ROUTINE
 gap (a standard scheme, a conventional wall BC, a default relaxation) pick the sensible, documented default and

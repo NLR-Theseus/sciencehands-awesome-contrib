@@ -293,7 +293,7 @@ try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"PLANJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
 p=d.get("plan") or {}
 def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
-mode=p.get("mode"); emit("PLANMODE", mode in ("A","B","C"), f"mode={mode}" if mode in ("A","B","C") else f"mode must be A/B/C (got {mode!r})")
+mode=p.get("mode"); emit("PLANMODE", mode in ("A","B","C","E"), f"mode={mode}" if mode in ("A","B","C","E") else f"mode must be A/B/C/E (got {mode!r})")
 env=p.get("environment") or {}; need=[k for k in ("site","scratch","launcher") if not env.get(k)]; vb=env.get("verified_by") or []
 emit("PLANENV", (not need) and bool(vb), (f"site={env.get('site')} launcher={env.get('launcher')} ({len(vb)} verified_by cmds)") if (not need and vb) else f"environment unresolved: missing {need or ['verified_by']} — never guess site facts (Foam-Agent fabricated-defaults failure)")
 inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
@@ -318,6 +318,129 @@ elif _ng==0:
     emit("PLANACCEPT", False, f"{len(acc)} acceptance criteria but NONE carry a reference/reference_definition/sanity_bounds — the judge has nothing concrete to recompute against; ground at least the primary QoI")
 else:
     emit("PLANACCEPT", True, f"{len(acc)} pre-declared acceptance criteria ({_ng} grounded)")
+
+# --- CAMPAIGN (MODE E) rows. CONDITIONAL: a plan with no campaign block is asked nothing.
+camp=p.get("campaign")
+if mode=="E" and not isinstance(camp,dict):
+    emit("CAMPBLOCK", False, "mode=E (CAMPAIGN) but plan.campaign is missing — the campaign must be DESIGNED and gated before the evaluator is built, not discovered during it")
+elif isinstance(camp,dict):
+    prm=camp.get("parameters") or {}
+    _bad=[k for k,v in prm.items() if not isinstance(v,dict) or not v.get("bounds") or not str(v.get("source","")).strip()]
+    emit("CAMPPARAM", bool(prm) and not _bad,
+         f"{len(prm)} parameter(s), all with sourced bounds" if (prm and not _bad)
+         else (f"parameter(s) {_bad} lack bounds or a source — an invented bound either excludes the truth or wanders somewhere unphysical" if prm else "campaign.parameters is empty — nothing to vary"))
+    obj=camp.get("objective") or {}
+    q=obj.get("quantities") or {}
+    _has_suite = camp.get("suite") is not None
+    # With a SUITE the reference lives PER CASE (each flow its own DNS value), so an
+    # objective-level reference is wrong there -- demanding one would FAIL a correct
+    # MIT-shape plan. normalization + source are required either way.
+    _qbad=[k for k,v in q.items() if not isinstance(v,dict) or ("reference" not in v and not _has_suite) or "normalization" not in v or not str(v.get("source","")).strip()]
+    _agg=obj.get("aggregate")
+    emit("CAMPOBJ", bool(q) and not _qbad and _agg in ("mean","rms","max"),
+         f"{len(q)} quantity(ies), sourced normalization, aggregate={_agg}" if (q and not _qbad and _agg in ("mean","rms","max"))
+         else (f"quantity(ies) {_qbad} missing " + ("normalization/source (a SUITE carries its reference PER CASE)" if _has_suite else "reference/normalization/source") + " — an un-normalized multi-quantity objective optimizes whichever has the biggest units" if _qbad else (f"aggregate must be mean|rms|max (got {_agg!r})" if q else "campaign.objective.quantities is empty")))
+    fp=obj.get("failure_policy") or {}
+    _fpok=fp.get("mode") in ("sentinel","skip","fail") and (fp.get("mode")!="sentinel" or isinstance(fp.get("value"),(int,float)))
+    emit("CAMPFAIL", _fpok,
+         f"failure_policy={fp.get('mode')}" + (f" value={fp.get('value')}" if fp.get("mode")=="sentinel" else "") if _fpok
+         else "failure_policy.mode must be sentinel|skip|fail (sentinel needs a numeric value) — at N=1000 a sentinel the search can EXPLOIT steers it INTO the failure region, because a sentinel looks like a good score")
+    sp=camp.get("split") or {}
+    _spok=bool(sp.get("train")) and bool(sp.get("test")) and sp.get("test_peek") is False
+    emit("CAMPSPLIT", _spok,
+         f"train={len(sp.get('train') or [])} test={len(sp.get('test') or [])} test_peek=false" if _spok
+         else "split needs non-empty train AND test plus test_peek:false — coefficients chosen with any sight of the test cases are not a result")
+    idn=camp.get("identifiability") or {}
+    emit("CAMPIDENT", idn.get("rung") in ("OAT","morris","sobol","jacobian_profile"),
+         f"identifiability rung={idn.get('rung')} run_first={idn.get('run_first')}" if idn.get("rung") in ("OAT","morris","sobol","jacobian_profile")
+         else "declare an identifiability rung (OAT|morris|sobol|jacobian_profile) — fitting non-identifiable coefficients spends a campaign to get one of many equally good answers")
+    bud=camp.get("budget") or {}
+    _cpe=bud.get("cost_per_eval_s")
+    _budok=isinstance(_cpe,(int,float)) and _cpe>0 and bool(str(bud.get("measured_from","")).strip())
+    emit("CAMPBUDGET", _budok,
+         f"cost_per_eval_s={_cpe} measured_from={bud.get('measured_from')}" if _budok
+         else "budget.cost_per_eval_s must be >0 AND carry measured_from — a budget derived from a GUESS is how a campaign gets killed at 60% with nothing to show (hpc-run: wall limit from MEASURED cost)")
+    # CAMPSUITE: only when the campaign spans a SUITE of cases (absent => single-case campaign, asked nothing)
+    st=camp.get("suite")
+    if st is not None:
+        _cases = st.get("cases") if isinstance(st,dict) else st
+        if isinstance(st,str):
+            emit("CAMPSUITE", False, f"campaign.suite is a bare path ({st!r}) — inline the case list (id/role/reference/validated_by) so plancheck can verify it; a path the gate cannot read is a suite nobody checked")
+        elif not isinstance(_cases,list) or not _cases:
+            emit("CAMPSUITE", False, "campaign.suite present but has no cases — phase 1 must BUILD and VALIDATE the suite before a campaign is planned over it")
+        else:
+            _qn=list((camp.get("objective") or {}).get("quantities") or {})
+            _ids=[c.get("id") for c in _cases if isinstance(c,dict)]
+            _prob=[]
+            for c in _cases:
+                if not isinstance(c,dict): _prob.append("non-mapping entry"); continue
+                cid=c.get("id") or "<no id>"
+                if not c.get("id"): _prob.append("entry with no id")
+                if c.get("role") not in ("train","test"): _prob.append(f"{cid}: role must be train|test")
+                if not str(c.get("validated_by","")).strip(): _prob.append(f"{cid}: no validated_by")
+                if not str(c.get("base_case","")).strip(): _prob.append(f"{cid}: no base_case path (a case with a validated_by must exist somewhere — the worker cannot stage from a name)")
+                _ref=c.get("reference") or {}
+                _miss=[q for q in _qn if q not in _ref]
+                if _miss: _prob.append(f"{cid}: no reference for {_miss}")
+            if len(set(_ids))!=len(_ids): _prob.append("duplicate case ids")
+            if not any((c.get("role")=="train") for c in _cases if isinstance(c,dict)): _prob.append("no train case")
+            _ntr=sum(1 for c in _cases if isinstance(c,dict) and c.get("role")=="train")
+            _nte=sum(1 for c in _cases if isinstance(c,dict) and c.get("role")=="test")
+            emit("CAMPSUITE", not _prob,
+                 f"suite of {len(_cases)} case(s): {_ntr} train / {_nte} test, each with its OWN reference and a validated_by" if not _prob
+                 else f"suite not demonstrably ready — {_prob[:4]}{' ...' if len(_prob)>4 else ''}. Each flow needs its OWN reference (one shared reference across different flows is not a comparison) and a named gate verdict; a campaign over an unvalidated case is N wrong answers")
+    anc=camp.get("anchor") or {}
+    _atol=anc.get("tol_frac")
+    _avals=[k for k in anc if k not in ("tol_frac","source")]
+    _ancok=bool(_avals) and isinstance(_atol,(int,float)) and _atol>0 and bool(str(anc.get("source","")).strip())
+    emit("CAMPANCHOR", _ancok,
+         f"anchor on {_avals} tol_frac={_atol}" if _ancok
+         else "anchor needs at least one known quantity value, a positive tol_frac, and a source — without it the evaluator cannot be verified, only believed")
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
+check_campaigncheck() { # CAMPAIGN result gate: the campaign's own provenance. plancheck gates the PLAN
+  # (bounds sourced, failure_policy declared, anchor DECLARED); this gates what actually HAPPENED: the anchor was
+  # RUN and passed, generations were recorded, the failure rate is reported, and the test set was evaluated at most
+  # once. "I checked the anchor" in prose is not a record. args: <manifest.json>
+  local M="$1"
+  echo "### gate.sh campaigncheck: $M"
+  [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
+  local out; out=$(python3 - "$M" <<'PY'
+import sys,json,os
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print(f"CAMPJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
+def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+c=d.get("campaign_result") or {}   # ONLY the result block; a plan spec is not a result
+if not c:
+    emit("CAMPRESULT", False, "no campaign_result block — a campaign's result must be recorded in the manifest, not only narrated")
+    sys.exit(0)
+a=c.get("anchor_result") or {}
+_rows=a.get("rows") or []
+_ap=a.get("anchor_pass")
+emit("CAMPANCHORRUN", _ap is True and bool(_rows),
+     f"anchor RUN and PASSED on {len(_rows)} quantity(ies)" if (_ap is True and _rows)
+     else "no executed anchor_result{anchor_pass,rows} — until the evaluator reproduces a KNOWN answer the campaign is a fast way to generate wrong numbers; a declared anchor that was never run is not a check")
+_tol=a.get("tol_frac")
+emit("CAMPANCHORTOL", isinstance(_tol,(int,float)) and _tol>0,
+     f"tol_frac={_tol} recorded" if isinstance(_tol,(int,float)) and _tol>0
+     else "anchor_result has no positive tol_frac — record the tolerance you judged 'reproduced' by; widening it later to make the anchor pass is how a broken ruler gets blessed")
+g=c.get("generations") or []
+_gbad=[i for i,x in enumerate(g) if not isinstance(x,dict) or "objective" not in x or "failure_rate" not in x]
+emit("CAMPGENS", bool(g) and not _gbad,
+     f"{len(g)} generation(s) recorded with objective + failure_rate" if (g and not _gbad)
+     else (f"generation(s) {_gbad} missing objective/failure_rate — a rising failure rate with an improving objective is the campaign's most dangerous signature and cannot be seen without both" if g else "no generations recorded"))
+_db=c.get("results_db")
+emit("CAMPDB", bool(_db) and os.path.exists(str(_db)),
+     f"results DB on disk: {_db}" if (_db and os.path.exists(str(_db)))
+     else f"results_db missing or not on disk ({_db!r}) — scratch is not storage and a campaign with no per-case record cannot be re-examined")
+_te=c.get("test_evaluations")
+if _te is not None:
+    emit("CAMPTEST", isinstance(_te,int) and _te<=1,
+         f"test set evaluated {_te} time(s)" if (isinstance(_te,int) and _te<=1)
+         else f"test set evaluated {_te} times — the test set is evaluated ONCE after theta* is frozen; repeated evaluation is test-peeking by instalments")
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
@@ -840,6 +963,36 @@ try:
 except Exception as e:
     print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
 rows = []
+# A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
+# turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the
+# per-model rows would FAIL every campaign and make it unpostable, so route it to its own rows
+# and defer the campaign's own provenance to `gate.sh campaigncheck`.
+# An empty dict is falsy, so a chained `or` silently dropped the mode-E case and sent it
+# down the per-model path ("no populated models" instead of "no campaign_result.best").
+_is_campaign = ("campaign_result" in m) or ((m.get("plan") or {}).get("mode") == "E")
+_cr = (m.get("campaign_result") or {}) if _is_campaign else None
+if _cr is not None:
+    _best = (_cr or {}).get("best") or {}
+    rows.append(("CAMPBEST", "PASS" if (_best.get("parameters") and _best.get("objective") is not None)
+                 else "FAIL",
+                 f"best parameter set recorded: {_best.get('parameters')} objective={_best.get('objective')}"
+                 if (_best.get("parameters") and _best.get("objective") is not None)
+                 else "campaign deliverable has no campaign_result.best{parameters,objective} — the claim of a "
+                      "campaign IS the chosen parameter set and its score; without both there is nothing to judge"))
+    _gens = (_cr or {}).get("generations") or []
+    rows.append(("CAMPHIST", "PASS" if _gens else "FAIL",
+                 f"{len(_gens)} generation(s) of history" if _gens
+                 else "no generation history — a single reported number cannot be distinguished from a lucky draw"))
+    rows.append(("CAMPGATE", "WARN",
+                 "run `gate.sh campaigncheck <manifest>` for the campaign's own provenance (anchor RUN, "
+                 "failure_rate per generation, results DB, test evaluated once) — this gate does not repeat it"))
+    _plot = ((m.get("deliverable") or {}).get("plot")) or (_cr or {}).get("plot")
+    rows.append(("PLOT", "PASS" if _plot else "FAIL",
+                 f"plot recorded: {_plot}" if _plot
+                 else "no plot recorded — a campaign needs its objective history/landscape shown, not only a number"))
+    for r in rows:
+        print("%s\t%s\t%s" % r)
+    sys.exit(0)
 models = m.get("models", {}) or {}
 present = {k: v for k, v in models.items() if v and (v.get("case_dir") or v.get("cf_csv") or v.get("job_id"))}
 if not present:
@@ -1555,6 +1708,7 @@ mode="${1:-}"; shift || true
 case "$mode" in
   case)          check_case "$@";;
   plancheck)     check_plancheck "$@";;
+  campaigncheck) check_campaigncheck "$@";;
   litcheck)      check_litcheck "$@";;
   contractcheck) check_contractcheck "$@";;
   meshcheck)     check_meshcheck "$@";;
@@ -1578,7 +1732,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> | gate.sh litcheck <literature.json> | gate.sh contractcheck <method_contract.json> | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> | gate.sh reportcheck <deliverable_text> <manifest.json> | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows) | gate.sh campaigncheck <manifest.json> | gate.sh litcheck <literature.json> | gate.sh contractcheck <method_contract.json> | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> | gate.sh reportcheck <deliverable_text> <manifest.json> | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

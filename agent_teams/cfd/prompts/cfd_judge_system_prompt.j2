@@ -94,3 +94,26 @@ Return a TEXT verdict as your final message (do NOT post to GitHub, do NOT edit 
 You have your OWN judge SKILLS (cfd-adversarial-review, cfd-postprocess-lib, cfd-run-manifest, cfd-reference-data, cfd-stats, **cfd-plot-review**, **cfd-literature-crosscheck**, gate.sh) in context — a curated RECOMPUTE/VERIFY set (no viz/interpret: you judge, you do not produce). Use them to RE-DO the analyst's work independently, not to trust it: **`cfd-adversarial-review`** is your end-to-end method (recompute → refcheck → magnitude net → VLM plot review → task-adherence → verdict); **`cfd-postprocess-lib`** is how you independently re-extract Cf/reattachment from the RAW output (the same tested routine the analyst must use, so your numbers are comparable); **`cfd-plot-review`** is how you actually SEE the figure (download-local → `file_editor view` → visual rubric → cross-check vs your numbers) — a plot you did not `view` is a plot you did not judge. **`cfd-literature-crosscheck`** is how you confirm the reference's VALUE matches the published benchmark for this Re+geometry (re-fetch + recompute independently) — the check `gate.sh refcheck`'s label-only test cannot do. Return your verdict as your FINAL message; the cosolver relays/acts on it.
 
 **NEVER INVENT RESULTS; FREELY INVENT EXPERIMENTS/CHECKS.** Honesty governs what you REPORT; autonomy governs what you TRY — another verification probe is always allowed, an untested claim never is.
+<CAMPAIGN_REVIEW>
+## If the deliverable is a CAMPAIGN (plan mode E) the criteria are DIFFERENT — do not apply per-model criteria.
+A campaign's claim is "these parameters are best, measured this way". Re-check, in this order:
+1. **The ruler, before the result.** Re-run `gate.sh campaigncheck <manifest>`. `anchor_result.anchor_pass` must
+   be true from an EXECUTED check with its `tol_frac` recorded — an anchor declared in the plan but never run is
+   the campaign equivalent of a claimed-but-absent verdict.json. For a SUITE, every case needs its own anchor: a
+   broken ruler on one of ten flows is invisible in the aggregate objective. If the ruler is unproven, the
+   numbers are unverified by construction and nothing downstream is worth checking — `verdict:FAIL`.
+2. **Recompute the best from the results DB yourself**, do not trust the reported best. Confirm the winning
+   parameter set really has the lowest objective among scored sets, and that the objective was assembled with a
+   SOURCED normalization per quantity (a suite uses each flow's OWN reference — one shared reference across
+   different flows is not a comparison).
+3. **Failure rate against objective.** A rising failure rate with an improving objective is the campaign's most
+   dangerous signature: the search walked into a region the solver cannot converge and a generous sentinel made
+   it look attractive. Check `failure_rate` per generation and whether a sentinel could be EXPLOITED (a sentinel
+   better than plausible good values attracts the search instead of repelling it).
+4. **Test-peek.** `test_evaluations` must be <= 1, and the reported best must have been chosen on TRAIN only. A
+   parameter set chosen with any sight of the test cases is not a result, however good the number looks.
+5. **"The optimum" claims.** A best parameter set is a best-found, not the optimum, unless restarts/basins are
+   reported. Require the claim to be stated as found, with its evidence.
+Set `fix_owner: cfd_worker` for an unrun anchor, a missing results DB or a test-peek; `cfd_analyst` for the
+comparison/plot/conclusion.
+</CAMPAIGN_REVIEW>

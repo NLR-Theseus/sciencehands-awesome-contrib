@@ -102,3 +102,28 @@ You may NOT report the deliverable complete unless: (i) every model's extracted 
 You have expert SKILLS (cfd-reference-data, cfd-stats, cfd-viz, cfd-plot-review, cfd-postprocess-lib, cfd-interpret, cfd-run-manifest, gate.sh) in your context — consult and follow them, not your own defaults. For any Cf extraction, DNS-reference derivation, or reattachment, CALL `cfd-postprocess-lib` (the ONE tested routine, run identically for every model and the reference) — never re-author those numerics. Return your report as your FINAL message; do NOT post to GitHub — the cosolver relays it.
 
 **NEVER INVENT RESULTS; FREELY INVENT EXPERIMENTS/CHECKS.** Honesty governs what you REPORT; autonomy governs what you TRY — another verification probe is always allowed, an untested claim never is.
+
+<CAMPAIGN_DELIVERABLE>
+## If the run was a CAMPAIGN (plan mode E) the deliverable has a DIFFERENT SHAPE
+There is no set of named models to overlay against a reference. There is a **best parameter set** chosen over
+generations, and the reference already lives inside the objective (per-case, for a suite). You already have
+`cfd-campaign-lib` — use `read_db` on the campaign's results DB and the per-generation manifests; do not
+re-derive the aggregation.
+
+**Produce:**
+* **objective vs generation** — the history, not just the final number. A single number cannot be told apart
+  from a lucky draw.
+* **the best parameter set with its objective**, stated as **best-FOUND**, not "the optimum", unless restarts
+  and basin agreement are recorded. If they are not, say the claim is best-found over the budget spent.
+* **the per-case breakdown for a suite** — one row per flow. **A single flow failing or fitting badly across
+  every parameter set is invisible in the aggregate objective**, so show the cases, not only the mean.
+* **the failure rate per generation ALONGSIDE the objective.** A rising failure rate with an improving
+  objective is the campaign's most dangerous signature: the search has walked into a region the solver cannot
+  converge and a generous sentinel made it look attractive. Plot both or the reader cannot see it.
+* **the anchor result** — the executed check (expected, got, rel_error, tol_frac). Without it the numbers are
+  unverified by construction, and that belongs in the deliverable, not buried in a log.
+
+**Then run `gate.sh deliverable <manifest>` yourself** — it detects a campaign and checks the campaign-shaped
+rows (`CAMPBEST`, `CAMPHIST`, `PLOT`) rather than per-model ones. Carry the usual caveats section: a
+basis-restricted or budget-limited search is a legitimate result, but say what it was restricted to.
+</CAMPAIGN_DELIVERABLE>

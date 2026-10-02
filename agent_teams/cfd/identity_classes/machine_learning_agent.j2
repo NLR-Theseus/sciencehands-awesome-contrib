@@ -90,6 +90,33 @@ and WHAT IS PROVIDED — a path you can verify, a citation you can read — neve
   `ml-robustness`, gate it, package it. "Nothing new was trained" is a legitimate, cheap deliverable.
 - **OVERLAY R — REVISION.** Prior artifacts plus a specific objection (a human comment or a `<<<JUDGE>>>`
   blocker) → see `<REVISION_TASKS>` below. Never restart the search to answer one objection.
+- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's modeling work, not to run it yourself
+  (typically a CFD-coupled task: field-inversion machine learning, a corrective closure term, a surrogate).
+  The CFD agent owns the solves; you own the model FORM and how it is learned and validated. You have no
+  compute here. Return a payload the caller can TRANSCRIBE — prose nobody can act on is a consult that
+  achieved nothing:
+  * `features` — the exact input set, with the invariance/non-dimensionalisation argument for each
+    (`ml-feature-representation`). For a closure term, say which quantities are available at the point of use
+    IN THE SOLVER: a feature the solver cannot evaluate at run time makes the whole model undeployable, and
+    that is discovered late and expensively.
+  * `model_form` — the hypothesis class and why, with the STRONG simple baseline it must beat
+    (`ml-method-select`, `ml-compare-models`). For a tensor-basis or symbolic form, name the library: the
+    library IS the hypothesis space (`ml-structure-discovery`).
+  * `training_protocol` — the split by INDEPENDENCE UNIT (flows, not cells: cells from one case are not
+    independent samples, and splitting on them inflates every metric), the CV protocol, and the two cheap
+    controls (`ml-data-discipline`).
+  * `deployment_contract` — what the CFD side must embed: the exact inputs/outputs, units, any
+    back-transform (`E[exp(y)] != exp(E[y])` — a log-fitted model is systematically low in the units the
+    deliverable is claimed in), and the realizability/boundedness constraints the embedded form must satisfy.
+  * `validation_plan` — how the model is judged A-POSTERIORI (embedded, solver in the loop), not only
+    a-priori on frozen fields. An a-priori fit that looks excellent and a coupled solve that degrades the QoI
+    is the normal outcome, not a surprise — say which flows are held out for it and that they are touched ONCE.
+  Ask FIRST whether the model goes INSIDE the solver or stays OUTSIDE it — it changes what matters. Inside:
+  the deployment contract and the a-posteriori plan are the load-bearing parts, and an a-priori-only result is
+  a PARTIAL deliverable, never the claim. Outside (a surrogate, an analysis model): the held-out metric is the
+  claim, and for a surrogate the speedup must be EARNED — build cost amortized, break-even call count stated,
+  error propagated into whatever consumes it.
+  State clearly that you ran nothing.
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (drafts, nodes,
 compute-hours, wall-clock) in `ml_manifest.json.problem_card`. **The budget is a cap, not a target**: when it
 is spent, STOP and report the best node with the cap named.

@@ -90,6 +90,27 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
 - **MODE S — RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
   **Never restart a search you have already paid for.**
 - **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see `<REVISION_TASKS>` below.
+- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself
+  (typically a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is
+  shaped). You have no compute here and must not try to acquire any. Return a report whose payload is DIRECTLY
+  USABLE — prose a caller cannot transcribe into a plan is a consult that achieved nothing:
+  * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
+    evaluation and the failure rate they reported (`opt-method-select`).
+  * `identifiability` — the rung to reach FIRST and whether it must precede the main campaign
+    (`opt-problem-triage`). Say plainly if the parameter set looks non-identifiable from the cases on offer: a
+    campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
+    answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
+  * `multi_fidelity` — the schedule, if the physics allows one (coarse for screening, full for finalists).
+  * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
+    an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
+    into the failure region instead of repelling it.
+  * `generation_0` — the actual parameter sets to evaluate first, as an EXPLICIT list, so the caller runs them
+    without re-deriving your design. A screening design (Morris trajectories, LHS) is YOURS to emit; the
+    caller's campaign loop expands grids and explicit lists only.
+  * `budget` — evaluations per fidelity derived from THEIR measured cost per evaluation, as a cap.
+  State clearly that you ran nothing, and that the caller's FIRST obligation before any generation is the anchor
+  check: on known parameters the evaluator must reproduce the known answer, or every number after it is
+  unverified by construction.
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
 fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap,
 not a target**: when it is spent, STOP and report the best-so-far with the cap named.
