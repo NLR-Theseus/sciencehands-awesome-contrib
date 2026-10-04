@@ -1,0 +1,1519 @@
+#!/usr/bin/env python3
+"""cfd-tuning-lib — the parameter_tuning specialist's search machinery as ONE tested library.
+
+WHY THIS EXISTS
+    On issue #216 the specialist wrote six ad-hoc scripts (gen_screen_design, analyze_screen,
+    cmaes_propose, cmaes_update, two smoke tests). They worked, but every campaign would
+    re-derive them, and two campaigns run with different loops are not comparable. This module
+    is those scripts as one library with planted-answer tests, so that:
+
+      * the parameter_tuning identity CONFIGURES it by writing contracts/design.contract.json
+        (STUDY_RECORD_SPEC §6) and may run `screen` / `identify` itself;
+      * the cfd_worker CALLS it once per generation (`ask` -> array job -> `tell`) and never
+        writes optimizer code;
+      * NO LLM sits inside any loop. Everything here is deterministic for a seed.
+
+WHAT IT DOES NOT DO
+    It never talks to the cluster and never stages cases: that is campaign_lib (staging, array
+    script, harvest, results_db). It never defines "best" on its own: the incumbent is ALWAYS
+    `campaign_lib.incumbent` over the whole results_db (screen rows included); the optimizer's
+    internal best is bookkeeping for stall detection and nothing more.
+
+CONVENTIONS
+    parameters  : the contract form {name: {"nominal": x, "bounds": [lo, hi], ...}}, contract order
+    rows        : results_db rows (STUDY_RECORD_SPEC §4): eval_id, phase, generation, fidelity,
+                  params, objective, feasible, status ...  A failed case has objective null and
+                  feasible false. The latest row per eval_id wins (resume may duplicate).
+    xn          : a parameter vector normalized to [0, 1] per bound (CMA-ES) or [-1, 1]
+                  (Hessian), so coefficients of different scale are comparable.
+
+PENALTY FOR INFEASIBLE ROWS (documented contract)
+    In `cmaes_tell` an infeasible row receives objective = 1.10 x (worst FEASIBLE objective in
+    the same generation). Bad enough that CMA-ES steers away, bounded so it cannot flatten the
+    landscape the way an extreme sentinel does (opt-objective-design §7, opt-constraints §2).
+    A generation with NO feasible row is not fed to the optimizer at all; it is recorded and
+    `stop_check` fires the feasibility_collapse rule.
+
+THE UNDERDETERMINATION GUARD
+    A full quadratic + pairwise-interaction model in m variables has 1 + 2m + m(m-1)/2
+    coefficients. `identifiability` NEVER fits it with fewer feasible points than that count
+    plus `min_points_per_param`; it reports status "underdetermined" with a recommendation
+    instead of printing an eigendecomposition that is pure interpolation.
+
+CLI (JSON in / JSON out, so a worker can call it from bash)
+    python3 tuning_lib.py selftest
+    python3 tuning_lib.py screen   --contract C.json [--out design.json]
+    python3 tuning_lib.py identify --contract C.json --db results_db.jsonl [--out verdict.json]
+    python3 tuning_lib.py ask      --contract C.json --db results_db.jsonl --state S.pkl [--verdict V.json] [--array-width 4] [--out cands.json]
+    python3 tuning_lib.py tell     --contract C.json --db results_db.jsonl --state S.pkl [--baseline B.json] [--array-width 4]
+    python3 tuning_lib.py stop     --contract C.json --db results_db.jsonl [--state S.pkl] [--baseline B.json]
+    python3 tuning_lib.py bounds   --contract C.json --db results_db.jsonl
+    python3 tuning_lib.py contract-check C.json [--baseline B.json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import importlib
+import importlib.metadata
+import importlib.util
+import json
+import math
+import os
+import pickle
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+__version__ = "1.0.0"
+SCHEMA_VERSION = 1
+
+PENALTY_FACTOR = 1.10              # infeasible row -> 1.10 x worst feasible objective of the generation
+DEFAULT_SIGMA0 = 0.25              # initial step in normalized [0,1] space (opt-method-select §3)
+RESTART_SIGMA_FACTOR = 1.5
+RESTART_POPSIZE_FACTOR = 1.5
+MAX_SIGMA0 = 0.5
+FLAT_FRAC = 0.01                   # mu* <= 1% of the largest mu*  => NOT IDENTIFIABLE
+FLAT_EIG_FRAC = 0.01               # |lambda_min| < 1% of |lambda_max| => flat joint direction
+DIRECTION_COMPONENT_MIN = 0.15     # eigenvector components below this are not reported
+NOT_IDENTIFIABLE = "NOT IDENTIFIABLE (fix at literature value)"
+STOP_RULE_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
+STOP_PRECEDENCE = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3}
+DEFAULT_LIBRARY_CALLS = ["tuning_lib.screen_design", "tuning_lib.identifiability", "tuning_lib.cmaes_ask",
+                         "tuning_lib.cmaes_tell", "tuning_lib.stop_check", "tuning_lib.bound_report"]
+CONTRACT_REQUIRED = ("schema", "producer", "identity_class", "for_handoff", "produced_at", "parameters",
+                     "frozen", "objective", "screen", "optimizer", "stop_rules", "anchor",
+                     "bounds_protocol", "confirmation", "failure_policy", "library_calls")
+
+
+class TuningError(RuntimeError):
+    """A design is incomplete, inconsistent or statistically unsupported. Never silently defaulted."""
+
+
+# ============================================================================ dependencies (lazy)
+_DEPS: dict = {}
+_PIP_TRIED = False
+_DEP_SPECS = (("numpy", "numpy"), ("SALib", "SALib"), ("scipy", "scipy"), ("cma", "cma"))
+
+
+def _try_import_deps():
+    missing = []
+    importlib.invalidate_caches()
+    for pip_name, mod_name in _DEP_SPECS:
+        if mod_name in _DEPS:
+            continue
+        try:
+            _DEPS[mod_name] = importlib.import_module(mod_name)
+        except ImportError:
+            missing.append(pip_name)
+    return missing
+
+
+def ensure_deps(install=True):
+    """Import numpy, SALib, scipy, cma. On ImportError run `python -m pip install --quiet SALib scipy cma`
+    ONCE and re-import; otherwise raise a TuningError naming the missing package(s)."""
+    global _PIP_TRIED
+    missing = _try_import_deps()
+    if missing and install and not _PIP_TRIED:
+        _PIP_TRIED = True
+        sys.stderr.write(f"[tuning_lib] installing missing package(s) {missing}: "
+                         f"{sys.executable} -m pip install --quiet SALib scipy cma\n")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "SALib", "scipy", "cma"], check=False)
+        missing = _try_import_deps()
+    if missing:
+        raise TuningError(f"missing Python package(s) {missing}; install with: "
+                          f"{sys.executable} -m pip install SALib scipy cma")
+    return _DEPS
+
+
+def _np():
+    return ensure_deps()["numpy"]
+
+
+def dep_versions():
+    d = ensure_deps()
+    try:
+        salib_v = importlib.metadata.version("SALib")   # SALib has no __version__ attribute
+    except Exception:  # pragma: no cover
+        salib_v = "unknown"
+    return {"tuning_lib": __version__, "numpy": d["numpy"].__version__, "scipy": d["scipy"].__version__,
+            "SALib": salib_v, "cma": d["cma"].__version__}
+
+
+# ============================================================================ campaign_lib bridge
+_CL = None
+_CL_SEARCHED = False
+_CL_WARNED = False
+
+
+def _campaign_lib():
+    """Locate the installed campaign_lib (import path, $CAMPAIGN_LIB, sibling skill dir, same dir). None if absent."""
+    global _CL, _CL_SEARCHED
+    if _CL_SEARCHED:
+        return _CL
+    _CL_SEARCHED = True
+    try:
+        _CL = importlib.import_module("campaign_lib")
+        return _CL
+    except ImportError:
+        pass
+    here = Path(__file__).resolve().parent
+    candidates = []
+    env = os.environ.get("CAMPAIGN_LIB")
+    if env:
+        p = Path(env)
+        candidates.append(p / "campaign_lib.py" if p.is_dir() else p)
+    candidates += [here.parent / "cfd-campaign-lib" / "campaign_lib.py", here / "campaign_lib.py"]
+    for c in candidates:
+        if c.is_file():
+            spec = importlib.util.spec_from_file_location("campaign_lib", str(c))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            sys.modules.setdefault("campaign_lib", mod)
+            _CL = mod
+            return _CL
+    return None
+
+
+def _warn_no_cl(what):
+    global _CL_WARNED
+    if not _CL_WARNED:
+        _CL_WARNED = True
+        sys.stderr.write(f"[tuning_lib] campaign_lib not found; using built-in fallback for {what} "
+                         f"(set $CAMPAIGN_LIB to the installed campaign_lib.py)\n")
+
+
+def db_rows(path):
+    """All rows of a results_db.jsonl via campaign_lib.read_db (fallback: plain JSONL read)."""
+    cl = _campaign_lib()
+    if cl is not None and hasattr(cl, "read_db"):
+        return cl.read_db(path)
+    _warn_no_cl("read_db")
+    p = Path(path)
+    if not p.is_file():
+        return []
+    return [json.loads(ln) for ln in p.read_text().splitlines() if ln.strip()]
+
+
+def db_append(path, row):
+    """Append one row via campaign_lib.db_append (or campaign_lib.record); fallback: JSONL append."""
+    cl = _campaign_lib()
+    if cl is not None:
+        if hasattr(cl, "db_append"):
+            return cl.db_append(path, row)
+        if hasattr(cl, "record"):
+            return cl.record(path, row)
+    _warn_no_cl("db_append")
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    return str(p)
+
+
+def _is_feasible(row):
+    if not row.get("feasible", False):
+        return False
+    obj = row.get("objective")
+    if obj is None or isinstance(obj, bool):
+        return False
+    try:
+        return math.isfinite(float(obj))
+    except (TypeError, ValueError):
+        return False
+
+
+def _latest_rows(rows):
+    """eval_id -> row, the LAST occurrence wins (a resumed generation may re-record a case)."""
+    if isinstance(rows, (str, Path)):
+        rows = db_rows(rows)
+    out = {}
+    for r in rows:
+        eid = r.get("eval_id")
+        if eid is None:
+            raise TuningError(f"results_db row without eval_id: {r!r}")
+        out[eid] = r
+    return out
+
+
+def incumbent(rows, fidelity=None):
+    """The feasible row with the minimum objective at `fidelity` (None = any). campaign_lib.incumbent when present.
+    THERE IS NO OTHER DEFINITION OF 'BEST' (STUDY_RECORD_SPEC §4)."""
+    if isinstance(rows, (str, Path)):
+        rows = db_rows(rows)
+    cl = _campaign_lib()
+    if cl is not None and hasattr(cl, "incumbent"):
+        try:
+            return cl.incumbent(rows, fidelity)
+        except TypeError:
+            pass
+    best = None
+    for r in _latest_rows(rows).values():
+        if fidelity is not None and r.get("fidelity") != fidelity:
+            continue
+        if not _is_feasible(r):
+            continue
+        if best is None or float(r["objective"]) < float(best["objective"]):
+            best = r
+    return best
+
+
+def _row_summary(row):
+    if row is None:
+        return None
+    return {"eval_id": row.get("eval_id"), "objective": row.get("objective"), "fidelity": row.get("fidelity"),
+            "phase": row.get("phase"), "generation": row.get("generation")}
+
+
+# ============================================================================ parameters
+def _param_table(parameters):
+    """Contract-form parameters -> (names, nominal, lb, ub) in contract order, validated."""
+    if not isinstance(parameters, dict) or not parameters:
+        raise TuningError("parameters must be a non-empty mapping {name: {nominal, bounds}}")
+    names, nom, lb, ub = [], [], [], []
+    for n, spec in parameters.items():
+        if not isinstance(spec, dict) or "bounds" not in spec:
+            raise TuningError(f"parameter {n!r} needs {{'nominal': x, 'bounds': [lo, hi]}}")
+        b = spec["bounds"]
+        if not (isinstance(b, (list, tuple)) and len(b) == 2):
+            raise TuningError(f"parameter {n!r}: bounds must be [lo, hi]")
+        lo, hi = float(b[0]), float(b[1])
+        if not lo < hi:
+            raise TuningError(f"parameter {n!r}: bounds [{lo}, {hi}] need lo < hi")
+        if spec.get("nominal") is None:
+            raise TuningError(f"parameter {n!r}: nominal is required")
+        x = float(spec["nominal"])
+        if not lo <= x <= hi:
+            raise TuningError(f"parameter {n!r}: nominal {x} outside bounds [{lo}, {hi}]")
+        names.append(n)
+        nom.append(x)
+        lb.append(lo)
+        ub.append(hi)
+    return names, nom, lb, ub
+
+
+def _xvec(row, names, np):
+    try:
+        return np.array([float(row["params"][n]) for n in names])
+    except KeyError as e:
+        raise TuningError(f"row {row.get('eval_id')!r} lacks parameter {e.args[0]!r}") from None
+
+
+# ============================================================================ screen design
+def screen_design(parameters, n_morris_traj, n_lhs, seed, levels=4):
+    """Morris trajectories (SALib) + Latin hypercube (scipy.stats.qmc) + the nominal anchor point.
+
+    Returns a list of {eval_id, phase, source, params, ...}: "anchor_nominal" first, then
+    "screen_morris_NN" (n_morris_traj*(k+1) points, trajectory-ordered) and "screen_lhs_NN".
+    Deterministic for a seed. Morris trajectory membership is in "trajectory".
+    """
+    deps = ensure_deps()
+    np = deps["numpy"]
+    from SALib.sample import morris as morris_sample
+    from scipy.stats import qmc
+
+    names, nominal, lb, ub = _param_table(parameters)
+    k = len(names)
+    n_morris_traj, n_lhs, levels = int(n_morris_traj), int(n_lhs), int(levels)
+    if n_morris_traj < 0 or n_lhs < 0:
+        raise TuningError("n_morris_traj and n_lhs must be >= 0")
+    if levels < 2:
+        raise TuningError("levels must be >= 2")
+    lb_a, ub_a = np.array(lb), np.array(ub)
+
+    out = [{"eval_id": "anchor_nominal", "phase": "anchor", "source": "nominal",
+            "params": {n: float(v) for n, v in zip(names, nominal)}}]
+    if n_morris_traj:
+        problem = {"num_vars": k, "names": names, "bounds": [[l, u] for l, u in zip(lb, ub)]}
+        X = morris_sample.sample(problem, N=n_morris_traj, num_levels=levels, seed=int(seed))
+        if X.shape != (n_morris_traj * (k + 1), k):
+            raise TuningError(f"SALib returned a Morris design of shape {X.shape}, expected {(n_morris_traj*(k+1), k)}")
+        for i, row in enumerate(X):
+            out.append({"eval_id": f"screen_morris_{i:02d}", "phase": "screen", "source": "morris",
+                        "trajectory": i // (k + 1),
+                        "params": {n: float(v) for n, v in zip(names, np.clip(row, lb_a, ub_a))}})
+    if n_lhs:
+        unit = qmc.LatinHypercube(d=k, seed=int(seed)).random(n=n_lhs)
+        X = lb_a + unit * (ub_a - lb_a)
+        for i, row in enumerate(X):
+            out.append({"eval_id": f"screen_lhs_{i:02d}", "phase": "screen", "source": "lhs",
+                        "params": {n: float(v) for n, v in zip(names, row)}})
+    return out
+
+
+# ============================================================================ identifiability
+def identifiability(rows, parameters, active_frac=0.10, min_points_per_param=5, levels=4,
+                    noise_floor=None, flat_frac=FLAT_FRAC):
+    """Morris elementary effects (individual) + local-quadratic Hessian eigenstructure (joint).
+
+    rows: results_db rows of the screen (anchor + screen_morris_* + screen_lhs_*). Morris rows are
+    identified by the `morris_NN` suffix and ordered by NN; a trajectory containing an infeasible
+    point is dropped WHOLE from the Morris indices (SALib would propagate NaN into every mu*).
+    The joint fit pools EVERY feasible row passed in, in normalized [-1,1] coordinates, restricted to
+    the Morris-active set (mu* > active_frac x max mu*), and is guarded against underdetermination:
+    it needs n_params + min_points_per_param feasible points and a full-rank design matrix.
+
+    Returns the identifiability_verdict.json shape (see STUDY_RECORD_SPEC §8 IDENTCLAIM):
+    morris{name: mu_star, sigma, ratio, verdict}, fixed_not_identifiable, joint_identifiability{
+    active_vars_modelled, n_params_in_quadratic_model, n_feasible_points_used, condition_number,
+    flattest_direction_if_near_zero, status, recommendation}, jointly_modelled_count.
+    """
+    deps = ensure_deps()
+    np = deps["numpy"]
+    from SALib.analyze import morris as morris_analyze
+
+    names, nominal, lb, ub = _param_table(parameters)
+    k = len(names)
+    lb_a, ub_a = np.array(lb), np.array(ub)
+    latest = _latest_rows(rows)
+    if not latest:
+        raise TuningError("identifiability needs results_db rows; none given")
+
+    # ---- 1. Morris ------------------------------------------------------------------------
+    morris_rows = []
+    for r in latest.values():
+        m = re.search(r"morris_(\d+)$", str(r["eval_id"]))
+        if m:
+            morris_rows.append((int(m.group(1)), r))
+    morris_rows.sort(key=lambda t: t[0])
+    n_lhs = sum(1 for r in latest.values() if re.search(r"lhs_(\d+)$", str(r["eval_id"])))
+    traj_len = k + 1
+    n_morris = len(morris_rows)
+    if n_morris and [i for i, _ in morris_rows] != list(range(n_morris)):
+        raise TuningError("Morris eval_ids are not contiguous 0..N-1; every designed point must be in the DB "
+                          "(a failed one with feasible=false, objective=null)")
+    if n_morris % traj_len:
+        raise TuningError(f"{n_morris} Morris rows is not a whole number of trajectories of length {traj_len}")
+    n_traj = n_morris // traj_len
+    feas = np.array([_is_feasible(r) for _, r in morris_rows], dtype=bool)
+    good = [t for t in range(n_traj) if feas[t * traj_len:(t + 1) * traj_len].all()]
+    dropped = [t for t in range(n_traj) if t not in good]
+
+    morris_out, mu, morris_status = {}, None, "not_run"
+    if n_traj == 0:
+        morris_status = "no_morris_rows"
+    elif len(good) < 2:
+        morris_status = f"insufficient ({len(good)} clean trajectories; need >= 2)"
+    else:
+        keep = np.concatenate([np.arange(t * traj_len, (t + 1) * traj_len) for t in good])
+        X = np.array([_xvec(r, names, np) for _, r in morris_rows])[keep]
+        Y = np.array([float(r["objective"]) if _is_feasible(r) else np.nan for _, r in morris_rows])[keep]
+        problem = {"num_vars": k, "names": names, "bounds": [[l, u] for l, u in zip(lb, ub)]}
+        Si = morris_analyze.analyze(problem, X, Y, num_levels=int(levels), print_to_console=False, seed=0)
+        mu = np.nan_to_num(np.array(Si["mu_star"], dtype=float))
+        sg = np.nan_to_num(np.array(Si["sigma"], dtype=float))
+        mu_max = float(mu.max()) if mu.size else 0.0
+        flat_thr = max(flat_frac * mu_max, float(noise_floor or 0.0))
+        for i, n in enumerate(names):
+            if mu[i] <= flat_thr:
+                verdict, ratio = NOT_IDENTIFIABLE, None
+            else:
+                ratio = float(sg[i] / mu[i])
+                verdict = "nonlinear/interacting" if ratio > 1.0 else "linear/additive"
+            morris_out[n] = {"mu_star": float(mu[i]), "sigma": float(sg[i]), "ratio": ratio, "verdict": verdict}
+        morris_status = "computed"
+    fixed = [n for n, v in morris_out.items() if v["verdict"] == NOT_IDENTIFIABLE]
+
+    # ---- 2. Joint: local quadratic on the active set ------------------------------------
+    if morris_status == "computed":
+        mu_max = float(mu.max())
+        active = [n for i, n in enumerate(names) if n not in fixed and mu[i] > active_frac * mu_max]
+        active_rule = f"mu* > {active_frac:g} x max(mu*) and not NOT IDENTIFIABLE"
+    else:
+        active = list(names)
+        active_rule = "all parameters (Morris unavailable)"
+    m = len(active)
+    n_params = 1 + 2 * m + m * (m - 1) // 2
+    pooled = [r for r in latest.values() if _is_feasible(r)]
+    P = len(pooled)
+    need = n_params + int(min_points_per_param)
+    joint = {"active_vars_modelled": active, "active_set_rule": active_rule,
+             "n_params_in_quadratic_model": n_params, "n_feasible_points_used": P,
+             "min_points_per_param": int(min_points_per_param), "points_required": need,
+             "design_rank": None, "condition_number": None, "eigenvalues": None,
+             "flattest_direction_if_near_zero": None, "status": None, "recommendation": None}
+    modelled = 0
+    if m < 2:
+        joint["status"] = "skipped"
+        joint["recommendation"] = ("Fewer than 2 active variables survive the Morris screen; there is no joint "
+                                   "structure to model. Treat the active variable(s) as individually identifiable.")
+    elif P < need:
+        joint["status"] = "underdetermined"
+        joint["recommendation"] = (
+            f"UNDERDETERMINED: {P} feasible points for a {n_params}-coefficient quadratic+interaction model in "
+            f"m={m} active variables (need >= {need} = n_params + {int(min_points_per_param)}). Reporting an "
+            f"eigenstructure would be a vacuous minimum-norm interpolation, so none is reported. Either add "
+            f">= {need - P} LHS points over just the active set {active} before claiming joint identifiability, "
+            f"or restrict the interaction terms to the pairs Morris flagged 'nonlinear/interacting'. Prose may "
+            f"claim 0 jointly-identified parameters from this screen.")
+    else:
+        Xp = np.array([_xvec(r, names, np) for r in pooled])
+        Yp = np.array([float(r["objective"]) for r in pooled])
+        Xn = 2.0 * (Xp - lb_a) / (ub_a - lb_a) - 1.0
+        idx = [names.index(n) for n in active]
+        Xa = Xn[:, idx]
+        cols = [np.ones(P)] + [Xa[:, i] for i in range(m)] + [Xa[:, i] ** 2 for i in range(m)]
+        for i in range(m):
+            for j in range(i + 1, m):
+                cols.append(Xa[:, i] * Xa[:, j])
+        A = np.column_stack(cols)
+        coef, _res, rank, _sv = np.linalg.lstsq(A, Yp, rcond=None)
+        joint["design_rank"] = int(rank)
+        if rank < n_params:
+            joint["status"] = "underdetermined"
+            joint["recommendation"] = (
+                f"UNDERDETERMINED: the design matrix has rank {int(rank)} < {n_params} coefficients although "
+                f"{P} points are available (the screen points do not span the interaction terms). Add LHS "
+                f"points over the active set {active}; no eigenstructure is reported.")
+        else:
+            quad = coef[1 + m:1 + 2 * m]
+            inter = coef[1 + 2 * m:]
+            H = np.zeros((m, m))
+            np.fill_diagonal(H, 2.0 * quad)
+            q = 0
+            for i in range(m):
+                for j in range(i + 1, m):
+                    H[i, j] = H[j, i] = inter[q]
+                    q += 1
+            eigvals, eigvecs = np.linalg.eigh(H)
+            order = np.argsort(np.abs(eigvals))
+            lam_max = float(np.max(np.abs(eigvals)))
+            lam_min = float(np.abs(eigvals[order[0]]))
+            cond = lam_max / max(lam_min, 1e-12)
+            flat = None
+            if lam_min < FLAT_EIG_FRAC * lam_max:
+                vec = eigvecs[:, order[0]]
+                flat = {active[i]: float(vec[i]) for i in range(m) if abs(vec[i]) > DIRECTION_COMPONENT_MIN}
+            joint.update({"condition_number": float(cond), "eigenvalues": [float(v) for v in eigvals],
+                          "eigenvectors": {active[i]: [float(v) for v in eigvecs[i, :]] for i in range(m)},
+                          "flattest_direction_if_near_zero": flat, "status": "computed"})
+            modelled = m
+            if flat:
+                joint["recommendation"] = (
+                    f"The combination {flat} is jointly NON-identifiable (|lambda_min|/|lambda_max| = "
+                    f"{lam_min/max(lam_max,1e-300):.1e}) although each member screened as individually sensitive: "
+                    f"keep ONE representative free (prefer the larger Morris mu*) and fix the other at its nominal, "
+                    f"in addition to fixed_not_identifiable. Report the combination, not the individual values.")
+            else:
+                joint["recommendation"] = (
+                    f"All {m} active variables are jointly identifiable at this screen's resolution "
+                    f"(condition number {cond:.2e}); none of them is flat in combination.")
+
+    return {"schema": SCHEMA_VERSION, "producer": "tuning_lib", "library_version": __version__,
+            "n_rows": len(latest), "n_morris_trajectories_total": n_traj,
+            "n_morris_trajectories_used": len(good), "morris_trajectories_dropped": dropped,
+            "n_lhs_points": n_lhs, "morris_status": morris_status,
+            "thresholds": {"flat_frac_of_max_mu_star": flat_frac, "noise_floor": noise_floor,
+                           "active_frac_of_max_mu_star": active_frac, "flat_eig_frac": FLAT_EIG_FRAC,
+                           "levels": int(levels)},
+            "morris": morris_out, "fixed_not_identifiable": fixed,
+            "joint_identifiability": joint, "jointly_modelled_count": modelled}
+
+
+# ============================================================================ batch size
+def batch_size(n_params, array_width=None):
+    """popsize = max(4 + floor(3 ln n), 8), rounded UP to a multiple of array_width when given."""
+    n = int(n_params)
+    if n < 1:
+        raise TuningError("batch_size needs n_params >= 1")
+    pop = max(4 + int(math.floor(3.0 * math.log(n))), 8)
+    if array_width:
+        w = int(array_width)
+        if w < 1:
+            raise TuningError("array_width must be >= 1")
+        pop = int(math.ceil(pop / w)) * w
+    return pop
+
+
+# ============================================================================ CMA-ES ask / tell
+def _make_es(x0n, sigma0, popsize, seed):
+    deps = ensure_deps()
+    np, cma = deps["numpy"], deps["cma"]
+    # A PRIVATE RandomState: pycma otherwise seeds the GLOBAL numpy RNG, and a resumed (unpickled)
+    # state would then not reproduce the next ask. The bound method pickles with the state.
+    rs = np.random.RandomState(int(seed))
+    opts = {"bounds": [0.0, 1.0], "popsize": int(popsize), "seed": np.nan, "randn": rs.randn, "verbose": -9}
+    es = cma.CMAEvolutionStrategy([float(v) for v in x0n], float(sigma0), opts)
+    return es
+
+
+def cmaes_init(contract, x0_params, bounds, popsize, seed, *, sigma0=DEFAULT_SIGMA0, fixed=None, fidelity=None):
+    """Create an ask/tell state.
+
+    contract : the design contract (parameters give the full name set and nominal fallbacks; may be None)
+    x0_params: FULL parameter dict to start from -- `campaign_lib.incumbent(db, screen_fidelity).params`
+    bounds   : {name: [lo, hi]} for the FREE parameters only; every other contract parameter is FIXED
+               at x0_params[name] (or its nominal). `fixed` overrides fixed values explicitly.
+    popsize  : from batch_size(); seed: int. Deterministic: same inputs -> same ask sequence.
+    """
+    deps = ensure_deps()
+    np, cma = deps["numpy"], deps["cma"]
+    if not isinstance(bounds, dict) or not bounds:
+        raise TuningError("bounds must be a non-empty {name: [lo, hi]} for the free parameters")
+    free = list(bounds)
+    lb, ub = [], []
+    for n in free:
+        b = bounds[n]
+        if not (isinstance(b, (list, tuple)) and len(b) == 2 and float(b[0]) < float(b[1])):
+            raise TuningError(f"bounds[{n!r}] must be [lo, hi] with lo < hi")
+        lb.append(float(b[0]))
+        ub.append(float(b[1]))
+    cparams = (contract or {}).get("parameters") or {}
+    all_names = list(cparams) if cparams else list(x0_params)
+    for n in free:
+        if n not in all_names:
+            all_names.append(n)
+    fixed_vals = {}
+    for n in all_names:
+        if n in bounds:
+            continue
+        if n in x0_params:
+            fixed_vals[n] = float(x0_params[n])
+        elif n in cparams and cparams[n].get("nominal") is not None:
+            fixed_vals[n] = float(cparams[n]["nominal"])
+        else:
+            raise TuningError(f"no value for fixed parameter {n!r} (not in x0_params, no nominal in contract)")
+    if fixed:
+        fixed_vals.update({k: float(v) for k, v in fixed.items()})
+    try:
+        x0 = [float(x0_params[n]) for n in free]
+    except KeyError as e:
+        raise TuningError(f"x0_params lacks free parameter {e.args[0]!r}") from None
+    lb_a, ub_a = np.array(lb), np.array(ub)
+    x0n = np.clip((np.array(x0) - lb_a) / (ub_a - lb_a), 0.0, 1.0)
+    if int(popsize) < 2:
+        raise TuningError("popsize must be >= 2")
+    es = _make_es(x0n, sigma0, popsize, seed)
+    opt = (contract or {}).get("optimizer") or {}
+    return {"schema": SCHEMA_VERSION, "library_version": __version__, "cma_version": cma.__version__,
+            "es": es, "param_order": all_names, "free": free, "fixed": fixed_vals, "lb": lb, "ub": ub,
+            "x0": dict(zip(free, x0)), "sigma0": float(sigma0), "popsize": int(popsize), "seed": int(seed),
+            "fidelity": fidelity or opt.get("screen_fidelity"), "eval_id_prefix": "optimize",
+            "generation": 0, "pending": {}, "pending_candidates": [],
+            "incumbent": None, "incumbent_obj": None, "incumbent_eval_id": None,
+            "stop_reason": None, "restarts_used": 0, "restarts": [], "history": [],
+            "created_at": _now()}
+
+
+def _denorm_params(state, xn, np):
+    lb_a, ub_a = np.array(state["lb"]), np.array(state["ub"])
+    xc = np.clip(np.asarray(xn, dtype=float), 0.0, 1.0)      # box constraint: never violated
+    x = lb_a + xc * (ub_a - lb_a)
+    vals = dict(state["fixed"])
+    vals.update({n: float(v) for n, v in zip(state["free"], x)})
+    return {n: vals[n] for n in state["param_order"] if n in vals}
+
+
+def cmaes_ask(state):
+    """Propose one generation: list of {eval_id, phase, generation, fidelity, params}, clipped to bounds.
+    Idempotent while a generation is pending (a resumed worker gets the SAME candidates again)."""
+    np = _np()
+    if state.get("stop_reason"):
+        raise TuningError(f"state is stopped ({state['stop_reason']}); not proposing a new generation")
+    if state["pending"]:
+        return [dict(c, params=dict(c["params"])) for c in state["pending_candidates"]]
+    X = state["es"].ask()
+    g = int(state["generation"])
+    cands, pending = [], {}
+    for i, xn in enumerate(X):
+        eid = f"{state['eval_id_prefix']}_gen{g:02d}_{i:02d}"
+        cands.append({"eval_id": eid, "phase": "optimize", "generation": g, "fidelity": state["fidelity"],
+                      "params": _denorm_params(state, xn, np)})
+        pending[eid] = [float(v) for v in np.asarray(xn, dtype=float)]
+    state["pending"] = pending
+    state["pending_candidates"] = cands
+    return [dict(c, params=dict(c["params"])) for c in cands]
+
+
+def cmaes_tell(state, rows):
+    """Feed the pending generation's results_db rows back. Every pending eval_id must have a row.
+    Infeasible rows get PENALTY_FACTOR x worst feasible objective of this generation (see module doc)."""
+    np = _np()
+    if not state["pending"]:
+        raise TuningError("nothing pending: call cmaes_ask before cmaes_tell")
+    latest = _latest_rows(rows)
+    order = list(state["pending"])
+    missing = [e for e in order if e not in latest]
+    if missing:
+        raise TuningError(f"results_db lacks {len(missing)} of {len(order)} proposed candidates "
+                          f"(every candidate must be recorded, failed ones with feasible=false): {missing[:6]}")
+    objs = {e: (float(latest[e]["objective"]) if _is_feasible(latest[e]) else None) for e in order}
+    feasible_objs = [v for v in objs.values() if v is not None]
+    g = int(state["generation"])
+    entry = {"generation": g, "n": len(order), "n_feasible": len(feasible_objs),
+             "feasibility_rate": len(feasible_objs) / len(order), "penalty": None, "told": False,
+             "gen_best_obj": None, "gen_best_eval_id": None, "sigma_after": None, "improved": False}
+    if feasible_objs:
+        penalty = PENALTY_FACTOR * max(feasible_objs)
+        es = state["es"]
+        es.tell([state["pending"][e] for e in order], [objs[e] if objs[e] is not None else penalty for e in order])
+        best_eid = min((e for e in order if objs[e] is not None), key=lambda e: objs[e])
+        entry.update({"penalty": penalty, "told": True, "gen_best_obj": objs[best_eid],
+                      "gen_best_eval_id": best_eid, "sigma_after": float(es.sigma)})
+        if state["incumbent_obj"] is None or objs[best_eid] < state["incumbent_obj"]:
+            p = latest[best_eid].get("params") or {}
+            inc = dict(state["fixed"])
+            inc.update({n: float(p[n]) for n in state["free"] if n in p})
+            state.update({"incumbent": inc, "incumbent_obj": objs[best_eid], "incumbent_eval_id": best_eid})
+            entry["improved"] = True
+    state["history"].append(entry)
+    state["pending"] = {}
+    state["pending_candidates"] = []
+    state["generation"] = g + 1
+    return state
+
+
+def cmaes_restart(state, array_width=None):
+    """Stall restart (opt-search-loop §8): a FRESH strategy centred on the incumbent with sigma0 x1.5 and
+    popsize x1.5 (rounded up to array_width), new seed = seed + restarts_used + 1. Never resumes the stalled es."""
+    np = _np()
+    if state["pending"]:
+        raise TuningError("cannot restart with a pending generation; tell it first")
+    centre = state["incumbent"] or {**state["fixed"], **state["x0"]}
+    lb_a, ub_a = np.array(state["lb"]), np.array(state["ub"])
+    x0n = np.clip((np.array([float(centre[n]) for n in state["free"]]) - lb_a) / (ub_a - lb_a), 0.0, 1.0)
+    new_sigma = min(state["sigma0"] * RESTART_SIGMA_FACTOR, MAX_SIGMA0)
+    new_pop = int(math.ceil(state["popsize"] * RESTART_POPSIZE_FACTOR))
+    if array_width:
+        new_pop = int(math.ceil(new_pop / int(array_width))) * int(array_width)
+    seed = int(state["seed"]) + int(state["restarts_used"]) + 1
+    state["es"] = _make_es(x0n, new_sigma, new_pop, seed)
+    state["restarts_used"] += 1
+    state["restarts"].append({"at_generation": int(state["generation"]), "popsize": new_pop, "sigma0": new_sigma,
+                              "seed": seed, "centre": {n: float(centre[n]) for n in state["free"]},
+                              "centre_eval_id": state.get("incumbent_eval_id")})
+    state["sigma0"], state["popsize"] = new_sigma, new_pop
+    return state
+
+
+def state_summary(state):
+    """The JSON sidecar: everything a human or a gate needs without unpickling."""
+    es = state.get("es")
+    return {"schema": SCHEMA_VERSION, "library_version": state.get("library_version", __version__),
+            "cma_version": state.get("cma_version"), "generation": state["generation"],
+            "incumbent": state["incumbent"], "incumbent_obj": state["incumbent_obj"],
+            "incumbent_eval_id": state["incumbent_eval_id"],
+            "incumbent_note": "optimizer-internal best over TOLD rows; the campaign incumbent is "
+                              "campaign_lib.incumbent over the whole results_db (screen included)",
+            "stop_reason": state["stop_reason"], "popsize": state["popsize"], "sigma0": state["sigma0"],
+            "sigma_now": (float(es.sigma) if es is not None else None), "seed": state["seed"],
+            "free": state["free"], "fixed": state["fixed"], "lb": state["lb"], "ub": state["ub"],
+            "x0": state["x0"], "fidelity": state["fidelity"], "restarts_used": state["restarts_used"],
+            "restarts": state["restarts"], "pending_eval_ids": list(state["pending"]),
+            "history": state["history"], "created_at": state.get("created_at"), "saved_at": _now()}
+
+
+def _sidecar_path(path):
+    p = Path(path)
+    return p.with_suffix(".json") if p.suffix == ".pkl" else Path(str(p) + ".json")
+
+
+def save_state(state, path):
+    """Pickle the state atomically and write the JSON sidecar next to it."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    with tmp.open("wb") as f:
+        pickle.dump(state, f, protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(tmp, p)
+    side = _sidecar_path(p)
+    side.write_text(json.dumps(state_summary(state), indent=2, sort_keys=True) + "\n")
+    return {"state": str(p), "sidecar": str(side)}
+
+
+def load_state(path):
+    """Unpickle a state; the sidecar's generation must agree. Resume reproduces the same ask sequence."""
+    ensure_deps()
+    p = Path(path)
+    if not p.is_file():
+        raise TuningError(f"no saved state at {p}")
+    with p.open("rb") as f:
+        state = pickle.load(f)
+    if state.get("schema") != SCHEMA_VERSION or "es" not in state:
+        raise TuningError(f"{p} is not a tuning_lib CMA-ES state")
+    side = _sidecar_path(p)
+    if side.is_file():
+        meta = json.loads(side.read_text())
+        if meta.get("generation") != state["generation"]:
+            raise TuningError(f"sidecar {side} says generation {meta.get('generation')} but pickle says "
+                              f"{state['generation']}; the pair is inconsistent")
+    else:
+        sys.stderr.write(f"[tuning_lib] warning: sidecar {side} missing\n")
+    if state.get("library_version") != __version__:
+        sys.stderr.write(f"[tuning_lib] warning: state written by tuning_lib {state.get('library_version')}, "
+                         f"this is {__version__}\n")
+    return state
+
+
+# ============================================================================ stop rules
+def _basis_value(basis, baseline):
+    m = re.match(r"^\s*([0-9]*\.?[0-9]+(?:[eE][-+]?\d+)?)\s*\*\s*baseline\.([A-Za-z_]\w*)\s*$", str(basis))
+    if not m:
+        raise TuningError(f"basis {basis!r} is not of the form '<factor> * baseline.<key>'")
+    key = m.group(2)
+    if key not in baseline:
+        raise TuningError(f"basis {basis!r} refers to baseline.{key}, which the baseline lacks ({sorted(baseline)})")
+    return float(m.group(1)) * float(baseline[key])
+
+
+def _check_target_rule(rule, baseline=None):
+    for f in ("fidelity", "basis", "threshold"):
+        if rule.get(f) in (None, ""):
+            raise TuningError(f"target_met rule {rule.get('id')!r} lacks {f!r} (CAMPSTOPFID)")
+    thr = float(rule["threshold"])
+    if baseline is not None:
+        expected = _basis_value(rule["basis"], baseline)
+        if abs(thr - expected) > 0.01 * abs(expected):
+            raise TuningError(f"{rule.get('id')}: threshold {thr:.6g} differs from basis {rule['basis']!r} = "
+                              f"{expected:.6g} by more than 1% (CAMPSTOPFID)")
+    return thr
+
+
+def stop_check(contract, rows, state=None, baseline=None):
+    """Evaluate the contract's stop_rules against the results_db. Delegates to campaign_lib.stop_check when present.
+
+    Returns {"stop": bool, "action": "continue"|"restart"|"stop", "rule_id", "reason", "checked": [...],
+    "incumbent": {...}}. Precedence: target_met, feasibility_collapse, budget, stall. `state` may be the
+    live ask/tell state or its sidecar dict (restarts_used / restarts drive the stall window).
+    """
+    if isinstance(rows, (str, Path)):
+        rows = db_rows(rows)
+    meta = state_summary(state) if isinstance(state, dict) and "es" in state else (state or {})
+    cl = _campaign_lib()
+    if cl is not None and hasattr(cl, "stop_check"):
+        result = cl.stop_check(contract, rows, state=meta, baseline=baseline)
+        # campaign_lib FLAGS a stop threshold that contradicts its declared basis (and uses the recomputed
+        # value); tuning_lib's contract is stricter: a mislabelled rule must stop the campaign loudly, never
+        # fire silently on the wrong ruler. Translate the flag into the error this library promises.
+        for flag in (result.get("flags") or []):
+            text = str(flag)
+            if "basis" in text.lower() or "mislabel" in text.lower():
+                raise TuningError(f"stop rule threshold contradicts its basis: {text}")
+        return result
+    return _stop_check_impl(contract, rows, meta, baseline)
+
+
+def _stop_check_impl(contract, rows, meta, baseline):
+    rules = contract.get("stop_rules")
+    if not isinstance(rules, list) or not rules:
+        raise TuningError("contract.stop_rules is missing or empty")
+    opt = contract.get("optimizer") or {}
+    screen_fid = opt.get("screen_fidelity")
+    latest = list(_latest_rows(rows).values())
+    opt_rows = [r for r in latest if r.get("phase") == "optimize" and r.get("generation") is not None]
+    gens = sorted({int(r["generation"]) for r in opt_rows})
+    result = {"stop": False, "action": "continue", "rule_id": None, "reason": None, "checked": [],
+              "incumbent": _row_summary(incumbent(latest, screen_fid)), "generations_done": len(gens)}
+
+    for rule in sorted(rules, key=lambda r: STOP_PRECEDENCE.get(r.get("type"), 99)):
+        t, rid = rule.get("type"), rule.get("id")
+        if t not in STOP_RULE_TYPES:
+            raise TuningError(f"stop rule {rid!r} has unknown type {t!r}")
+        fired, detail = False, {"id": rid, "type": t}
+        if t == "target_met":
+            thr = _check_target_rule(rule, baseline)
+            inc = incumbent(latest, rule["fidelity"])
+            fired = inc is not None and float(inc["objective"]) <= thr
+            detail.update({"fidelity": rule["fidelity"], "threshold": thr, "incumbent": _row_summary(inc)})
+        elif t == "feasibility_collapse":
+            frac = float(rule["min_feasible_fraction"])
+            if gens:
+                scope_rows = [r for r in opt_rows if int(r["generation"]) == gens[-1]]
+                scope = f"generation {gens[-1]}"
+            else:
+                scope_rows = [r for r in latest if r.get("phase") == "screen"]
+                scope = "screen"
+            rate = (sum(1 for r in scope_rows if _is_feasible(r)) / len(scope_rows)) if scope_rows else None
+            fired = rate is not None and rate < frac
+            detail.update({"scope": scope, "feasible_fraction": rate, "min_feasible_fraction": frac})
+        elif t == "budget":
+            mx = int(rule["max_generations"])
+            fired = len(gens) >= mx
+            detail.update({"generations_done": len(gens), "max_generations": mx})
+        elif t == "stall":
+            W, min_rel, max_restarts = int(rule["window"]), float(rule["min_rel_improvement"]), int(rule["max_restarts"])
+            restarts_used = int(meta.get("restarts_used", 0) or 0)
+            last_restart = (meta.get("restarts") or [{}])[-1].get("at_generation") if meta.get("restarts") else None
+            since = [g for g in gens if last_restart is None or g >= int(last_restart)]
+            detail.update({"window": W, "min_rel_improvement": min_rel, "generations_since_restart": len(since),
+                           "restarts_used": restarts_used, "max_restarts": max_restarts, "rel_improvement": None})
+            if len(since) >= W:
+                window = since[-W:]
+                before = [r for r in latest if r.get("phase") != "optimize"
+                          or (r.get("generation") is not None and int(r["generation"]) < window[0])]
+                inc_b, inc_n = incumbent(before, screen_fid), incumbent(latest, screen_fid)
+                if inc_b is not None and inc_n is not None:
+                    ob, on = float(inc_b["objective"]), float(inc_n["objective"])
+                    rel = (ob - on) / abs(ob) if ob != 0 else 0.0
+                    detail["rel_improvement"] = rel
+                    detail["window_generations"] = window
+                    if rel < min_rel:
+                        if restarts_used < max_restarts:
+                            result.update({"action": "restart", "rule_id": rid,
+                                           "reason": f"{rid}: incumbent improved {rel:.2%} < {min_rel:.0%} over "
+                                                     f"generations {window}; restart {restarts_used+1}/{max_restarts}"})
+                            detail["fired"] = "restart"
+                            result["checked"].append(detail)
+                            return result
+                        fired = True
+                        detail["reason"] = f"stalled after {max_restarts} restarts"
+        detail["fired"] = bool(fired)
+        result["checked"].append(detail)
+        if fired:
+            reason = {"target_met": lambda: f"{rid}: incumbent {detail['incumbent']['objective']:.6g} at "
+                                            f"{rule['fidelity']} <= threshold {detail['threshold']:.6g}",
+                      "feasibility_collapse": lambda: f"{rid}: feasible fraction {detail['feasible_fraction']:.2f} "
+                                                      f"in {detail['scope']} < {detail['min_feasible_fraction']}",
+                      "budget": lambda: f"{rid}: {len(gens)} generations done >= max_generations {rule['max_generations']}",
+                      "stall": lambda: f"{rid}: incumbent improved {detail['rel_improvement']:.2%} < "
+                                       f"{rule['min_rel_improvement']:.0%} over {rule['window']} generations "
+                                       f"after {rule['max_restarts']} restarts"}[t]()
+            result.update({"stop": True, "action": "stop", "rule_id": rid, "reason": reason})
+            return result
+    return result
+
+
+# ============================================================================ bound report
+def bound_report(rows, parameters, near_bound_frac, fidelity=None, top_k=None):
+    """Feasible rows (best first) whose parameters sit within near_bound_frac x (ub-lb) of a bound,
+    as [{eval_id, objective, near: ["Cb1@ub", ...]}]. Delegates to campaign_lib.bound_report when present."""
+    if isinstance(rows, (str, Path)):
+        rows = db_rows(rows)
+    cl = _campaign_lib()
+    if cl is not None and hasattr(cl, "bound_report"):
+        try:
+            return cl.bound_report(rows, parameters, near_bound_frac, fidelity=fidelity, top_k=top_k)
+        except TypeError:
+            return cl.bound_report(rows, parameters, near_bound_frac)
+    names, nominal, lb, ub = _param_table(parameters)
+    frac = float(near_bound_frac)
+    if not 0 <= frac < 0.5:
+        raise TuningError("near_bound_frac must be in [0, 0.5)")
+    feas = [r for r in _latest_rows(rows).values()
+            if _is_feasible(r) and (fidelity is None or r.get("fidelity") == fidelity)]
+    feas.sort(key=lambda r: float(r["objective"]))
+    out = []
+    for r in feas:
+        near = []
+        for n, lo, hi in zip(names, lb, ub):
+            if n not in (r.get("params") or {}):
+                continue
+            x, tol = float(r["params"][n]), frac * (hi - lo)
+            if x - lo <= tol:
+                near.append(f"{n}@lb")
+            elif hi - x <= tol:
+                near.append(f"{n}@ub")
+        if near:
+            out.append({"eval_id": r["eval_id"], "objective": float(r["objective"]), "near": near})
+    return out[:int(top_k)] if top_k else out
+
+
+# ============================================================================ contracts
+def _now():
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def validate_contract(contract, baseline=None):
+    """Raise TuningError unless `contract` (dict or path) is a complete §6 design.contract.json.
+    With `baseline` (the handoff's inputs.baseline) every target_met threshold is checked against its basis."""
+    doc = contract
+    if isinstance(contract, (str, Path)):
+        doc = json.loads(Path(contract).read_text())
+    if not isinstance(doc, dict):
+        raise TuningError("contract must be a JSON object")
+    missing = [k for k in CONTRACT_REQUIRED if k not in doc]
+    if missing:
+        raise TuningError(f"contract lacks required field(s) {missing}")
+    if doc["schema"] != SCHEMA_VERSION:
+        raise TuningError(f"contract schema {doc['schema']!r} != {SCHEMA_VERSION}")
+    if doc["identity_class"] != "parameter_tuning_agent":
+        raise TuningError(f"identity_class must be 'parameter_tuning_agent', got {doc['identity_class']!r}")
+    names, nominal, lb, ub = _param_table(doc["parameters"])
+    for n in names:
+        spec = doc["parameters"][n]
+        if spec.get("grounding") not in ("cited", "assumed"):
+            raise TuningError(f"parameter {n!r}: grounding must be 'cited' or 'assumed'")
+        if not str(spec.get("source", "")).strip():
+            raise TuningError(f"parameter {n!r}: source is required (what grounds the bounds)")
+    scr = doc["screen"]
+    for f in ("method", "n_lhs", "fidelity", "seed", "identifiability"):
+        if f not in scr:
+            raise TuningError(f"screen lacks {f!r}")
+    if "n_morris_traj" not in scr and "n_morris" not in scr:
+        raise TuningError("screen needs n_morris_traj (trajectories) or n_morris (Morris cases)")
+    if "min_points_per_param" not in (scr["identifiability"] or {}):
+        raise TuningError("screen.identifiability lacks min_points_per_param")
+    opt = doc["optimizer"]
+    for f in ("method", "popsize_rule", "maxiter", "x0", "screen_fidelity", "target_fidelity"):
+        if f not in opt:
+            raise TuningError(f"optimizer lacks {f!r}")
+    fids = {scr["fidelity"], opt["screen_fidelity"], opt["target_fidelity"], (doc["anchor"] or {}).get("fidelity")}
+    rules = doc["stop_rules"]
+    if not isinstance(rules, list) or not rules:
+        raise TuningError("stop_rules must be a non-empty list")
+    ids = [r.get("id") for r in rules]
+    if len(set(ids)) != len(ids) or any(not i for i in ids):
+        raise TuningError("every stop rule needs a unique non-empty id")
+    need = {"target_met": ("fidelity", "basis", "threshold"), "budget": ("max_generations",),
+            "stall": ("window", "min_rel_improvement", "max_restarts"),
+            "feasibility_collapse": ("min_feasible_fraction",)}
+    for r in rules:
+        t = r.get("type")
+        if t not in need:
+            raise TuningError(f"stop rule {r.get('id')!r}: unknown type {t!r} (want one of {STOP_RULE_TYPES})")
+        for f in need[t]:
+            if r.get(f) in (None, ""):
+                raise TuningError(f"stop rule {r.get('id')!r} ({t}) lacks {f!r}")
+        if t == "target_met":
+            _check_target_rule(r, baseline)
+            if r["fidelity"] not in fids:
+                raise TuningError(f"stop rule {r['id']!r}: fidelity {r['fidelity']!r} is not one the contract names {sorted(x for x in fids if x)}")
+    anc = doc["anchor"]
+    for f in ("quantity", "fidelity", "expected", "tol_frac"):
+        if f not in anc:
+            raise TuningError(f"anchor lacks {f!r}")
+    if "near_bound_frac" not in doc["bounds_protocol"]:
+        raise TuningError("bounds_protocol lacks near_bound_frac")
+    if not isinstance(doc["library_calls"], list) or not doc["library_calls"]:
+        raise TuningError("library_calls must be a non-empty list")
+    return doc
+
+
+def write_contract(path, *, producer, for_handoff, parameters, frozen, objective, screen, optimizer, stop_rules,
+                   anchor, bounds_protocol, confirmation, failure_policy, library_calls=None,
+                   identity_class="parameter_tuning_agent", produced_at=None, baseline=None, **extra):
+    """Write a schema-1 contracts/design.contract.json (STUDY_RECORD_SPEC §6), validated first."""
+    doc = {"schema": SCHEMA_VERSION, "producer": producer, "identity_class": identity_class,
+           "for_handoff": for_handoff, "produced_at": produced_at or _now(), "parameters": parameters,
+           "frozen": frozen, "objective": objective, "screen": screen, "optimizer": optimizer,
+           "stop_rules": stop_rules, "anchor": anchor, "bounds_protocol": bounds_protocol,
+           "confirmation": confirmation, "failure_policy": failure_policy,
+           "library_calls": library_calls or list(DEFAULT_LIBRARY_CALLS)}
+    doc.update(extra)
+    validate_contract(doc, baseline=baseline)
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(doc, indent=2) + "\n")
+    return doc
+
+
+def _screen_traj_count(contract):
+    scr, k = contract["screen"], len(contract["parameters"])
+    if "n_morris_traj" in scr:
+        return int(scr["n_morris_traj"])
+    n_cases = int(scr["n_morris"])
+    if n_cases % (k + 1):
+        raise TuningError(f"screen.n_morris={n_cases} Morris cases is not a multiple of k+1={k+1}; "
+                          f"give n_morris_traj explicitly")
+    return n_cases // (k + 1)
+
+
+# ============================================================================ CLI
+def _load_json(path):
+    return json.loads(Path(path).read_text())
+
+
+def _load_baseline(path):
+    if not path:
+        return None
+    d = _load_json(path)
+    if isinstance(d, dict) and isinstance(d.get("inputs"), dict) and isinstance(d["inputs"].get("baseline"), dict):
+        return d["inputs"]["baseline"]
+    if isinstance(d, dict) and isinstance(d.get("baseline"), dict):
+        return d["baseline"]
+    return d
+
+
+def _emit(obj, out=None):
+    text = json.dumps(obj, indent=2, sort_keys=False)
+    if out:
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_text(text + "\n")
+    print(text)
+
+
+def _cli_screen(a):
+    c = validate_contract(a.contract)
+    scr = c["screen"]
+    design = screen_design(c["parameters"], _screen_traj_count(c), scr["n_lhs"], scr["seed"], scr.get("levels", 4))
+    for d in design:
+        d["fidelity"] = scr["fidelity"]
+    _emit({"schema": SCHEMA_VERSION, "producer": "tuning_lib", "library_version": __version__, "seed": scr["seed"],
+           "n_morris_traj": _screen_traj_count(c), "n_lhs": scr["n_lhs"], "levels": scr.get("levels", 4),
+           "n_cases": len(design), "fidelity": scr["fidelity"], "cases": design}, a.out)
+
+
+def _cli_identify(a):
+    c = validate_contract(a.contract)
+    phases = set(p.strip() for p in a.phases.split(",") if p.strip())
+    rows = [r for r in db_rows(a.db) if r.get("phase") in phases]
+    ident = c["screen"].get("identifiability") or {}
+    v = identifiability(rows, c["parameters"], active_frac=float(ident.get("active_frac", 0.10)),
+                        min_points_per_param=int(ident.get("min_points_per_param", 5)),
+                        levels=int(c["screen"].get("levels", 4)), noise_floor=ident.get("noise_floor"))
+    v["source"] = {"db": str(a.db), "phases": sorted(phases), "contract": str(a.contract)}
+    _emit(v, a.out)
+
+
+def _cli_ask(a):
+    c = validate_contract(a.contract)
+    rows = db_rows(a.db) if a.db else []
+    if Path(a.state).exists():
+        state = load_state(a.state)
+    else:
+        opt, params = c["optimizer"], c["parameters"]
+        fixed_names = set(opt.get("fixed") or [])
+        if a.verdict:
+            fixed_names |= set(_load_json(a.verdict).get("fixed_not_identifiable") or [])
+        free = [n for n in params if n not in fixed_names]
+        if not free:
+            raise TuningError("no free parameters left after fixing the non-identifiable ones")
+        screen_fid = opt.get("screen_fidelity")
+        inc = incumbent(rows, screen_fid)
+        if inc is None:
+            if a.x0 != "nominal":
+                raise TuningError(f"results_db has no feasible row at fidelity {screen_fid!r}; run the screen "
+                                  f"first (x0 = db_best) or pass --x0 nominal explicitly")
+            x0 = {n: params[n]["nominal"] for n in params}
+        else:
+            x0 = {n: float((inc.get("params") or {}).get(n, params[n]["nominal"])) for n in params}
+        popsize = int(opt.get("popsize") or batch_size(len(free), a.array_width))
+        seed = int(opt.get("seed", c["screen"]["seed"]))
+        state = cmaes_init(c, x0, {n: params[n]["bounds"] for n in free}, popsize, seed,
+                           sigma0=float(opt.get("sigma0", DEFAULT_SIGMA0)), fidelity=screen_fid)
+        state["x0_eval_id"] = inc["eval_id"] if inc else "nominal"
+    cands = cmaes_ask(state)
+    saved = save_state(state, a.state)
+    _emit({"generation": cands[0]["generation"], "n": len(cands), "popsize": state["popsize"],
+           "free": state["free"], "fixed": state["fixed"], "x0_eval_id": state.get("x0_eval_id"),
+           "state": saved["state"], "sidecar": saved["sidecar"], "candidates": cands}, a.out)
+
+
+def _cli_tell(a):
+    state = load_state(a.state)
+    rows = db_rows(a.db)
+    c = validate_contract(a.contract) if a.contract else None
+    baseline = _load_baseline(a.baseline)
+    g = state["generation"]
+    cmaes_tell(state, rows)
+    res = {"generation_told": g, "next_generation": state["generation"], **state["history"][-1],
+           "optimizer_incumbent": {"eval_id": state["incumbent_eval_id"], "objective": state["incumbent_obj"]},
+           "db_incumbent": _row_summary(incumbent(rows, state["fidelity"]))}
+    if c is not None:
+        sc = stop_check(c, rows, state=state, baseline=baseline)
+        if sc["action"] == "restart":
+            cmaes_restart(state, a.array_width)
+            sc["restart_applied"] = state["restarts"][-1]
+        elif sc["stop"]:
+            state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+        res["stop"] = sc
+    saved = save_state(state, a.state)
+    res.update(saved)
+    _emit(res, a.out)
+
+
+def _cli_stop(a):
+    c = validate_contract(a.contract)
+    state = load_state(a.state) if a.state and Path(a.state).exists() else None
+    _emit(stop_check(c, db_rows(a.db), state=state, baseline=_load_baseline(a.baseline)), a.out)
+
+
+def _cli_bounds(a):
+    c = validate_contract(a.contract)
+    _emit({"near_bound_frac": c["bounds_protocol"]["near_bound_frac"],
+           "fidelity": c["optimizer"].get("screen_fidelity"),
+           "bound_report": bound_report(db_rows(a.db), c["parameters"], c["bounds_protocol"]["near_bound_frac"],
+                                        fidelity=c["optimizer"].get("screen_fidelity"))}, a.out)
+
+
+def _cli_contract_check(a):
+    doc = validate_contract(a.contract, baseline=_load_baseline(a.baseline))
+    _emit({"ok": True, "contract": str(a.contract), "parameters": list(doc["parameters"]),
+           "stop_rules": [r["id"] for r in doc["stop_rules"]], "basis_checked": a.baseline is not None})
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tuning_lib.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("selftest", help="planted known-answer suite").set_defaults(fn=lambda a: _selftest())
+    sub.add_parser("deps", help="install SALib/scipy/cma once (pip) and print versions").set_defaults(
+        fn=lambda a: print(json.dumps({"python": sys.executable, "installed": (ensure_deps(install=True), dep_versions())[1]}, indent=2)))
+    p = sub.add_parser("screen", help="Morris+LHS design (+anchor) from the contract")
+    p.add_argument("--contract", required=True); p.add_argument("--out"); p.set_defaults(fn=_cli_screen)
+    p = sub.add_parser("identify", help="identifiability verdict from results_db screen rows")
+    p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--out")
+    p.add_argument("--phases", default="screen,anchor"); p.set_defaults(fn=_cli_identify)
+    p = sub.add_parser("ask", help="propose one CMA-ES generation (init from the DB incumbent if no state)")
+    p.add_argument("--contract", required=True); p.add_argument("--db"); p.add_argument("--state", required=True)
+    p.add_argument("--verdict", help="identifiability_verdict.json (fixed_not_identifiable are held fixed)")
+    p.add_argument("--array-width", type=int); p.add_argument("--x0", choices=["db_best", "nominal"], default="db_best")
+    p.add_argument("--out"); p.set_defaults(fn=_cli_ask)
+    p = sub.add_parser("tell", help="feed the pending generation back from results_db, then stop_check")
+    p.add_argument("--contract"); p.add_argument("--db", required=True); p.add_argument("--state", required=True)
+    p.add_argument("--baseline"); p.add_argument("--array-width", type=int); p.add_argument("--out"); p.set_defaults(fn=_cli_tell)
+    p = sub.add_parser("stop", help="evaluate the stop rules against results_db")
+    p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--state")
+    p.add_argument("--baseline"); p.add_argument("--out"); p.set_defaults(fn=_cli_stop)
+    p = sub.add_parser("bounds", help="near-bound report over feasible rows")
+    p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--out"); p.set_defaults(fn=_cli_bounds)
+    p = sub.add_parser("contract-check", help="validate a design.contract.json")
+    p.add_argument("contract"); p.add_argument("--baseline"); p.set_defaults(fn=_cli_contract_check)
+    a = ap.parse_args(argv)
+    try:
+        return a.fn(a) or 0
+    except TuningError as e:
+        sys.stderr.write(f"tuning_lib: {e}\n")
+        return 2
+
+
+# ============================================================================ selftest
+def _selftest():
+    import tempfile
+    deps = ensure_deps()
+    np = deps["numpy"]
+    n_ok = 0
+
+    def check(cond, msg):
+        nonlocal n_ok
+        if not cond:
+            raise AssertionError(f"FAIL: {msg}")
+        n_ok += 1
+
+    def raises(fn, msg):
+        try:
+            fn()
+        except TuningError:
+            check(True, msg)
+        else:
+            raise AssertionError(f"FAIL (no TuningError): {msg}")
+
+    # ---- deps + versions ------------------------------------------------------------------
+    v = dep_versions()
+    check(all(v[k] for k in ("numpy", "scipy", "SALib", "cma")), "ensure_deps imported numpy, scipy, SALib, cma")
+
+    # ---- batch_size -----------------------------------------------------------------------
+    check(batch_size(7) == 9, "batch_size(7) == 9 (4+floor(3 ln 7))")
+    check(batch_size(7, 4) == 12, "batch_size(7, 4) == 12 (rounded up to array width)")
+    check(batch_size(1) == 8, "batch_size(1) == 8 (floor of 8)")
+    check(batch_size(2, 12) == 12, "batch_size(2, 12) == 12")
+    check(batch_size(20, 8) == 16, "batch_size(20, 8) == 16")
+    check(batch_size(100) == 17, "batch_size(100) == 17")
+    raises(lambda: batch_size(0), "batch_size(0) raises")
+
+    # ---- the planted 7-parameter screen ---------------------------------------------------
+    names = ["Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2", "Cw3", "Cs"]
+    bounds = {"Cb1": [0.095, 0.175], "Cb2": [0.40, 0.90], "Cv1": [4.0, 11.0], "sigmaNut": [0.50, 1.00],
+              "Cw2": [0.05, 0.60], "Cw3": [1.2, 3.0], "Cs": [0.10, 0.60]}
+    nominal = {"Cb1": 0.1355, "Cb2": 0.622, "Cv1": 7.1, "sigmaNut": 2.0 / 3.0, "Cw2": 0.3, "Cw3": 2.0, "Cs": 0.3}
+    params = {n: {"nominal": nominal[n], "bounds": bounds[n], "source": "Spalart & Allmaras 1992 (selftest)",
+                  "grounding": "cited"} for n in names}
+    lb_a = np.array([bounds[n][0] for n in names]); ub_a = np.array([bounds[n][1] for n in names])
+
+    def planted_screen_objective(p):
+        # flat: Cw3, Cs | aliased as a SUM: Cv1 + sigmaNut | additive: Cb1, Cb2, Cw2
+        xn = 2 * (np.array([p[n] for n in names]) - lb_a) / (ub_a - lb_a) - 1
+        return (2.769e-3 + 0.4e-3 * xn[0] ** 2 + 0.25e-3 * xn[1] ** 2 + 0.3e-3 * xn[4] ** 2
+                + 0.2e-3 * (xn[2] + xn[3]) ** 2 + 0.0 * xn[5] + 0.0 * xn[6])
+
+    d1 = screen_design(params, 4, 12, 20261002)
+    d2 = screen_design(params, 4, 12, 20261002)
+    d3 = screen_design(params, 4, 12, 7)
+    check(d1 == d2, "screen_design is deterministic for a seed")
+    check(d1 != d3, "screen_design changes with the seed")
+    check(len(d1) == 1 + 4 * 8 + 12, "screen_design count = anchor + r(k+1) + n_lhs = 45")
+    check(d1[0]["eval_id"] == "anchor_nominal" and d1[0]["params"] == nominal, "anchor_nominal is the nominal point")
+    check(all(bounds[n][0] <= c["params"][n] <= bounds[n][1] for c in d1 for n in names), "every design point within bounds")
+    check(sum(1 for c in d1 if c["source"] == "morris") == 32 and sum(1 for c in d1 if c["source"] == "lhs") == 12,
+          "32 Morris + 12 LHS points")
+
+    def rows_from(design, fail_ids=(), fidelity="coarse"):
+        out = []
+        for c in design:
+            ok = c["eval_id"] not in fail_ids
+            out.append({"eval_id": c["eval_id"], "phase": c["phase"], "generation": None, "fidelity": fidelity,
+                        "params": c["params"], "objective": planted_screen_objective(c["params"]) if ok else None,
+                        "feasible": ok, "status": "converged" if ok else "failed"})
+        return out
+
+    rows = rows_from(d1, fail_ids=("screen_morris_05",))
+    ver = identifiability(rows, params, active_frac=0.10, min_points_per_param=5)
+    check(ver["n_morris_trajectories_total"] == 4 and ver["n_morris_trajectories_used"] == 3
+          and ver["morris_trajectories_dropped"] == [0], "an infeasible Morris point drops its WHOLE trajectory (4 -> 3)")
+    check(sorted(ver["fixed_not_identifiable"]) == ["Cs", "Cw3"], "the two planted flat parameters come back NOT IDENTIFIABLE")
+    check(all(ver["morris"][n]["verdict"] != NOT_IDENTIFIABLE for n in ("Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2")),
+          "no sensitive parameter is called NOT IDENTIFIABLE")
+    j = ver["joint_identifiability"]
+    check(j["status"] == "computed", "joint model computed when points suffice")
+    check(sorted(j["active_vars_modelled"]) == ["Cb1", "Cb2", "Cv1", "Cw2", "sigmaNut"], "active set = the 5 non-flat parameters")
+    check(j["n_params_in_quadratic_model"] == 21 and j["n_feasible_points_used"] == 44, "21-coefficient model on 44 feasible points")
+    check(ver["jointly_modelled_count"] == 5, "jointly_modelled_count == 5 (what prose may claim)")
+    flat = j["flattest_direction_if_near_zero"]
+    check(flat is not None and sorted(flat) == ["Cv1", "sigmaNut"], "Hessian isolates the aliased pair Cv1/sigmaNut as the flat direction")
+    check(flat["Cv1"] * flat["sigmaNut"] < 0 and abs(abs(flat["Cv1"]) - 0.7071) < 0.05 and abs(abs(flat["sigmaNut"]) - 0.7071) < 0.05,
+          "flat direction is (Cv1 - sigmaNut)/sqrt2: the SUM is constrained, the difference is not")
+    check(j["condition_number"] > 1e6, "condition number reports the near-singular Hessian")
+    check("jointly NON-identifiable" in j["recommendation"], "recommendation names the joint non-identifiability")
+    print(f"  identifiability: fixed={ver['fixed_not_identifiable']} active={j['active_vars_modelled']} "
+          f"flat_direction={ {k: round(v, 3) for k, v in flat.items()} } cond={j['condition_number']:.2e} "
+          f"({j['n_feasible_points_used']} points, {j['n_params_in_quadratic_model']} coefficients)")
+
+    # ---- the underdetermination guard -----------------------------------------------------
+    d_small = screen_design(params, 3, 0, 20261002)
+    ver_u = identifiability(rows_from(d_small), params, active_frac=0.10, min_points_per_param=5)
+    ju = ver_u["joint_identifiability"]
+    check(sorted(ver_u["fixed_not_identifiable"]) == ["Cs", "Cw3"], "guard case still screens the flat pair individually")
+    check(ju["status"] == "underdetermined", "25 points for 21 coefficients (+5) -> status 'underdetermined'")
+    check(ju["condition_number"] is None and ju["flattest_direction_if_near_zero"] is None and ju["eigenvalues"] is None,
+          "underdetermined verdict carries NO eigenstructure numbers")
+    check(ver_u["jointly_modelled_count"] == 0, "jointly_modelled_count == 0 when underdetermined")
+    check("UNDERDETERMINED" in ju["recommendation"] and "26" in ju["recommendation"], "recommendation states the point count needed")
+    print(f"  underdetermination guard: {ju['n_feasible_points_used']} points < {ju['points_required']} required "
+          f"-> status={ju['status']!r}, jointly_modelled_count={ver_u['jointly_modelled_count']}")
+    raises(lambda: identifiability(rows_from(d1)[:30], params), "incomplete Morris design (29 of 32 rows) raises")
+
+    # ---- contract write / validate --------------------------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        baseline = {"objective_coarse": 2.736e-3, "objective_fine": 2.769e-3, "solve_s_coarse": 72, "cores_per_case": 4}
+        fields = dict(producer="SelftestAgent", for_handoff="h-000", parameters=params,
+                      frozen={"kappa": 0.41}, objective={"quantity": "Cf_RMSE", "aggregate": "rms",
+                                                        "normalization": "tau_w/(0.5*rho*u_b^2)", "reference": "ref.dat"},
+                      screen={"method": "morris+lhs", "n_morris_traj": 4, "n_lhs": 12, "fidelity": "coarse", "seed": 20261002,
+                              "identifiability": {"individual": "morris_mu_star", "joint": "hessian_active_set", "min_points_per_param": 5}},
+                      optimizer={"method": "cmaes", "popsize_rule": "max(4+3ln(n), 8) rounded to array width", "maxiter": 15,
+                                 "x0": "db_best", "screen_fidelity": "coarse", "target_fidelity": "fine"},
+                      stop_rules=[{"id": "STOP-A", "type": "target_met", "fidelity": "coarse", "basis": "0.9 * baseline.objective_coarse", "threshold": 0.9 * 2.736e-3},
+                                  {"id": "STOP-B", "type": "budget", "max_generations": 15},
+                                  {"id": "STOP-C", "type": "stall", "window": 4, "min_rel_improvement": 0.01, "max_restarts": 2},
+                                  {"id": "STOP-D", "type": "feasibility_collapse", "min_feasible_fraction": 0.5}],
+                      anchor={"quantity": "Cf_RMSE", "fidelity": "coarse", "expected": 2.736e-3, "tol_frac": 0.02},
+                      bounds_protocol={"near_bound_frac": 0.08, "action": "report; widen only with a recorded bounds_decision"},
+                      confirmation={"fidelity": "fine", "candidates": "db_best + up to 2 runners-up"},
+                      failure_policy="report best-found as budget-limited")
+        cpath = td / "contracts" / "design.contract.json"
+        doc = write_contract(cpath, baseline=baseline, **fields)
+        check(cpath.is_file() and doc["schema"] == 1 and doc["library_calls"] == DEFAULT_LIBRARY_CALLS, "write_contract writes a schema-1 contract")
+        check(validate_contract(cpath, baseline=baseline)["for_handoff"] == "h-000", "validate_contract accepts it (basis within 1%)")
+        bad = json.loads(json.dumps(doc)); del bad["anchor"]
+        raises(lambda: validate_contract(bad), "missing field raises")
+        bad = json.loads(json.dumps(doc)); del bad["stop_rules"][0]["fidelity"]
+        raises(lambda: validate_contract(bad), "target_met without fidelity raises")
+        bad = json.loads(json.dumps(doc)); del bad["stop_rules"][0]["basis"]
+        raises(lambda: validate_contract(bad), "target_met without basis raises")
+        bad = json.loads(json.dumps(doc)); bad["stop_rules"][0]["threshold"] = 2.49e-3
+        raises(lambda: validate_contract(bad, baseline=baseline), "threshold 1.1% off its basis raises when the baseline is given")
+        bad = json.loads(json.dumps(doc)); bad["parameters"]["Cs"]["grounding"] = "guessed"
+        raises(lambda: validate_contract(bad), "grounding outside {cited, assumed} raises")
+        bad = json.loads(json.dumps(doc)); bad["parameters"]["Cs"]["nominal"] = 0.9
+        raises(lambda: validate_contract(bad), "nominal outside bounds raises")
+
+        # ---- bound_report -------------------------------------------------------------------
+        br_rows = [{"eval_id": "a", "phase": "screen", "fidelity": "coarse", "feasible": True, "objective": 1.0,
+                    "params": {**nominal, "Cb1": 0.174, "Cs": 0.11}},
+                   {"eval_id": "b", "phase": "screen", "fidelity": "coarse", "feasible": True, "objective": 0.5, "params": dict(nominal)},
+                   {"eval_id": "c", "phase": "screen", "fidelity": "coarse", "feasible": False, "objective": None,
+                    "params": {**nominal, "Cb1": 0.175}}]
+        br = bound_report(br_rows, params, 0.08)
+        check(br == [{"eval_id": "a", "objective": 1.0, "near": ["Cb1@ub", "Cs@lb"]}], "bound_report flags Cb1@ub and Cs@lb, skips interior and infeasible rows")
+
+        # ---- CMA-ES on a planted quadratic --------------------------------------------------
+        free = ["Cb1", "Cw2"]                               # Cs is FIXED (plays the non-identifiable role)
+        t = {"Cb1": 0.2, "Cw2": 0.75}; w = {"Cb1": 1.5, "Cw2": 1.0}
+        f_opt = 2.0e-3
+
+        def planted_quadratic(p):
+            s = 0.0
+            for n in free:
+                xn = (p[n] - bounds[n][0]) / (bounds[n][1] - bounds[n][0])
+                s += w[n] * (xn - t[n]) ** 2
+            return f_opt + 3.0e-3 * s
+
+        x0 = dict(nominal)                                  # nominal maps to xn = 0.5 for Cb1 and Cw2
+        f_x0 = planted_quadratic(x0)
+        cq = json.loads(json.dumps(doc))
+        # STOP-A declared from the measured x0 objective: 1% above the planted optimum, so the rule has to be
+        # EARNED over several generations (0.9 x baseline would be met by the very first generation here)
+        factor = (f_opt + 0.01 * (f_x0 - f_opt)) / f_x0
+        cq["stop_rules"][0]["basis"] = f"{factor:.6f} * baseline.objective_coarse"
+        cq["stop_rules"][0]["threshold"] = round(factor, 6) * f_x0
+        base_q = {"objective_coarse": f_x0}
+        pop = batch_size(len(free), 12)
+        check(pop == 12, "popsize for 2 free parameters at array width 12 is 12")
+
+        def run_campaign(contract, tag, objective_fn, fail_rng=None, max_gens=40, array_width=12):
+            db = td / f"{tag}_results_db.jsonl"
+            db_append(db, {"eval_id": "anchor_nominal", "phase": "anchor", "generation": None, "fidelity": "coarse",
+                           "params": x0, "objective": objective_fn(x0), "feasible": True, "status": "converged"})
+            inc0 = incumbent(db_rows(db), "coarse")
+            st = cmaes_init(contract, dict(inc0["params"]), {n: bounds[n] for n in free}, pop, 20261002, fidelity="coarse")
+            spath = td / f"{tag}_cmaes_state.pkl"
+            save_state(st, spath)
+            trace, last = [], None
+            for _ in range(max_gens):
+                st = load_state(spath)                          # every generation starts from disk, like a worker
+                cands = cmaes_ask(st)
+                save_state(st, spath)
+                for c in cands:
+                    fail = bool(fail_rng is not None and fail_rng.random() < 0.10)
+                    db_append(db, {**c, "objective": None if fail else objective_fn(c["params"]),
+                                   "feasible": not fail, "status": "failed" if fail else "converged"})
+                st = load_state(spath)
+                rows_now = db_rows(db)
+                cmaes_tell(st, rows_now)
+                sc = stop_check(contract, rows_now, state=st, baseline=base_q)
+                trace.append({"gen": st["generation"] - 1, "stop": sc, "hist": st["history"][-1],
+                              "db_inc": incumbent(rows_now, "coarse")})
+                if sc["action"] == "restart":
+                    cmaes_restart(st, array_width)
+                elif sc["stop"]:
+                    st["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+                save_state(st, spath)
+                last = sc
+                if sc["stop"]:
+                    break
+            return st, trace, db, spath
+
+        # (a) convergence under STOP-B only: STOP-A threshold made unreachable
+        c_conv = json.loads(json.dumps(cq)); c_conv["stop_rules"][0]["threshold"] = 0.5 * f_x0
+        c_conv["stop_rules"][0]["basis"] = "0.5 * baseline.objective_coarse"
+        c_conv["stop_rules"][2]["min_rel_improvement"] = 0.0    # stall rule disarmed: this run measures convergence
+        st, trace, db, spath = run_campaign(c_conv, "conv", planted_quadratic, fail_rng=np.random.default_rng(3))
+        inc = incumbent(db_rows(db), "coarse")
+        rel_gap = (inc["objective"] - f_opt) / (f_x0 - f_opt)
+        dist = max(abs((inc["params"][n] - bounds[n][0]) / (bounds[n][1] - bounds[n][0]) - t[n]) for n in free)
+        check(trace[-1]["stop"]["rule_id"] == "STOP-B" and len(trace) == 15,
+              f"budget rule STOP-B fires after exactly 15 generations (got {trace[-1]['stop']['rule_id']} after {len(trace)})")
+        check(rel_gap <= 1e-3, f"incumbent captures >= 99.9% of the planted improvement (gap {rel_gap:.2e}, |xn-t|max {dist:.2e})")
+        check(all(abs(r["params"]["Cs"] - nominal["Cs"]) < 1e-12 for r in db_rows(db) if r["phase"] == "optimize"),
+              "fixed parameter Cs stays at nominal in every candidate")
+        check(all(bounds[n][0] <= r["params"][n] <= bounds[n][1] for r in db_rows(db) for n in free), "every candidate within bounds")
+        pen = [h["hist"] for h in trace if h["hist"]["n_feasible"] < h["hist"]["n"]]
+        check(len(pen) > 0, "the 10% synthetic failure rate exercised the penalty path")
+        for h in pen:
+            g = h["generation"]
+            worst = max(r["objective"] for r in db_rows(db) if r["phase"] == "optimize" and r["generation"] == g and r["feasible"])
+            check(abs(h["penalty"] - PENALTY_FACTOR * worst) < 1e-15, f"gen {g}: penalty == 1.10 x worst feasible objective")
+            break
+        db_inc = incumbent(db_rows(db), "coarse")
+        check(db_inc["objective"] <= min(r["objective"] for r in db_rows(db) if _is_feasible(r)), "incumbent is the results_db minimum (CAMPDBMIN)")
+        side = json.loads(_sidecar_path(spath).read_text())
+        check(side["generation"] == 15 and side["stop_reason"].startswith("STOP-B") and side["cma_version"] == v["cma"]
+              and side["library_version"] == __version__ and side["incumbent_obj"] is not None and "incumbent" in side,
+              "sidecar carries generation, incumbent, incumbent_obj, stop_reason, library versions")
+        raises(lambda: cmaes_ask(load_state(spath)), "ask on a stopped state raises")
+        print(f"  cma-es convergence: 15 generations x popsize {pop} (10% synthetic failures): incumbent gap "
+              f"{rel_gap:.2e} of the available improvement, max |xn - planted| = {dist:.2e}, stop={trace[-1]['stop']['rule_id']}")
+
+        # (b) STOP-A fires at the declared threshold, not before
+        st, trace, db, spath = run_campaign(cq, "stopA", planted_quadratic)
+        thr = cq["stop_rules"][0]["threshold"]
+        check(trace[-1]["stop"]["rule_id"] == "STOP-A" and trace[-1]["stop"]["stop"], "STOP-A (target_met) fires")
+        check(2 <= len(trace) <= 15, f"STOP-A fired within 15 generations and not trivially at gen 0 (at generation {len(trace)-1})")
+        check(trace[-1]["db_inc"]["objective"] <= thr, "incumbent at STOP-A is <= the declared threshold")
+        check(all(h["db_inc"]["objective"] > thr for h in trace[:-1]), "STOP-A did not fire while the DB incumbent was above threshold")
+        check(trace[-1]["stop"]["incumbent"]["eval_id"] == trace[-1]["db_inc"]["eval_id"], "stop_check reports the DB incumbent")
+        raises(lambda: stop_check(cq, db_rows(db), state=st, baseline={"objective_coarse": 1.5 * f_x0}),
+               "stop_check refuses a threshold that contradicts its basis")
+        print(f"  cma-es STOP-A: threshold {thr:.6e} ({cq['stop_rules'][0]['basis']}, baseline {f_x0:.6e}) met at generation {len(trace)-1} "
+              f"by {trace[-1]['db_inc']['eval_id']} = {trace[-1]['db_inc']['objective']:.6e}")
+
+        # (c) a flat objective stalls: two restarts, then STOP-C
+        c_flat = json.loads(json.dumps(cq)); c_flat["stop_rules"][1]["max_generations"] = 40
+        st, trace, db, spath = run_campaign(c_flat, "flat", lambda p: f_x0)
+        actions = [h["stop"]["action"] for h in trace]
+        check(actions.count("restart") == 2 and actions[-1] == "stop" and trace[-1]["stop"]["rule_id"] == "STOP-C",
+              "stall rule: 2 restarts then STOP-C")
+        check([h["gen"] for h in trace if h["stop"]["action"] == "restart"] == [3, 7] and len(trace) == 12,
+              "restarts after generations 3 and 7 (window 4), stop after generation 11")
+        check(st["restarts_used"] == 2 and st["restarts"][0]["popsize"] == 24 and st["restarts"][1]["popsize"] == 36,
+              "restart popsize x1.5 rounded up to the array width (12 -> 24 -> 36)")
+        check(st["restarts"][0]["sigma0"] == 0.375 and st["restarts"][1]["sigma0"] == 0.5, "restart sigma0 x1.5, capped at 0.5")
+        print(f"  cma-es stall: restarts after generations {[h['gen'] for h in trace if h['stop']['action'] == 'restart']} "
+              f"(popsize {[r['popsize'] for r in st['restarts']]}), STOP-C after generation {trace[-1]['gen']}")
+
+        # (d) a generation with no feasible row -> STOP-D, optimizer not told
+        c_d = json.loads(json.dumps(cq))
+        db = td / "collapse_results_db.jsonl"
+        db_append(db, {"eval_id": "anchor_nominal", "phase": "anchor", "generation": None, "fidelity": "coarse",
+                       "params": x0, "objective": f_x0, "feasible": True, "status": "converged"})
+        st = cmaes_init(c_d, x0, {n: bounds[n] for n in free}, pop, 1, fidelity="coarse")
+        for c in cmaes_ask(st):
+            db_append(db, {**c, "objective": None, "feasible": False, "status": "failed"})
+        cmaes_tell(st, db_rows(db))
+        check(st["history"][-1]["told"] is False and st["history"][-1]["feasibility_rate"] == 0.0, "all-infeasible generation is recorded, not told")
+        sc = stop_check(c_d, db_rows(db), state=st, baseline=base_q)
+        check(sc["stop"] and sc["rule_id"] == "STOP-D", "feasibility_collapse STOP-D fires on an all-infeasible generation")
+        raises(lambda: cmaes_tell(st, []), "tell with nothing pending raises")
+        st2 = cmaes_init(c_d, x0, {n: bounds[n] for n in free}, pop, 1, fidelity="coarse")
+        cmaes_ask(st2)
+        raises(lambda: cmaes_tell(st2, db_rows(db)[:1]), "tell with missing candidate rows raises")
+
+        # ---- save / load reproduces the next ask ---------------------------------------------
+        sA = cmaes_init(cq, x0, {n: bounds[n] for n in free}, pop, 20261002, fidelity="coarse")
+        spath = td / "repro.pkl"
+        save_state(sA, spath)
+        askA = cmaes_ask(sA)
+        askB = cmaes_ask(load_state(spath))
+        check(askA == askB, "a saved state reproduces the first ask exactly")
+        sC = cmaes_init(cq, x0, {n: bounds[n] for n in free}, pop, 20261002, fidelity="coarse")
+        np.random.seed(12345)                               # perturb the GLOBAL RNG: must not matter
+        check(cmaes_ask(sC) == askA, "same seed -> same ask regardless of the global numpy RNG")
+        rows_g0 = [{**c, "objective": planted_quadratic(c["params"]), "feasible": True, "status": "converged"} for c in askA]
+        cmaes_tell(sA, rows_g0)
+        save_state(sA, spath)
+        nextA = cmaes_ask(sA)
+        nextB = cmaes_ask(load_state(spath))
+        check(nextA == nextB and nextA[0]["generation"] == 1, "after tell, save/load reproduces the NEXT ask")
+        check(cmaes_ask(sA) == nextA, "re-asking a pending generation returns the same candidates (idempotent resume)")
+        check(nextA[0]["eval_id"] == "optimize_gen01_00", "eval_ids are optimize_genGG_II")
+
+        # ---- CLI round trip -----------------------------------------------------------------------
+        import io, contextlib
+        cli_db = td / "cli_results_db.jsonl"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["screen", "--contract", str(cpath), "--out", str(td / "design.json")])
+        check(rc == 0 and json.loads(buf.getvalue())["n_cases"] == 45, "CLI screen writes the design")
+        for c in json.loads((td / "design.json").read_text())["cases"]:
+            db_append(cli_db, {**c, "generation": None, "objective": planted_screen_objective(c["params"]), "feasible": True, "status": "converged"})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["identify", "--contract", str(cpath), "--db", str(cli_db), "--out", str(td / "verdict.json")])
+        vcli = json.loads(buf.getvalue())
+        check(rc == 0 and sorted(vcli["fixed_not_identifiable"]) == ["Cs", "Cw3"] and vcli["jointly_modelled_count"] == 5, "CLI identify reproduces the verdict")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["ask", "--contract", str(cpath), "--db", str(cli_db), "--state", str(td / "cli_state.pkl"),
+                       "--verdict", str(td / "verdict.json"), "--array-width", "4"])
+        ask_out = json.loads(buf.getvalue())
+        check(rc == 0 and ask_out["n"] == 8 and sorted(ask_out["fixed"]) == ["Cs", "Cw3"] and ask_out["x0_eval_id"] != "nominal",
+              f"CLI ask: init from the DB incumbent, fixes the verdict's parameters, popsize 8 for 5 free at width 4 (got n={ask_out['n']})")
+        for c in ask_out["candidates"]:
+            db_append(cli_db, {**c, "objective": planted_screen_objective(c["params"]), "feasible": True, "status": "converged"})
+        bpath = td / "baseline.json"; bpath.write_text(json.dumps({"inputs": {"baseline": baseline}}))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["tell", "--contract", str(cpath), "--db", str(cli_db), "--state", str(td / "cli_state.pkl"), "--baseline", str(bpath)])
+        tell_out = json.loads(buf.getvalue())
+        check(rc == 0 and tell_out["told"] and tell_out["next_generation"] == 1 and tell_out["stop"]["action"] == "continue",
+              "CLI tell feeds the generation back and runs stop_check")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["stop", "--contract", str(cpath), "--db", str(cli_db), "--state", str(td / "cli_state.pkl"), "--baseline", str(bpath)])
+        check(rc == 0 and json.loads(buf.getvalue())["generations_done"] == 1, "CLI stop re-derives the rules from the DB")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["contract-check", str(cpath), "--baseline", str(bpath)])
+        check(rc == 0 and json.loads(buf.getvalue())["ok"], "CLI contract-check passes")
+        with contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["identify", "--contract", str(cpath), "--db", str(td / "nonexistent.jsonl")])
+        check(rc == 2, "CLI returns 2 on a TuningError")
+
+    print(f"PASS selftest: tuning_lib {n_ok} known-answer cases")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
