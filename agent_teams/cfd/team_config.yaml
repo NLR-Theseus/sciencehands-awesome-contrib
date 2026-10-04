@@ -63,6 +63,15 @@ skill_packs:
 skills:
   - source: exploratory-data-analysis
     target: cosolver/exploratory-data-analysis
+  # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
+  # every cfd-domain pack via _common/, but the opt/ml packs receive only the
+  # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
+  # and machine_learning_agent identities consult through handoffs/ + contracts/,
+  # so they need the schemas too.
+  - source: _common/cfd-study-record
+    target: optimizer/cfd-study-record
+  - source: _common/cfd-study-record
+    target: ml_scientist/cfd-study-record
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/
 # tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
