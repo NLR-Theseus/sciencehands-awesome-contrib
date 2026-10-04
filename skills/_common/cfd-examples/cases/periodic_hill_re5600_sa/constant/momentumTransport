@@ -1,0 +1,53 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  10
+    \\  /    A nd           |
+     \\/     M anipulation  | periodic_hill_re5600_sa validated template
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       dictionary;
+    location    "constant";
+    object      momentumTransport;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+simulationType  RAS;
+
+RAS
+{
+    model           SpalartAllmaras;
+
+    turbulence      on;
+
+    printCoeffs     on;
+
+    // RUNTIME-READ Spalart-Allmaras coefficients, declared at their OpenFOAM-10
+    // compiled defaults (verified against $FOAM_SRC/MomentumTransportModels/
+    // momentumTransportModels/RAS/SpalartAllmaras/SpalartAllmaras.C in the
+    // validated run). Declaring them makes every coefficient auditable in the
+    // case and lets a campaign change them WITHOUT recompiling:
+    // `instantiate.py --coeff NAME=VALUE` rewrites the matching line below.
+    //   * The 7th free coefficient's dict key is 'Cs' (NOT 'Ck' -- 'Ck' is read
+    //     nowhere in OF-10's SpalartAllmaras.C and would be a SILENT no-op).
+    //   * Cw1 is NOT listed and must NEVER be added: OF-10 derives it as
+    //     Cb1/kappa^2 + (1+Cb2)/sigmaNut after reading these entries, so a Cw1
+    //     entry here would be ignored. instantiate.py refuses it.
+    //   * printCoeffs on => log.simpleFoam echoes the coefficients the solver
+    //     actually used; audit a run from the log, not from this file.
+    SpalartAllmarasCoeffs
+    {
+        kappa       0.41;
+        sigmaNut    0.66666;
+        Cb1         0.1355;
+        Cb2         0.622;
+        Cv1         7.1;
+        Cw2         0.3;
+        Cw3         2.0;
+        Cs          0.3;
+    }
+}
+
+// ************************************************************************* //

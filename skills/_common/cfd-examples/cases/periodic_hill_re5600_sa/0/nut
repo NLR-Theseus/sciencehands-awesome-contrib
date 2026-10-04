@@ -1,0 +1,54 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  10
+    \\  /    A nd           |
+     \\/     M anipulation  | periodic_hill_re5600_sa validated template     
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       volScalarField;
+    object      nut;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions      [0 2 -1 0 0 0 0];
+
+internalField   uniform 8.9286e-04;
+
+boundaryField
+{
+    lowerWall
+    {
+        // nutUSpaldingWallFunction self-blends low-Re(viscous)<->log-law, so it
+        // is valid on this wall-resolved y+~1 mesh (verified lab practice: this
+        // exact function is what RAN in periodicHill_Re5600, contradicting its
+        // own README's nutLowReWallFunction claim -- cfd-examples/case-setup-notes.md).
+        type            nutUSpaldingWallFunction;
+        value           uniform 0;
+    }
+    upperWall
+    {
+        type            nutUSpaldingWallFunction;
+        value           uniform 0;
+    }
+    inlet
+    {
+        type            cyclic;
+    }
+    outlet
+    {
+        type            cyclic;
+    }
+    front
+    {
+        type            empty;
+    }
+    back
+    {
+        type            empty;
+    }
+}
+
+// ************************************************************************* //

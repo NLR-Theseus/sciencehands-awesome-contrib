@@ -7,8 +7,9 @@ description: >
   worked example here and ADAPT it — do not author from scratch. This is the "retrieve the nearest validated
   case and minimally perturb it" mechanism (the field's #1 generalization lever): the general skills + gates
   decide WHAT/WHY (case-free); these examples show HOW, concretely. Copy the closest one, change only what the
-  task requires, keep the rest, and note the deltas.
-triggers: ["/cfd-examples", "example script", "how do I plot", "worked example", "nearest case", "adapt an example", "plot recipe", "conversion recipe", "case template"]
+  task requires, keep the rest, and note the deltas. Also holds VALIDATED CASE TEMPLATES
+  (`cases/<case>/instantiate.py`) that turn a from-scratch build into an instantiation.
+triggers: ["/cfd-examples", "example script", "how do I plot", "worked example", "nearest example", "adapt an example", "plot recipe", "conversion recipe", "case template"]
 version: 1.0.0
 ---
 
@@ -41,13 +42,33 @@ a new example (grow the library from every successful run).
 - **`mesh/`** — mesh acquisition + conversion recipes:
   - `plot3d_convert.md` — file-type-keyed `plot3dToFoam` recipe (2D vs 3D header, `-noBlank`, multi-block patch split).
 - **`cases/`** — worked `system/`+`constant/`+`0/` setups per case-family (steady-RANS airfoil, periodic hill,
-  hump, backstep) with robust numerics baked in. (Populate by copying a validated run's dicts.)
+  hump, backstep) with robust numerics baked in. Populated from validated runs' dicts; entries with an
+  `instantiate.py` are **validated templates** (see below). Currently:
+  - `periodic_hill_re5600_sa/` — 2D periodic hill, Re_H=5600, Spalart–Allmaras, OF-10, cyclic +
+    `meanVelocityForce`, fine 20k / coarse 9.8k cells. VALIDATED on Anvil (jobs 21023317 / 21023449, all gates PASS).
 - **`references/`** — how each benchmark's reference data is read + which column is which (Ladson Cp/Cl-Cd,
   Krank/DNS periodic hill, NASA-TMR hump), so comparisons are like-with-like. Also the per-case **regression
   fixtures** (the concrete validated numbers our runs produced, in ONE place so they stop drifting across
   skills) — e.g. `references/periodic_hill.md`; `references/multizone_tecplot.md` (the multi-zone /
   multi-variable Tecplot trap — split by ZONE, match the run's condition by label, columns by NAME).
   Framed as *re-verify, never an answer key*.
+
+## Validated case templates (instantiate, don't rebuild)
+A template is a case that **ran, converged and passed every gate**, lifted byte-for-byte into `cases/<name>/`
+with an `instantiate.py` (stdlib only) and a README that records its provenance (job ids, cell counts, wall
+times, gates), the hard-won numerics lessons, the expected results as *fixtures*, and what is **not** validated.
+When the architect's `cfd-case-knowledge` match is **high** (same family, Re, model), the build step collapses to:
+```bash
+python3 skills/_common/cfd-examples/cases/<name>/instantiate.py --dest <dir> --resolution fine|coarse \
+        [--coeff NAME=VALUE ...] [--account A --partition P --ntasks N]   # --selftest to check the template
+```
+It copies the dicts, picks the mesh, writes runtime-read coefficient overrides (refusing unknown or derived
+names), fills the Slurm placeholders from the ACTIVE site, and writes `PROVENANCE.json` to cite in the run
+manifest. The instance is still gated (`gate.sh case/meshcheck/converged/qoicheck`) — a template is a validated
+starting point, not a waiver — and anything outside its README's validated envelope (other Re, other model) is a
+**medium** match: reuse the structure, re-verify the numbers. For a campaign, an instance is a valid `base_case`
+for `cfd-campaign-lib.stage_generation` (instantiate per parameter set, or with `@@NAME@@` tokens + `substitutions`).
+Promote a new template only from a run whose gates all PASSed, and copy its dicts unchanged.
 
 ## Relationship to the general skills (keep the split clean)
 - `cfd-postprocess-lib` = the TESTED functions you CALL (deterministic; `plot_comparison`, `extract_cf`). Prefer it.

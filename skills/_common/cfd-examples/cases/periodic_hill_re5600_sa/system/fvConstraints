@@ -1,0 +1,42 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  10
+    \\  /    A nd           |
+     \\/     M anipulation  | periodic_hill_re5600_sa validated template     
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      fvConstraints;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+// Streamwise-periodic domain has no inlet -> driven by a body force targeting
+// the domain volume-average velocity Ubar. MUST live in system/ (NOT constant/)
+// -- an OF-10 constant/fvConstraints placement is silently ignored (verified,
+// cfd-examples/case-setup-notes.md citing rectDuct_AR5/README.md).
+//
+// Ubar = 0.7210180 chosen analytically (not reused from a different case) from
+// this mesh's OWN geometry: by mass conservation the flow rate Q is constant
+// across every x-section; u_b (crest bulk, DNS Re_H definition) = Q/(Ly-H);
+// Ubar (volume average, what this fvConstraint enforces) = Q/Abar, Abar = mean
+// cross-sectional height = Ly - mean(hill(x)). Abar/(Ly-H) = 1.38693 (computed
+// by numerically integrating the SAME piecewise-polynomial hill contour used
+// in blockMeshDict) => Ubar = u_b_target/1.38693 = 1.0/1.38693 = 0.7210180.
+// nu is set in constant/physicalProperties as 1/5600 so that, AT CONVERGENCE,
+// u_b (crest bulk) should land near 1.0 and Re_H = u_b*H/nu ~= 5600. The
+// ACTUAL converged u_b is still MEASURED post-run (crestUb FO) and used (not
+// assumed) as the Cf/Cp normalization reference velocity.
+momentumForce
+{
+    type            meanVelocityForce;
+
+    selectionMode   all;
+
+    Ubar            (0.7210180 0 0);
+}
+
+// ************************************************************************* //
