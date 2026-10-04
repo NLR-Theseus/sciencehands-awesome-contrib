@@ -301,6 +301,12 @@ refuses to start without the previous phase's file (`campaign_lib.require_phase`
 Existing rows are unchanged. A gate that cannot find `STATE.json` says so and continues; STATE is for agents,
 gates read the artifacts directly.
 
+**Legacy tolerance (implemented semantics):** a row WARNs when the artifact family it checks is absent
+entirely (no `tools/`, no `verdicts/` directory, no §4 results DB) so studies that predate this spec stay
+postable and can be migrated with `campaign_lib.migrate_legacy_db`; it FAILs when the artifact is present but
+wrong, stale, or produced by the wrong role. New studies always have the artifacts, so for them WARN never
+applies and the table above is the effective behaviour.
+
 ---
 
 ## 9. What this changes for each shape

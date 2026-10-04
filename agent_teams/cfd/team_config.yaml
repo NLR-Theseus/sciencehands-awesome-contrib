@@ -63,6 +63,10 @@ skill_packs:
 skills:
   - source: exploratory-data-analysis
     target: cosolver/exploratory-data-analysis
+  # The lead cosolver uses skills/cosolver (not a cfd pack), so the always-on study-record skill
+  # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
+  - source: _common/cfd-study-record
+    target: cosolver/cfd-study-record
   # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
   # every cfd-domain pack via _common/, but the opt/ml packs receive only the
   # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent

@@ -87,21 +87,32 @@ _HPC_SCRATCH      = os.getenv("HPC_SCRATCH", "")
 # and `find $HOME` walk millions of inodes, hang the login node, and are exactly what the
 # command timeout otherwise has to kill. Matches `find` at the start of a word followed by
 # a path rooted at /, ~ or $HOME (optionally quoted).
-_FIND_GUARD = re.compile(r"(?:^|(?<=[\s;&|(`{]))find\s+[\"']?(?:/|~|\$HOME\b|\$\{HOME\})")
+_FIND_GUARD = re.compile(
+    r"(?:^|(?<=[\s;&|(`{]))find\s+[\"']?(?P<path>(?:/|~|\$HOME\b|\$\{HOME\})[^\s\"';&|)]*)")
+# Depth decides: a shallow root (/, /home, /anvil/scratch/<user>, ~, ~/x) is refused because walking it
+# hangs the login node for the whole command timeout and leaves an orphan; a study-level directory
+# (4+ absolute components, e.g. /anvil/scratch/<user>/<study>, or 2+ components under ~) is allowed.
+_FIND_MIN_DEPTH = 4
+_FIND_MIN_HOME_DEPTH = 2
 _FIND_REFUSAL = (
-    "Refused: `{match}` would walk the whole filesystem (or your home directory) on the "
-    "login node and hang it. Do not locate binaries, cases or data with a rooted find: take "
-    "tool paths from plan.environment.tools (recorded by cfd-site-recon from hpc_user_info, "
-    "`command -v` and `module avail`), and search inside a known directory with "
-    "`cd <dir> && find . ...`."
+    "Refused: `{match}` would walk a filesystem root or your home directory on the login node "
+    "and hang it (path depth {depth} < {need}). Do not locate binaries, cases or data with a "
+    "rooted find: take tool paths from plan.environment.tools (recorded by cfd-site-recon from "
+    "hpc_user_info, `command -v` and `module avail`), and search inside a known study directory "
+    "(`find /anvil/scratch/<user>/<study> ...` or `cd <dir> && find . ...`)."
 )
 
 
 def _refuse_reason(command: str) -> Optional[str]:
     """Return a human-readable refusal for commands that must never be sent, else None."""
-    match = _FIND_GUARD.search(command)
-    if match:
-        return _FIND_REFUSAL.format(match=match.group(0).strip())
+    for match in _FIND_GUARD.finditer(command):
+        path = match.group("path")
+        home_rooted = path.startswith(("~", "$HOME", "${HOME}"))
+        rest = re.sub(r"^(?:~|\$\{HOME\}|\$HOME)", "", path) if home_rooted else path
+        depth = len([c for c in rest.split("/") if c])
+        need = _FIND_MIN_HOME_DEPTH if home_rooted else _FIND_MIN_DEPTH
+        if depth < need:
+            return _FIND_REFUSAL.format(match=match.group(0).strip(), depth=depth, need=need)
     return None
 
 def _setup_corporate_ssl() -> None:

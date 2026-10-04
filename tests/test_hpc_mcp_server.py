@@ -65,6 +65,8 @@ class FindRefusalTests(unittest.TestCase):
             "find ${HOME}/x -name y",
             "cd /tmp; find / -maxdepth 2",
             "ls && find   /anvil/scratch -name '*.dat'",
+            "find /anvil/scratch/x-rpathak -iname 'KKW_DNS*'",          # the #208 orphan: 3 components
+            "find /home/x-rpathak/OpenFOAM-10 -name SpalartAllmaras.C",  # the 1h55m orphan: 3 components
         ):
             with self.subTest(command=command):
                 reason = self.server._refuse_reason(command)
@@ -76,6 +78,9 @@ class FindRefusalTests(unittest.TestCase):
             "find . -name '*.dat'",
             "cd $SCRATCH/case && find . -name 'log.*'",
             "find postProcessing -type f",
+            "find /anvil/scratch/x-rpathak/pehill_issue208_sa_calib -name verdict.json",   # study dir: 4 components
+            "find /home/x-rpathak/OpenFOAM-10/src -name SpalartAllmaras.C",                # bounded source tree
+            "find ~/OpenFOAM-10/src/TurbulenceModels -name '*.C'",                           # 3 under home
             "findmnt /",
             "ls /anvil/scratch/x; command -v blockMesh",
             "grep -r find src/",
