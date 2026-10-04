@@ -1,0 +1,317 @@
+# Study record specification — artifacts are the protocol
+
+**Schema version 1 · 2026-10-03.** This document is the single contract between every identity and sub-agent in the
+CFD team. Prompts tell agents to read and write these files; `gate.sh` checks them; `campaign_lib`, `tuning_lib`
+and `ml_lib` produce and consume them. If a prompt and this document disagree, this document wins.
+
+Why it exists: on issue #208 every wrong turn came from an agent not knowing something that already existed on
+disk — a judge verdict that lived only in a chat reply, a screen whose best point never entered the campaign's
+results, a toolkit nobody had staged. Knowledge that lives in a conversation is lost at the next condensation or
+timeout. Knowledge that lives in a typed file is not.
+
+Three rules follow from that:
+
+1. **Every handoff is a file.** A consult, a verdict, a plan, a phase result: each is a JSON file with a fixed
+   name, a `producer`, and a timestamp. Chat relays carry pointers to files, never the content.
+2. **Every turn starts from STATE.json.** An agent derives what to do next from the study record, not from what
+   it remembers. A turn ends by writing STATE.json back.
+3. **Gates check files, not prose.** If a gate cannot find the file, the thing did not happen.
+
+---
+
+## 1. Layout
+
+```
+STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, mirrored at $SCRATCH/<study_id>/
+├── STATE.json                     where the study is; read first, written last, every turn
+├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
+├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
+├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
+│                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
+├── verdicts/                      one file per review role (§3)
+│   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
+│   ├── plan_verify_verdict.json   plan_verifier (when on the team)
+│   ├── analyst_verdict.json       cfd_analyst
+│   └── judge_verdict.json         cfd_judge
+├── handoffs/                      inter-identity requests and responses (§5)
+│   ├── h-001.request.json
+│   └── h-001.response.json
+├── contracts/                     what a specialist delivers (§6)
+│   ├── design.contract.json       parameter_tuning_agent
+│   └── model.contract.json        machine_learning_agent
+├── phases/                        one result file per executed phase (§7)
+│   ├── baseline_result.json
+│   ├── screen_result.json
+│   ├── optimize_gen00_result.json
+│   └── confirm_result.json
+└── <case dirs, plots, reports>    as today
+```
+
+The **scratch copy is authoritative during execution**; the **repo copy is the checkpoint**, committed at every
+state transition. `tools/` is never committed (it is a copy of installed skills); everything else is.
+
+Agents locate the record with `STUDY_ROOT` recorded in `plan.environment.study_root` and in AGENTS.md. **No agent
+ever searches the filesystem for a tool or a file that this layout names.**
+
+---
+
+## 2. STATE.json
+
+```json
+{
+  "schema": 1,
+  "study_id": "pehill_issue208_sa_calib",
+  "issue": 208,
+  "shape": "4",
+  "state": "OPTIMIZE",
+  "generation": 2,
+  "entered_at": "2026-10-03T01:56:00Z",
+  "entered_by": "CFDScientistAgent",
+  "open": {
+    "handoffs": ["h-002"],
+    "verdicts_pending": [],
+    "must_ask": []
+  },
+  "artifacts": {
+    "manifest": "run_manifest.json",
+    "results_db": "results_db.jsonl",
+    "tools": "tools/",
+    "last_commit": "846d5a55"
+  },
+  "next": "harvest gen02 array job 21023999, append to results_db, run campaign_lib.tell, write phases/optimize_gen02_result.json, then STATE=OPTIMIZE gen 3 or CONFIRM per stop rules",
+  "history": [
+    {"state": "INTAKE",   "entered_at": "2026-10-02T20:47:00Z", "by": "CFDScientistAgent", "cost_usd": 0.19},
+    {"state": "PLAN",     "entered_at": "2026-10-02T21:05:00Z", "by": "CFDScientistAgent", "cost_usd": 1.20}
+  ]
+}
+```
+
+### 2.1 States
+
+| State | Owner of the transition | Enters when | Writes |
+|---|---|---|---|
+| `INTAKE` | lead | issue received | STATE, AGENTS.md, branch + draft PR |
+| `PLAN` | lead → cfd_architect | intake done | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json` |
+| `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
+| `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
+| `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
+| `BASELINE_DONE` | lead | every required case validated; baseline QoI and solve time measured | `phases/baseline_result.json` |
+| `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
+| `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` | STATE |
+| `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
+| `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
+| `OPTIMIZE` | lead → cfd_worker, **one generation per delegation** | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` |
+| `CONFIRM` | lead → cfd_worker | a stop rule fired | results_db rows (fidelity=target), `phases/confirm_result.json`, manifest `campaign_result` |
+| `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
+| `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
+| `ANALYZE` | lead → cfd_analyst | results complete | `verdicts/analyst_verdict.json`, plot, reference checks |
+| `JUDGE` | lead → cfd_judge | analyst verdict exists | `verdicts/judge_verdict.json` |
+| `POST` | lead | judge PASS, `gate.sh deliverable` + `reportcheck` PASS | final report, issue comment, PR ready |
+| `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
+| `NEEDS_INFO` | lead | any `must_ask` non-empty | question posted; wait |
+| `DONE` | lead | posted and no open items | STATE |
+
+### 2.2 The turn rule (lead identity)
+
+```
+1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
+2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db)
+3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
+4. write phase/verdict/handoff files the transition produces
+5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
+6. end the turn
+```
+
+The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and
+compares `subject.manifest_sha256` to the current manifest.
+
+---
+
+## 3. Verdict files
+
+```json
+{
+  "schema": 1,
+  "role": "judge",
+  "producer": "cfd_judge",
+  "producer_kind": "subagent",
+  "produced_at": "2026-10-03T06:32:00Z",
+  "subject": {
+    "manifest_sha256": "3b1f...e9",
+    "results_db_sha256": "9a0c...11",
+    "commit": "0b552fd"
+  },
+  "verdict": "PASS",
+  "blockers": [
+    {"check": "CAMPDBMIN", "found": "incumbent 2.4179e-3 but results_db min 2.1303e-3 (morris_06)", "fix_owner": "cfd_worker"}
+  ],
+  "caveats": ["calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology"],
+  "recomputed": {"cf_rmse_stock": 0.0027692246, "cf_rmse_calibrated": 0.0024314083},
+  "checks_run": ["recompute_rmse_raw", "re_extract_cf", "checkMesh", "yplus", "refcheck", "plot_viewed", "db_min", "stop_rederived"]
+}
+```
+
+Rules:
+- `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`}; file name is `<role>_verdict.json`.
+- `producer` is the sub-agent type that wrote it; `producer_kind` ∈ {`subagent`, `cosolver`, `human`}. **A verdict
+  with `producer_kind: cosolver` for roles `analyst` or `judge` fails the deliverable gate.** The tag is a
+  convention the engine does not enforce; it exists to stop amnesia and accidental self-certification.
+- `verdict` ∈ {`PASS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with a `fix_owner`.
+- `subject.manifest_sha256` must equal the sha256 of the current `run_manifest.json` for the verdict to count.
+  A stale verdict is not a verdict; the lead re-runs the role.
+- The judge's `checks_run` must include `db_min` and `stop_rederived` for a campaign deliverable.
+
+---
+
+## 4. results_db.jsonl
+
+One JSON object per line, append-only, never rewritten. Every evaluation of every phase at every fidelity.
+
+```json
+{"eval_id": "screen_morris_06", "phase": "screen", "generation": null, "fidelity": "coarse",
+ "params": {"Cb1": 0.1731, "Cb2": 0.8915, "Cv1": 9.58, "sigmaNut": 0.769, "Cw2": 0.241, "Cw3": 1.598, "Cs": 0.554},
+ "objective": 0.0021303, "feasible": true, "status": "converged",
+ "job_id": "21023831_6", "wall_s": 64, "case_dir": "phaseA_screen/morris_06", "ts": "2026-10-03T01:52:10Z"}
+```
+
+Rules, enforced by `campaign_lib`:
+- `incumbent(db, fidelity)` is the feasible row with the minimum `objective` at that fidelity. **There is no other
+  definition of "best".** The optimizer's `x0` is `incumbent(db, screen_fidelity).params`.
+- A failed case is recorded with `objective: null`, `feasible: false`, `status: "failed"`; never a made-up value.
+- `fidelity` names come from the contract (`coarse`, `fine`, ...); the target fidelity for the final claim is
+  `contract.optimizer.target_fidelity`.
+- The anchor row is `phase: "anchor"`.
+
+---
+
+## 5. Handoffs
+
+`handoffs/h-NNN.request.json`, written by the requesting identity:
+
+```json
+{
+  "schema": 1, "id": "h-001", "status": "requested",
+  "from": "CFDScientistAgent", "from_issue": 208,
+  "to_identity_class": "parameter_tuning_agent", "tracking_issue": null,
+  "question": "Design the identifiability screen, bounds, optimizer schedule and stop rules for calibrating 7 SA coefficients against Cf-RMSE on the periodic hill.",
+  "inputs": {
+    "manifest": "cases/pehill_issue208_sa_calib/run_manifest.json",
+    "baseline": {"objective_fine": 0.002769, "objective_coarse": 0.002736, "solve_s_fine": 142, "solve_s_coarse": 72, "cores_per_case": 4},
+    "parameters": ["Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2", "Cw3", "Cs"],
+    "frozen": {"kappa": 0.41, "Cw1": "derived"},
+    "target": {"relative_improvement": 0.10, "fidelity": "fine"},
+    "constraints": ["parallelize across cases as one array per generation", "coarse screen, fine confirm"]
+  },
+  "deliverable": "contracts/design.contract.json",
+  "requested_at": "2026-10-03T00:30:00Z"
+}
+```
+
+Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor to open one
+and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder
+writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets
+`status: consumed` after `gate.sh contractcheck` passes. Before waiting on a handoff, the lead checks the roster
+for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
+
+Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
+count, confirmed parameter keys. A consult requested before BASELINE_DONE is a gate failure (`HANDOFFSEQ`).
+
+---
+
+## 6. Contracts
+
+`contracts/design.contract.json` (parameter_tuning_agent). Every field is machine-checked by `plancheck
+CAMPCONTRACT` against `plan.campaign`.
+
+```json
+{
+  "schema": 1, "producer": "SACoefficientCalibrationAgent", "identity_class": "parameter_tuning_agent",
+  "for_handoff": "h-001", "produced_at": "2026-10-03T00:40:00Z",
+  "parameters": {
+    "Cb1": {"nominal": 0.1355, "bounds": [0.095, 0.175], "source": "Schaefer et al. AIAA 2017-1710; Spalart & Allmaras 1992", "grounding": "cited"},
+    "Cs":  {"nominal": 0.3,    "bounds": [0.10, 0.60],   "source": "analogy to Cw2/Cw3; OF-10 SpalartAllmaras.C role confirmed", "grounding": "assumed"}
+  },
+  "frozen": {"kappa": 0.41, "Cw1": "derived: Cb1/kappa^2 + (1+Cb2)/sigmaNut"},
+  "objective": {"quantity": "Cf_RMSE", "aggregate": "rms", "normalization": "tau_w/(0.5*rho*u_b^2)", "reference": "references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat"},
+  "screen": {"method": "morris+lhs", "n_morris": 24, "n_lhs": 6, "fidelity": "coarse", "seed": 20261002,
+             "identifiability": {"individual": "morris_mu_star", "joint": "hessian_active_set", "min_points_per_param": 5}},
+  "optimizer": {"method": "cmaes", "popsize_rule": "max(4+3ln(n), 8) rounded to array width", "maxiter": 15,
+                "x0": "db_best", "screen_fidelity": "coarse", "target_fidelity": "fine", "batch": "one sbatch array per generation"},
+  "stop_rules": [
+    {"id": "STOP-A", "type": "target_met", "fidelity": "coarse", "basis": "0.9 * baseline.objective_coarse", "threshold": 0.0024628},
+    {"id": "STOP-B", "type": "budget", "max_generations": 15},
+    {"id": "STOP-C", "type": "stall", "window": 4, "min_rel_improvement": 0.01, "max_restarts": 2},
+    {"id": "STOP-D", "type": "feasibility_collapse", "min_feasible_fraction": 0.5}
+  ],
+  "anchor": {"quantity": "Cf_RMSE", "fidelity": "coarse", "expected": 0.002736, "tol_frac": 0.02},
+  "bounds_protocol": {"near_bound_frac": 0.08, "action": "report; widen and re-search only with a recorded bounds_decision"},
+  "confirmation": {"fidelity": "fine", "candidates": "db_best + up to 2 runners-up", "robustness": "two initial fields within 1%"},
+  "failure_policy": "report best-found as budget-limited; 3-hypothesis diagnosis; escalate only on repeated feasibility collapse",
+  "library_calls": ["tuning_lib.screen_design", "tuning_lib.identifiability", "tuning_lib.cmaes_ask", "tuning_lib.cmaes_tell", "tuning_lib.stop_check", "tuning_lib.bound_report"]
+}
+```
+
+Rules: every `stop_rules[].threshold` of type `target_met` carries `fidelity` and `basis`; the gate recomputes
+`basis` from `baseline` in the handoff request and fails a mismatch above 1 %. `grounding` ∈ {`cited`, `assumed`};
+an `assumed` bound on the final incumbent is a judge caveat.
+
+`contracts/model.contract.json` (machine_learning_agent), same envelope, with `features`, `targets`,
+`train_test_split` (held-out cases by id; the lib refuses to let a held-out case enter any training row),
+`model_form`, `training`, `deployment` (how the model enters the solver; runtime-read or compiled), `aposteriori`
+(which held-out QoI, which tolerance), `library_calls` into `ml_lib`.
+
+---
+
+## 7. Phase result files
+
+`phases/<phase>[_<gen|case>]_result.json`, written by the executor at the end of each phase. The next phase
+refuses to start without the previous phase's file (`campaign_lib.require_phase`).
+
+```json
+{
+  "schema": 1, "phase": "screen", "producer": "cfd_worker", "produced_at": "2026-10-03T01:53:00Z",
+  "job_ids": ["21023831"], "n_cases": 31, "n_converged": 31, "n_failed": 0,
+  "fidelity": "coarse",
+  "db_range": {"min": 0.0021303, "min_eval_id": "screen_morris_06", "max": 0.0036120},
+  "anchor": {"expected": 0.002736, "got": 0.002736393, "rel_error": 0.00014, "pass": true},
+  "bound_report": [{"eval_id": "screen_morris_06", "objective": 0.0021303, "near": ["Cb1@ub", "Cb2@ub", "Cs@ub"]}],
+  "bounds_decision": null,
+  "next_inputs": {"x0": "screen_morris_06", "fixed": [], "free": ["Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2", "Cw3", "Cs"]},
+  "cost": {"core_s": 2232, "lead_turns": 1}
+}
+```
+
+---
+
+## 8. Gate rows this spec adds
+
+| Gate | Row | FAIL when |
+|---|---|---|
+| plancheck | `TOOLS` | `plan.environment.tools` missing, or any listed file absent from `tools/` |
+| plancheck | `CAMPCONTRACT` | `plan.campaign` differs from `contracts/design.contract.json` on parameters, bounds, stop rules, anchor, fidelities |
+| plancheck | `CAMPSTOPFID` | a `target_met` stop rule lacks `fidelity`, or its `threshold` differs from its `basis` by more than 1 % |
+| plancheck | `HANDOFFSEQ` | a design handoff was requested before `phases/baseline_result.json` existed |
+| campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |
+| campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
+| campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
+| deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale |
+| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable |
+| reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
+
+Existing rows are unchanged. A gate that cannot find `STATE.json` says so and continues; STATE is for agents,
+gates read the artifacts directly.
+
+---
+
+## 9. What this changes for each shape
+
+| Shape | Path through the states |
+|---|---|
+| 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → BASELINE_DONE → ANALYZE → JUDGE → POST |
+| 4 | … → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
+| 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → BASELINE_DONE → consult/campaign as 4 over the suite |
+| 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → BASELINE_DONE → as 2 |
+| 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |
+
+The lead's identity prompt carries only the turn rule (§2.2) and the lane boundaries. Everything else it needs
+is in this record.
