@@ -1,18 +1,15 @@
 ---
 name: opt-problem-triage
 description: >
-  The entry classifier for the Optimizer agent: before any optimizer is chosen, decide what KIND of
-  optimization this is (tune a parametrization, calibrate against reference data as an inverse problem,
-  design search over a space, resume a prior trace, or revise from feedback) and characterize the problem
-  along the axes that actually select a method — dimensionality, evaluation cost and available
-  parallelism, noise, gradient availability, variable types, constraint kind, single or multiple
-  objectives, and available cheaper fidelities. Emits a PROBLEM CARD with a hard-capped evaluation and
-  wall-clock budget, a stop rule, and a budget-tiered IDENTIFIABILITY LADDER — one-at-a-time screening,
-  global Morris/Sobol screening, then Jacobian rank and profile likelihood — that says which variables the
-  data can actually constrain, which are only determined in combination, and which are structurally
-  non-identifiable, on the standing rule that the deliverable of a calibration is a confidence region and
-  not a point. Prevents a thousand-evaluation search on three variables and vanilla surrogate methods
-  on hundreds. Domain-agnostic; reads only the domain contract.
+  Entry classifier for the Optimizer agent: before any optimizer is chosen, decide what KIND of
+  optimization this is (tune, calibrate as an inverse problem, design search, resume a prior trace, or
+  revise from feedback) and characterize it along the axes that select a method — dimensionality,
+  evaluation cost and parallelism, noise, gradients, variable types, constraints, number of
+  objectives, cheaper fidelities. Emits a PROBLEM CARD with a hard-capped evaluation and wall-clock
+  budget, a stop rule, and a budget-tiered IDENTIFIABILITY LADDER (one-at-a-time and Morris/Sobol
+  screening, then Jacobian rank and profile likelihood) saying which variables the data can constrain,
+  which only in combination, and which are structurally non-identifiable — a calibration delivers a
+  confidence region, not a point. Domain-agnostic; reads only the domain contract.
 triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "identifiability", "Morris screening", "Sobol indices", "profile likelihood", "is it identifiable", "how many objectives", "calibration or design"]
 version: 1.2.0
 ---

@@ -29,8 +29,8 @@ See your cfd_analyst operating contract (system prompt). The rules most relevant
   it can't be read from the case, return **NEEDS_INFO** to the cosolver.
 - **Data comes from the NERSC-read log/postProcessing of the ONE run.** You do not read local
   case files. Pull the text with the NERSC MCP —
-  `nersc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
-  `nersc_slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
+  `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
+  `slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
   function-object table — then feed that text to the snippet. (Execution / case generation are
   other skills' jobs; this one is pure post-hoc numerics.)
 - **Report, don't publish.** Emit the small JSON result **into your text report** to the cosolver
@@ -69,9 +69,9 @@ next-experiment choice are the cosolver's call.
 
 ## Inputs (per pattern)
 Each pattern declares its own inputs. Most take one of:
-- The **text of `log.<solver>`** (obtained via `nersc_slurm_command` `tail`/`cat` on
+- The **text of `log.<solver>`** (obtained via `slurm_command` `tail`/`cat` on
   `$SCRATCH/<case>/log.<solver>`) for residual / time-series extraction.
-- The **text of a `postProcessing/<functionObject>/<time>/<file>` table** (`nersc_slurm_command`
+- The **text of a `postProcessing/<functionObject>/<time>/<file>` table** (`slurm_command`
   `cat`) for a QoI history.
 - A **task-supplied reference value** (`K_ref`, a DNS/correlation number) — cited from the real
   source in the task; never invented.
@@ -82,7 +82,7 @@ and run it with Bash. Emit the resulting JSON in your report.
 ## Procedure
 1. Confirm the task actually asks for a convergence verdict or a QoI; if the QoI/reference/threshold
    is unspecified and unreadable, return **NEEDS_INFO** instead of guessing.
-2. Fetch the needed text off NERSC with `nersc_slurm_command` (solver log tail/`cat`, or the
+2. Fetch the needed text off NERSC with `slurm_command` (solver log tail/`cat`, or the
    `postProcessing` table `cat`) and save it to a scratch file.
 3. Pick the matching pattern(s) below, drop the snippet into one Python script pointed at the
    scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports.
@@ -100,7 +100,7 @@ a transient case).
 
 **Source:** the solver log — lines like
 `DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0123, Final residual = 1.2e-9`.
-Get it with `nersc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save to
+Get it with `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save to
 `LOG_TXT` below.
 
 **Snippet:**
@@ -144,7 +144,7 @@ samples ⇒ not enough to judge; report `converged: false, reason: too few sampl
 shouldn't drift more than tolerance.
 
 **Source:** a QoI history — e.g. a `postProcessing/<fo>/<time>/<file>` table fetched with
-`nersc_slurm_command("cat ...")`, or a two-column `t,q` extracted from the log.
+`slurm_command("cat ...")`, or a two-column `t,q` extracted from the log.
 
 **Snippet:**
 ```python

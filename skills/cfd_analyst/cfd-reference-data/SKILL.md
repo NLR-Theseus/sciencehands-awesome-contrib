@@ -81,14 +81,14 @@ See your cfd_analyst operating contract (system prompt); the rules most relevant
   file path on `$SCRATCH`, the normalization formula used, the number of reference points, and the
   provenance/`status`). Never post to GitHub and never auto-invoke `../cfd-viz` / `../cfd-stats`.
 - **Tools = NERSC MCP + FoamAgent MCP only.** Download/normalize happen ON Perlmutter via
-  `nersc_slurm_command` (login-node `curl` — the login node HAS outbound internet) and short staged
-  scripts written with `nersc_nersc_write_file`; pull a small artifact back for inspection with
-  `nersc_nersc_download_file` if needed. **`nersc_nersc_download_file` / `nersc_nersc_upload_file`
+  `slurm_command` (login-node `curl` — the login node HAS outbound internet) and short staged
+  scripts written with `hpc_write_file`; pull a small artifact back for inspection with
+  `hpc_download_file` if needed. **`hpc_download_file` / `hpc_upload_file`
   copy between Perlmutter and the local container — they CANNOT fetch from a URL; NEVER use them to
-  acquire a reference from the internet.** Use `nersc_slurm_command` + `curl`, exactly as
+  acquire a reference from the internet.** Use `slurm_command` + `curl`, exactly as
   `../cfd-initial-mesh` acquires a mesh.
 - **HPC file transfer = the MCP tools ONLY — NEVER hand-roll `scp`/`ssh`/`rsync`.** Moving a file
-  between the HPC and the local container is ALWAYS `nersc_nersc_download_file` / `nersc_nersc_upload_file`.
+  between the HPC and the local container is ALWAYS `hpc_download_file` / `hpc_upload_file`.
   The SSH host/user/key/passphrase live ONLY inside the MCP (from the run's secrets); a hand-rolled
   `scp user@host:…` **guesses the login and fails** (the #15/#16 retrieval stall). If a transfer "fails
   with permission denied", you are shelling out — STOP and call the MCP tool, which already holds the
@@ -287,7 +287,7 @@ is **incomplete** and must not be handed downstream.
 # SECTION B — normalize the reference to the run's EXACT non-dimensional QoI (cited formula)
 
 A reference is only comparable if it is the **same quantity on the same axes** as the RANS output. Do
-the normalization on Perlmutter (short `python3` step via a `nersc_nersc_write_file`d script), citing
+the normalization on Perlmutter (short `python3` step via a `hpc_write_file`d script), citing
 the formula in the report. Two paths depending on what rung A returned:
 
 ### B1 — the source already tabulates the QoI (ideal)
@@ -408,7 +408,7 @@ normalization. `../cfd-viz` overlays it as-is; `../cfd-stats` interpolates for t
 
 ## Procedure (end to end)
 1. **Resolve inputs** (case, QoI, Re, normalization scales) from the task + the run's case dict
-   (`nersc_slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; the
+   (`slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; the
    `meanVelocityForce` `Ubar`; `h` from the geometry). Missing + undeducible → **NEEDS_INFO**.
 2. **Pick the rung** (Section A) that MATCHES Re + geometry + QoI; record the URL/DOI verbatim.
 3. **Fetch on the login node** (`command -v curl` first; login node has internet — mirror
@@ -424,7 +424,7 @@ normalization. `../cfd-viz` overlays it as-is; `../cfd-stats` interpolates for t
    ```
    **VERIFY it landed** (`ls -l`, non-empty) before anything else. If the fetch genuinely fails
    (`ls` shows nothing), drop to the next rung; if ALL rungs fail, **STOP** (`reference_acquire_failed.json`).
-4. **Normalize** (Section B) with a short `nersc_nersc_write_file`d `python3` script → a cited
+4. **Normalize** (Section B) with a short `hpc_write_file`d `python3` script → a cited
    `$D/reference_<qoi>.csv` (e.g. `x_over_h,Cf`). Cite the source file + formula in a header comment.
 5. **Sanity-check** (B3); flag anything odd honestly (never adjust the numbers).
 6. **Report** (below) and hand the CSV path back — do NOT plot, do NOT compute the RMSE, do NOT chain.
@@ -460,7 +460,7 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
   — never silently relabel it.
 - **Same quantity, same axes.** Normalize with the run's OWN `Ubar`/`rho`/`h` and the cited formula
   `Cf = tau_w/(0.5*rho*Ubar^2)`; an axis or `U_ref` mismatch is a silent error — check it, don't hide it.
-- **Login-node curl only for fetching; `nersc_nersc_download_file`/`upload_file` CANNOT fetch a URL.**
+- **Login-node curl only for fetching; `hpc_download_file`/`upload_file` CANNOT fetch a URL.**
   Verify `command -v curl`/`python3` at runtime; redirect the benign cray-mpich reload notice.
 - **Never edit files outside `$SCRATCH/reference/...`**, never hand-write a NERSC path with local
   `file_editor`/`terminal`, never touch the case's `polyMesh` or fields — this skill only writes the
@@ -470,7 +470,7 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
 
 ## Stateless re-entry
 If a Slurm/login step was involved, return any `job_id` and support "collect the reference for job
-`<id>`": re-attach via `nersc_slurm_command` (re-`ls` the `$SCRATCH/reference/...` dir, re-read the
+`<id>`": re-attach via `slurm_command` (re-`ls` the `$SCRATCH/reference/...` dir, re-read the
 CSV), then produce the report. Continuity is the fetched CSV path + the GitHub issue — never an on-disk
 `state.json`/checkpoint.
 

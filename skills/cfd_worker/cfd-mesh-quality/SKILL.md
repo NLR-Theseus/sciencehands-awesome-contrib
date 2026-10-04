@@ -1,16 +1,15 @@
 ---
 name: cfd-mesh-quality
 description: >
-  Build a RANS mesh that is NEAR grid-independence on the first try — the near-wall resolution + quality
-  targets a MANUALLY-BUILT mesh (blockMesh / FoamAgent / snappyHexMesh from scratch) should hit so a
-  solve isn't wasted on an under-resolved grid. Covers the wall-treatment choice (wall-resolved y+≲1 vs
-  wall-function y+~30–300, avoid the 5–30 buffer band), a first-cell-height recipe from a skin-friction
-  correlation, growth ratio (~1.1–1.2, ≤1.3), boundary-layer cell count, and checkMesh quality bars
-  (non-orthogonality, skewness, aspect ratio, no negative volumes). SCOPE: applies ONLY to meshes built
-  from scratch — a mesh DOWNLOADED from a validated source (NASA-TMR / para-database / closure-challenge)
-  already meets these, so do NOT re-grade or reject it (just the existing checkMesh + geometry gate).
-  Guidance to get NEAR independence, NOT a hard blocking gate and NOT the formal multi-level study (that
-  is cfd-mesh-independence, delegated). RANS-focused; LES needs stricter spacing (deferred).
+  Build a RANS mesh that is NEAR grid-independence on the first try — the near-wall resolution and
+  quality targets a MANUALLY-BUILT mesh (blockMesh / FoamAgent / snappyHexMesh) should hit. Covers the
+  wall-treatment choice (wall-resolved y+≲1 vs wall-function y+~30–300; avoid the 5–30 buffer band), a
+  first-cell-height recipe from a skin-friction correlation, growth ratio (~1.1–1.2, ≤1.3),
+  boundary-layer cell count, and checkMesh quality bars (non-orthogonality, skewness, aspect ratio,
+  negative volumes). SCOPE: ONLY meshes built from scratch — a mesh DOWNLOADED from a validated source
+  (NASA-TMR / para-database / closure-challenge) already meets these; do NOT re-grade or reject it.
+  Guidance to get NEAR independence, not a blocking gate and not the formal multi-level study
+  (cfd-mesh-independence). RANS-focused; LES needs stricter spacing.
 triggers: ["/cfd-mesh-quality", "mesh quality", "y+ target", "first cell height", "near-wall resolution", "wall spacing", "growth ratio", "boundary layer cells", "build a good mesh", "rans mesh resolution"]
 version: 1.0.0
 ---

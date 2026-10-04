@@ -77,7 +77,7 @@ fig.tight_layout(); fig.savefig("<case_dir>/figs/cf_comparison.png", dpi=150)
 Adapt `QTY/XLAB/YLAB`, the reattachment markers, and the reference style per quantity — the structure
 (real model CSVs + one cited reference or an honest gap, shared normalization, physical markers) is the
 same for Cf, Cp, force bars, or a Reynolds-stress/mean-U profile overlay. Run it where the CSVs are (a
-short `nersc_slurm_command` step), then `nersc_download_file` the PNG to `./figs/`.
+short `slurm_command` step), then `hpc_download_file` the PNG to `./figs/`.
 
 ## Operating rules (cfd_analyst)
 See your cfd_analyst operating contract (system prompt). The rules most relevant here:
@@ -87,12 +87,12 @@ See your cfd_analyst operating contract (system prompt). The rules most relevant
   If the task doesn't say which `case_dir` (or job_id) to render, or which physics/QoI it cares
   about, return **NEEDS_INFO** to the cosolver — don't guess.
 - **Tools = FoamAgent / NERSC MCP.** The case lives on Perlmutter. Pull time-dir listings, field
-  names, and small artifacts via `nersc_slurm_command` (remote `ls`/`foamListTimes`, log tails)
-  and `nersc_nersc_download_file` / `nersc_nersc_write_file`. Do NOT assume the case is on the local
+  names, and small artifacts via `slurm_command` (remote `ls`/`foamListTimes`, log tails)
+  and `hpc_download_file` / `hpc_write_file`. Do NOT assume the case is on the local
   disk. **Verify binaries at runtime** (`command -v python`, `command -v pvpython`/`xvfb-run`)
   before promising a render path — do not hard-code that PyVista or xvfb exists.
 - **Parallel-on-Perlmutter is the default for compute.** Rendering itself is a small
-  post-processing job; run it where the data is (a short interactive/`nersc_slurm_command` step
+  post-processing job; run it where the data is (a short interactive/`slurm_command` step
   on Perlmutter, or a tiny single-node Slurm step) rather than copying a large case to the local
   machine. Never move mesh geometry off-node just to plot it.
 - **Single case OR a defined batch.** If the task hands you a defined set of cases (e.g. the N
@@ -147,7 +147,7 @@ Do NOT use this skill when:
 ## Procedure
 
 ### Step 1 — Locate and inspect the case data (on Perlmutter, via NERSC MCP)
-1. Confirm the case finished: tail `log.<solver>` (`nersc_slurm_command` → `tail -n 40 <case_dir>/log.*`).
+1. Confirm the case finished: tail `log.<solver>` (`slurm_command` → `tail -n 40 <case_dir>/log.*`).
    A `FOAM FATAL ERROR`, a missing final `End`, or `nan`/`inf` residuals is **NOT success** —
    stop and report the failure with the log tail; do not render.
 2. Ensure the PyVista entry-point exists: `<case_dir>/case.foam`. If missing, create an **empty**
@@ -166,7 +166,7 @@ Do NOT use this skill when:
 
 ### Step 2 — Author the PyVista script (agent-driven)
 Write a self-contained Python script under `<case_dir>/_viz_scripts/` (stage it with
-`nersc_nersc_write_file`) and run it where the data is. Embed the figure-quality contract below.
+`hpc_write_file`) and run it where the data is. Embed the figure-quality contract below.
 
 #### System prompt — figure-quality contract (from `prompts/prompts.yaml: ResultsInterpreterAgent.viz_quality_system_prompt`)
 
@@ -264,7 +264,7 @@ p.screenshot(str(figs / "04_streamlines.png"))
   setting the view, or `set_focus()` near the feature.
 
 ### Step 3 — Run the script (where the data is)
-Run the script on Perlmutter via `nersc_slurm_command` (short interactive step) or a tiny
+Run the script on Perlmutter via `slurm_command` (short interactive step) or a tiny
 single-node Slurm step — never by copying the whole case to the local machine:
 
 ```bash
@@ -303,7 +303,7 @@ Do NOT post the figures to GitHub and do NOT auto-invoke cfd-interpret / cfd-sta
 stage — the cosolver decides the next step.
 
 ## Re-entry: "collect figures for job `<id>`"
-If re-invoked with only a `job_id`, resolve its `case_dir` (via `nersc_slurm_status` / the run's
+If re-invoked with only a `job_id`, resolve its `case_dir` (via `slurm_status` / the run's
 working dir), then either return the existing `<case_dir>/figs/*.png` if present and current, or
 re-run the render. Regenerate if any source field file is newer than the existing figs, or if
 `figs/` has fewer than the expected number of PNGs.

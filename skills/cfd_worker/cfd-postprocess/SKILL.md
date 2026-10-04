@@ -66,7 +66,7 @@ reattachments (DNS 4.47, k-ε 6.57, SA 7.29, k-ω 7.68 — all over-predicting t
   used, separation/reattachment if asked, self-check verdict) to the cosolver. Do NOT post to
   GitHub, do NOT auto-chain into cfd-viz/cfd-stats — the cosolver orchestrates.
 - **Run where the data is.** All extraction runs on Perlmutter via the NERSC MCP
-  (`nersc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
+  (`hpc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
   Never hand-write NERSC files with local `file_editor`/`terminal`.
 - **Never invent data.** Cite the real field path. If a field/patch is missing or degenerate, say so
   (status failed) — never a fabricated number. A wrong-but-well-formed number is the failure mode

@@ -2,11 +2,11 @@
 name: cfd-hpc-site
 description: >
   Make the batch script AND all narration correct for whatever HPC cluster is ACTIVE this run
-  (Perlmutter / Anvil / Kestrel), instead of hardcoding one site. The `nersc_*` tools transparently
+  (Perlmutter / Anvil / Kestrel), instead of hardcoding one site. The `hpc_slurm_*` / `hpc_hpc_*` tools transparently
   target the active cluster, so tool NAMES never change — but the #SBATCH directives, the MPI launcher
   (`srun`+cray-mpich vs `mpirun`+OpenMPI), the module / OpenFOAM-source lines, and the site NAME you
   write in comments DO change per site. This skill is the single source of truth for those: DETECT the
-  active site from `nersc_user_info`, take account/partition/scratch from that tool VERBATIM, and take
+  active site from `hpc_hpc_user_info`, take account/partition/scratch from that tool VERBATIM, and take
   launcher/MPI/modules/OF-source/name from the table here. NEVER assume Perlmutter, never mix two
   sites' directives, always name the active site correctly. Consult this before writing ANY batch
   script; all CFD logic (mesh, convergence, gate.sh) is site-independent — every site runs OpenFOAM-10.
@@ -32,7 +32,7 @@ openfoam/8` despite this skill forbidding it). Enforcement is mechanical: **`gat
 AND before done; a prose rule alone was not enough (#153).
 
 ## STEP 1 — DETECT the active site (always, first thing before any batch script)
-Call `nersc_user_info`. It returns `scratch`, `account`, `partition`, `constraint`, `qos`, `home`,
+Call `hpc_hpc_user_info`. It returns `scratch`, `account`, `partition`, `constraint`, `qos`, `home`,
 `username` for the authenticated cluster. Map the **scratch prefix** (and/or the login hostname) to the site:
 
 | scratch prefix / host signature | ACTIVE site | canonical name (use verbatim in narration) |
@@ -44,12 +44,12 @@ Call `nersc_user_info`. It returns `scratch`, `account`, `partition`, `constrain
 If the scratch prefix matches none of these, STOP and report NEEDS_INFO ("unknown HPC site: <scratch>
 — add its profile to cfd-hpc-site") rather than guessing a recipe.
 
-## STEP 2 — TAKE these from `nersc_user_info` VERBATIM (never from this file, never invented)
+## STEP 2 — TAKE these from `hpc_hpc_user_info` VERBATIM (never from this file, never invented)
 `scratch`, `account`, `partition`, `constraint`, `qos`. Write EXACTLY the #SBATCH directives it returns
 and **do not add directives it did not return** (the tool already reflects this site + allocation from
 `secrets.env`). This file never overrides the account/partition — those are allocation facts.
 
-## STEP 3 — TAKE these from the SITE TABLE below (what `nersc_user_info` does NOT know)
+## STEP 3 — TAKE these from the SITE TABLE below (what `hpc_hpc_user_info` does NOT know)
 The launcher, MPI stack, module/OpenFOAM-source lines, and the parallel-Pstream fix are cluster-build
 facts, not in the tool. Use the ACTIVE site's row.
 
@@ -61,9 +61,9 @@ facts, not in the tool. Use the ACTIVE site's row.
   source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
   export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH   # REQUIRED: user-space cray-mpich Pstream, else serial "dummy Pstream" FATAL
   ```
-- **#SBATCH extras:** `-C cpu` (constraint) as returned by nersc_user_info; `-q debug` for dry-runs.
+- **#SBATCH extras:** `-C cpu` (constraint) as returned by hpc_hpc_user_info; `-q debug` for dry-runs.
 - **backend:** SFAPI. **Note:** SFAPI does NOT shell-expand `$SCRATCH` in a submit path — substitute the
-  absolute scratch from nersc_user_info.
+  absolute scratch from hpc_hpc_user_info.
 
 ### anvil (Purdue) — VERIFIED
 - **launcher:** `mpirun -np <N> <solver> -parallel`  ·  **MPI:** OpenMPI (already in the modtree)
@@ -73,7 +73,7 @@ facts, not in the tool. Use the ACTIVE site's row.
   - Do **NOT** `source /global/cfs/...` (that is Perlmutter).
   - Do **NOT** add the Perlmutter `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system` line (that is cray-mpich; OpenMPI does not need it).
   - Do **NOT** `module load PrgEnv-gnu cray-mpich`.
-- **#SBATCH:** ONLY `--account=<from nersc_user_info>` and `--partition=shared` (as returned). Do NOT add
+- **#SBATCH:** ONLY `--account=<from hpc_hpc_user_info>` and `--partition=shared` (as returned). Do NOT add
   `-C cpu`/`--constraint`, `-q`/`--qos`, or a Perlmutter account.
 - **`numberOfSubdomains` MUST equal `-np N`.**  **backend:** SSH.
 
@@ -81,15 +81,15 @@ facts, not in the tool. Use the ACTIVE site's row.
 - **launcher:** likely `srun -n <N> <solver> -parallel` (Slurm). CONFIRM the MPI (cray-mpich vs OpenMPI) before trusting.
 - **env / OF-source:** UNKNOWN — determine the OpenFOAM-10 source line + any module loads from the site
   on first use; do NOT copy Perlmutter's or Anvil's blindly.
-- **#SBATCH:** use whatever `nersc_user_info` returns (account/partition/qos); do not invent.
-- Until this row is VERIFIED, if `nersc_user_info` resolves to Kestrel, run ONE tiny dry-run to discover
+- **#SBATCH:** use whatever `hpc_hpc_user_info` returns (account/partition/qos); do not invent.
+- Until this row is VERIFIED, if `hpc_hpc_user_info` resolves to Kestrel, run ONE tiny dry-run to discover
   the launcher + OF-source empirically, record it here, THEN scale up. Never fire a full solve on an
   unverified site recipe.
 
 ## STEP 4 — ASSEMBLE the batch script (site-parameterized skeleton)
 ```bash
 #!/bin/bash
-#SBATCH <the EXACT #SBATCH lines nersc_user_info returned for this site>
+#SBATCH <the EXACT #SBATCH lines hpc_hpc_user_info returned for this site>
 #SBATCH -N 1
 #SBATCH --ntasks=<N>
 #SBATCH -t <hh:mm:ss>
@@ -97,7 +97,7 @@ facts, not in the tool. Use the ACTIVE site's row.
 
 <the ACTIVE site's env block from STEP 3 — verbatim>
 
-RUN=<absolute scratch from nersc_user_info>/<case>
+RUN=<absolute scratch from hpc_hpc_user_info>/<case>
 cd "$RUN" || exit 1
 # blockMesh ONLY if a blockMeshDict exists AND no acquired polyMesh (never regenerate an acquired mesh)
 if [ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ]; then blockMesh > log.blockMesh 2>&1; else echo "using acquired mesh"; fi

@@ -92,7 +92,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
      "services_up": {"foamagent": true, "litellm": true},
-     "verified_by": ["nersc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
+     "verified_by": ["hpc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
   "case_selection": {                           // MODE A only (cfd-case-knowledge)
      "nearest_validated_case": "periodic-hill-Re5600",
      "match_level": "high|medium|low|none", "use_scope": "...",

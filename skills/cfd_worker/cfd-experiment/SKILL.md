@@ -8,7 +8,7 @@ description: >
   returns a text report. The cosolver delegates this when the GitHub issue
   names a concrete case or a bounded parameter set to run and measure — NOT
   an open-ended "explore" (that adaptive loop stays with the cosolver).
-triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "collect results for job"]
+triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "sweep", "enumerated points", "bounded sweep", "collect results for job"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-experiment  (adapted for ScienceHands)
 version: 1.1.0
 ---
@@ -44,14 +44,14 @@ See `../README.md` for the canonical operating contract. The rules that matter m
   submission), monitor the array, collect all. Do NOT run an open-ended adaptive loop
   (each case chosen from the last result) — that is the cosolver's job.
 - **Tools = FoamAgent + NERSC MCP.** Case generation → `foam_agent_plan`,
-  `foam_agent_input_writer`. Execution → `nersc_nersc_write_file` (stage the case dir +
-  the sbatch array script), `nersc_slurm_submit`, `nersc_slurm_status` (poll),
-  `nersc_slurm_command` (log tails / postProcessing). NO local `./Allrun`,
+  `foam_agent_input_writer`. Execution → `hpc_hpc_write_file` (stage the case dir +
+  the sbatch array script), `hpc_slurm_submit`, `hpc_slurm_status` (poll),
+  `hpc_slurm_command` (log tails / postProcessing). NO local `./Allrun`,
   `subprocess.run`, `&`-sharding, or native Bash-on-local execution.
 - **Parallel-on-Perlmutter is the default.** Each case runs `decomposePar` + `runParallel`;
   `numberOfSubdomains == --ntasks == srun -n N`. Serial only if the case is tiny.
 - **Verify binaries at runtime.** `command -v <solver>`, `command -v decomposePar` etc. via
-  `nersc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
+  `hpc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
 - **Report, don't publish.** Return a TEXT report (status, solver, convergence/residuals, key
   QoIs, wall time, cores, **Slurm job_id**, log tails on failure). Do NOT post to GitHub — the
   cosolver does. Do NOT auto-invoke viz / interpret / paper. Always return the **job_id** and
@@ -170,10 +170,10 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
 
 ### Step 3 — Stage on NERSC + verify binaries
 
-1. Stage every case directory to NERSC with `nersc_nersc_write_file` (the case files and, for a
+1. Stage every case directory to NERSC with `hpc_hpc_write_file` (the case files and, for a
    sweep, all N case dirs). Do NOT use local `file_editor`/`terminal` — those hit the local
    machine, not Perlmutter.
-2. **Verify the toolchain at runtime** before submitting, via `nersc_slurm_command`:
+2. **Verify the toolchain at runtime** before submitting, via `hpc_slurm_command`:
    `command -v <solver>`, `command -v decomposePar`, `command -v runParallel` (and any mesh
    converter the case needs). If a required binary is missing, report it — do NOT assume it exists.
 
@@ -225,12 +225,12 @@ Parallel-on-Perlmutter is the default: each case runs `decomposePar` then the so
 `runParallel`, with `numberOfSubdomains == srun -n N == --ntasks`.
 
 - **Single case:** write one sbatch script (staging → `blockMesh`/mesh prep → `decomposePar` →
-  `runParallel <solver>` → reconstruct/post) via `nersc_nersc_write_file`, submit with
-  `nersc_slurm_submit`. Record the **job_id**.
+  `runParallel <solver>` → reconstruct/post) via `hpc_hpc_write_file`, submit with
+  `hpc_slurm_submit`. Record the **job_id**.
 - **Defined sweep of N specs → ONE Slurm array.** Write a single sbatch script with
   `#SBATCH --array=0-(N-1)`. The script maps `$SLURM_ARRAY_TASK_ID` → the spec's case dir (e.g.
   an indexed list of case-dir paths), then runs the same per-case body inside that dir. Submit
-  **once** with `nersc_slurm_submit`; you get **one array job_id**. Do NOT submit N separate jobs
+  **once** with `hpc_slurm_submit`; you get **one array job_id**. Do NOT submit N separate jobs
   and do NOT shard with `&`. Read the application name from each `controlDict` at runtime — do not
   hard-code the solver.
 
@@ -253,10 +253,10 @@ runParallel "$app"                        # writes log.$app; srun -n == numberOf
 
 ### Step 5 — Monitor the job / array
 
-Poll with `nersc_slurm_status` on the job_id until the job (or all array tasks) leave the queue.
+Poll with `hpc_slurm_status` on the job_id until the job (or all array tasks) leave the queue.
 
 - **Do not declare timeout prematurely.** Steady RANS may take 30–120 min; transient hours.
-- Tail progress with `nersc_slurm_command` on `log.<solver>` periodically. Declare a stall only
+- Tail progress with `hpc_slurm_command` on `log.<solver>` periodically. Declare a stall only
   when the log mtime is older than ~10 minutes **AND** no new `Time =` line has been written.
 - Because you are ephemeral and the array outlives this invocation, it is legitimate to return the
   **job_id** now and let the cosolver re-enter later with "collect results for job `<id>`" — the
@@ -264,7 +264,7 @@ Poll with `nersc_slurm_status` on the job_id until the job (or all array tasks) 
 
 ### Step 6 — Run-validity + honest status check (per case)
 
-For each case (each array task), inspect the logs via `nersc_slurm_command` (`tail`, `grep`):
+For each case (each array task), inspect the logs via `hpc_slurm_command` (`tail`, `grep`):
 
 - If any `log.*` contains **`FOAM FATAL ERROR`** or **`FOAM FATAL IO ERROR`**, that case is
   **NOT** a success — set `status: failed` and capture the FATAL block with ~10 lines of context.
@@ -287,7 +287,7 @@ the cosolver decide a revision. If `patch_target = harness`, a bounded correctiv
 If a case failure looks numerical (`divergence`, `oom`, `bc` with a timestep clue), apply
 **conservative CFL tuning** before giving up:
 
-1. In `<case_dir>/system/controlDict` (edit **only** inside the case dir, via `nersc_nersc_write_file`):
+1. In `<case_dir>/system/controlDict` (edit **only** inside the case dir, via `hpc_hpc_write_file`):
    - `adjustTimeStep yes;`
    - `maxCo` between `0.5` and `1.0` (start at 0.7)
    - `maxDeltaT` bounded (e.g. ≤ initial deltaT × 10)
@@ -308,7 +308,7 @@ never a fake number.
 ### Step 8 — Extract the QoI + assemble the report
 
 For each finished, valid case, extract the **named** QoI from `log.<solver>` / `postProcessing/`
-via `nersc_slurm_command` (e.g. wall-shear/Cf from a `wallShearStress` function object, drag/lift
+via `hpc_slurm_command` (e.g. wall-shear/Cf from a `wallShearStress` function object, drag/lift
 from `forceCoeffs`, evaporation K from the droplet mass history, residual plateau / QoI drift for
 convergence). Use the QoI the task named — do NOT substitute a different metric.
 
@@ -324,7 +324,7 @@ decides the next step; do NOT auto-invoke viz / interpret / paper.
 ## Re-entry: "collect results for job `<id>`"
 
 If the task is a re-entry with a `job_id`:
-1. `nersc_slurm_status` on the job_id — confirm it (and all array tasks) completed.
+1. `hpc_slurm_status` on the job_id — confirm it (and all array tasks) completed.
 2. Locate each case dir (from the job's staging paths / array index map).
 3. Run Steps 6–8 (validity check → QoI extraction → report) against the finished outputs.
 4. Return the report with the same `job_id`. Continuity is the job_id + the issue, not on-disk state.

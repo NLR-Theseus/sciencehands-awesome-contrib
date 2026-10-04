@@ -9,7 +9,7 @@ description: >
   matches the metric and the noise, deployment cost when the model runs inside an expensive outer loop,
   and picking a form that can carry uncertainty or be inspected when the deliverable demands it. Emits a
   cited method decision; never invents an architecture the literature does not support. Domain-agnostic.
-triggers: ["/ml-method-select", "which model", "which architecture", "model class", "how much capacity", "impose constraints", "invariance", "symbolic regression", "sparse regression", "which loss", "small data"]
+triggers: ["/ml-method-select", "which model", "which architecture", "model class", "how much capacity", "impose constraints", "invariance", "which loss", "small data"]
 version: 1.2.0
 ---
 # ml-method-select — the smallest form that can express the science, constrained by construction

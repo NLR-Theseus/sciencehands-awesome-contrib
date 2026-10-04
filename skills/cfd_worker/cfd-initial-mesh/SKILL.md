@@ -5,7 +5,7 @@ description: >
   because auto/blockMesh meshes are frequently poor — or geometrically WRONG — on the first try.
   Given a delegated CFD task, identify the case + turbulence physics, select a real mesh source
   (NASA TMR / ERCOFTAC / GitHub / OpenFOAM tutorials), download it ON Perlmutter (fetch-in-container +
-  nersc_nersc_upload_file/download_file), convert with the correct OpenFOAM converter, verify with
+  hpc_hpc_upload_file/download_file), convert with the correct OpenFOAM converter, verify with
   checkMesh + a y+ estimate, and hand the mesh to FoamAgent so it writes ONLY the dictionaries whose
   boundaryField entries match the mesh's ACTUAL patches. If acquisition fails, BUILD a genuine
   blockMeshDict for the real geometry from a cited reference — NEVER a flat/placeholder rectangle —
@@ -31,14 +31,14 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   toolchain is not guaranteed. Redirect the benign cray-mpich "reloaded with a version change" notice
   (`module load ... 2>/dev/null`) so a harmless stderr line is not misread as a failure.
 - **Tools = NERSC MCP + FoamAgent MCP only.** Download/convert/verify happen ON Perlmutter via
-  `nersc_slurm_command` and staged scripts written with `nersc_nersc_write_file`; a refinement family
-  that needs compute is submitted with `nersc_slurm_submit` (ONE Slurm array) and polled with
-  `nersc_slurm_status`; case dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
+  `hpc_slurm_command` and staged scripts written with `hpc_hpc_write_file`; a refinement family
+  that needs compute is submitted with `hpc_slurm_submit` (ONE Slurm array) and polled with
+  `hpc_slurm_status`; case dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
   Do NOT use local Read/Write/Bash, `./Allrun`, `subprocess.run`, or `file_editor`/`terminal` on
   NERSC paths (those hit the local machine).
 - **Parallel-on-Perlmutter is the default** for anything that submits compute; but mesh acquisition
   (curl/convert/checkMesh) is typically a short login/interactive step — no open-ended loop. If a
-  refinement family needs compute, submit **ONE Slurm array** (`nersc_slurm_submit`, `--array=0-N`),
+  refinement family needs compute, submit **ONE Slurm array** (`hpc_slurm_submit`, `--array=0-N`),
   never a serial per-level loop. When any solve IS submitted from here, **size the decomposition per
   `../cfd-efficient-parallel`** (default **~10k cells/rank**): keep a **serial floor** — do NOT
   `decomposePar` a trivially small mesh (run it on one rank); **never over-request** more ranks than
@@ -153,36 +153,36 @@ Record the **real** source URL/path now — it goes in the report verbatim and i
 ### 3. Acquire the mesh → stage into `$SCRATCH`
 **Perlmutter login nodes DO have outbound internet** (VERIFIED: `raw.githubusercontent.com` and
 `turbmodels.larc.nasa.gov` are reachable), so the way to fetch a mesh onto Perlmutter is a direct
-on-cluster **`curl` run via `nersc_slurm_command`**.
-> ⚠️ **Tool direction (this bit a prior run):** `nersc_nersc_download_file` copies a file **FROM
+on-cluster **`curl` run via `hpc_slurm_command`**.
+> ⚠️ **Tool direction (this bit a prior run):** `hpc_hpc_download_file` copies a file **FROM
 > Perlmutter TO the local container** — it **CANNOT fetch from the internet**. **NEVER** use it (or
-> `nersc_nersc_upload_file`) to *acquire* a mesh from a URL. Use `nersc_slurm_command` + `curl`.
-> `nersc_nersc_download_file` is only for pulling a file back off Perlmutter for local inspection.
+> `hpc_hpc_upload_file`) to *acquire* a mesh from a URL. Use `hpc_slurm_command` + `curl`.
+> `hpc_hpc_download_file` is only for pulling a file back off Perlmutter for local inspection.
 
-**VERIFY the download landed before doing anything else** (also via `nersc_slurm_command`):
+**VERIFY the download landed before doing anything else** (also via `hpc_slurm_command`):
 `ls -l "$D/constant/polyMesh" && wc -l "$D/constant/polyMesh/owner"` — proceed only if it lists the
 expected non-empty files. **You may take the BUILD path (step 5) ONLY after an `ls` of the download
 target has shown the download genuinely FAILED** — never build first and claim the mesh was acquired.
 
 **(0) BEST — the source already ships an OpenFOAM `constant/polyMesh`** (MIT closure-challenge,
 para-database). Download the polyMesh files directly — **no converter needed** — then jump to the
-GEOMETRY GATE (step 6). VERIFIED recipe (periodic hill, α=1.0), run via `nersc_slurm_command`:
+GEOMETRY GATE (step 6). VERIFIED recipe (periodic hill, α=1.0), run via `hpc_slurm_command`:
 ```bash
 BASE=https://raw.githubusercontent.com/xiaoh/para-database-for-PIML/master/pehill-5-cases-OpenFOAM/case_1p0
 D=$SCRATCH/mesh/periodicHill; mkdir -p "$D/constant/polyMesh"; cd "$D/constant/polyMesh"
 for f in boundary faces owner neighbour points; do curl -fsSL -o "$f" "$BASE/constant/polyMesh/$f"; done
 # -> real ~15k-cell hill; patches bottomWall/topWall=wall, inlet/outlet=cyclic, defaultFaces=empty
 ```
-(Container-fetch equivalent: download each file in the container, then `nersc_nersc_upload_file` it to
+(Container-fetch equivalent: download each file in the container, then `hpc_hpc_upload_file` it to
 `$SCRATCH/mesh/<case>/constant/polyMesh/`.)
 
 **(a) A raw grid file to convert** (NASA TMR Plot3D, Gmsh, Fluent, …): fetch it (on-cluster curl OR
-in-container + `nersc_nersc_upload_file`), then convert in step 4. Always CITE the real URL.
+in-container + `hpc_hpc_upload_file`), then convert in step 4. Always CITE the real URL.
 ```bash
 command -v curl || command -v wget
 curl -fL -o "$SCRATCH/mesh/<case>/grid.p3d" "<REAL_SOURCE_URL>" && file "$SCRATCH/mesh/<case>/grid.p3d"
 ```
-Use `nersc_nersc_download_file` to pull a converted mesh / `checkMesh` output back for inspection.
+Use `hpc_hpc_download_file` to pull a converted mesh / `checkMesh` output back for inspection.
 
 **On acquisition failure — DO NOT flatten.** If neither path yields the real grid, you have exactly
 two admissible moves: **(step 5) build a genuine `blockMeshDict` for the real geometry from a cited
@@ -289,7 +289,7 @@ the real profile, that is a **FAIL** (`status: failed`, `mesh_geometry_unavailab
 source you tried) — it is **NOT** a license to emit a flat rectangle or to guess coefficients.
 
 **5b. Construct the non-trivial boundary as graded `polyLine`/`spline` edges.** Sample the real
-profile at enough points, and write a `blockMeshDict` (via `nersc_nersc_write_file`) whose lower wall
+profile at enough points, and write a `blockMeshDict` (via `hpc_hpc_write_file`) whose lower wall
 follows those points — NOT a straight edge. The `edges` block must be **non-empty** for any curved
 geometry. For a genuinely **2D** periodic hill the span is a **single-cell `empty` extrusion**: you
 author **one** graded lower-wall spline in the z=0 plane and let the 1-cell extrusion carry it across
@@ -449,7 +449,7 @@ This is the standard OpenFOAM order (mesh, then dictionaries):
 If the delegated task additionally asks for a solve (rare here — usually the cosolver routes running
 to `cfd-foamagent`/`cfd-experiment`), size the decomposition per `../cfd-efficient-parallel`
 (~10k cells/rank, serial floor, no over-request), write `system/decomposeParDict` with
-`numberOfSubdomains == --ntasks == srun -n N`, and submit **ONE** job/array via `nersc_slurm_submit`
+`numberOfSubdomains == --ntasks == srun -n N`, and submit **ONE** job/array via `hpc_slurm_submit`
 whose script runs `decomposePar → srun -n N <solver> -parallel → reconstructPar` (**no `blockMesh`**).
 Convergence is judged by `../cfd-convergence` (with the cfd_analyst's cfd-stats math, via the
 cosolver), not here.
@@ -502,8 +502,8 @@ Return a concise report containing:
 
 ## Stateless re-entry
 If the mesh acquisition/convert/build involved a Slurm job, always return its **job_id** and support
-the "collect results for job `<id>`" re-entry: re-attach with `nersc_slurm_status` /
-`nersc_slurm_command` (log tails, `checkMesh`, the geometry-gate probes), then produce the step-8
+the "collect results for job `<id>`" re-entry: re-attach with `hpc_slurm_status` /
+`hpc_slurm_command` (log tails, `checkMesh`, the geometry-gate probes), then produce the step-8
 report. Continuity is the job_id + the GitHub issue — never an on-disk `state.json`/checkpoint.
 
 ## Cross-links

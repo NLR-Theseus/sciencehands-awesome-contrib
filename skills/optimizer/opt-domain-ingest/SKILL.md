@@ -1,18 +1,16 @@
 ---
 name: opt-domain-ingest
 description: >
-  STEP 0 for the Optimizer agent: become domain-aware for ANY optimization problem by building the DOMAIN
-  CONTRACT from the task + literature.json + the provided objective code and data — the agent has NO
-  hardwired domain. Fills the contract slots (objective and its direction, decision variables with types,
-  bounds and transforms, initial point and priors, constraints including the hidden ones, the cheap
-  objective that drives the search and any cheaper fidelities, noise and evaluation cost, the conditions
-  the parameters must work across, the deliverable gate and its validation depth, the reference yardstick,
-  resources), acquires what the task points at as LOCAL paths, and records it in opt_manifest.json.domain
-  so every other skill reads the CONTRACT and never a domain name. Reads the ml_scientist hand-off block as
-  the starting contract when one exists — verifying it rather than trusting it, and treating the split it
-  names as binding. Also carries the template for AUTHORING
-  a new opt-domain-<x> pack.
-triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "handoff", "continuing ml_scientist work", "coupling notes"]
+  STEP 0 for the Optimizer agent: become domain-aware by building the DOMAIN CONTRACT from the task +
+  literature.json + the provided objective code and data — the agent has NO hardwired domain. Fills
+  the contract slots (objective and direction, decision variables with types, bounds and transforms,
+  initial point and priors, constraints including hidden ones, the cheap search objective and cheaper
+  fidelities, noise and evaluation cost, operating conditions, deliverable gate and validation depth,
+  reference yardstick, resources), acquires what the task points at as LOCAL paths, and records it in
+  opt_manifest.json.domain so every other skill reads the CONTRACT and never a domain name. Reads the
+  ml_scientist hand-off block as the starting contract when present — verified, not trusted; its split
+  is binding. Also holds the template for AUTHORING a new opt-domain-<x> pack.
+triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "hand-off block", "continuing ml_scientist work", "coupling notes"]
 version: 2.2.0
 ---
 # opt-domain-ingest — become domain-aware for ANY optimization, from the task + literature + objective

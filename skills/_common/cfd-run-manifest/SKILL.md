@@ -133,10 +133,10 @@ similar case (`cfd-case-knowledge`), NOT by self-editing skills.
 **`wall_time_s` + `iterations` are the CANONICAL execution facts — store them, never re-type them in prose.** `wall_time_s` is the SLURM `sacct` **Elapsed converted to SECONDS** (`sacct -j <job_id> -o Elapsed -X`, `HH:MM:SS`→seconds); `iterations` is the last time-step written. `gate.sh render` builds the Execution Summary table from these (formatting the wall time itself), and `gate.sh reportcheck` FAILs a write-up whose wall-time doesn't match `wall_time_s` — the net for the #117 slip where a real `00:09:36` (9m36s) was hand-written as "9h 36m". Fill `wall_time_s` in seconds; let render format it.
 
 ## Read / write protocol (do this — do NOT reconstruct facts from memory)
-- **READ:** `nersc_slurm_command("cat <SCRATCH>/<study>/run_manifest.json")` (or `nersc_download_file`)
+- **READ:** `slurm_command("cat <SCRATCH>/<study>/run_manifest.json")` or `hpc_download_file` (the worker sees this as hpc_slurm_command / hpc_hpc_download_file)
   to learn exactly what is done, which CSVs exist, and which gates passed — before you act.
 - **WRITE (merge, never clobber):** read it, update only your keys, write it back with
-  `nersc_write_file`. **cfd_architect writes `plan` + `acceptance`** (first, before compute);
+  `hpc_write_file`. **cfd_architect writes `plan` + `acceptance`** (first, before compute);
   **cfd_worker writes `mesh` + `models.<model>`** — incl. the SETUP-auditability `ras_model` +
   `wall_functions`, `fix_log`/`repair_summary`, and the `gate_residualfloor`/`gate_meshindep`/`gate_yplus`
   results; **cfd_analyst writes `reference` + `deliverable`** — the per-QoI `{ref,sa,kepsilon,komega}`

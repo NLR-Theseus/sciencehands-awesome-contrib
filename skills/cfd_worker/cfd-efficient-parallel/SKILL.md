@@ -29,7 +29,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   NOT post to GitHub and you do NOT auto-invoke the next skill — you feed `cfd-experiment` /
   `cfd-foamagent`, which own the actual submission.
 - **Verify binaries at runtime** (`command -v checkMesh`, `command -v decomposePar`) via
-  `nersc_slurm_command` before promising them; never hard-code that the toolchain exists.
+  `hpc_slurm_command` before promising them; never hard-code that the toolchain exists.
 - **The identity invariant is non-negotiable:** `numberOfSubdomains == --ntasks == srun -n N`. All
   three must be the same integer `N`. A mismatch is a hard stop — fix it before submit.
 - **Never over-request, and use the QOS that bills per core.** Request exactly `N` cores (+ modest
@@ -37,7 +37,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   single node. Over-allocation (the T1 run burned 256 cores / 8 ranks on a 16k-cell mesh) is a defect
   to report, not a default.
 - **Never hand-write files at NERSC paths** with local `file_editor`/`terminal` — write
-  `decomposeParDict` and the sbatch header via `nersc_nersc_write_file` / `nersc_nersc_upload_file`.
+  `decomposeParDict` and the sbatch header via `hpc_hpc_write_file` / `hpc_hpc_upload_file`.
 - **Size on the REAL mesh, never a fabricated one.** The T1 run silently fell back to a flat-box
   blockMeshDict when the real grid download failed and sized against that. If the mesh is not the
   intended geometry (cell count implausibly small, `checkMesh` shows a trivial box), STOP and report
@@ -128,7 +128,7 @@ Return, into your text report (or the running skill's report):
 
 ### Step 1 — Read the REAL cell count (checkMesh)
 
-The mesh must already be staged (this skill runs after meshing). Via `nersc_slurm_command`:
+The mesh must already be staged (this skill runs after meshing). Via `hpc_slurm_command`:
 
 ```bash
 command -v checkMesh >/dev/null || { echo "MISSING checkMesh"; exit 3; }
@@ -181,7 +181,7 @@ single line is the whole point of this skill.)
 
 ### Step 3 — Enforce the identity invariant + write decomposeParDict (parallel only)
 
-For `mode = parallel`, write `system/decomposeParDict` via `nersc_nersc_write_file` with
+For `mode = parallel`, write `system/decomposeParDict` via `hpc_hpc_write_file` with
 `numberOfSubdomains == N` and the **scotch** method (no hand-tuned coefficients needed; scotch
 balances automatically):
 
@@ -268,7 +268,7 @@ source <OpenFOAM-10>/etc/bashrc
 export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH
 ```
 
-**Redirect the module-load stderr (`2>/dev/null`)** on any probe: `nersc_slurm_command` currently
+**Redirect the module-load stderr (`2>/dev/null`)** on any probe: `hpc_slurm_command` currently
 misreads the harmless cray-mpich "reloaded with a version change" notice as a failure, so a benign
 notice must not be allowed to reach it as an error.
 
@@ -314,7 +314,7 @@ right-size each case and let `shared` pack the small ones.
    - **`N_i` > one node** → its own **`-q regular -N ceil(N_i/128)`** job with `srun -n N_i` MPI
      across the nodes (the identity invariant `numberOfSubdomains_i == --ntasks_i == srun -n N_i`
      holds **per case**).
-3. **Submit ALL N jobs concurrently** — one `nersc_slurm_submit` per case, in immediate succession;
+3. **Submit ALL N jobs concurrently** — one `hpc_slurm_submit` per case, in immediate succession;
    **capture every `job_id`**; then poll all of them. Do NOT wait for one to finish before submitting
    the next, and do NOT proceed to the deliverable (reference / Cf / plot) until **every** case has
    reached the `../cfd-convergence` dual gate. **N delegated simulations ⇒ N converged results; "2 of
@@ -368,8 +368,8 @@ unless the task specifically needs everything on the same node.
   exactly `N` cores under `-q shared` (never `-q regular`/`-q debug` for a right-sized single-node run,
   which charge a whole node).
 - **Never edit files outside the case directory**, and never write `decomposeParDict` / the sbatch
-  header to NERSC paths with local `file_editor`/`terminal` — use `nersc_nersc_write_file` /
-  `nersc_nersc_upload_file`.
+  header to NERSC paths with local `file_editor`/`terminal` — use `hpc_hpc_write_file` /
+  `hpc_hpc_upload_file`.
 - **Verify binaries at runtime** (`command -v checkMesh`, `command -v decomposePar`); do NOT
   hard-code that the toolchain exists — the SFAPI key may be expired.
 - Redirect benign module-load stderr (`2>/dev/null`) on probes so the cray-mpich "reloaded with a

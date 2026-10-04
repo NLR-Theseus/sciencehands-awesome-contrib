@@ -58,8 +58,8 @@ See `../README.md` for the canonical operating contract. The rules that bind THI
   `foam_agent_run` as the primary run** (it runs the case *serially inside the FoamAgent container*,
   which the system prompt forbids as the run path); `foam_agent_review` / `foam_agent_apply_fixes`
   are for repairing a case whose run FAILED, then re-stage + re-run. Staging + any run on NERSC is
-  `nersc_nersc_write_file` (write case files + sbatch to `$SCRATCH`), `nersc_nersc_upload_file` /
-  `nersc_nersc_download_file`, `nersc_slurm_submit`, `nersc_slurm_status`, `nersc_slurm_command`
+  `hpc_hpc_write_file` (write case files + sbatch to `$SCRATCH`), `hpc_hpc_upload_file` /
+  `hpc_hpc_download_file`, `hpc_slurm_submit`, `hpc_slurm_status`, `hpc_slurm_command`
   (probes, `command -v`, log tails). There is NO local `./Allrun`, `subprocess.run`, LangGraph, or
   native Read/Write/Bash-on-local for the run; `file_editor`/`terminal` hit the LOCAL machine, not
   NERSC — never hand-write a NERSC path with them, and never hand-write `polyMesh`.
@@ -243,7 +243,7 @@ solution):**
   `../cfd-initial-mesh` (which computes the y+ estimate), do not silently proceed.
 
 The patch NAMES + TYPES come from the mesh's real `constant/polyMesh/boundary`
-(`nersc_slurm_command("cat $SCRATCH/<case>/constant/polyMesh/boundary")`) — never assume them.
+(`hpc_slurm_command("cat $SCRATCH/<case>/constant/polyMesh/boundary")`) — never assume them.
 
 ### A4 — Sources / constraints (`system/fvModels` + `system/fvConstraints`)
 
@@ -408,7 +408,7 @@ single, sweep, or job array).** Before you submit ANY job (not just the dry-run)
 FAILS the check — fix it (A6.2) and re-grep; do NOT submit until it passes:
 
 ```bash
-# run via nersc_slurm_command against the STAGED case; run once PER case (each array member)
+# run via hpc_slurm_command against the STAGED case; run once PER case (each array member)
 # (quoted "lib*.so"; digits + an optional path prefix for custom wmake libs are OK — matches gate.sh LIBS)
 BAD=$(grep -nE 'libs[[:space:]]*\(' $SCRATCH/<case>/system/controlDict \
         | grep -vE 'libs[[:space:]]*\(\s*("([A-Za-z0-9_./-]+/)?lib[A-Za-z0-9_]+\.so"\s*)+\)\s*;')
@@ -532,7 +532,7 @@ Perlmutter's OF version. Author, stage, and prove:
    the subtask/file decomposition). Sanity-check its `case_solver` against A1.
 2. **`foam_agent_input_writer`** — generate the `0/`, `constant/`, `system/` dictionaries from the
    plan, cross-file-consistent.
-3. **Stage to `$SCRATCH`** with `nersc_nersc_write_file` (each generated foamfile to
+3. **Stage to `$SCRATCH`** with `hpc_hpc_write_file` (each generated foamfile to
    `$SCRATCH/<case>/<folder>/<filename>`), applying the Part-A completeness edits and any routed
    fixes (Step 10) the writer did not produce.
 4. **PROVE it with YOUR NERSC run — the 1-step dry-run is the primary gate (Step 12).** Submit the
@@ -550,10 +550,10 @@ Perlmutter's OF version. Author, stage, and prove:
    NERSC dry-run (or run) FAILS — `FOAM FATAL ERROR`, missing `End`, `nan`/`inf`, `MPI_Abort` — drive
    FoamAgent's repair off the **failed run's logs**:
    ```
-   collect log tails from NERSC        # nersc_slurm_command: tail log.<solver>, log.checkMesh, slurm-<id>.out
+   collect log tails from NERSC        # hpc_slurm_command: tail log.<solver>, log.checkMesh, slurm-<id>.out
    foam_agent_review                   # analyze the collected FAILED-run errors, suggest fixes (RAG, OF-10)
    foam_agent_apply_fixes              # rewrite ONLY the targeted OpenFOAM files to fix the reviewed errors
-   re-stage (nersc_nersc_write_file) + re-run the NERSC dry-run   # repeat, bounded ~3 loops
+   re-stage (hpc_hpc_write_file) + re-run the NERSC dry-run   # repeat, bounded ~3 loops
    ```
    Let FoamAgent auto-fix **generic OpenFOAM setup errors** here — BC-type mismatch, undefined
    keyword, a wrong/missing dictionary entry, an inconsistent field — driven off a real failed NERSC
@@ -589,7 +589,7 @@ dictionaries whose `boundaryField` entries match the mesh's actual patches (no `
 
 Every solver/BC/FO/model/source name is **verified at runtime**, never invented:
 
-- **Closest `$FOAM_TUTORIALS` case as the template.** `nersc_slurm_command("ls $FOAM_TUTORIALS/...")`
+- **Closest `$FOAM_TUTORIALS` case as the template.** `hpc_slurm_command("ls $FOAM_TUTORIALS/...")`
   — mirror its `0/`, `constant/`, `system/` + BC/FO structure. (OF-10 on Perlmutter has NO
   periodic-hill tutorial — do not assume one; the periodic-hill mesh comes from `../cfd-initial-mesh`.)
 - **The "banana trick."** Put a deliberately invalid type (e.g. `type banana;`) in the field/FO/model
@@ -723,7 +723,7 @@ Do NOT auto-invoke `../cfd-experiment`, `../cfd-convergence`, or the cfd_analyst
 - **Honest status.** A `FOAM FATAL ERROR`, `MPI_Abort`, missing `End`, or `nan`/`inf` in the dry-run
   is NOT a set-up case — report it, never claim the gate passed over a FATAL.
 - **Never edit outside the case dir; never hand-write `polyMesh`; never write NERSC paths with local
-  `file_editor`/`terminal`.** Stage with `nersc_nersc_write_file` / `nersc_nersc_upload_file`.
+  `file_editor`/`terminal`.** Stage with `hpc_hpc_write_file` / `hpc_hpc_upload_file`.
 - **Identity invariant** on any solve submitted: `numberOfSubdomains == --ntasks == srun -n N`, sized
   per `../cfd-efficient-parallel` (~10k cells/rank, SERIAL floor below ~20k cells, never over-request).
 - **Verify binaries at runtime** (`command -v`); redirect the benign cray-mpich "reloaded with a

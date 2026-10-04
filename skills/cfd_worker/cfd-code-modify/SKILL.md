@@ -9,7 +9,7 @@ description: >
   or extra k/epsilon term, an SA closure change). The model + formula + constants come from the
   DELEGATED task, never from a self-driven hypothesis. Requires a working Perlmutter `wmake`
   toolchain — verified at runtime; if absent, return BLOCKED (never fake a build).
-triggers: ["/cfd-code-modify", "implement custom model", "modify viscosity model", "custom turbulence model", "wmake libso", "compile custom OpenFOAM library", "Bingham", "power-law viscosity", "custom fvModels source"]
+triggers: ["/cfd-code-modify", "implement custom model", "modify viscosity model", "custom viscosity model", "compile custom OpenFOAM library", "codedSource", "Bingham", "power-law viscosity", "custom fvModels source"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-code-modify  (adapted for ScienceHands)
 version: 1.0.0
 ---
@@ -26,8 +26,8 @@ See `../README.md` for the canonical operating contract. The rules most relevant
   If the model, formula, dimensional constants (with units), parent-model family, or insertion
   site are missing/ambiguous, return **NEEDS_INFO** to the cosolver — never guess the physics.
 - **Tools = FoamAgent MCP + NERSC SFAPI MCP, executing on Perlmutter.** The custom `.so` is built
-  case-local on NERSC with `wmake libso`; stage source with `nersc_nersc_write_file`, build/inspect
-  with `nersc_slurm_command`, run the smoke test via `nersc_slurm_submit` (a real batch job — the
+  case-local on NERSC with `wmake libso`; stage source with `hpc_hpc_write_file`, build/inspect
+  with `hpc_slurm_command`, run the smoke test via `hpc_slurm_submit` (a real batch job — the
   build is NOT done on your local machine). **Verify the toolchain at runtime** (`command -v wmake`,
   `command -v wmakeLnInclude`, a C++ compiler) before promising a build.
 - **Parallel-on-Perlmutter is the default** for the smoke run (`decomposePar` + `srun -n N`,
@@ -162,14 +162,14 @@ Work in this exact order. If any step fails, stop and return NEEDS_INFO / UNSUPP
 UNSUPPORTED_WITHOUT_SOLVER_EDIT — do not generate code from an incomplete spec.
 
 ### Step 0 — Resolve NERSC account + paths, verify toolchain
-1. Call `nersc_nersc_user_info` for the real `$HOME`, `$USER`, `$SCRATCH` (never use placeholder
+1. Call `hpc_hpc_user_info` for the real `$HOME`, `$USER`, `$SCRATCH` (never use placeholder
    paths, never a literal `$SCRATCH` in a submitted script — SFAPI does not shell-expand it).
 2. Run the **Runtime toolchain gate** above. If it fails → BLOCKED report, stop.
 
 ### Step 1 — Build the payload from the DELEGATED task + the staged case
 1. Take the model + formula + constants **from the task**. If the task references a paper, cite the
    real path/URL and use the transcribed formula verbatim — never invent a formula or constant.
-2. Inspect the staged case on NERSC (read-only) with `nersc_slurm_command` (e.g. `cat`/`foamDictionary`):
+2. Inspect the staged case on NERSC (read-only) with `hpc_slurm_command` (e.g. `cat`/`foamDictionary`):
    `system/controlDict` (→ `application`/solver + existing `libs`), `constant/momentumTransport` (→
    turbulence model; else `constant/turbulenceProperties`), `constant/transportProperties`,
    `constant/fvModels`, `0/` (existing fields), `constant/polyMesh/cellZones` if present, and
@@ -181,7 +181,7 @@ UNSUPPORTED_WITHOUT_SOLVER_EDIT — do not generate code from an incomplete spec
 
 ### Step 2 — Resolve OpenFOAM-10 API grounding (read-only)
 Read the parent/base class header signatures from the installed OpenFOAM on NERSC (read-only, via
-`nersc_slurm_command`):
+`hpc_slurm_command`):
 - viscosity bases: `$FOAM_SRC/transportModels/...`
 - turbulence parents: `$FOAM_SRC/MomentumTransportModels/momentumTransportModels/RAS/<Parent>/`
 - fvModel base: `$FOAM_SRC/finiteVolume/cfdTools/general/fvModels/`
@@ -197,7 +197,7 @@ Classify into exactly one mode (`custom_source` / `custom_viscosity` /
 existing custom libs).
 
 ### Step 4 — Generate the four files (agentic, TAIL-biased, no perfectionism)
-Stage these under `<case>/customModels/<ClassName>/` on NERSC with `nersc_nersc_write_file`:
+Stage these under `<case>/customModels/<ClassName>/` on NERSC with `hpc_hpc_write_file`:
 - `<ClassName>.H` — declarations (members, virtual overrides).
 - `<ClassName>.C` — definitions + `addToRunTimeSelectionTable` registration if needed.
 - `Make/files` — source list + a **case-local** target: **`LIB = lib<ClassName>`** (a bare relative
@@ -244,7 +244,7 @@ report success and do NOT fabricate a `.so`.
 
 ### Step 6 — Activate the library (controlDict + one activation dict only)
 Patch exactly two files (idempotent merge — do not duplicate existing entries), via
-`nersc_nersc_write_file`:
+`hpc_hpc_write_file`:
 1. `system/controlDict` — add a **case-relative** libs entry:
    `libs ("customModels/<ClassName>/lib<ClassName>.so");` — **never** a bare `lib<ClassName>.so`
    name and never an absolute path. OpenFOAM `dlopen`s a `libs` token containing a `/` relative to
@@ -257,7 +257,7 @@ these two.
 
 ### Step 7 — Smoke-test on Perlmutter (parallel, honest)
 Confirm the library loads and the model executes without crashing. Write a batch script with
-`nersc_nersc_write_file` and submit with `nersc_slurm_submit`; capture the `job_id`. Use the proven
+`hpc_hpc_write_file` and submit with `hpc_slurm_submit`; capture the `job_id`. Use the proven
 parallel Perlmutter recipe (the `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:...` line is REQUIRED
 for parallel Pstream — without it the run falls back to the serial dummy Pstream):
 
@@ -293,8 +293,8 @@ reconstructPar                  > log.reconstructPar 2>&1 && echo "reconstructPa
 echo "SCRIPT DONE"
 ```
 
-Keep `--ntasks == srun -n <N> == numberOfSubdomains`. Poll with `nersc_slurm_status`; if `sacct`
-returns `UNKNOWN`, fall back to `nersc_slurm_command("scontrol show job <id>")`. For a DEFINED batch
+Keep `--ntasks == srun -n <N> == numberOfSubdomains`. Poll with `hpc_slurm_status`; if `sacct`
+returns `UNKNOWN`, fall back to `hpc_slurm_command("scontrol show job <id>")`. For a DEFINED batch
 of smoke cases (same closure, several constants), submit ONE Slurm array (`--array=0-N`) instead of
 looping.
 
@@ -308,7 +308,7 @@ with concrete fixes).
 
 ### Step 8 — Record runtime dependencies (case must be self-contained)
 Declare every `.so` the case's `controlDict` loads, with source + sha256, so the dependency is
-explicit. Run on NERSC via `nersc_slurm_command`:
+explicit. Run on NERSC via `hpc_slurm_command`:
 
 ```bash
 python3 - <<'PY'

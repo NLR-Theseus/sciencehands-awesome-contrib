@@ -45,6 +45,11 @@ OWNERSHIP_FILENAME = ".sciencehands-awesome-contrib.json"
 ACTIVE_TEAM_FILENAME = "_active_team.json"
 RESERVED_CONFIG_NAMES = {"default.yaml", ACTIVE_TEAM_FILENAME}
 SUPPORTED_OVERRIDE_KEYS = {"skills_dir", "prompt"}
+# The OpenHands SDK silently refuses to load a skill whose frontmatter
+# `description` is longer than this ("Description exceeds 1024 characters").
+SKILL_DESCRIPTION_MAX = 1024
+SKILL_DESCRIPTION_WARN = 900
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
 
 class UnpackError(RuntimeError):
@@ -178,6 +183,48 @@ def _copy_common_skills(domain: str, target: Path) -> None:
 def _validate_skill_tree(path: Path) -> None:
     if not list(path.rglob("SKILL.md")):
         raise UnpackError(f"skill target contains no SKILL.md: {path}")
+
+
+def _skill_description(skill_md: Path) -> str | None:
+    """Return a SKILL.md frontmatter ``description`` as the SDK sees it after YAML parsing.
+
+    A folded ``>`` block comes back with its line breaks folded into single
+    spaces (plus the trailing newline YAML keeps); that parsed string is what
+    the OpenHands SDK measures against its 1024-character limit.
+    """
+    _require_yaml()
+    match = _FRONTMATTER_RE.match(skill_md.read_text(encoding="utf-8"))
+    if not match:
+        return None
+    try:
+        data = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as error:
+        raise UnpackError(f"invalid SKILL.md frontmatter: {skill_md}: {error}") from error
+    if not isinstance(data, dict):
+        return None
+    description = data.get("description")
+    return description if isinstance(description, str) else None
+
+
+def _check_skill_descriptions(stage: Path, target: Path) -> None:
+    """Fail the install for any staged SKILL.md the SDK would refuse to load."""
+    for skill_md in sorted(target.rglob("SKILL.md")):
+        description = _skill_description(skill_md)
+        if description is None:
+            continue
+        length = len(description)
+        label = skill_md.relative_to(stage)
+        if length > SKILL_DESCRIPTION_MAX:
+            raise UnpackError(
+                f"skill description exceeds {SKILL_DESCRIPTION_MAX} characters "
+                f"({length}): {label} (the OpenHands SDK silently refuses to load such a skill)"
+            )
+        if length > SKILL_DESCRIPTION_WARN:
+            print(
+                f"WARNING: skill description is {length} characters "
+                f"(SDK limit {SKILL_DESCRIPTION_MAX}): {label}",
+                file=sys.stderr,
+            )
 
 
 def _source_revision() -> str | None:
@@ -405,6 +452,7 @@ def _prepare_stage(
         shutil.copy2(gate, staged_target / "gate.sh")
         os.chmod(staged_target / "gate.sh", 0o755)
         _validate_skill_tree(staged_target)
+        _check_skill_descriptions(stage, staged_target)
         installed.append(target)
 
     for index, skill in enumerate(manifest.get("skills", [])):
@@ -417,6 +465,7 @@ def _prepare_stage(
             raise UnpackError(f"missing skill: {source / 'SKILL.md'}")
         target = Path("skills") / target_name
         shutil.copytree(source, stage / target)
+        _check_skill_descriptions(stage, stage / target)
         installed.append(target)
 
     for index, server in enumerate(manifest.get("mcp_servers", [])):
@@ -483,7 +532,10 @@ def _remove_owned(root: Path, ownership: dict[str, Any]) -> None:
 def _copy_path(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir() and not source.is_symlink():
-        shutil.copytree(source, target)
+        # Owned paths may nest (an individual skill installed inside a pack
+        # directory). Snapshots/restores copy deepest-first, so the later copy
+        # of the parent must merge into the directory the child already made.
+        shutil.copytree(source, target, dirs_exist_ok=True)
     else:
         shutil.copy2(source, target)
 

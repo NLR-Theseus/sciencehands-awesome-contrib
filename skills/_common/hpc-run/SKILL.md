@@ -2,7 +2,7 @@
 name: hpc-run
 description: >
   Write, submit, monitor, and retrieve an HPC batch job on the ACTIVE site (resolved by hpc-site-profile) via
-  the nersc_* MCP tools — for ANY compute: a GPU training / optimization job, or an OpenFOAM parallel run. The
+  the hpc MCP tools (slurm_*, hpc_*) — for ANY compute: a GPU training / optimization job, or an OpenFOAM parallel run. The
   science agent supplies the PAYLOAD (the commands to run) + the RESOURCE request; this skill turns that into a
   correct Slurm script for the site + job kind, submits it, polls to completion, and stages the results back
   locally. NEVER run compute synchronously in the agent turn — ALWAYS sbatch + poll.
@@ -23,15 +23,15 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
 1. **Resolve the site profile** (skill `hpc-site-profile`) → backend, account, partition, modules, launcher, scratch.
 2. **Write the batch script** for that site + job kind:
    - `#SBATCH` from the resolved profile (account, partition/constraint, nodes, gpus/ranks, time) — VERBATIM from
-     `nersc_user_info` where it gives them.
+     `hpc_user_info` (the worker sees this as hpc_hpc_user_info) where it gives them.
    - env/module lines from the profile (gpu-train: `module load pytorch` + the venv/conda; cpu-parallel: the OF-10
      source + `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
    - the launcher from the profile (`srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
-3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`nersc_write_file` / `nersc_upload_file`).
+3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
 5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs
    **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it.
-6. **Retrieve** — `nersc_download_file` the results/logs back to local (verify a checksum if one was given) — the
+6. **Retrieve** — `hpc_download_file` the results/logs back to local (verify a checksum if one was given) — the
    deliverable is acquired LOCALLY for post-processing.
 
 ## Guardrails

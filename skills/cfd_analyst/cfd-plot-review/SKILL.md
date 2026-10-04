@@ -25,7 +25,7 @@ seeing the figure and reconciling it against the numbers you computed — does.*
 ## 0. The mechanism (this is real, not a figure of speech)
 The agent model IS vision-capable and this environment has vision ACTIVE. You look at an image by:
 1. **Get the PNG onto the LOCAL container filesystem.** The plot lives on HPC scratch. Download it:
-   `nersc_download_file <plot_scratch_path> ./figs/<name>.png` (or read the analyst's reported
+   `hpc_download_file <plot_scratch_path> ./figs/<name>.png` (or read the analyst's reported
    `plot_local`). `file_editor view` reads the **local** path — it cannot see an HPC path.
 2. **`view` the local image with the `file_editor` tool:** `file_editor(command="view", path="./figs/<name>.png")`.
    For an image file this returns the actual image to you — you will SEE the plot, not a text stub.

@@ -9,7 +9,7 @@ description: >
   CAP not the target. CONVERGED iff BOTH the governing-field initial residuals sit
   below a field-appropriate floor AND the QoI's relative change over a trailing
   moving window is below tol (a genuine plateau). Reads the log / postProcessing
-  tables off NERSC (nersc_slurm_command), composes cfd-stats' residual-plateau +
+  tables off NERSC (hpc_slurm_command), composes cfd-stats' residual-plateau +
   QoI-drift math, and emits a stop / continue recommendation (never autonomous
   control) in the TEXT report. The cosolver delegates this when the task asks
   "is it converged?", "was endTime long enough?", "should we continue this run?",
@@ -42,13 +42,13 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   execute the continuation yourself unless the same delegation explicitly asks you to submit it,
   and you NEVER auto-invoke viz / interpret / paper.
 - **Verify binaries at runtime.** `command -v <solver>`, `command -v postProcess`,
-  `command -v wallShearStress` (function-object availability) via `nersc_slurm_command` before
+  `command -v wallShearStress` (function-object availability) via `hpc_slurm_command` before
   promising them. Do NOT hard-code that a solver, `postProcess`, or a function object exists.
 - **Data comes from the NERSC-read log / postProcessing of the ONE run.** Pull it with the NERSC
-  MCP (`nersc_slurm_command` `tail`/`cat` on `$SCRATCH/<case>/log.<solver>` and
+  MCP (`hpc_slurm_command` `tail`/`cat` on `$SCRATCH/<case>/log.<solver>` and
   `$SCRATCH/<case>/postProcessing/<fo>/<time>/<file>`); never hand-write files at NERSC paths
   with local `file_editor`/`terminal`. Stage any new/edited dict (the function object, a raised
-  cap) with `nersc_nersc_write_file` / `nersc_nersc_upload_file`.
+  cap) with `hpc_hpc_write_file` / `hpc_hpc_upload_file`.
 - **Compose, don't duplicate math.** The residual-plateau and QoI-drift arithmetic (Patterns 1 & 2)
   is the **cfd_analyst's `cfd-stats`** (delegated by the cosolver, not a worker sibling anymore). For
   the worker's OWN convergence decision, the dual gate is now TWO mechanical checks — run **BOTH**:
@@ -178,7 +178,7 @@ history against `purgeWrite`:** set `purgeWrite 0;` (or a value large enough to 
 **≥5 in-time samples** or the verdict is *invalid* (a real run stopped with only 2 reattachment
 samples — the plateau could not be proven, only inferred from a frozen `U`). Prefer
 `writeControl timeStep; writeInterval <~50>;` for the QoI FO so the history is dense regardless of the
-field-write cadence. Stage the edit with `nersc_nersc_write_file` — **edit only inside the case dir**,
+field-write cadence. Stage the edit with `hpc_hpc_write_file` — **edit only inside the case dir**,
 never hand-write at a NERSC path with local tooling.
 
 | Named QoI | Function object | Emits → `postProcessing/…` | QoI extraction |
@@ -238,7 +238,7 @@ functions
 ```
 
 Confirm every `patches(...)` name is a **real** patch in `constant/polyMesh/boundary`
-(`nersc_slurm_command("cat $SCRATCH/<case>/constant/polyMesh/boundary")`) before staging — a
+(`hpc_slurm_command("cat $SCRATCH/<case>/constant/polyMesh/boundary")`) before staging — a
 function object on a non-existent patch FATALs the run. If the QoI cannot be produced by any
 function object on this case, say so; do not invent one.
 
@@ -311,16 +311,16 @@ benign cray-mpich reload notice so it is not misread as an error:
 
 ```bash
 # residual history (governing-field Final residuals per Time)
-nersc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver> 2>/dev/null")
+hpc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver> 2>/dev/null")
 # QoI history (dense function-object table; OF-10 Foundation file is forceCoeffs.dat, cols: Time Cm Cd Cl Cl(f) Cl(r))
-nersc_slurm_command("cat $SCRATCH/<case>/postProcessing/forceCoeffs1/*/forceCoeffs.dat 2>/dev/null")
+hpc_slurm_command("cat $SCRATCH/<case>/postProcessing/forceCoeffs1/*/forceCoeffs.dat 2>/dev/null")
 # reattachment: the sampled wall-Cf line(s) at the latest write time
-nersc_slurm_command("ls -1 $SCRATCH/<case>/postProcessing/sampleCf 2>/dev/null | sort -g | tail -1")
+hpc_slurm_command("ls -1 $SCRATCH/<case>/postProcessing/sampleCf 2>/dev/null | sort -g | tail -1")
 ```
 
 If a module-load probe is part of the fetch, redirect stderr so the harmless
 "module cray-mpich ... reloaded with a version change" notice does not get treated as a failure
-(the NERSC `slurm_command` path can misread that benign stderr as an error).
+(the NERSC `hpc_slurm_command` path can misread that benign stderr as an error).
 
 ### Step 5 — Test (a) residual floor  [Pattern 1 residual-plateau math — the cfd_analyst's cfd-stats]
 
@@ -474,7 +474,7 @@ Honesty gates (non-negotiable):
 When (b) is unmet but the run is otherwise healthy (log ends `End`, no FATAL), the fix is more
 integration time, not a restart:
 
-1. Edit **only** `<case_dir>/system/controlDict` via `nersc_nersc_write_file`:
+1. Edit **only** `<case_dir>/system/controlDict` via `hpc_hpc_write_file`:
    `startFrom latestTime;` and raise `endTime` by ~1.5–2× (a bounded extension, not open-ended).
    Keep physics, schemes, and the function objects unchanged so the QoI history is continuous.
 2. Re-submit **parallel on Perlmutter** with the **identity invariant**
@@ -524,7 +524,7 @@ viz / interpret / paper, and do NOT chain into `cfd-experiment`.
 
 ## Re-entry: "judge convergence for job `<id>`"
 
-1. `nersc_slurm_status` on the `job_id` — confirm it finished (and note if `sacct` says `COMPLETED`
+1. `hpc_slurm_status` on the `job_id` — confirm it finished (and note if `sacct` says `COMPLETED`
    so you can cross-check against the actual solver log, per the T1 false-COMPLETED trap).
 2. Locate the `case_dir` from the job's staging path; **first** confirm `log.<solver>` ends with
    `End` and has no FATAL / `MPI_Abort` (Step 7 honesty gate) before computing any plateau.
@@ -563,7 +563,7 @@ viz / interpret / paper, and do NOT chain into `cfd-experiment`.
   below ~one rank's worth of cells (~20k) run **serial** (`N = 1`, no `decomposePar`) — never
   over-allocate a tiny mesh.
 - **Edit only inside the case dir**, only `controlDict` / the function-object dicts, via
-  `nersc_nersc_write_file` / `nersc_nersc_upload_file` — never hand-write NERSC paths with local
+  `hpc_hpc_write_file` / `hpc_hpc_upload_file` — never hand-write NERSC paths with local
   `file_editor`/`terminal`, never touch `polyMesh`, never edit outside the case.
 - **Recommend, don't autonomously control.** The stop/continue decision is a recommendation in the
   report; execute a continuation only when the delegation explicitly asks, and only as one bounded

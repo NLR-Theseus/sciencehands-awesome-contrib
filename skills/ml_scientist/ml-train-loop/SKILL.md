@@ -2,17 +2,14 @@
 name: ml-train-loop
 description: >
   Make ONE fit converge and be diagnosable, for the ML Scientist agent — distinct from choosing which
-  hyperparameters to search. Selects the training optimizer by problem shape (adaptive first-order for
-  minibatch deep nets, quasi-Newton for small full-batch smooth problems, momentum SGD for large-batch
-  perceptual training, a dedicated solver for convex objectives), sets the learning rate, warmup, decay and
-  gradient clipping that actually decide whether a fit works, and applies the ML analogue of a dual
-  convergence gate: the training loss AND the validation metric must both plateau over a stated window, and
-  an epoch count is never convergence. Carries the diagnostic signatures — overfitting, underfitting,
-  divergence and NaN, chance-level plateau, oscillation — with the cause each points to. Handles the
-  COMPOSITE loss that most scientific fits actually minimize: declared terms with units, mandatory per-term
-  logging, the dominant-term diagnostic, balancing at initialization, and the held-out residual that is the
-  only generalization evidence an unlabelled term has. Plus determinism, checkpointing and the rule that a
-  failed fit is never evidence about the model class. Domain-agnostic.
+  hyperparameters to search. Picks the training optimizer by problem shape (adaptive first-order,
+  quasi-Newton, momentum SGD, or a dedicated convex solver) plus the learning rate, warmup, decay and
+  gradient clipping that decide whether a fit works. Dual convergence gate: training loss AND
+  validation metric must both plateau over a stated window; an epoch count is never convergence.
+  Diagnostic signatures (overfitting, underfitting, divergence/NaN, chance-level plateau, oscillation)
+  and their causes. COMPOSITE losses: declared terms with units, per-term logging, dominant-term
+  diagnostic, balancing at initialization, held-out residual. Plus determinism, checkpointing, and the
+  rule that a failed fit is never evidence about the model class. Domain-agnostic.
 triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau", "composite loss", "loss weights", "physics informed", "collocation points", "residual term"]
 version: 1.2.0
 ---

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import importlib.util
 import subprocess
 import shutil
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -276,6 +279,70 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             self.assertFalse((config_dir / "cfd_scientist_agent.yaml").exists())
             self.assertFalse((target / OWNERSHIP_FILE).exists())
             self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+
+    # -- SKILL.md description length gate -------------------------------------
+    def _skills_copy_with_probe_skill(self, root: Path, description_length: int) -> tuple[Path, Path]:
+        """Copy skills/ into `root` and add a cfd_worker skill whose folded `>`
+        description parses to exactly `description_length` characters."""
+        skills_copy = root / "skills-copy"
+        shutil.copytree(REPO_ROOT / "skills", skills_copy)
+        probe = skills_copy / "cfd_worker" / "zz-description-probe"
+        probe.mkdir()
+        # YAML folds the wrapped lines back into single spaces and keeps one
+        # trailing newline, so the parsed string is body + "\n".
+        body = ("abcd " * (description_length // 5 + 1))[: description_length - 1]
+        folded = "\n".join("  " + line for line in textwrap.wrap(body, 70))
+        (probe / "SKILL.md").write_text(
+            "---\n"
+            "name: zz-description-probe\n"
+            f"description: >\n{folded}\n"
+            'triggers: ["/zz-description-probe"]\n'
+            "version: 0.0.1\n"
+            "---\n\n# zz-description-probe\n",
+            encoding="utf-8",
+        )
+        return skills_copy, probe / "SKILL.md"
+
+    def test_skill_description_over_1024_characters_is_rejected(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy, probe_md = self._skills_copy_with_probe_skill(root, 1100)
+            self.assertEqual(len(module._skill_description(probe_md)), 1100)
+
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+
+            message = str(context.exception)
+            self.assertIn("exceeds 1024 characters (1100)", message)
+            self.assertIn("zz-description-probe", message)
+            # Nothing was installed: the gate runs while staging.
+            self.assertFalse((target / "skills" / "cfd_worker").exists())
+            self.assertFalse((target / OWNERSHIP_FILE).exists())
+
+    def test_skill_description_over_900_characters_installs_with_warning(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy, probe_md = self._skills_copy_with_probe_skill(root, 950)
+            self.assertEqual(len(module._skill_description(probe_md)), 950)
+
+            stderr = io.StringIO()
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                    module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+
+            warning = stderr.getvalue()
+            self.assertIn("WARNING", warning)
+            self.assertIn("950 characters", warning)
+            self.assertIn("zz-description-probe", warning)
+            self.assertTrue(
+                (target / "skills" / "cfd_worker" / "zz-description-probe" / "SKILL.md").is_file()
+            )
 
 
 if __name__ == "__main__":

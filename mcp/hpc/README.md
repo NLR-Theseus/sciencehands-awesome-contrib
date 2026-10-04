@@ -1,9 +1,20 @@
 # HPC MCP Server
 
-A FastMCP server that exposes NERSC Slurm operations to LLM agents via the
-[Superfacility API](https://docs.nersc.gov/services/sfapi/) (`sfapi_client`).
+A FastMCP server that exposes Slurm operations on an HPC login node to LLM
+agents. Two backends behind the same eight tool names:
+
+- `HPC_BACKEND=sfapi` (default) — NERSC Perlmutter via the
+  [Superfacility API](https://docs.nersc.gov/services/sfapi/) (`sfapi_client`).
+- `HPC_BACKEND=ssh` — plain SSH + SFTP (paramiko) to any Slurm login node
+  (e.g. Purdue Anvil, NREL Kestrel).
+
 Lets a sciencehands agent submit jobs, write input files, and poll job state
-on Perlmutter without dropping into a shell.
+without dropping into a shell.
+
+> **Deployment note.** This server is copied into the installed tree
+> (`thes_mcp/third_party/hpc/`) by `scripts/unpack_sciencehands.py` and is
+> **baked into the agent image**. Changes here only take effect after the
+> image is rebuilt (`bash docker/build.sh`) — restarting the agent is not enough.
 
 ## Authentication
 
@@ -30,17 +41,54 @@ The server resolves credentials in this order:
 Set in `secrets.env` (loaded automatically) or the environment:
 
 ```
+HPC_BACKEND=sfapi               # or ssh
 SFAPI_KEY_PATH=~/.superfacility/<your_key_dir>
 SFAPI_SYSTEM=perlmutter         # default
 
-NERSC_ACCOUNT=mXXXX             # surfaces in hpc_user_info
-NERSC_PARTITION=regular
-NERSC_CONSTRAINT=cpu            # or gpu
+# Slurm defaults surfaced by hpc_user_info. ALL default to blank; a blank value
+# is omitted from the #SBATCH directives. Set only what the target site needs.
+NERSC_ACCOUNT=mXXXX
+NERSC_PARTITION=                # e.g. regular (Perlmutter), shared/wholenode (Anvil)
+NERSC_CONSTRAINT=               # e.g. cpu / gpu on Perlmutter; leave blank on Anvil
 NERSC_QOS=                      # leave empty unless required
+
+# Login-node command budget in seconds (slurm_command and the internal probes).
+HPC_CMD_TIMEOUT=300
 ```
 
 The Slurm defaults are returned by `hpc_user_info` so the agent uses the
-correct `#SBATCH` headers without guessing.
+correct `#SBATCH` headers without guessing. The old built-in fallbacks
+(`partition=regular`, `constraint=cpu`) were NERSC-only and made every
+`sbatch` fail on Anvil, so they are gone: a site that needs them sets them.
+
+### SSH backend
+
+```
+HPC_BACKEND=ssh
+SSH_HOST=anvil.rcac.purdue.edu
+SSH_USER=<user>
+SSH_KEY_PATH=/work/ssh/id_rsa          # default
+SSH_KNOWN_HOSTS=                       # optional
+SSH_KEY_PASSPHRASE= / SSH_KEY_PASSPHRASE_FILE=
+HPC_SCRATCH=/anvil/scratch/<user>      # scratch root reported by hpc_user_info
+```
+
+Every command runs as `timeout --kill-after=10 <HPC_CMD_TIMEOUT> bash -lc '<cmd>'`
+on the login node, so the cluster's module/OpenFOAM environment from `.bashrc`
+is present and a command that outlives the budget is killed **on the login
+node** (SIGTERM, then SIGKILL 10 s later; it returns `rc=124`) instead of being
+left behind as an orphan when the SSH channel gives up.
+
+### Guard rails
+
+`slurm_command` (and every internal command) refuses, before anything is sent,
+a command containing `find /`, `find ~` or `find $HOME` at the start of a word.
+A filesystem-wide `find` hangs the login node and is what the timeout would
+otherwise have to kill. The refusal (`success: false`, `return_code: 126`,
+`refused: true`) tells the agent to take tool paths from
+`plan.environment.tools` (recorded by `cfd-site-recon` from `hpc_user_info`,
+`command -v` and `module avail`) and to search inside a known directory with
+`cd <dir> && find . ...`.
 
 ### Corporate CA / SSL certificate errors
 
@@ -80,12 +128,26 @@ python -m thes_mcp.third_party.hpc.mcp_server --http --port 5962
 
 | Tool | Purpose |
 |------|---------|
-| `hpc_user_info` | Resolve `$HOME`, `$USER`, `$SCRATCH`, and the Slurm defaults (account, partition, constraint, qos). Call first — every other tool needs an absolute path. |
+| `hpc_user_info` | Resolve `$HOME`, `$USER`, `$SCRATCH`, and the Slurm defaults (account, and partition/constraint/qos only when configured). Call first — every other tool needs an absolute path. |
 | `hpc_module_avail` | `module avail <keyword>` on the target system. Returns exact module strings to use in `module load`. |
-| `hpc_write_file` | Write a file to the NERSC filesystem (job scripts, QE inputs, configs). Creates parent dirs. Use this — local editor tools write to your laptop, not Perlmutter. |
+| `hpc_write_file` | Write a text file to the HPC filesystem (job scripts, inputs, configs). Creates parent dirs. Use this — local editor tools write to the container, not the cluster. |
+| `hpc_upload_file` | Copy a local file to the HPC filesystem (binary-safe). |
+| `hpc_download_file` | Copy a file from the HPC filesystem to the local machine (`binary=true` for images/HDF5/npy). |
 | `slurm_submit` | `sbatch <script_path>`. Returns the Slurm job ID. |
 | `slurm_status` | Query state (`PENDING`/`RUNNING`/`COMPLETED`/`FAILED`), elapsed time, node list. |
-| `slurm_command` | Run an arbitrary login-node shell command (`squeue`, `scancel`, `sacct`, `tail` on output files). Subject to the SFAPI command timeout — keep it short. |
+| `slurm_command` | Run an arbitrary login-node shell command (`squeue`, `scancel`, `sacct`, `tail` on output files). Killed after `HPC_CMD_TIMEOUT` s (default 300, `rc=124`); rooted `find` is refused — keep it short. |
+
+**Tool names as the agents see them.** The names above are what the server
+registers. An agent wired to this server alone (the `cfd_architect`,
+`cfd_analyst` and `cfd_judge` sub-agents) sees exactly these bare names. The
+`cfd_worker` has two MCP servers, so the SDK prefixes every tool with the
+server name `hpc`: `hpc_hpc_user_info`, `hpc_hpc_module_avail`,
+`hpc_hpc_write_file`, `hpc_hpc_upload_file`, `hpc_hpc_download_file`,
+`hpc_slurm_submit`, `hpc_slurm_status`, `hpc_slurm_command`. Skills under
+`skills/cfd_worker/` are written with the prefixed form, skills read by the
+single-server agents with the bare form, and the shared `skills/_common/`
+skills use the bare name with a note that the worker sees it as `hpc_<name>`.
+The earlier `nersc_*` names are gone.
 
 ### Expected workflow
 
@@ -108,12 +170,13 @@ SFAPI_KEY_PATH=~/.superfacility/<your_key_dir>
 # Optional: merge a corporate root/intermediate CA for SSL inspection or MITM proxies
 # CORPORATE_SSL_PATH=/path/to/corporate-ca.pem
 
-# Slurm defaults surfaced by hpc_user_info
+# Slurm defaults surfaced by hpc_user_info (all blank unless set; blank = omitted)
 NERSC_ACCOUNT=mXXXX
-NERSC_PARTITION=regular            # or debug
-NERSC_CONSTRAINT=cpu               # or gpu
+NERSC_PARTITION=regular            # Perlmutter: regular / debug. Anvil: shared / wholenode. Blank = none.
+NERSC_CONSTRAINT=cpu               # Perlmutter: cpu / gpu. Leave blank on Anvil.
 # NERSC_QOS=                       # only if your account requires one
 # SFAPI_SYSTEM=perlmutter          # default
+# HPC_CMD_TIMEOUT=300              # login-node command budget in seconds
 
 # LLM — pick one provider
 LLM_MODEL=bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0
@@ -177,3 +240,19 @@ process — which is what the sciencehands agent does in production.
   `bash -l -c`; if you call `module` via `slurm_command`, do the same.
 - **Job submitted but file not found** — write inputs *before* the script and
   verify with `slurm_command "ls -lh"` before submitting.
+- **`sbatch: error: invalid partition` / `Invalid feature specification`** —
+  a `NERSC_PARTITION` / `NERSC_CONSTRAINT` value that does not exist on this
+  site. Leave them blank (or set the site's own values); the server no longer
+  injects `regular` / `cpu`.
+- **`return_code: 124` from `slurm_command`** — the command hit
+  `HPC_CMD_TIMEOUT` (default 300 s) and was killed on the login node. Run it as
+  a batch job instead, or raise the budget for that deployment.
+- **`refused: true` from `slurm_command`** — the command contained a rooted
+  `find` (`find /`, `find ~`, `find $HOME`). Use `plan.environment.tools`,
+  `command -v`, or `cd <dir> && find . ...`.
+
+## Unit tests
+
+`tests/test_hpc_mcp_server.py` covers the pieces that need no cluster (the
+`find` refusal, blank Slurm defaults, `HPC_CMD_TIMEOUT`, and the `timeout`
+wrapper): `python3 -m pytest tests/test_hpc_mcp_server.py -q`.

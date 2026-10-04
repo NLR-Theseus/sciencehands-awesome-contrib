@@ -7,10 +7,10 @@ description: >
   differences), derive_cf_from_meanfield (Cf from a DNS/LES mean field via the wall-NORMAL gradient),
   main_reattachment (separation-anchored — the primary bubble's end, not the windward-foot secondary
   crossing), all_crossings, and qoicheck (degeneracy + sign-structure gate). Every recurring correctness
-  bug in this system (SA Cf 40x, sign-flip, misread columns, wrong "DNS reattachment") came from an LLM
+  bug (SA Cf 40x, sign-flip, misread columns, wrong "DNS reattachment") came from an LLM
   authoring these numerics fresh per model/run; this library replaces that with one routine run
   IDENTICALLY for every model AND the reference. Common to cfd_worker, cfd_analyst, and cfd_judge.
-triggers: ["/cfd-postprocess-lib", "extract cf", "derive dns cf", "reattachment", "postprocess lib", "compute cf", "wall shear to cf", "cf from wallShearStress", "uniform extraction"]
+triggers: ["/cfd-postprocess-lib", "postprocess_lib", "postprocess lib", "derive dns cf", "compute cf", "wall shear to cf", "cf from wallShearStress", "uniform extraction", "tested qoi extraction"]
 version: 1.0.0
 ---
 # cfd-postprocess-lib — call the tested primitives; do NOT re-derive Cf/reattachment by hand

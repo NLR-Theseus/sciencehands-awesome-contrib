@@ -10,7 +10,7 @@ description: >
   case): stage, submit the array, poll, harvest, aggregate, record, repeat. Use when the architect's plan is MODE E
   (CAMPAIGN) — a parametric sweep, a calibration, or a closure-coefficient search over a base case that is already
   validated. Do NOT use it to build a case from scratch.
-triggers: ["/cfd-evaluator-build", "evaluator", "build evaluator", "campaign", "parametric sweep", "parameter sweep", "calibration", "coefficient search", "mode e", "anchor check", "generation loop", "sweep coefficients", "many evaluations"]
+triggers: ["/cfd-evaluator-build", "evaluator", "build evaluator", "campaign", "calibration", "coefficient search", "iterative search", "mode e", "anchor check", "generation loop", "many evaluations"]
 version: 1.0.0
 ---
 # cfd-evaluator-build — build the evaluator, PROVE it, then let the loop do the work
@@ -86,11 +86,11 @@ man  = cl.stage_generation(base_case, sets, root, generation=g,
                            run_cmd="./Allrun",
                            coeff_dict="constant/campaignCoeffs")
 ```
-Then, in **one** turn: upload the generation directory if it is not already on the site, `slurm_submit` on
-`man["array_script"]`, `slurm_status` to wait. The script is relocatable, so the whole directory can be staged
+Then, in **one** turn: upload the generation directory if it is not already on the site, `hpc_slurm_submit` on
+`man["array_script"]`, `hpc_slurm_status` to wait. The script is relocatable, so the whole directory can be staged
 locally and uploaded unchanged.
 
-**`slurm_status` reports the PARENT allocation, not per-task state.** So confirm completion from the artifacts on
+**`hpc_slurm_status` reports the PARENT allocation, not per-task state.** So confirm completion from the artifacts on
 disk — every case must have produced its output — not from the job state alone. A COMPLETED array whose tasks
 silently failed looks identical to a successful one from `squeue`.
 
