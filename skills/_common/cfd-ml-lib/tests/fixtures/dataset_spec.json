@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "case_id": "train_caseA",
+      "case_dir": "tests/fixtures/train_caseA",
+      "time": "2000"
+    },
+    {
+      "case_id": "train_caseB",
+      "case_dir": "tests/fixtures/train_caseB",
+      "time": "2000"
+    },
+    {
+      "case_id": "heldout_caseH",
+      "case_dir": "tests/fixtures/heldout_caseH",
+      "time": "0"
+    }
+  ],
+  "split": {
+    "train": [
+      "train_caseA",
+      "train_caseB"
+    ],
+    "test": [
+      "heldout_caseH"
+    ]
+  },
+  "feature_names": [
+    "lambda1",
+    "lambda2",
+    "lambda3",
+    "lambda4",
+    "lambda5",
+    "q_ratio"
+  ],
+  "target": "beta"
+}

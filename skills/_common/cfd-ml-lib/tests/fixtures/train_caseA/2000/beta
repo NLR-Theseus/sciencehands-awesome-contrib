@@ -1,0 +1,45 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volScalarField;
+    location    "2000";
+    object      beta;
+}
+// written by cfd-ml-lib ml_lib.py 1.0.0 at 2026-10-04T02:34:00Z
+
+dimensions      [0 0 0 0 0 0 0];
+
+internalField   nonuniform List<scalar> 
+16
+(
+3.0205795307426091
+1.0468219290436438
+2.4784435080879272
+1.361806934589219
+1.0017797314030918
+1.3162106159993323
+2.4284370769381338
+1.3730140761772249
+1.1216669785639346
+1.4059832706986823
+4.2187051048311002
+3.766905269412598
+1.2970092733188145
+2.3728001766613342
+1.9227496759909006
+1.6796866832008632
+)
+;
+
+boundaryField
+{
+    frontAndBack
+    {
+        type            empty;
+    }
+    ".*"
+    {
+        type            zeroGradient;
+    }
+}
