@@ -1,0 +1,17 @@
+{
+  "db_range": {
+    "min": 0.002095,
+    "min_eval_id": "gen01_03"
+  },
+  "fidelity": "coarse",
+  "job_ids": [
+    "21023999"
+  ],
+  "n_cases": 4,
+  "n_converged": 4,
+  "n_failed": 0,
+  "phase": "optimize_gen01",
+  "produced_at": "2026-10-03T04:20:00Z",
+  "producer": "cfd_worker",
+  "schema": 1
+}

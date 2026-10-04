@@ -1,0 +1,17 @@
+{
+  "baseline": {
+    "cores_per_case": 4,
+    "objective_coarse": 0.002736,
+    "objective_fine": 0.002769,
+    "solve_s_coarse": 72,
+    "solve_s_fine": 142
+  },
+  "cases": {
+    "coarse": "cases/pehill_coarse",
+    "fine": "cases/pehill_fine"
+  },
+  "phase": "baseline",
+  "produced_at": "2026-10-02T23:50:00Z",
+  "producer": "CFDScientistAgent",
+  "schema": 1
+}

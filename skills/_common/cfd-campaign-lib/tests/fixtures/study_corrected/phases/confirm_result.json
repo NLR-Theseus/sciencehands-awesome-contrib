@@ -1,0 +1,23 @@
+{
+  "candidates": [
+    "gen01_03 (db_best)",
+    "gen01_01 (runner-up)",
+    "screen_morris_06 (screen best)"
+  ],
+  "db_range": {
+    "max": 0.00239,
+    "min": 0.002281,
+    "min_eval_id": "confirm_gen01_03"
+  },
+  "fidelity": "fine",
+  "job_ids": [
+    "21024100"
+  ],
+  "n_cases": 3,
+  "n_converged": 3,
+  "n_failed": 0,
+  "phase": "confirm",
+  "produced_at": "2026-10-03T05:40:00Z",
+  "producer": "cfd_worker",
+  "schema": 1
+}

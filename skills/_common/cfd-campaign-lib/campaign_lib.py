@@ -38,6 +38,17 @@ TYPICAL USE (one generation)
     rows   = harvest_generation(man, extract_fn)
     obj    = aggregate(rows, objective_spec)
 
+STUDY RECORD (docs/STUDY_RECORD_SPEC.md) -- the artifacts are the protocol
+    db_append(db, row)                    # §4 row, validated, append-only
+    incumbent(rows, fidelity)             # THE best: feasible DB minimum at that fidelity
+    x0_from_db(rows, screen_fidelity)     # the optimizer starts from the DB incumbent
+    stop_check(contract, rows, gen, hist, baseline=...)   # §6 stop rules, thresholds recomputed
+    bound_report(rows, parameters, near_frac)             # who sits on a bound
+    write_phase_result / require_phase    # §7: no phase starts without the previous file
+    read_state / write_state              # §2 STATE.json
+    verdict_valid(path, manifest, role)   # §3: fresh sha, right producer_kind, owned blockers
+    migrate_legacy_db(trace, screen_csv, out, screen_fidelity=...)  # #208 artifacts -> §4
+
 SELFTEST
     python3 campaign_lib.py selftest      # known-answer suite, no HPC, no OpenFOAM
 """
@@ -677,9 +688,809 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
             "failure_rate": n_failed / max(n_total, 1)}
 
 
+# ============================================================================= STUDY RECORD (docs/STUDY_RECORD_SPEC.md)
+# The artifacts ARE the protocol. Every function below produces or consumes one of the typed
+# files in the study record: results_db.jsonl (§4), STATE.json (§2), verdicts/ (§3),
+# phases/ (§7), and the stop rules / bounds protocol of contracts/design.contract.json (§6).
+# Issue #208 is why: a screen row that beat the optimizer never entered the DB, a stop
+# threshold computed from the FINE baseline was labelled COARSE, and a judge verdict lived
+# only in a chat reply. Each of those is now a refusal or a flag here, and a gate row in
+# gate-cfd.sh reads the same files.
+
+import ast
+import csv
+import datetime
+import hashlib
+import math
+import re
+
+DB_ROW_KEYS = ("eval_id", "phase", "generation", "fidelity", "params", "objective",
+               "feasible", "status", "job_id", "wall_s", "case_dir", "ts")
+STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "BASELINE_DONE",
+          "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "SCREEN", "OPTIMIZE",
+          "CONFIRM", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
+          "NEEDS_INFO", "DONE")
+VERDICT_ROLES = ("plan", "plan_verify", "analyst", "judge")
+VERDICT_VALUES = ("PASS", "FAIL", "REVISE")
+PRODUCER_KINDS = ("subagent", "cosolver", "human")
+STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
+JUDGE_CAMPAIGN_CHECKS = ("db_min", "stop_rederived")
+
+
+def _utcnow():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _is_finite(x):
+    return _is_num(x) and math.isfinite(float(x))
+
+
+def _write_json_atomic(path, doc):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, p)
+    return str(p)
+
+
+# ----------------------------------------------------------------------------- §4 results_db.jsonl
+def validate_db_row(row):
+    """Return `row` if it is a §4 row; raise CampaignError naming the first defect.
+
+    The two refusals that matter most: a row with status "failed" MUST carry objective
+    null (a failed case never gets a made-up value), and a row with no objective can never
+    be feasible (there is nothing for incumbent() to rank).
+    """
+    if not isinstance(row, dict):
+        raise CampaignError("db row must be a mapping")
+    missing = [k for k in DB_ROW_KEYS if k not in row]
+    if missing:
+        raise CampaignError(f"db row {row.get('eval_id')!r} is missing keys {missing} (§4 schema)")
+    eid = row["eval_id"]
+    if not isinstance(eid, str) or not eid.strip():
+        raise CampaignError("db row needs a non-empty string eval_id")
+    if not isinstance(row["phase"], str) or not row["phase"].strip():
+        raise CampaignError(f"db row {eid!r}: phase must be a non-empty string")
+    gen = row["generation"]
+    if gen is not None and (not isinstance(gen, int) or isinstance(gen, bool) or gen < 0):
+        raise CampaignError(f"db row {eid!r}: generation must be null or a non-negative int")
+    if not isinstance(row["fidelity"], str) or not row["fidelity"].strip():
+        raise CampaignError(f"db row {eid!r}: fidelity must be a non-empty string (contract fidelity name)")
+    if not isinstance(row["params"], dict) or not row["params"]:
+        raise CampaignError(f"db row {eid!r}: params must be a non-empty mapping")
+    obj = row["objective"]
+    if obj is not None and not _is_finite(obj):
+        raise CampaignError(f"db row {eid!r}: objective must be null or a finite number (got {obj!r})")
+    if not isinstance(row["feasible"], bool):
+        raise CampaignError(f"db row {eid!r}: feasible must be a bool")
+    if not isinstance(row["status"], str) or not row["status"].strip():
+        raise CampaignError(f"db row {eid!r}: status must be a non-empty string")
+    if row["status"] == "failed":
+        if obj is not None:
+            raise CampaignError(
+                f"db row {eid!r}: status 'failed' with objective {obj!r} — a failed case is recorded "
+                "with objective null, feasible false; never a made-up value (§4)")
+        if row["feasible"] is not False:
+            raise CampaignError(f"db row {eid!r}: status 'failed' must have feasible false")
+    if obj is None and row["feasible"] is True:
+        raise CampaignError(f"db row {eid!r}: feasible true with no objective — nothing to rank")
+    if row["job_id"] is not None and not isinstance(row["job_id"], str):
+        raise CampaignError(f"db row {eid!r}: job_id must be null or a string")
+    if row["wall_s"] is not None and not _is_finite(row["wall_s"]):
+        raise CampaignError(f"db row {eid!r}: wall_s must be null or a finite number")
+    if not isinstance(row["case_dir"], str):
+        raise CampaignError(f"db row {eid!r}: case_dir must be a string")
+    if not isinstance(row["ts"], str) or not row["ts"].strip():
+        raise CampaignError(f"db row {eid!r}: ts must be a non-empty ISO-8601 string")
+    return row
+
+
+_DB_PROVENANCE_DEFAULTS = {"job_id": None, "wall_s": None, "case_dir": ""}
+
+
+def db_append(db_path, row):
+    """Append ONE validated §4 row to results_db.jsonl. Append-only: the file is never rewritten.
+
+    The eight scientific keys (eval_id, phase, generation, fidelity, params, objective, feasible,
+    status) are strict. The four provenance keys are bookkeeping, not science, so an absent one is
+    filled rather than refused: job_id/wall_s -> null, case_dir -> "", ts -> now (UTC). A row with
+    a wrong objective is a wrong result; a row with no job id is merely harder to audit.
+    eval_id is unique within a DB (phase files and bound reports key on it); a re-run of a failed
+    point gets a new eval_id (e.g. '<id>_r1'), it does not replace the old row.
+    """
+    if isinstance(row, dict):
+        row = {**_DB_PROVENANCE_DEFAULTS, "ts": _utcnow(), **row}
+    validate_db_row(row)
+    p = Path(db_path)
+    for r in read_db(p):
+        if r.get("eval_id") == row["eval_id"]:
+            raise CampaignError(
+                f"eval_id {row['eval_id']!r} is already in {p} — results_db is append-only and "
+                "eval_ids are unique; record a re-run under a new eval_id")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write(json.dumps(row, sort_keys=True) + "\n")
+    return str(p)
+
+
+def incumbent(db_rows, fidelity):
+    """THE definition of best: the feasible row with the minimum objective at `fidelity`.
+
+    None if no feasible row exists at that fidelity (fidelity=None ranks across all
+    fidelities, which is only meaningful for a single-fidelity study). Ties keep the first
+    row recorded. There is no other definition — not the optimizer's internal best, not the
+    last generation's best, not a number in a chat reply. On #208 the optimizer's incumbent
+    (2.4179e-3) was reported while a screen row at 2.1303e-3 sat in the same DB.
+    """
+    best = None
+    for r in db_rows:
+        if (fidelity is not None and r.get("fidelity") != fidelity) or r.get("feasible") is not True:
+            continue
+        o = r.get("objective")
+        if not _is_finite(o):
+            continue
+        if best is None or o < best["objective"]:
+            best = r
+    return best
+
+
+
+def x0_from_db(db_rows, fidelity):
+    """The optimizer's starting point: incumbent(db, fidelity).params. Raises if there is none."""
+    inc = incumbent(db_rows, fidelity)
+    if inc is None:
+        raise CampaignError(
+            f"no feasible row at fidelity {fidelity!r} — cannot choose x0; the screen (or anchor) "
+            "must enter results_db before the optimizer starts")
+    return dict(inc["params"])
+
+
+def db_range(db_rows, fidelity):
+    """{min, min_eval_id, max, n} over feasible rows at `fidelity` — the phase-result summary (§7)."""
+    vals = [(r["objective"], r["eval_id"]) for r in db_rows
+            if r.get("fidelity") == fidelity and r.get("feasible") is True and _is_finite(r.get("objective"))]
+    if not vals:
+        return {"min": None, "min_eval_id": None, "max": None, "n": 0}
+    lo = min(vals, key=lambda t: t[0])
+    return {"min": lo[0], "min_eval_id": lo[1], "max": max(v for v, _ in vals), "n": len(vals)}
+
+
+# ----------------------------------------------------------------------------- §6 stop rules
+_BASIS_TOKEN = re.compile(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def eval_basis(basis, baseline):
+    """Evaluate a stop-rule `basis` ('0.9 * baseline.objective_coarse') against a baseline dict.
+
+    Only numbers, + - * /, parentheses and baseline.<key> names are allowed. An unknown key
+    raises — a basis that names a baseline nobody measured is not a threshold.
+    """
+    if not isinstance(basis, str) or not basis.strip():
+        raise CampaignError("basis must be a non-empty string such as '0.9 * baseline.objective_coarse'")
+
+    def _sub(m):
+        k = m.group(1)
+        if not isinstance(baseline, dict) or k not in baseline:
+            raise CampaignError(
+                f"basis names baseline.{k} but the baseline has no {k!r} (have {sorted(baseline or {})})")
+        if not _is_finite(baseline[k]):
+            raise CampaignError(f"baseline.{k} is not a finite number: {baseline[k]!r}")
+        return repr(float(baseline[k]))
+
+    expr = _BASIS_TOKEN.sub(_sub, basis)
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        raise CampaignError(f"basis {basis!r} is not an arithmetic expression: {e}") from None
+
+    def _ev(n):
+        if isinstance(n, ast.Expression):
+            return _ev(n.body)
+        if isinstance(n, ast.Constant) and _is_num(n.value):
+            return float(n.value)
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            v = _ev(n.operand)
+            return -v if isinstance(n.op, ast.USub) else v
+        if isinstance(n, ast.BinOp) and isinstance(n.op, (ast.Add, ast.Sub, ast.Mult, ast.Div)):
+            a, b = _ev(n.left), _ev(n.right)
+            if isinstance(n.op, ast.Add):
+                return a + b
+            if isinstance(n.op, ast.Sub):
+                return a - b
+            if isinstance(n.op, ast.Mult):
+                return a * b
+            if b == 0:
+                raise CampaignError(f"basis {basis!r} divides by zero")
+            return a / b
+        raise CampaignError(f"basis {basis!r}: only numbers, + - * / and baseline.<key> are allowed")
+
+    return _ev(tree)
+
+
+def _history_bests_and_restarts(history):
+    bests, restarts = [], 0
+    for h in history or []:
+        if isinstance(h, dict):
+            b = h.get("best", h.get("objective"))
+            if _is_finite(b):
+                bests.append(float(b))
+            r = h.get("restarts", 0)
+            if _is_num(r):
+                restarts = max(restarts, int(r))
+            if h.get("restart") is True:
+                restarts = max(restarts, sum(1 for x in history if isinstance(x, dict) and x.get("restart") is True))
+        elif _is_finite(h):
+            bests.append(float(h))
+    return bests, restarts
+
+
+def _restarts_of(state, history):
+    if isinstance(state, dict):
+        for k in ("restarts_used", "restarts"):
+            v = state.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                return v
+            if isinstance(v, list):
+                return len(v)
+    return _history_bests_and_restarts(history)[1]
+
+
+def _baseline_of(baseline):
+    """Accept the handoff request (inputs.baseline), a contract (baseline), or a plain dict."""
+    if not isinstance(baseline, dict):
+        return None
+    inp = baseline.get("inputs")
+    if isinstance(inp, dict) and isinstance(inp.get("baseline"), dict):
+        return inp["baseline"]
+    if isinstance(baseline.get("baseline"), dict):
+        return baseline["baseline"]
+    return baseline if any(_is_num(v) for v in baseline.values()) else None
+
+
+def stop_check(contract, db_rows, state=None, baseline=None):
+    """Evaluate every contract stop rule against the results_db after a generation completed.
+
+    contract  -- the design contract (or plan.campaign) carrying `stop_rules` and, optionally,
+                 `optimizer.{screen_fidelity,target_fidelity}` and `baseline`.
+    state     -- the optimizer's JSON sidecar (tuning_lib): {generation, history, restarts_used |
+                 restarts: [{at_generation}], incumbent_obj, ...}. `history` is one entry per
+                 completed generation ({"generation", "best", ...} or a bare best objective) and
+                 drives `stall` (judged since the last restart). The DB decides how many
+                 generations ran (distinct optimize generations) and which is current (the
+                 latest); state.generation/history are used only when the DB has no optimize rows.
+    baseline  -- the handoff request dict (inputs.baseline is used), the contract, or a plain
+                 {objective_coarse, objective_fine, ...}; every target_met threshold is
+                 RECOMPUTED from its `basis` against it.
+
+    Rule semantics
+      target_met           needs `fidelity`; incumbent(db, fidelity).objective <= threshold, rows
+                           of other fidelities never count. With basis + baseline the threshold
+                           is recomputed; a stated threshold more than 1 % off is FLAGGED (the
+                           #208 mislabel: 0.00249 = 0.9 x FINE baseline, labelled coarse) and the
+                           recomputed value is the one compared.
+      budget               generations_done (distinct optimize generations in the DB) >=
+                           max_generations, or optimize rows >= max_evals.
+      stall                running best improved by < min_rel_improvement over the last
+                           `window` generations; fires only once `max_restarts` restarts are
+                           used, otherwise action is "restart".
+      feasibility_collapse feasible fraction of THIS generation's rows < min_feasible_fraction.
+    Precedence of `rule_id`/`reason`: target_met, feasibility_collapse, budget, stall.
+
+    Returns {"stop": bool, "action": "continue"|"restart"|"stop", "rule_id", "reason",
+             "checked": [per-rule detail dicts], "incumbent": DB incumbent row at the optimizer's
+             screen fidelity (or the first target_met fidelity), "generations_done", "fired": [ids],
+             "provisional": bool, "flags": [...], "evaluated": {id: detail}, "generation"}.
+    `provisional` is True when a target_met fired at a fidelity other than
+    optimizer.target_fidelity (confirm there before claiming) or when any flag was raised.
+    A state.incumbent_obj that is WORSE than the DB incumbent is flagged: the optimizer's
+    internal best is not the campaign's best.
+    """
+    rules = contract.get("stop_rules") if isinstance(contract, dict) else None
+    if not isinstance(rules, list) or not rules:
+        raise CampaignError("contract has no stop_rules — a campaign without a declared stop runs until the budget kills it")
+    opt = contract.get("optimizer") or {}
+    target_fid, screen_fid = opt.get("target_fidelity"), opt.get("screen_fidelity")
+    bl = _baseline_of(baseline) or _baseline_of(contract.get("baseline"))
+    state = state if isinstance(state, dict) else {}
+    opt_rows = [r for r in db_rows if r.get("phase") == "optimize"
+                and isinstance(r.get("generation"), int) and not isinstance(r.get("generation"), bool)]
+    gens = sorted({r["generation"] for r in opt_rows})
+    history = state.get("history") or []
+    # The DB is the source of truth for "how many generations ran" and "which is current": the
+    # optimizer's state.generation is the NEXT index in an ask/tell loop. Only without optimize
+    # rows do we fall back to the state (generation) and the history (count).
+    if gens:
+        generation, done = gens[-1], len(gens)
+    else:
+        generation = state.get("generation")
+        if generation is not None and (not isinstance(generation, int) or isinstance(generation, bool) or generation < 0):
+            raise CampaignError("state.generation must be a non-negative generation index")
+        done = len(_history_bests_and_restarts(history)[0])
+    if not history and gens:
+        history = []
+        for g in gens:
+            inc_g = incumbent([r for r in opt_rows if r["generation"] <= g], screen_fid)
+            history.append({"generation": g, "best": inc_g["objective"] if inc_g else None})
+    restarts = _restarts_of(state, history)
+    # stall is judged on the history SINCE the last restart (state.restarts[-1].at_generation), else all of it
+    rs = state.get("restarts")
+    last_restart = None
+    if isinstance(rs, list) and rs and isinstance(rs[-1], dict) and _is_num(rs[-1].get("at_generation")):
+        last_restart = int(rs[-1]["at_generation"])
+    hist_since = [h for h in history if last_restart is None or not isinstance(h, dict)
+                  or not _is_num(h.get("generation")) or h["generation"] >= last_restart]
+    n_opt = len(opt_rows)
+
+    fired, flags, evaluated, checked, reasons = [], [], {}, [], {}
+    provisional, restart_advised, restart_rid, restart_reason = False, False, None, None
+    seen_ids = set()
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            raise CampaignError(f"stop_rules[{i}] must be a mapping")
+        rid = str(rule.get("id") or f"stop_rules[{i}]")
+        if rid in seen_ids:
+            raise CampaignError(f"duplicate stop rule id {rid!r}")
+        seen_ids.add(rid)
+        typ = rule.get("type")
+        if typ not in STOP_TYPES:
+            raise CampaignError(f"{rid}: type must be one of {STOP_TYPES} (got {typ!r})")
+        detail = {"id": rid, "type": typ, "fired": False}
+
+        if typ == "target_met":
+            fid = rule.get("fidelity")
+            if not isinstance(fid, str) or not fid.strip():
+                raise CampaignError(
+                    f"{rid}: target_met needs 'fidelity' — a threshold compared against rows of an "
+                    "unstated fidelity is the #208 mislabel (coarse rows judged by a fine-derived number)")
+            thr, basis = rule.get("threshold"), rule.get("basis")
+            if thr is None and basis is None:
+                raise CampaignError(f"{rid}: target_met needs a 'threshold' and/or a 'basis'")
+            if thr is not None and not _is_finite(thr):
+                raise CampaignError(f"{rid}: threshold must be a finite number")
+            recomputed, mismatch = None, False
+            if basis is not None and bl:
+                recomputed = eval_basis(basis, bl)
+                if thr is not None:
+                    rel = abs(float(thr) - recomputed) / (abs(recomputed) or 1.0)
+                    if rel > 0.01:
+                        mismatch = True
+                        flags.append(
+                            f"{rid}: stated threshold {float(thr):.7g} differs from basis {basis!r} = "
+                            f"{recomputed:.7g} by {100 * rel:.1f}% — mislabelled fidelity or stale baseline; "
+                            "the recomputed value is used")
+                        provisional = True
+            elif thr is None:
+                raise CampaignError(f"{rid}: has only a basis but no baseline to evaluate it against")
+            use = recomputed if (thr is None or mismatch) else float(thr)
+            inc = incumbent(db_rows, fid)
+            met = inc is not None and inc["objective"] <= use
+            detail.update({"fidelity": fid, "threshold_used": use, "threshold_stated": thr,
+                           "threshold_recomputed": recomputed, "incumbent": (inc or {}).get("objective"),
+                           "incumbent_eval_id": (inc or {}).get("eval_id"), "fired": met})
+            if met:
+                fired.append(rid)
+                msg = f"{rid}: incumbent {inc['objective']:.7g} ({inc['eval_id']}) <= {use:.7g} at {fid}"
+                if target_fid and fid != target_fid:
+                    provisional = True
+                    msg += f" (provisional: confirm at {target_fid})"
+                reasons[rid] = msg
+
+        elif typ == "budget":
+            mg, me = rule.get("max_generations"), rule.get("max_evals")
+            if mg is None and me is None:
+                raise CampaignError(f"{rid}: budget needs max_generations and/or max_evals")
+            hit_g = isinstance(mg, int) and not isinstance(mg, bool) and done >= mg
+            hit_e = isinstance(me, int) and not isinstance(me, bool) and n_opt >= me
+            detail.update({"generations_done": done, "max_generations": mg, "optimize_rows": n_opt,
+                           "max_evals": me, "fired": bool(hit_g or hit_e)})
+            if hit_g or hit_e:
+                fired.append(rid)
+                reasons[rid] = f"{rid}: budget reached ({done} generations, {n_opt} optimize rows)"
+
+        elif typ == "stall":
+            w, mri = rule.get("window"), rule.get("min_rel_improvement")
+            mr = rule.get("max_restarts", 0)
+            if not isinstance(w, int) or isinstance(w, bool) or w < 1:
+                raise CampaignError(f"{rid}: stall needs an integer window >= 1")
+            if not _is_finite(mri) or mri < 0:
+                raise CampaignError(f"{rid}: stall needs min_rel_improvement >= 0")
+            if not isinstance(mr, int) or isinstance(mr, bool) or mr < 0:
+                raise CampaignError(f"{rid}: max_restarts must be a non-negative int")
+            detail.update({"window": w, "min_rel_improvement": mri, "max_restarts": mr,
+                           "restarts_used": restarts, "since_restart_at": last_restart})
+            stalled, rel = None, None
+            if gens:
+                # the DB decides: incumbent BEFORE the window (screen/anchor rows + earlier generations)
+                # vs the incumbent now, over the last `w` generations since the last restart
+                since = [g for g in gens if last_restart is None or g >= last_restart]
+                detail["generations_since_restart"] = len(since)
+                if len(since) >= w:
+                    window = since[-w:]
+                    before = [r for r in db_rows if r.get("phase") != "optimize"
+                              or (isinstance(r.get("generation"), int) and r["generation"] < window[0])]
+                    inc_b, inc_n = incumbent(before, screen_fid), incumbent(db_rows, screen_fid)
+                    if inc_b is not None and inc_n is not None:
+                        ob, on = inc_b["objective"], inc_n["objective"]
+                        rel = (ob - on) / abs(ob) if ob else 0.0
+                        detail["window_generations"] = window
+                        stalled = rel < mri
+            else:   # no optimize rows yet: judge the history the optimizer kept
+                bests, _ = _history_bests_and_restarts(hist_since)
+                detail["generations_in_history"] = len(bests)
+                if len(bests) > w:
+                    ref, cur = min(bests[:-w]), min(bests)
+                    rel = (ref - cur) / abs(ref) if ref else 0.0
+                    stalled = rel < mri
+            if rel is not None:
+                detail["rel_improvement_over_window"] = rel
+            if stalled is None:
+                detail["note"] = f"not enough generations for a stall window of {w}"
+            else:
+                detail["stalled"] = stalled
+                if stalled and restarts >= mr:
+                    detail["fired"] = True
+                    fired.append(rid)
+                    reasons[rid] = (f"{rid}: incumbent improved {100 * rel:.2f}% (< {100 * mri:g}%) over the last "
+                                    f"{w} generations with {restarts}/{mr} restarts used")
+                elif stalled:
+                    detail["advice"] = f"restart ({restarts}/{mr} used)"
+                    restart_advised, restart_rid = True, rid
+                    restart_reason = (f"{rid}: incumbent improved {100 * rel:.2f}% (< {100 * mri:g}%) over the last "
+                                      f"{w} generations; restart {restarts + 1}/{mr}")
+
+        else:  # feasibility_collapse
+            mf = rule.get("min_feasible_fraction")
+            if not _is_finite(mf) or not 0 < mf <= 1:
+                raise CampaignError(f"{rid}: feasibility_collapse needs min_feasible_fraction in (0, 1]")
+            if gens:
+                scope_rows, scope = [r for r in opt_rows if r["generation"] == generation], f"generation {generation}"
+            else:
+                scope_rows, scope = [r for r in db_rows if r.get("phase") == "screen"], "screen"
+            if not scope_rows:
+                flags.append(f"{rid}: no rows in scope ({scope}) — feasibility not evaluated")
+                detail.update({"n_rows": 0, "scope": scope})
+            else:
+                frac = sum(1 for r in scope_rows if r.get("feasible") is True) / len(scope_rows)
+                hit = frac < mf
+                detail.update({"n_rows": len(scope_rows), "scope": scope, "feasible_fraction": frac,
+                               "min_feasible_fraction": mf, "fired": hit})
+                if hit:
+                    fired.append(rid)
+                    reasons[rid] = f"{rid}: feasible fraction {frac:.2f} < {mf:g} in {scope}"
+        evaluated[rid] = detail
+        checked.append(detail)
+
+    inc_fid = screen_fid or next((r.get("fidelity") for r in rules if r.get("type") == "target_met"), None)
+    db_inc = incumbent(db_rows, inc_fid)
+    s_inc = state.get("incumbent_obj")
+    if _is_finite(s_inc) and db_inc is not None and float(s_inc) > db_inc["objective"] + 1e-12:
+        flags.append(f"optimizer incumbent_obj {float(s_inc):.7g} is worse than the DB incumbent "
+                     f"{db_inc['objective']:.7g} ({db_inc['eval_id']}, {db_inc['phase']}) — the campaign's best is "
+                     "the DB minimum, not the optimizer's internal best")
+    order = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3}
+    first = min(fired, key=lambda rid: order[evaluated[rid]["type"]]) if fired else None
+    action = "stop" if fired else ("restart" if restart_advised else "continue")
+    reason = "; ".join(reasons[r] for r in sorted(fired, key=lambda rid: order[evaluated[rid]["type"]])) \
+        if fired else (restart_reason if restart_advised else "no stop rule fired")
+    if not fired and restart_advised:
+        first = restart_rid
+    return {"stop": bool(fired), "action": action, "rule_id": first, "reason": reason, "checked": checked,
+            "incumbent": db_inc, "generations_done": done, "fired": fired, "provisional": provisional,
+            "flags": flags, "evaluated": evaluated, "generation": generation}
+
+
+# ----------------------------------------------------------------------------- §6 bounds protocol
+def _bounds_of(parameters):
+    out = {}
+    for name, spec in (parameters or {}).items():
+        b = spec.get("bounds") if isinstance(spec, dict) else spec
+        if not (isinstance(b, (list, tuple)) and len(b) == 2 and all(_is_finite(x) for x in b)) or not b[1] > b[0]:
+            raise CampaignError(f"parameter {name!r}: bounds must be [lb, ub] with ub > lb (got {b!r})")
+        out[name] = (float(b[0]), float(b[1]))
+    if not out:
+        raise CampaignError("no parameters with bounds")
+    return out
+
+
+def bound_report(rows, parameters, near_frac, fidelity=None, top_k=None):
+    """Feasible rows (best first) whose params sit within `near_frac` of a bound:
+    [{eval_id, objective, near: ['Cb1@ub', ...]}].
+
+    Position is fractional in [lb, ub]: <= near_frac is '@lb', >= 1-near_frac is '@ub'; a value
+    outside the bounds is reported the same way. `parameters` is the contract's
+    {name: {"bounds": [lb, ub], ...}} (or {name: [lb, ub]}). `fidelity` restricts the rows,
+    `top_k` keeps the k best. An incumbent on a bound means the optimum may lie outside the
+    box — report it, and widen only with a recorded bounds_decision (§6 bounds_protocol).
+    """
+    if not _is_finite(near_frac) or not 0 <= near_frac < 0.5:
+        raise CampaignError("near_frac must be in [0, 0.5) — e.g. the contract's bounds_protocol.near_bound_frac")
+    if top_k is not None and (not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1):
+        raise CampaignError("top_k must be a positive int or None")
+    bounds = _bounds_of(parameters)
+    cand = [r for r in rows if r.get("feasible") is not False and _is_finite(r.get("objective"))
+            and (fidelity is None or r.get("fidelity") == fidelity)]
+    cand.sort(key=lambda r: float(r["objective"]))
+    out = []
+    for r in cand:
+        params = r.get("params") or r.get("parameters") or {}
+        near = []
+        for name, (lb, ub) in bounds.items():
+            v = params.get(name)
+            if not _is_finite(v):
+                continue
+            frac = (float(v) - lb) / (ub - lb)
+            if frac <= near_frac:
+                near.append(f"{name}@lb")
+            elif frac >= 1.0 - near_frac:
+                near.append(f"{name}@ub")
+        if near:
+            out.append({"eval_id": r.get("eval_id"), "objective": r.get("objective"), "near": near})
+            if top_k is not None and len(out) >= top_k:
+                break
+    return out
+
+
+# ----------------------------------------------------------------------------- §7 phase result files
+_PHASE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def phase_result_path(study_root, phase):
+    return Path(study_root) / "phases" / f"{phase}_result.json"
+
+
+def write_phase_result(study_root, phase, payload):
+    """Write phases/<phase>_result.json (schema, phase, produced_at added; producer required)."""
+    if not isinstance(phase, str) or not _PHASE_NAME.fullmatch(phase):
+        raise CampaignError(f"phase must be an identifier like 'screen' or 'optimize_gen02' (got {phase!r})")
+    if not isinstance(payload, dict):
+        raise CampaignError("phase result payload must be a mapping")
+    if not str(payload.get("producer", "")).strip():
+        raise CampaignError("phase result needs a 'producer' — a result nobody owns cannot be re-run or questioned")
+    if "phase" in payload and payload["phase"] != phase:
+        raise CampaignError(f"payload.phase {payload['phase']!r} != {phase!r}")
+    doc = dict(payload)
+    doc["schema"] = SCHEMA_VERSION
+    doc["phase"] = phase
+    doc.setdefault("produced_at", _utcnow())
+    return _write_json_atomic(phase_result_path(study_root, phase), doc)
+
+
+def require_phase(study_root, phase):
+    """Refuse to proceed unless phases/<phase>_result.json exists; return its contents."""
+    p = phase_result_path(study_root, phase)
+    if not p.is_file():
+        raise CampaignError(
+            f"cannot start: required phase result is missing — {p} (phase {phase!r} was never recorded; "
+            "run it, or write its result file with write_phase_result, before the next phase)")
+    try:
+        d = json.loads(p.read_text())
+    except Exception as e:
+        raise CampaignError(f"{p} is not valid JSON: {e}") from None
+    if d.get("phase") != phase:
+        raise CampaignError(f"{p} records phase {d.get('phase')!r}, expected {phase!r}")
+    return d
+
+
+# ----------------------------------------------------------------------------- §2 STATE.json
+def _validate_state(d):
+    if not isinstance(d, dict):
+        raise CampaignError("STATE must be a mapping")
+    if d.get("schema") != SCHEMA_VERSION:
+        raise CampaignError(f"STATE.schema must be {SCHEMA_VERSION} (got {d.get('schema')!r})")
+    if not str(d.get("study_id", "")).strip():
+        raise CampaignError("STATE.study_id is required")
+    if d.get("state") not in STATES:
+        raise CampaignError(f"STATE.state {d.get('state')!r} is not one of {STATES}")
+    g = d.get("generation")
+    if g is not None and (not isinstance(g, int) or isinstance(g, bool) or g < 0):
+        raise CampaignError("STATE.generation must be null or a non-negative int")
+    hist = d.get("history", [])
+    if not isinstance(hist, list):
+        raise CampaignError("STATE.history must be a list")
+    for i, h in enumerate(hist):
+        if not isinstance(h, dict) or h.get("state") not in STATES:
+            raise CampaignError(f"STATE.history[{i}] must be a mapping with a valid state")
+    if not isinstance(d.get("open", {}), dict):
+        raise CampaignError("STATE.open must be a mapping")
+    return d
+
+
+def read_state(study_root):
+    """STATE.json as a dict, validated; None when absent (which means the state is INTAKE, §2.2)."""
+    p = Path(study_root) / "STATE.json"
+    if not p.is_file():
+        return None
+    try:
+        d = json.loads(p.read_text())
+    except Exception as e:
+        raise CampaignError(f"{p} is not valid JSON: {e}") from None
+    return _validate_state(d)
+
+
+def write_state(study_root, state):
+    """Validate and write STATE.json (atomic replace). The turn ends here."""
+    _validate_state(state)
+    return _write_json_atomic(Path(study_root) / "STATE.json", state)
+
+
+# ----------------------------------------------------------------------------- §3 verdict files
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verdict_valid(path, manifest_path, role, *, require_checks=()):
+    """Does verdicts/<role>_verdict.json COUNT? -> {"valid", "problems", "verdict"}.
+
+    §3 rules: role matches; producer_kind in {subagent, cosolver, human} and NOT cosolver for
+    analyst/judge (self-certification); verdict in {PASS, FAIL, REVISE}; FAIL carries blockers
+    each with a fix_owner; subject.manifest_sha256 equals the CURRENT manifest's sha256 (a stale
+    verdict is not a verdict); `require_checks` (e.g. JUDGE_CAMPAIGN_CHECKS) all in checks_run.
+    """
+    if role not in VERDICT_ROLES:
+        raise CampaignError(f"role must be one of {VERDICT_ROLES} (got {role!r})")
+    p = Path(path)
+    if not p.is_file():
+        return {"valid": False, "problems": [f"{p} is missing"], "verdict": None}
+    try:
+        d = json.loads(p.read_text())
+    except Exception as e:
+        return {"valid": False, "problems": [f"{p} is not valid JSON: {e}"], "verdict": None}
+    problems = []
+    if not isinstance(d, dict):
+        return {"valid": False, "problems": [f"{p} is not a JSON object"], "verdict": None}
+    if d.get("role") != role:
+        problems.append(f"role is {d.get('role')!r}, expected {role!r}")
+    if not str(d.get("producer", "")).strip():
+        problems.append("producer is missing")
+    pk = d.get("producer_kind")
+    if pk not in PRODUCER_KINDS:
+        problems.append(f"producer_kind {pk!r} not in {PRODUCER_KINDS}")
+    elif pk == "cosolver" and role in ("analyst", "judge"):
+        problems.append(f"producer_kind=cosolver for role {role!r} — a lead-written review is "
+                        "self-certification; the {role} sub-agent must write its own verdict (§3)".replace("{role}", role))
+    v = d.get("verdict")
+    if v not in VERDICT_VALUES:
+        problems.append(f"verdict {v!r} not in {VERDICT_VALUES}")
+    elif v == "FAIL":
+        bl = d.get("blockers") or []
+        if not isinstance(bl, list) or not bl:
+            problems.append("verdict FAIL with no blockers")
+        else:
+            bad = [i for i, b in enumerate(bl) if not isinstance(b, dict) or not str(b.get("fix_owner", "")).strip()]
+            if bad:
+                problems.append(f"blockers {bad} lack a fix_owner")
+    sha = (d.get("subject") or {}).get("manifest_sha256")
+    if not Path(manifest_path).is_file():
+        problems.append(f"manifest {manifest_path} not found — staleness cannot be tested")
+    else:
+        cur = sha256_file(manifest_path)
+        if sha != cur:
+            problems.append(f"stale: subject.manifest_sha256 {str(sha)[:12]} != current manifest {cur[:12]} — "
+                            f"a stale verdict is not a verdict; re-run the {role}")
+    missing = [c for c in require_checks if c not in (d.get("checks_run") or [])]
+    if missing:
+        problems.append(f"checks_run lacks {missing}")
+    return {"valid": not problems, "problems": problems, "verdict": d}
+
+
+# ----------------------------------------------------------------------------- legacy -> §4 migration
+_SCREEN_META = {"case_id", "source", "rmse", "objective", "converged", "status", "job_id",
+                "wall_time_s", "wall_s", "fidelity", "phase", "eval_id", "case_dir", "ts"}
+
+
+def _float_or_none(s):
+    if s is None:
+        return None
+    s = str(s).strip()
+    if not s or s.lower() in ("nan", "none", "null", "na", "n/a", "inf", "-inf"):
+        return None
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def migrate_legacy_db(trace_jsonl, screen_results_csv, out_db, *, screen_fidelity,
+                      screen_case_root="phaseA_screen", optimize_case_root="phaseB_cmaes", ts=None):
+    """Convert the #208-style artifacts into a §4 results_db so an existing study can be gated.
+
+    screen_results_csv -- phaseA_screen/results.csv: case_id,source,<param columns...>,RMSE,
+                          converged,job_id,wall_time_s  -> rows with phase "screen", generation
+                          null, fidelity = `screen_fidelity` (the CSV carries none; say it).
+    trace_jsonl        -- phaseB_cmaes/cmaes_trace.jsonl: eval_id, iter, fidelity, params,
+                          objective [, status, job_id, wall_s, case_dir, ts] -> phase "optimize",
+                          generation = iter.
+    A screen case that did not converge, or has no RMSE, gets objective null / feasible false
+    (status "failed" or "no_objective"); nothing is invented. `out_db` must not already exist.
+    Returns {out_db, n_screen, n_optimize, incumbent: {fidelity: {eval_id, objective, phase}}}.
+    """
+    out = Path(out_db)
+    if out.exists() and out.stat().st_size > 0:
+        raise CampaignError(f"{out} already exists — migrate into a fresh file, never over a live DB")
+    if not isinstance(screen_fidelity, str) or not screen_fidelity.strip():
+        raise CampaignError("screen_fidelity is required: the screen CSV carries no fidelity column")
+    ts = ts or _utcnow()
+    n_screen = n_opt = 0
+    if screen_results_csv:
+        with open(screen_results_csv, newline="") as f:
+            rd = csv.DictReader(f)
+            if not rd.fieldnames or "case_id" not in rd.fieldnames:
+                raise CampaignError(f"{screen_results_csv}: needs a case_id column (have {rd.fieldnames})")
+            for rec in rd:
+                cid = str(rec.get("case_id") or "").strip()
+                if not cid:
+                    continue
+                conv = str(rec.get("converged", "")).strip().lower() in ("1", "true", "yes", "y", "converged", "ok")
+                rmse = _float_or_none(rec.get("RMSE", rec.get("rmse", rec.get("objective"))))
+                params = {}
+                for k, v in rec.items():
+                    if k is None or k.lower() in _SCREEN_META:
+                        continue
+                    fv = _float_or_none(v)
+                    if fv is not None:
+                        params[k] = fv
+                if not params:
+                    raise CampaignError(f"{screen_results_csv}: case {cid} has no numeric parameter columns")
+                ok = conv and rmse is not None
+                row = {"eval_id": f"screen_{cid}", "phase": "screen", "generation": None,
+                       "fidelity": screen_fidelity, "params": params,
+                       "objective": rmse if ok else None, "feasible": bool(ok),
+                       "status": "converged" if ok else ("failed" if not conv else "no_objective"),
+                       "job_id": (str(rec.get("job_id")).strip() or None) if rec.get("job_id") else None,
+                       "wall_s": _float_or_none(rec.get("wall_time_s", rec.get("wall_s"))),
+                       "case_dir": f"{screen_case_root}/{cid}", "ts": ts}
+                if rec.get("source"):
+                    row["source"] = str(rec["source"]).strip()
+                db_append(out, row)
+                n_screen += 1
+    if trace_jsonl:
+        for ln in Path(trace_jsonl).read_text().splitlines():
+            if not ln.strip():
+                continue
+            t = json.loads(ln)
+            if "eval_id" not in t or "params" not in t:
+                raise CampaignError(f"{trace_jsonl}: every trace row needs eval_id and params: {ln[:80]}")
+            fid = t.get("fidelity")
+            if not fid:
+                raise CampaignError(f"{trace_jsonl}: row {t['eval_id']} has no fidelity — never default one")
+            obj = _float_or_none(t.get("objective"))
+            status = str(t.get("status") or ("converged" if obj is not None else "failed"))
+            if status == "failed":
+                obj = None
+            gen = t.get("iter", t.get("generation"))
+            row = {"eval_id": str(t["eval_id"]), "phase": str(t.get("phase") or "optimize"),
+                   "generation": int(gen) if gen is not None else None, "fidelity": str(fid),
+                   "params": dict(t["params"]), "objective": obj,
+                   "feasible": bool(t.get("feasible", True)) and obj is not None, "status": status,
+                   "job_id": str(t["job_id"]) if t.get("job_id") is not None else None,
+                   "wall_s": _float_or_none(t.get("wall_s", t.get("wall_time_s"))),
+                   "case_dir": str(t.get("case_dir") or f"{optimize_case_root}/{t['eval_id']}"),
+                   "ts": str(t.get("ts") or ts)}
+            db_append(out, row)
+            n_opt += 1
+    rows = read_db(out)
+    incs = {}
+    for fid in sorted({r["fidelity"] for r in rows}):
+        inc = incumbent(rows, fid)
+        if inc is not None:
+            incs[fid] = {"eval_id": inc["eval_id"], "objective": inc["objective"], "phase": inc["phase"]}
+    return {"out_db": str(out), "n_screen": n_screen, "n_optimize": n_opt, "incumbent": incs}
+
+
 # ----------------------------------------------------------------------------- selftest
 def _selftest():
     import tempfile
+    import hashlib
     passed = failed = 0
 
     def check(name, cond, detail=""):
@@ -1027,6 +1838,265 @@ def _selftest():
                                     substitutions=["system/f"])
         check("a valid suite still stages", gm["n_tasks"] == 1 and
               "#SBATCH --array=0-0" in Path(gm["array_script"]).read_text(), gm["n_tasks"])
+
+    # ============================ STUDY RECORD (docs/STUDY_RECORD_SPEC.md) ============================
+    P7 = {"Cb1": 0.1355, "Cb2": 0.622, "Cv1": 7.1, "sigmaNut": 0.6667, "Cw2": 0.3, "Cw3": 2.0, "Cs": 0.3}
+
+    def mkrow(eid, obj, *, phase="optimize", gen=0, fid="coarse", params=None, status=None, feasible=None):
+        failed = obj is None
+        return {"eval_id": eid, "phase": phase, "generation": gen, "fidelity": fid,
+                "params": dict(params or P7), "objective": obj,
+                "feasible": (not failed) if feasible is None else feasible,
+                "status": status or ("failed" if failed else "converged"),
+                "job_id": "1_0", "wall_s": 64, "case_dir": f"x/{eid}", "ts": "2026-10-03T00:00:00Z"}
+
+    # --- §4 row schema + db_append refusals
+    with tempfile.TemporaryDirectory() as td:
+        db = Path(td) / "results_db.jsonl"
+        db_append(db, mkrow("a", 1.0))
+        check("db_append writes a valid row", len(read_db(db)) == 1)
+        check("duplicate eval_id refused", raises(lambda: db_append(db, mkrow("a", 2.0))))
+        check("failed row with an objective refused",
+              raises(lambda: db_append(db, mkrow("b", 2.0, status="failed", feasible=False))))
+        check("feasible row without an objective refused",
+              raises(lambda: db_append(db, mkrow("c", None, feasible=True, status="converged"))))
+        check("honest failed row accepted", db_append(db, mkrow("d", None)) and len(read_db(db)) == 2)
+        bad = mkrow("e", 1.0); del bad["fidelity"]
+        check("missing schema key refused", raises(lambda: db_append(db, bad)))
+        check("NaN objective refused", raises(lambda: db_append(db, mkrow("f", float("nan")))))
+        check("db never rewritten (first row intact)", read_db(db)[0]["eval_id"] == "a")
+        # provenance keys are bookkeeping: filled, not refused (tuning_lib appends rows without them)
+        lean = {k: v for k, v in mkrow("lean", 1.5).items() if k not in ("job_id", "wall_s", "case_dir", "ts")}
+        db_append(db, lean)
+        got = [r for r in read_db(db) if r["eval_id"] == "lean"][0]
+        check("absent provenance keys filled (job_id/wall_s null, case_dir '', ts now)",
+              got["job_id"] is None and got["wall_s"] is None and got["case_dir"] == "" and got["ts"].endswith("Z")
+              and validate_db_row(got), got)
+        lean_sci = {k: v for k, v in mkrow("lean2", 1.5).items() if k != "status"}
+        check("absent SCIENTIFIC key still refused", raises(lambda: db_append(db, lean_sci)))
+
+    # --- incumbent: a SCREEN row beating the optimizer incumbent IS the incumbent (the #208 defect)
+    screen_pt = dict(P7, Cb1=0.1731, Cb2=0.8915, Cs=0.554)
+    rows208 = [mkrow("screen_morris_06", 0.0021303, phase="screen", gen=None, params=screen_pt),
+               mkrow("screen_morris_07", 0.0036120, phase="screen", gen=None),
+               mkrow("gen00_03", 0.0025001, gen=0),
+               mkrow("gen01_02", 0.0024179, gen=1),
+               mkrow("gen01_05", None, gen=1),
+               mkrow("gen01_06", None, gen=1),
+               mkrow("confirm_00", 0.0024314, phase="confirm", gen=None, fid="fine")]
+    inc = incumbent(rows208, "coarse")
+    check("incumbent is the DB minimum, not the optimizer's best",
+          inc["eval_id"] == "screen_morris_06", inc and inc["eval_id"])
+    check("incumbent is per fidelity", incumbent(rows208, "fine")["eval_id"] == "confirm_00")
+    check("incumbent None when no feasible row", incumbent(rows208, "ultra") is None)
+    check("fidelity=None ranks across fidelities", incumbent(rows208, None)["eval_id"] == "screen_morris_06")
+    check("x0 comes from the DB incumbent", x0_from_db(rows208, "coarse") == screen_pt)
+    check("x0 raises with no feasible row", raises(lambda: x0_from_db(rows208, "ultra")))
+    check("failed rows never win", incumbent([mkrow("z", None)], "coarse") is None)
+    dr = db_range(rows208, "coarse")
+    check("db_range min/max/eval_id", dr["min"] == 0.0021303 and dr["min_eval_id"] == "screen_morris_06"
+          and dr["max"] == 0.0036120 and dr["n"] == 4, dr)
+
+    # --- stop rules: the mislabelled-fidelity threshold MUST be flagged
+    baseline = {"objective_coarse": 0.002736, "objective_fine": 0.002769}
+    contract = {"optimizer": {"target_fidelity": "fine", "screen_fidelity": "coarse"},
+                "stop_rules": [
+                    {"id": "STOP-A", "type": "target_met", "fidelity": "coarse",
+                     "basis": "0.9 * baseline.objective_coarse", "threshold": 0.00249},   # 0.9*fine, labelled coarse
+                    {"id": "STOP-B", "type": "budget", "max_generations": 15},
+                    {"id": "STOP-C", "type": "stall", "window": 4, "min_rel_improvement": 0.01, "max_restarts": 2},
+                    {"id": "STOP-D", "type": "feasibility_collapse", "min_feasible_fraction": 0.5}]}
+    check("eval_basis arithmetic", abs(eval_basis("0.9 * baseline.objective_coarse", baseline) - 0.0024624) < 1e-12)
+    check("eval_basis refuses unknown name", raises(lambda: eval_basis("baseline.nope * 2", baseline)))
+    check("eval_basis refuses code", raises(lambda: eval_basis("__import__('os').getpid()", baseline)))
+    sc = stop_check(contract, rows208,
+                    state={"generation": 1, "restarts_used": 0, "incumbent_obj": 0.0024179,
+                           "history": [{"generation": 0, "best": 0.0025001}, {"generation": 1, "best": 0.0024179}]},
+                    baseline={"id": "h-001", "inputs": {"baseline": baseline}})     # the handoff request form
+    check("mislabelled threshold flagged (>1% off its basis)",
+          any("STOP-A" in f and "1.1%" in f for f in sc["flags"]), sc["flags"])
+    check("recomputed threshold is the one compared",
+          abs(sc["evaluated"]["STOP-A"]["threshold_used"] - 0.0024624) < 1e-12, sc["evaluated"]["STOP-A"])
+    check("target met at coarse by the screen incumbent", "STOP-A" in sc["fired"], sc)
+    check("coarse hit is PROVISIONAL (target fidelity is fine)", sc["provisional"] is True)
+    check("budget not hit at gen 1 of 15", "STOP-B" not in sc["fired"])
+    check("stall needs > window generations", sc["evaluated"]["STOP-C"]["fired"] is False)
+    check("feasibility 1/3 in gen 1 is a collapse", "STOP-D" in sc["fired"], sc["evaluated"]["STOP-D"])
+    check("optimizer incumbent_obj worse than the DB min is flagged",
+          any("incumbent_obj" in f and "screen_morris_06" in f for f in sc["flags"]), sc["flags"])
+    check("tuning_lib result shape", sc["stop"] is True and sc["action"] == "stop" and sc["rule_id"] == "STOP-A"
+          and isinstance(sc["checked"], list) and len(sc["checked"]) == 4 and sc["generations_done"] == 2
+          and sc["incumbent"]["eval_id"] == "screen_morris_06", {k: sc[k] for k in ("stop", "action", "rule_id")})
+    check("feasibility exactly AT the fraction is not a collapse",
+          stop_check(contract, [mkrow("p", 1.0, gen=3), mkrow("q", None, gen=3)], state={"generation": 3},
+                     baseline=baseline)["evaluated"]["STOP-D"]["fired"] is False)
+    # same rule, CORRECT threshold: no flag, not provisional on a budget stop at target fidelity
+    good = json.loads(json.dumps(contract)); good["stop_rules"][0]["threshold"] = 0.0024624
+    fifteen = [mkrow(f"g{g:02d}", 0.0030, gen=g) for g in range(15)]
+    sc2 = stop_check(good, fifteen, state={"generation": 15, "history": [{"best": 0.003}] * 15}, baseline=baseline)
+    check("correct threshold raises no flag", sc2["flags"] == [], sc2["flags"])
+    check("budget fires when DISTINCT optimize generations in the DB >= max_generations", sc2["fired"] == ["STOP-B"], sc2["fired"])
+    check("budget stop is not provisional", sc2["provisional"] is False)
+    check("budget counts the DB, not state.generation (14 gens + next-index 15 -> not yet)",
+          "STOP-B" not in stop_check(good, fifteen[:14], state={"generation": 14, "history": [{"best": 0.003}] * 14},
+                                     baseline=baseline)["fired"])
+    check("current generation is the latest in the DB", sc2["generation"] == 14, sc2["generation"])
+    eight = [mkrow("screen_y", 0.0030, phase="screen", gen=None)] + [mkrow(f"r{g}", 0.00299, gen=g) for g in range(8)]
+    restarted = stop_check(good, eight, state={"generation": 8, "restarts_used": 1, "restarts": [{"at_generation": 6}]},
+                           baseline=baseline)
+    check("stall is judged on generations SINCE the last restart", restarted["evaluated"]["STOP-C"]["generations_since_restart"] == 2
+          and restarted["evaluated"]["STOP-C"]["fired"] is False and restarted["action"] == "continue", restarted["evaluated"]["STOP-C"])
+    check("same DB without the restart record IS a stall", stop_check(good, eight, state={"generation": 8, "restarts_used": 1},
+                                                                       baseline=baseline)["action"] == "restart")
+    # stall: 1% rule over a window of 4 generations, judged on DB incumbents; restarts gate the firing
+    scr = mkrow("screen_x", 0.0030, phase="screen", gen=None)                      # the incumbent BEFORE the window
+    flat_rows = [scr] + [mkrow(f"f{g}", 0.00299, gen=g) for g in range(4)]         # 0.33% better: a stall
+    sc3 = stop_check(good, flat_rows, state={"generation": 4, "restarts_used": 0}, baseline=baseline)
+    check("stall detected but restarts remain -> advise, not fire",
+          sc3["evaluated"]["STOP-C"].get("stalled") is True and "STOP-C" not in sc3["fired"]
+          and "restart" in sc3["evaluated"]["STOP-C"].get("advice", "")
+          and sc3["action"] == "restart" and sc3["stop"] is False and sc3["rule_id"] == "STOP-C", sc3["evaluated"]["STOP-C"])
+    sc4 = stop_check(good, flat_rows, state={"generation": 4, "restarts_used": 2}, baseline=baseline)
+    check("stall fires once max_restarts are used", "STOP-C" in sc4["fired"], sc4["fired"])
+    check("stall needs >= window generations", stop_check(good, flat_rows[:4], state={"generation": 3},
+                                                          baseline=baseline)["evaluated"]["STOP-C"].get("stalled") is None)
+    improving = [scr] + [mkrow(f"i{g}", 0.0030 - 0.0001 * (g + 1), gen=g) for g in range(4)]
+    sc5 = stop_check(good, improving, state={"generation": 4}, baseline=baseline)
+    check("an improving campaign does not stall", sc5["evaluated"]["STOP-C"].get("stalled") is False
+          and sc5["action"] == "continue", sc5["evaluated"]["STOP-C"])
+    flat_hist = [{"best": 0.0030}] + [{"best": 0.00299}] * 5
+    check("without optimize rows the optimizer's history decides the stall",
+          "STOP-C" in stop_check(good, [], state={"history": flat_hist, "restarts_used": 2}, baseline=baseline)["fired"])
+    near = json.loads(json.dumps(good)); near["stop_rules"][0]["threshold"] = 0.002470       # 0.3% off its basis
+    sc7 = stop_check(near, rows208, baseline=baseline)
+    check("a threshold within 1% of its basis stands as stated (no flag)",
+          sc7["flags"] == [] and sc7["evaluated"]["STOP-A"]["threshold_used"] == 0.002470, sc7["evaluated"]["STOP-A"])
+    sc6 = stop_check(good, rows208, baseline=baseline)       # no state: generation/history inferred from the DB
+    check("state=None infers the generation from optimize rows", sc6["generation"] == 1, sc6["generation"])
+    nofid = json.loads(json.dumps(good)); del nofid["stop_rules"][0]["fidelity"]
+    check("target_met without fidelity refused", raises(lambda: stop_check(nofid, rows208, baseline=baseline)))
+    check("unknown stop type refused", raises(lambda: stop_check(
+        {"stop_rules": [{"id": "X", "type": "vibes"}]}, rows208)))
+    check("no stop_rules refused", raises(lambda: stop_check({"stop_rules": []}, rows208)))
+    check("threshold compared only at the rule's fidelity",
+          "STOP-A" not in stop_check(good, [mkrow("fine_only", 0.0010, fid="fine", gen=0)],
+                                     baseline=baseline)["fired"])
+    check("basis without any baseline is refused, not defaulted", raises(lambda: stop_check(
+        {"stop_rules": [{"id": "S", "type": "target_met", "fidelity": "coarse", "basis": "0.9 * baseline.objective_coarse"}]},
+        rows208)))
+
+    # --- bound report: 0.173 in [0.095, 0.175] is at 97.5% of the range -> near ub
+    params7 = {"Cb1": {"bounds": [0.095, 0.175]}, "Cb2": {"bounds": [0.5, 0.9]}, "Cs": {"bounds": [0.10, 0.60]}}
+    br = bound_report([mkrow("screen_morris_06", 0.0021303, params={"Cb1": 0.173, "Cb2": 0.70, "Cs": 0.30}),
+                       mkrow("interior", 0.0025, params={"Cb1": 0.1355, "Cb2": 0.70, "Cs": 0.30}),
+                       mkrow("lowCs", 0.0030, params={"Cb1": 0.1355, "Cb2": 0.70, "Cs": 0.11})],
+                      params7, 0.08)
+    check("point at 0.173 of [0.095,0.175] is near ub", br[0]["eval_id"] == "screen_morris_06"
+          and br[0]["near"] == ["Cb1@ub"] and br[0]["objective"] == 0.0021303, br)
+    check("interior point not reported", all(b["eval_id"] != "interior" for b in br))
+    check("near lb reported as @lb", any(b["eval_id"] == "lowCs" and b["near"] == ["Cs@lb"] for b in br), br)
+    m06 = mkrow("m06", 0.0021303, params={"Cb1": 0.1731, "Cb2": 0.8915, "Cs": 0.554})
+    br3 = bound_report([m06], params7, 0.10)
+    check("the #208 screen point sits on THREE upper bounds at 10%", br3 and br3[0]["near"] == ["Cb1@ub", "Cb2@ub", "Cs@ub"], br3)
+    check("the fraction decides: at 8% Cs (9.2% from ub) drops out",
+          bound_report([m06], params7, 0.08)[0]["near"] == ["Cb1@ub", "Cb2@ub"])
+    check("report is best-first", [b["eval_id"] for b in br] == ["screen_morris_06", "lowCs"], br)
+    check("fidelity filter", bound_report([m06, mkrow("f", 0.001, fid="fine", params={"Cb1": 0.174})], params7, 0.08,
+                                          fidelity="fine") == [{"eval_id": "f", "objective": 0.001, "near": ["Cb1@ub"]}])
+    check("top_k keeps the k best", len(bound_report([m06, dict(m06, eval_id="m07", objective=0.003)], params7, 0.08, top_k=1)) == 1)
+    check("failed rows are not reported", bound_report([mkrow("x", None, params={"Cb1": 0.174})], params7, 0.08) == [])
+    check("bare [lb,ub] bounds accepted", bound_report([mkrow("q", 1.0, params={"a": 0.99})], {"a": [0, 1]}, 0.05)[0]["near"] == ["a@ub"])
+    check("near_frac must be declared sanely", raises(lambda: bound_report([], params7, 0.6)))
+    check("inverted bounds refused", raises(lambda: bound_report([], {"a": [1, 0]}, 0.05)))
+
+    # --- phase files, STATE.json, verdicts, migration
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        check("require_phase refuses when the previous phase file is absent",
+              raises(lambda: require_phase(root, "screen")))
+        try:
+            require_phase(root, "screen")
+        except CampaignError as e:
+            check("refusal names the missing file", "phases/screen_result.json" in str(e).replace("\\", "/"), str(e))
+        check("phase result needs a producer", raises(lambda: write_phase_result(root, "screen", {"n_cases": 3})))
+        check("bad phase name refused", raises(lambda: write_phase_result(root, "screen result", {"producer": "w"})))
+        pp = write_phase_result(root, "screen", {"producer": "cfd_worker", "n_cases": 31, "fidelity": "coarse"})
+        check("phase file written where §7 says", pp.endswith("phases/screen_result.json"), pp)
+        got = require_phase(root, "screen")
+        check("phase file carries schema/phase/produced_at", got["schema"] == 1 and got["phase"] == "screen"
+              and got["produced_at"] and got["n_cases"] == 31, got)
+        check("phase mismatch in payload refused",
+              raises(lambda: write_phase_result(root, "confirm", {"producer": "w", "phase": "screen"})))
+
+        check("absent STATE.json reads as None (INTAKE)", read_state(root) is None)
+        st = {"schema": 1, "study_id": "s", "issue": 208, "state": "OPTIMIZE", "generation": 2,
+              "history": [{"state": "INTAKE"}, {"state": "PLAN"}]}
+        write_state(root, st)
+        check("STATE round-trips", read_state(root)["state"] == "OPTIMIZE")
+        check("unknown state name refused", raises(lambda: write_state(root, dict(st, state="OPTIMISING"))))
+        check("bad history state refused", raises(lambda: write_state(root, dict(st, history=[{"state": "nope"}]))))
+        check("STATE needs study_id", raises(lambda: write_state(root, dict(st, study_id=""))))
+        check("STATE needs schema 1", raises(lambda: write_state(root, dict(st, schema=2))))
+
+        man = root / "run_manifest.json"; man.write_text('{"study": "x"}\n')
+        sha = sha256_file(man)
+        check("sha256_file is sha256", sha == hashlib.sha256(b'{"study": "x"}\n').hexdigest())
+        vd = root / "verdicts"; vd.mkdir()
+
+        def wv(name, **kw):
+            d = {"schema": 1, "role": "judge", "producer": "cfd_judge", "producer_kind": "subagent",
+                 "verdict": "PASS", "subject": {"manifest_sha256": sha},
+                 "checks_run": ["db_min", "stop_rederived"]}
+            d.update(kw); (vd / name).write_text(json.dumps(d)); return vd / name
+        check("a fresh subagent verdict counts", verdict_valid(wv("judge_verdict.json"), man, "judge")["valid"])
+        stale = verdict_valid(wv("judge_verdict.json", subject={"manifest_sha256": "0" * 64}), man, "judge")
+        check("stale verdict (sha mismatch) rejected", not stale["valid"] and any("stale" in p for p in stale["problems"]), stale)
+        cos = verdict_valid(wv("judge_verdict.json", producer_kind="cosolver", producer="CFDScientistAgent"), man, "judge")
+        check("cosolver-produced judge verdict rejected", not cos["valid"] and any("cosolver" in p for p in cos["problems"]), cos)
+        check("cosolver-produced PLAN verdict is allowed",
+              verdict_valid(wv("plan_verdict.json", role="plan", producer_kind="cosolver"), man, "plan")["valid"])
+        nb = verdict_valid(wv("judge_verdict.json", verdict="FAIL", blockers=[]), man, "judge")
+        check("FAIL without blockers rejected", not nb["valid"])
+        nf = verdict_valid(wv("judge_verdict.json", verdict="FAIL", blockers=[{"check": "X", "found": "y"}]), man, "judge")
+        check("FAIL blocker without fix_owner rejected", not nf["valid"] and any("fix_owner" in p for p in nf["problems"]))
+        check("FAIL with owned blockers counts", verdict_valid(
+            wv("judge_verdict.json", verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}]), man, "judge")["valid"])
+        chk = verdict_valid(wv("judge_verdict.json", checks_run=["refcheck"]), man, "judge", require_checks=JUDGE_CAMPAIGN_CHECKS)
+        check("judge lacking db_min/stop_rederived rejected on a campaign", not chk["valid"], chk)
+        check("wrong role rejected", not verdict_valid(wv("judge_verdict.json"), man, "analyst")["valid"])
+        check("missing verdict file reported", not verdict_valid(vd / "analyst_verdict.json", man, "analyst")["valid"])
+        check("unknown role raises", raises(lambda: verdict_valid(vd / "judge_verdict.json", man, "referee")))
+        man.write_text('{"study": "x", "edited": true}\n')
+        check("editing the manifest stales the verdict", not verdict_valid(wv("judge_verdict.json"), man, "judge")["valid"])
+
+        # --- migrate the #208 artifacts: the screen row must become the coarse incumbent
+        csvp = root / "results.csv"
+        csvp.write_text("case_id,source,Cb1,Cb2,Cv1,sigmaNut,Cw2,Cw3,Cs,RMSE,converged,job_id,wall_time_s\n"
+                        "morris_06,morris,0.1731,0.8915,9.58,0.769,0.241,1.598,0.554,0.0021303,True,21023831_6,64\n"
+                        "morris_07,morris,0.1000,0.6000,7.10,0.667,0.300,2.000,0.300,,False,21023831_7,12\n"
+                        "lhs_02,lhs,0.1400,0.7000,7.10,0.667,0.300,2.000,0.300,0.0029,True,21023831_30,61\n")
+        tr = root / "cmaes_trace.jsonl"
+        tr.write_text(json.dumps({"eval_id": "gen00_03", "iter": 0, "fidelity": "coarse", "params": P7, "objective": 0.0025001}) + "\n"
+                      + json.dumps({"eval_id": "gen01_02", "iter": 1, "fidelity": "coarse", "params": P7, "objective": 0.0024179, "job_id": "21023999_2"}) + "\n"
+                      + json.dumps({"eval_id": "gen01_04", "iter": 1, "fidelity": "coarse", "params": P7, "objective": None}) + "\n")
+        mig = migrate_legacy_db(tr, csvp, root / "results_db.jsonl", screen_fidelity="coarse")
+        mrows = read_db(root / "results_db.jsonl")
+        check("migration row counts", mig["n_screen"] == 3 and mig["n_optimize"] == 3 and len(mrows) == 6, mig)
+        check("migrated screen incumbent beats the optimizer", mig["incumbent"]["coarse"]["eval_id"] == "screen_morris_06", mig["incumbent"])
+        m07 = [r for r in mrows if r["eval_id"] == "screen_morris_07"][0]
+        check("unconverged screen case is an honest failed row",
+              m07["objective"] is None and m07["feasible"] is False and m07["status"] == "failed", m07)
+        g12 = [r for r in mrows if r["eval_id"] == "gen01_02"][0]
+        check("trace row keeps iter as generation + job_id", g12["generation"] == 1 and g12["job_id"] == "21023999_2"
+              and g12["phase"] == "optimize" and g12["case_dir"] == "phaseB_cmaes/gen01_02", g12)
+        check("every migrated row passes the §4 schema", all(validate_db_row(r) for r in mrows))
+        check("migration refuses to overwrite a live DB",
+              raises(lambda: migrate_legacy_db(tr, csvp, root / "results_db.jsonl", screen_fidelity="coarse")))
+        check("migration refuses a defaulted screen fidelity",
+              raises(lambda: migrate_legacy_db(tr, csvp, root / "fresh.jsonl", screen_fidelity="")))
+        nofid_tr = root / "nofid.jsonl"; nofid_tr.write_text(json.dumps({"eval_id": "q", "iter": 0, "params": P7, "objective": 1.0}) + "\n")
+        check("trace row without fidelity refused",
+              raises(lambda: migrate_legacy_db(nofid_tr, None, root / "fresh2.jsonl", screen_fidelity="coarse")))
 
     total = passed + failed
     if failed:

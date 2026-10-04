@@ -7,12 +7,13 @@
 # writes verdict.json, exiting NONZERO if any check FAILs. The completion gate in the
 # worker prompt forbids reporting "done" while any row is FAIL; the cosolver re-runs this.
 #
-# It is a FAST STATIC check (greps only, no Slurm job) — run it via nersc_slurm_command on
-# a Perlmutter login node, once PER CASE before every submit and before "done".
+# It is a FAST STATIC check (greps only, no Slurm job) — run it via slurm_command on the
+# ACTIVE site's login node, once PER CASE before every submit and before "done".
 #
 # Delivery: the worker uploads this file (baked at
 #   /tmp/sciencehands/sciencehands/skills/cfd_worker/gate.sh) to $SCRATCH via
-#   nersc_nersc_upload_file, then runs it with nersc_slurm_command.
+#   hpc_upload_file / hpc_write_file, then runs it with slurm_command. (Tool names here are
+#   the bare MCP names; the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
 #
 # Usage:
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker)
@@ -25,8 +26,11 @@
 #   gate.sh qoicheck    <csv> [quantity]              # extracted-QoI integrity; quantity=cf|cp|reynolds|profile|force (worker/analyst)
 #   gate.sh refcheck    <ref_csv> <run_Re> [fresher_than]  # REFERENCE authenticity: file's own header Re/source vs the run (#94 wrong-Re/mislabel/stale net) + multi-ZONE/named-column net (#15/#16 pass-the-raw-Tecplot trap) (analyst/judge)
 #   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
-#   gate.sh deliverable <manifest.json>               # compare-vs-reference deliverable completeness (analyst self-runs; cosolver re-runs)
-#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107)
+#   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ (architect)
+#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES against results_db.jsonl (worker/judge)
+#   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ (analyst self-runs; cosolver re-runs)
+#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
+#   Study-record rows (TOOLS CAMPCONTRACT CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
 #   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
 #
@@ -288,11 +292,12 @@ check_plancheck() { # ARCHITECT gate: the emitted plan is COMPLETE + GROUNDED be
   echo "### gate.sh plancheck: $M"
   [ -f "$M" ] || { row PLAN FAIL "manifest not found: $M"; return 9; }
   local out; out=$(python3 - "$M" <<'PY'
-import sys,json
+import sys,json,os,glob,re,ast
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"PLANJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
 p=d.get("plan") or {}
 def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
 mode=p.get("mode"); emit("PLANMODE", mode in ("A","B","C","E"), f"mode={mode}" if mode in ("A","B","C","E") else f"mode must be A/B/C/E (got {mode!r})")
 env=p.get("environment") or {}; need=[k for k in ("site","scratch","launcher") if not env.get(k)]; vb=env.get("verified_by") or []
 emit("PLANENV", (not need) and bool(vb), (f"site={env.get('site')} launcher={env.get('launcher')} ({len(vb)} verified_by cmds)") if (not need and vb) else f"environment unresolved: missing {need or ['verified_by']} — never guess site facts (Foam-Agent fabricated-defaults failure)")
@@ -426,6 +431,159 @@ elif isinstance(camp,dict):
     emit("CAMPANCHOR", _ancok,
          f"anchor on {_avals} tol_frac={_atol}" if _ancok
          else "anchor needs at least one known quantity value, a positive tol_frac, and a source — without it the evaluator cannot be verified, only believed")
+# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §8) =======================
+# CONDITIONAL: a plan with no campaign block and no handoffs/ is asked nothing new except TOOLS,
+# and TOOLS is a WARN when plan.environment.tools is simply absent. Files are read NEXT TO THE
+# MANIFEST (STUDY_ROOT), or under plan.environment.study_root when that is an existing directory.
+_mroot=os.path.dirname(os.path.abspath(sys.argv[1]))
+_sr=str(env.get("study_root") or "")
+_base=_sr if (_sr and os.path.isdir(_sr if os.path.isabs(_sr) else os.path.join(_mroot,_sr))) else _mroot
+if _sr and not os.path.isabs(_base): _base=os.path.join(_mroot,_base)
+_base=os.path.normpath(_base)
+def _rel(q): return q if os.path.isabs(q) else os.path.join(_base,q)
+def _load(q):
+    try: return json.load(open(q))
+    except Exception: return None
+def _isnum(x): return isinstance(x,(int,float)) and not isinstance(x,bool)
+def _same(a,b):
+    if _isnum(a) and _isnum(b): return abs(a-b)<=1e-9*max(1.0,abs(a),abs(b))
+    if isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)): return len(a)==len(b) and all(_same(x,y) for x,y in zip(a,b))
+    if isinstance(a,dict) and isinstance(b,dict): return set(a)==set(b) and all(_same(a[k],b[k]) for k in a)
+    return a==b
+# --- TOOLS: the toolkit is STAGED at plan time and its paths recorded; nobody searches for a tool (#208)
+_tools=env.get("tools")
+if _tools is None:
+    warn("TOOLS","plan.environment.tools absent — stage tools/ (gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py ml_lib.py reference/) at plan time and record the paths; an agent that has to SEARCH for a tool spends turns and finds the wrong copy (#208: a toolkit nobody had staged)")
+else:
+    if isinstance(_tools,dict): _paths=[str(v) for v in _tools.values()]
+    elif isinstance(_tools,(list,tuple)): _paths=[str(v) for v in _tools]
+    else: _paths=[str(_tools)]
+    _missing=[]
+    for _q in _paths:
+        _aq=_rel(_q)
+        if os.path.isdir(_aq):
+            if not os.listdir(_aq): _missing.append(_q+" (empty dir)")
+        elif not os.path.isfile(_aq): _missing.append(_q)
+    emit("TOOLS", bool(_paths) and not _missing,
+         f"{len(_paths)} staged tool path(s) present under {_base}" if (_paths and not _missing)
+         else (f"plan.environment.tools lists path(s) NOT on disk next to the manifest: {_missing[:5]} — stage them before the plan is handed off; a listed-but-absent tool is a search nobody should have to run" if _paths else "plan.environment.tools is empty"))
+# --- the design contract (if any) is read once for CAMPCONTRACT and CAMPSTOPFID
+_cpath=os.path.join(_base,"contracts","design.contract.json")
+_ct=_load(_cpath) if os.path.isfile(_cpath) else None
+# --- CAMPCONTRACT: plan.campaign is a COPY of the contract, not a re-interpretation of it
+if isinstance(camp,dict):
+    if _ct is None:
+        warn("CAMPCONTRACT", f"no readable contracts/design.contract.json next to the manifest — not compared; CAMPAIGN_PLANNED requires the consult's contract on disk (§6), a campaign designed in chat has nothing to match")
+    else:
+        _diff=[]
+        _pp=camp.get("parameters") or {}; _cp=_ct.get("parameters") or {}
+        if set(_pp)!=set(_cp): _diff.append(f"parameters plan={sorted(_pp)} contract={sorted(_cp)}")
+        for k in sorted(set(_pp)&set(_cp)):
+            b1=_pp[k].get("bounds") if isinstance(_pp[k],dict) else None
+            b2=_cp[k].get("bounds") if isinstance(_cp[k],dict) else None
+            if not _same(b1,b2): _diff.append(f"{k}.bounds plan={b1} contract={b2}")
+        _ps=camp.get("stop_rules"); _cs=_ct.get("stop_rules") or []
+        if not isinstance(_ps,list): _diff.append(f"plan.campaign.stop_rules absent (contract declares {len(_cs)})")
+        else:
+            _pm={str(r.get("id")):r for r in _ps if isinstance(r,dict)}; _cm={str(r.get("id")):r for r in _cs if isinstance(r,dict)}
+            if set(_pm)!=set(_cm): _diff.append(f"stop rule ids plan={sorted(_pm)} contract={sorted(_cm)}")
+            for rid in sorted(set(_pm)&set(_cm)):
+                for key in sorted((set(_pm[rid])|set(_cm[rid]))-{"id"}):
+                    if not _same(_pm[rid].get(key),_cm[rid].get(key)): _diff.append(f"{rid}.{key} plan={_pm[rid].get(key)!r} contract={_cm[rid].get(key)!r}")
+        _pa=camp.get("anchor") or {}; _ca=_ct.get("anchor") or {}
+        if _ca:
+            _q=_ca.get("quantity"); _exp=_ca.get("expected")
+            _pexp=_pa.get("expected") if "expected" in _pa else (_pa.get(_q) if _q else None)
+            if not _same(_pexp,_exp): _diff.append(f"anchor.expected plan={_pexp!r} contract={_exp!r}")
+            if not _same(_pa.get("tol_frac"),_ca.get("tol_frac")): _diff.append(f"anchor.tol_frac plan={_pa.get('tol_frac')!r} contract={_ca.get('tol_frac')!r}")
+            if _pa.get("fidelity") is not None and _ca.get("fidelity") is not None and _pa.get("fidelity")!=_ca.get("fidelity"): _diff.append(f"anchor.fidelity plan={_pa.get('fidelity')!r} contract={_ca.get('fidelity')!r}")
+        def _fids(c):
+            sc=c.get("screen") or {}; op=c.get("optimizer") or {}; fz=c.get("fidelities") or {}
+            return {"screen": sc.get("fidelity") or fz.get("screen") or op.get("screen_fidelity"),
+                    "target": op.get("target_fidelity") or fz.get("target") or (c.get("confirmation") or {}).get("fidelity")}
+        _pf,_cf=_fids(camp),_fids(_ct)
+        for k in ("screen","target"):
+            if _cf[k] is not None and _pf[k]!=_cf[k]: _diff.append(f"{k} fidelity plan={_pf[k]!r} contract={_cf[k]!r}")
+        emit("CAMPCONTRACT", not _diff,
+             f"plan.campaign matches contracts/design.contract.json ({len(_cp)} parameters + bounds, {len(_cs)} stop rules, anchor, fidelities)" if not _diff
+             else f"plan.campaign DIFFERS from the contract: {_diff[:4]}{' ...' if len(_diff)>4 else ''} — copy the contract into the plan; two documents that both claim to be the design is how a wrong bound or threshold survives review")
+# --- CAMPSTOPFID: every target_met rule names its fidelity AND its threshold re-derives from its basis (#208)
+def _basis_eval(basis, bl):
+    def _sub(m):
+        k=m.group(1)
+        if k not in bl or not _isnum(bl[k]): raise ValueError(f"baseline.{k} not in baseline {sorted(bl)}")
+        return repr(float(bl[k]))
+    expr=re.sub(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)",_sub,str(basis))
+    tree=ast.parse(expr,mode="eval")
+    def _ev(n):
+        if isinstance(n,ast.Expression): return _ev(n.body)
+        if isinstance(n,ast.Constant) and _isnum(n.value): return float(n.value)
+        if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)): v=_ev(n.operand); return -v if isinstance(n.op,ast.USub) else v
+        if isinstance(n,ast.BinOp) and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Div)):
+            a,b=_ev(n.left),_ev(n.right)
+            return a+b if isinstance(n.op,ast.Add) else a-b if isinstance(n.op,ast.Sub) else a*b if isinstance(n.op,ast.Mult) else a/b
+        raise ValueError("only numbers, + - * / and baseline.<key> are allowed")
+    return _ev(tree)
+_rules=camp.get("stop_rules") if isinstance(camp,dict) and isinstance(camp.get("stop_rules"),list) else None
+_rsrc="plan.campaign"
+if _rules is None and _ct and isinstance(_ct.get("stop_rules"),list): _rules=_ct["stop_rules"]; _rsrc="contract"
+_bl=None; _blsrc=None
+for hp in sorted(glob.glob(os.path.join(_base,"handoffs","*.request.json"))):
+    b=((_load(hp) or {}).get("inputs") or {}).get("baseline")
+    if isinstance(b,dict) and b: _bl=b; _blsrc=os.path.basename(hp)
+if _bl is None:
+    for cand,name in (((_ct or {}).get("baseline"),"contract"),((camp.get("baseline") if isinstance(camp,dict) else None),"plan.campaign")):
+        if isinstance(cand,dict) and cand: _bl=cand; _blsrc=name; break
+if _bl is None:
+    _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
+    b=_bp.get("baseline") or {k:v for k,v in _bp.items() if str(k).startswith("objective_") and _isnum(v)}
+    if isinstance(b,dict) and b: _bl=b; _blsrc="phases/baseline_result.json"
+if _rules is not None:
+    _tm=[r for r in _rules if isinstance(r,dict) and r.get("type")=="target_met"]
+    _prob=[]; _note=[]
+    for r in _tm:
+        rid=r.get("id","?")
+        if not r.get("fidelity"): _prob.append(f"{rid}: no fidelity"); continue
+        if not r.get("basis"): _prob.append(f"{rid}: no basis (threshold {r.get('threshold')!r} cannot be re-derived)"); continue
+        thr=r.get("threshold")
+        if _bl is None: _note.append(f"{rid}: basis {r['basis']!r} not recomputable — no baseline in handoffs/*.request.json inputs.baseline, the contract, plan.campaign or phases/baseline_result.json"); continue
+        try: rec=_basis_eval(r["basis"],_bl)
+        except Exception as e: _prob.append(f"{rid}: basis {r['basis']!r} failed: {e}"); continue
+        if thr is None: _note.append(f"{rid}: no stated threshold; basis evaluates to {rec:.7g}"); continue
+        rel=abs(float(thr)-rec)/(abs(rec) or 1.0)
+        if rel>0.01:
+            hint=""
+            m=re.search(r"baseline\.(objective_[A-Za-z0-9]+)",str(r["basis"]))
+            if m:
+                for k,v in _bl.items():
+                    if str(k).startswith("objective_") and k!=m.group(1) and _isnum(v):
+                        try: alt=_basis_eval(str(r["basis"]).replace(m.group(1),k),_bl)
+                        except Exception: continue
+                        if abs(float(thr)-alt)/(abs(alt) or 1.0)<=0.01: hint=f"; it EQUALS the basis evaluated with {k} ({alt:.7g}) — a MISLABELLED fidelity (rule says {r['fidelity']!r})"
+            _prob.append(f"{rid}: threshold {float(thr):.7g} vs basis {r['basis']!r} = {rec:.7g} ({100*rel:.1f}% off){hint}")
+    if not _tm: emit("CAMPSTOPFID", True, f"{len(_rules)} stop rule(s) in {_rsrc}, none of type target_met")
+    elif _prob: emit("CAMPSTOPFID", False, f"target_met stop rule(s) defective ({_rsrc}): {_prob[:3]} — every target_met carries fidelity AND basis, and threshold == basis within 1% (#208: 0.00249 = 0.9 x FINE baseline was labelled coarse, so the coarse search 'met' a target it never met)")
+    elif _note: warn("CAMPSTOPFID", f"{len(_tm)} target_met rule(s) carry fidelity + basis but: {_note[:2]}")
+    else: emit("CAMPSTOPFID", True, f"{len(_tm)} target_met rule(s) carry fidelity + basis; threshold(s) re-derive within 1% from baseline ({_blsrc})")
+# --- HANDOFFSEQ: a design consult is requested AFTER the baseline is measured, with the measured facts in it (§5)
+_reqs=sorted(glob.glob(os.path.join(_base,"handoffs","*.request.json")))
+if _reqs:
+    _bpath=os.path.join(_base,"phases","baseline_result.json")
+    _bres=_load(_bpath) if os.path.isfile(_bpath) else None
+    _prob=[]; _nd=0
+    for hp in _reqs:
+        hd=_load(hp) or {}
+        hid=hd.get("id") or os.path.basename(hp)
+        cls=str(hd.get("to_identity_class") or "")
+        if not (cls in ("parameter_tuning_agent","machine_learning_agent") or str(hd.get("deliverable") or "").startswith("contracts/")): continue
+        _nd+=1
+        if _bres is None: _prob.append(f"{hid}: design consult to {cls or '?'} requested but phases/baseline_result.json does not exist"); continue
+        ra=str(hd.get("requested_at") or ""); ba=str(_bres.get("produced_at") or "")
+        if ra and ba and ra<ba: _prob.append(f"{hid}: requested_at {ra} precedes baseline_result.produced_at {ba}")
+        bl=(hd.get("inputs") or {}).get("baseline")
+        if not (isinstance(bl,dict) and any(str(k).startswith("objective") and _isnum(v) for k,v in bl.items())): _prob.append(f"{hid}: inputs.baseline carries no measured objective_* — a design consult without measured facts is a guess")
+    if _nd==0: emit("HANDOFFSEQ", True, f"{len(_reqs)} handoff request(s), none a design consult")
+    else: emit("HANDOFFSEQ", not _prob, f"{_nd} design consult(s) requested after phases/baseline_result.json ({(_bres or {}).get('produced_at')}) with measured baseline inputs" if not _prob else f"{_prob[:3]} — BASELINE_DONE precedes CONSULT_REQUESTED (§2.1); the tuning agent designs against MEASURED objective/solve-time/core facts, never against a plan")
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
@@ -439,10 +597,11 @@ check_campaigncheck() { # CAMPAIGN result gate: the campaign's own provenance. p
   echo "### gate.sh campaigncheck: $M"
   [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
   local out; out=$(python3 - "$M" <<'PY'
-import sys,json,os
+import sys,json,os,glob,re
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"CAMPJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
 def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
 c=d.get("campaign_result") or {}   # ONLY the result block; a plan spec is not a result
 if not c:
     emit("CAMPRESULT", False, "no campaign_result block — a campaign's result must be recorded in the manifest, not only narrated")
@@ -471,6 +630,148 @@ if _te is not None:
     emit("CAMPTEST", isinstance(_te,int) and _te<=1,
          f"test set evaluated {_te} time(s)" if (isinstance(_te,int) and _te<=1)
          else f"test set evaluated {_te} times — the test set is evaluated ONCE after theta* is frozen; repeated evaluation is test-peeking by instalments")
+# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §4, §7, §8) =======================
+# The results_db.jsonl NEXT TO THE MANIFEST (or campaign_result.results_db when it is a §4 file) is the
+# only source of "best". These rows read it directly; without a §4 DB they WARN and point at the migration.
+_base=os.path.dirname(os.path.abspath(sys.argv[1]))
+def _load(q):
+    try: return json.load(open(q))
+    except Exception: return None
+def _isnum(x): return isinstance(x,(int,float)) and not isinstance(x,bool)
+def _read_db(q):
+    out=[]
+    for ln in open(q):
+        ln=ln.strip()
+        if ln: out.append(json.loads(ln))
+    return out
+_S4={"eval_id","phase","fidelity","params","objective","feasible"}
+def _is_s4(rows): return bool(rows) and all(isinstance(r,dict) and _S4<=set(r) for r in rows[:50])
+_rows=None; _dbsrc=None; _dberr=None
+_dbp=os.path.join(_base,"results_db.jsonl")
+if os.path.isfile(_dbp):
+    if os.path.getsize(_dbp)==0: _dberr="results_db.jsonl next to the manifest is EMPTY"
+    else:
+        try:
+            _r=_read_db(_dbp)
+            if _is_s4(_r): _rows=_r; _dbsrc="results_db.jsonl"
+            else: _dberr="results_db.jsonl next to the manifest is not in the §4 row schema (eval_id/phase/generation/fidelity/params/objective/feasible/status/...) — migrate with campaign_lib.migrate_legacy_db"
+        except Exception as e: _dberr=f"results_db.jsonl next to the manifest is not valid JSONL: {e}"
+if _rows is None and _db:
+    _alt=str(_db) if os.path.isabs(str(_db)) else os.path.join(_base,str(_db))
+    for cand in (str(_db),_alt):
+        if os.path.isfile(cand) and os.path.getsize(cand)>0:
+            try:
+                _r=_read_db(cand)
+                if _is_s4(_r): _rows=_r; _dbsrc=cand; _dberr=None; break
+            except Exception: pass
+if _rows is None:
+    if _dberr: emit("CAMPDBMIN", False, _dberr)
+    else: warn("CAMPDBMIN","no §4 results_db.jsonl next to the manifest (and campaign_result.results_db is not one) — the incumbent cannot be checked against the DB; write every evaluation with campaign_lib.db_append, or bring a legacy study under the gate with campaign_lib.migrate_legacy_db")
+    warn("CAMPBOUNDS","no §4 results_db — near-bound incumbents not checked")
+    warn("CAMPPHASES","no §4 results_db — phase files vs DB rows not checked")
+else:
+    _ct=_load(os.path.join(_base,"contracts","design.contract.json")) or {}
+    _plan=d.get("plan") or {}; _camp=_plan.get("campaign") if isinstance(_plan.get("campaign"),dict) else {}
+    _best=c.get("best") or {}
+    _bparams=_best.get("parameters") or _best.get("params")
+    def _first(*xs):
+        for x in xs:
+            if x: return x
+        return None
+    _tf=_first((_ct.get("optimizer") or {}).get("target_fidelity"), (_camp.get("optimizer") or {}).get("target_fidelity"),
+               (_camp.get("fidelities") or {}).get("target"), c.get("target_fidelity"), _best.get("fidelity"))
+    _sf=_first((_ct.get("optimizer") or {}).get("screen_fidelity"), (_ct.get("screen") or {}).get("fidelity"),
+               (_camp.get("optimizer") or {}).get("screen_fidelity"), (_camp.get("screen") or {}).get("fidelity"),
+               (_camp.get("fidelities") or {}).get("screen"))
+    def _inc(rows,fid):
+        best=None
+        for r in rows:
+            if (fid is not None and r.get("fidelity")!=fid) or r.get("feasible") is not True or not _isnum(r.get("objective")): continue
+            if best is None or r["objective"]<best["objective"]: best=r
+        return best
+    def _same_params(a,b):
+        if not isinstance(a,dict) or not isinstance(b,dict) or set(a)!=set(b): return False
+        for k in a:
+            x,y=a[k],b[k]
+            if _isnum(x) and _isnum(y):
+                if abs(x-y)>1e-9*max(1.0,abs(x),abs(y)): return False
+            elif x!=y: return False
+        return True
+    # --- CAMPDBMIN: campaign_result.best IS incumbent(db, target_fidelity); the screen is IN the DB; the screen's
+    #     best was CONFIRMED at the target fidelity (#208: incumbent 2.4179e-3 while screen_morris_06 sat at 2.1303e-3)
+    _prob=[]
+    if _tf is None: _prob.append("target fidelity undeclared (contract.optimizer.target_fidelity / plan.campaign.optimizer / campaign_result.best.fidelity)")
+    else:
+        _bf=_best.get("fidelity") or _tf
+        inc=_inc(_rows,_bf)
+        bo=_best.get("objective")
+        if inc is None: _prob.append(f"no feasible results_db row at fidelity {_bf!r}")
+        elif not _isnum(bo) or abs(float(bo)-inc["objective"])>1e-9: _prob.append(f"incumbent {bo!r} but results_db min at {_bf} is {inc['objective']:.7g} ({inc['eval_id']}, phase {inc['phase']})")
+        elif not _same_params(_bparams, inc.get("params")): _prob.append(f"best.parameters differ from the results_db minimum row {inc['eval_id']} at {_bf}")
+        if _bf!=_tf: _prob.append(f"campaign_result.best is at fidelity {_bf!r} but the target fidelity is {_tf!r} — the final claim was never evaluated at the target fidelity (CONFIRM missing)")
+        if _sf and _sf!=_tf:
+            sinc=_inc(_rows,_sf)
+            if sinc is not None and not any(r.get("fidelity")==_tf and _isnum(r.get("objective")) and _same_params(sinc.get("params"),r.get("params")) for r in _rows):
+                _prob.append(f"incumbent at {_sf} ({sinc['eval_id']}, {sinc['objective']:.7g}) was never evaluated at {_tf} — confirmation must include db_best (§6 confirmation.candidates)")
+    _screen_planned=bool(_camp.get("screen")) or bool(_ct.get("screen"))
+    if _screen_planned and not any(r.get("phase")=="screen" for r in _rows): _prob.append("plan.campaign.screen exists but results_db has NO phase='screen' rows — the screen never entered the campaign's results (the #208 defect)")
+    _n_screen=sum(1 for r in _rows if r.get("phase")=="screen")
+    emit("CAMPDBMIN", not _prob,
+         f"campaign_result.best == incumbent(results_db, {_tf}) = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen) in {_dbsrc}" if not _prob
+         else f"{'; '.join(_prob[:3])} — incumbent(db, fidelity) is the feasible DB minimum and there is NO other definition of best (§4); re-derive campaign_result.best from the DB")
+    # --- CAMPBOUNDS: the incumbent (at EVERY fidelity, i.e. any row better than the claimed best) off the bounds, or a recorded decision
+    _nbf=_first((_ct.get("bounds_protocol") or {}).get("near_bound_frac"), (_camp.get("bounds_protocol") or {}).get("near_bound_frac"))
+    _params=_ct.get("parameters") or _camp.get("parameters") or {}
+    _bounds={k:v.get("bounds") for k,v in _params.items() if isinstance(v,dict) and isinstance(v.get("bounds"),(list,tuple)) and len(v["bounds"])==2}
+    _bd=c.get("bounds_decision")
+    if _bd is None:
+        for pp in sorted(glob.glob(os.path.join(_base,"phases","*_result.json"))):
+            pdoc=_load(pp) or {}
+            if pdoc.get("bounds_decision") is not None: _bd=pdoc["bounds_decision"]; break
+    if not _isnum(_nbf): warn("CAMPBOUNDS","no bounds_protocol.near_bound_frac in the contract or plan.campaign — near-bound incumbents cannot be judged; declare it (§6 bounds_protocol)")
+    elif not _bounds: warn("CAMPBOUNDS","no parameter bounds in contract/plan.campaign — nothing to measure against")
+    else:
+        def _near(params):
+            out=[]
+            for k,(lb,ub) in _bounds.items():
+                v=(params or {}).get(k)
+                if not (_isnum(v) and _isnum(lb) and _isnum(ub)) or ub<=lb: continue
+                f=(v-lb)/(ub-lb)
+                if f<=_nbf: out.append(f"{k}@lb")
+                elif f>=1-_nbf: out.append(f"{k}@ub")
+            return out
+        cands=[]
+        if _bparams: cands.append(("campaign_result.best",_bparams,_best.get("objective")))
+        for fid in sorted({str(r.get("fidelity")) for r in _rows if r.get("fidelity")}):
+            inc=_inc(_rows,fid)
+            if inc is not None: cands.append((f"{inc['eval_id']}@{fid}",inc.get("params"),inc.get("objective")))
+        hits=[(n,o,_near(p)) for n,p,o in cands if _near(p)]
+        if not hits: emit("CAMPBOUNDS", True, f"incumbent(s) interior — no parameter within {_nbf:g} of a bound: {[n for n,_,_ in cands]}")
+        elif _bd is not None: emit("CAMPBOUNDS", True, f"near-bound incumbent(s) {[(n,nr) for n,_,nr in hits]} with a recorded bounds_decision: {str(_bd)[:70]}")
+        else: emit("CAMPBOUNDS", False, f"incumbent on a bound with NO bounds_decision: {[(n,(f'{o:.5g}' if _isnum(o) else o),nr) for n,o,nr in hits][:3]} — the optimum may lie outside the box; report it and widen only with a recorded bounds_decision (campaign_result.bounds_decision or phases/*_result.json), never silently (§6 bounds_protocol)")
+    # --- CAMPPHASES: every executed phase has phases/<phase>_result.json AND rows in the DB (§7)
+    _phdir=os.path.join(_base,"phases")
+    def _pname(r):
+        ph=r.get("phase"); g=r.get("generation")
+        if ph=="optimize" and isinstance(g,int) and not isinstance(g,bool): return f"optimize_gen{g:02d}"
+        if ph=="anchor": return None
+        return ph
+    _need=sorted({n for n in (_pname(r) for r in _rows) if n})
+    _missing=[n for n in _need if not os.path.isfile(os.path.join(_phdir,f"{n}_result.json"))]
+    _orph=[]
+    for pp in sorted(glob.glob(os.path.join(_phdir,"*_result.json"))):
+        n=os.path.basename(pp)[:-len("_result.json")]
+        m=re.fullmatch(r"optimize_gen(\d+)",n)
+        if m: has=any(r.get("phase")=="optimize" and r.get("generation")==int(m.group(1)) for r in _rows)
+        elif n in ("screen","confirm","aposteriori"): has=any(r.get("phase")==n for r in _rows)
+        else: continue
+        if not has: _orph.append(n)
+    _prob=[]
+    if _missing: _prob.append(f"result file(s) missing for executed phase(s): {[f'phases/{n}_result.json' for n in _missing]}")
+    if _orph: _prob.append(f"phase file(s) with NO rows in results_db: {_orph}")
+    emit("CAMPPHASES", not _prob,
+         f"{len(_need)} executed phase(s) each have a result file and DB rows: {_need}" if not _prob
+         else f"{'; '.join(_prob)} — every executed phase writes phases/<phase>_result.json AND its rows (§7); the next phase refuses to start otherwise (campaign_lib.require_phase)")
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
@@ -993,6 +1294,58 @@ try:
 except Exception as e:
     print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
 rows = []
+# ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
+# A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
+# must exist for analyst + judge, be produced by the SUB-AGENT (producer_kind != cosolver), and carry the sha256
+# of the CURRENT manifest (a stale verdict is not a verdict). On a campaign the judge must have re-derived the DB
+# minimum and the stop decision (checks_run: db_min, stop_rederived) — both were wrong on #208 and nobody recomputed.
+import hashlib
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for ch in iter(lambda: f.read(1 << 20), b""): h.update(ch)
+    return h.hexdigest()
+def _verdict_rows(is_campaign):
+    out = []
+    vdir = os.path.join(_base, "verdicts")
+    if not os.path.isdir(vdir):
+        out.append(("VERDICTS", "WARN", "no verdicts/ directory next to the manifest — pre-spec study, or the analyst/judge have not written their files yet; POST requires verdicts/analyst_verdict.json + judge_verdict.json (§3): subagent-produced, verdict PASS, subject.manifest_sha256 == current manifest"))
+        if is_campaign: out.append(("JUDGECHECKS", "WARN", "no verdicts/judge_verdict.json — checks_run (db_min, stop_rederived) cannot be verified"))
+        return out
+    cur = _sha(sys.argv[1]); probs = []; judge = None
+    for role in ("analyst", "judge"):
+        p = os.path.join(vdir, "%s_verdict.json" % role)
+        if not os.path.isfile(p): probs.append("%s_verdict.json missing" % role); continue
+        try: v = json.load(open(p))
+        except Exception as e: probs.append("%s_verdict.json not valid JSON: %s" % (role, e)); continue
+        if not isinstance(v, dict): probs.append("%s_verdict.json is not an object" % role); continue
+        if role == "judge": judge = v
+        if v.get("role") != role: probs.append("%s: role=%r" % (role, v.get("role")))
+        pk = v.get("producer_kind")
+        if pk not in ("subagent", "cosolver", "human"): probs.append("%s: producer_kind %r invalid" % (role, pk))
+        elif pk == "cosolver": probs.append("%s: producer_kind=cosolver — the lead wrote its own review (self-certification); the %s sub-agent must produce it" % (role, role))
+        vv = v.get("verdict")
+        if vv not in ("PASS", "FAIL", "REVISE"): probs.append("%s: verdict %r invalid" % (role, vv))
+        elif vv == "FAIL":
+            bl = v.get("blockers") or []
+            if not bl: probs.append("%s: FAIL with no blockers" % role)
+            elif any((not isinstance(b, dict)) or not str(b.get("fix_owner", "")).strip() for b in bl): probs.append("%s: FAIL blocker(s) lack a fix_owner" % role)
+            else: probs.append("%s verdict is FAIL (%d blocker(s), fix_owner %s) — not postable until REVISE closes them" % (role, len(bl), sorted({str(b.get("fix_owner")) for b in bl})))
+        elif vv == "REVISE": probs.append("%s verdict is REVISE — not postable" % role)
+        sha = (v.get("subject") or {}).get("manifest_sha256")
+        if sha != cur: probs.append("%s: STALE — subject.manifest_sha256 %s != current manifest %s; re-run the %s" % (role, str(sha)[:12], cur[:12], role))
+    out.append(("VERDICTS", "PASS" if not probs else "FAIL",
+                "analyst + judge verdicts present, subagent-produced, PASS, fresh (manifest sha %s)" % cur[:12] if not probs
+                else "; ".join(probs[:4]) + (" ..." if len(probs) > 4 else "") + " — a verdict in a chat reply, a cosolver-written review, or a verdict on a previous manifest is not a verdict (§3)"))
+    if is_campaign:
+        if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
+        else:
+            cr = judge.get("checks_run") or []; miss = [k for k in ("db_min", "stop_rederived") if k not in cr]
+            out.append(("JUDGECHECKS", "PASS" if not miss else "FAIL",
+                        "judge checks_run includes db_min + stop_rederived (%d checks)" % len(cr) if not miss
+                        else "judge checks_run lacks %s — on a campaign the judge re-derives the DB minimum and the stop decision itself (#208: incumbent and stop rule were both wrong and nobody recomputed them)" % miss))
+    return out
 # A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
 # turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the
 # per-model rows would FAIL every campaign and make it unpostable, so route it to its own rows
@@ -1020,6 +1373,7 @@ if _cr is not None:
     rows.append(("PLOT", "PASS" if _plot else "FAIL",
                  f"plot recorded: {_plot}" if _plot
                  else "no plot recorded — a campaign needs its objective history/landscape shown, not only a number"))
+    rows += _verdict_rows(True)
     for r in rows:
         print("%s\t%s\t%s" % r)
     sys.exit(0)
@@ -1097,6 +1451,7 @@ if prov.get("branch"):
     rows.append(("RUNPROV", "PASS", "run branch recorded: %s%s" % (prov.get("branch"), (" @ %s" % prov.get("commit")) if prov.get("commit") else "")))
 else:
     rows.append(("RUNPROV", "WARN", "no provenance.branch — record this run's branch + deliverable_files so the judge can flag a stale/mismatched PR link (PR-minimal; PR posting itself stays with the cosolver/core)"))
+rows += _verdict_rows(False)
 for n, s, dd in rows:
     print("%s\t%s\t%s" % (n, s, dd))
 PY
@@ -1133,7 +1488,7 @@ check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the dur
   command -v python3 >/dev/null 2>&1 || { row REPORTCHK WARN "no python3 — cannot scan the write-up; verify every number-vs-manifest by hand"; return 0; }
   local out
   out=$(python3 - "$T" "$M" <<'PY'
-import json, sys, re
+import json, sys, re, os
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
     m = json.load(open(sys.argv[2]))
@@ -1276,6 +1631,34 @@ elif claim_secs and truth_secs:
                          "(nearest %ds) -- a units/format confabulation (the #117 '9h 36m' vs 9m36s slip); render "
                          "the Execution Summary from wall_time_s, do not hand-type it" % (s, int(secs), int(near))))
 
+
+# --- IDENTCLAIM (STUDY_RECORD_SPEC §8): the prose may not claim MORE jointly-identifiable parameters than the
+#     identifiability verdict modelled. Reads identifiability_verdict.json NEXT TO THE MANIFEST; absent => not asked.
+_ivp = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "identifiability_verdict.json")
+if os.path.isfile(_ivp):
+    try: _iv = json.load(open(_ivp))
+    except Exception as e: _iv = None; rows.append(("IDENTCLAIM", "FAIL", "identifiability_verdict.json not valid JSON: %s" % e))
+    if _iv is not None:
+        _mod = (_iv.get("joint_identifiability") or {}).get("active_vars_modelled")
+        if not isinstance(_mod, list):
+            rows.append(("IDENTCLAIM", "WARN", "identifiability_verdict.json has no joint_identifiability.active_vars_modelled list — the prose claim cannot be checked"))
+        else:
+            _nm = len(_mod)
+            _W = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+            _NUM = r"(\d+|" + "|".join(_W) + ")"
+            def _n(sx):
+                sx = sx.lower(); return int(sx) if sx.isdigit() else _W.get(sx)
+            _claims = []
+            # same-line only ([ \t]) and alphabetic filler words: a claim never spans a blank line, and a stray
+            # "Re_b=5600" two lines above a "5 of 7 ..." sentence must not become "5600 jointly identifiable"
+            _SP = r"[ \t]+"; _WD = r"(?:[A-Za-z][\w\-]*[ \t]+)"
+            for mo in re.finditer(r"\ball" + _SP + _NUM + _SP + _WD + r"{0,6}?jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
+            for mo in re.finditer(r"(?<![\w.=])" + _NUM + _SP + r"(?:of|out of)" + _SP + _NUM + _SP + _WD + r"{0,4}?jointly", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
+            for mo in re.finditer(r"(?<![\w.=])(?<!of[ \t])" + _NUM + _SP + _WD + r"{0,4}?(?:are|were|remain|proved|found|is)" + _SP + r"jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))   # not the M of "N of M"
+            _over = [(n, sx) for n, sx in _claims if n is not None and n > _nm]
+            if _over: rows.append(("IDENTCLAIM", "FAIL", "write-up claims %d jointly identifiable parameter(s) (%r) but identifiability_verdict.json modelled %d (%s) — the claim exceeds what the joint analysis covered; quote the verdict, do not round it up" % (_over[0][0], _over[0][1].strip()[:60], _nm, ", ".join(map(str, _mod))[:60])))
+            elif _claims: rows.append(("IDENTCLAIM", "PASS", "joint-identifiability claim(s) %s within the %d modelled (%s)" % (sorted({n for n, _ in _claims if n is not None}), _nm, ", ".join(map(str, _mod))[:50])))
+            else: rows.append(("IDENTCLAIM", "PASS", "no 'all N ... jointly identifiable' / 'N of M jointly' claim in the write-up; verdict modelled %d" % _nm))
 for n, s, d in rows: print("%s\t%s\t%s" % (n, s, d))
 PY
 )
@@ -1762,7 +2145,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows) | gate.sh campaigncheck <manifest.json> | gate.sh litcheck <literature.json> | gate.sh contractcheck <method_contract.json> | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> | gate.sh reportcheck <deliverable_text> <manifest.json> | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <method_contract.json> | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

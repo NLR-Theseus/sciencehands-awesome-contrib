@@ -1,0 +1,236 @@
+{
+  "acceptance": [
+    {
+      "criterion": "calibrated Cf_RMSE at fine fidelity <= 0.9 x stock (0.002769)",
+      "quantity": "Cf_RMSE",
+      "reference": "references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat",
+      "reference_definition": "Cf = tau_w / (0.5 rho u_b^2) vs KKW DNS Re_b=5600"
+    }
+  ],
+  "campaign_result": {
+    "anchor_result": {
+      "anchor_pass": true,
+      "rows": [
+        {
+          "expected": 0.002736,
+          "got": 0.002736393,
+          "quantity": "Cf_RMSE",
+          "rel_error": 0.00014,
+          "status": "PASS",
+          "tol_frac": 0.02
+        }
+      ],
+      "tol_frac": 0.02
+    },
+    "best": {
+      "eval_id": "gen01_02",
+      "fidelity": "coarse",
+      "objective": 0.0024179,
+      "parameters": {
+        "Cb1": 0.142,
+        "Cb2": 0.7,
+        "Cs": 0.41,
+        "Cv1": 7.9,
+        "Cw2": 0.28,
+        "Cw3": 1.9,
+        "sigmaNut": 0.71
+      }
+    },
+    "generations": [
+      {
+        "failure_rate": 0.25,
+        "generation": 0,
+        "objective": 0.0025001
+      },
+      {
+        "failure_rate": 0.25,
+        "generation": 1,
+        "objective": 0.0024179
+      }
+    ],
+    "plot": "plots/cf_rmse_history.png",
+    "results_db": "results_db.jsonl",
+    "stop_reason": "STOP-A target_met: 0.0024179 <= 0.00249 (coarse)",
+    "test_evaluations": 1
+  },
+  "deliverable": {
+    "plot": "plots/cf_rmse_history.png"
+  },
+  "issue": 208,
+  "plan": {
+    "campaign": {
+      "anchor": {
+        "Cf_RMSE": 0.002736,
+        "source": "stock SA on the coarse mesh, phases/baseline_result.json",
+        "tol_frac": 0.02
+      },
+      "bounds_protocol": {
+        "action": "report; widen and re-search only with a recorded bounds_decision",
+        "near_bound_frac": 0.08
+      },
+      "budget": {
+        "cost_per_eval_s": 72,
+        "max_generations": 15,
+        "measured_from": "phases/baseline_result.json solve_s_coarse (4 cores)"
+      },
+      "identifiability": {
+        "run_first": true,
+        "rung": "morris"
+      },
+      "objective": {
+        "aggregate": "rms",
+        "failure_policy": {
+          "mode": "skip"
+        },
+        "quantities": {
+          "Cf_RMSE": {
+            "normalization": 1.0,
+            "reference": 0.0,
+            "source": "Cf = tau_w/(0.5 rho u_b^2) vs KKW DNS Re_b=5600 bottom wall; RMSE over x/h in [0,9]",
+            "weight": 1.0
+          }
+        }
+      },
+      "optimizer": {
+        "maxiter": 15,
+        "method": "cmaes",
+        "screen_fidelity": "coarse",
+        "target_fidelity": "fine",
+        "x0": "db_best"
+      },
+      "parameters": {
+        "Cb1": {
+          "bounds": [
+            0.095,
+            0.175
+          ],
+          "nominal": 0.1355,
+          "source": "Schaefer et al. AIAA 2017-1710; Spalart & Allmaras 1992"
+        },
+        "Cb2": {
+          "bounds": [
+            0.5,
+            0.9
+          ],
+          "nominal": 0.622,
+          "source": "Schaefer et al. AIAA 2017-1710"
+        },
+        "Cs": {
+          "bounds": [
+            0.1,
+            0.6
+          ],
+          "nominal": 0.3,
+          "source": "analogy to Cw2/Cw3; OF-10 SpalartAllmaras.C role confirmed"
+        },
+        "Cv1": {
+          "bounds": [
+            5.0,
+            10.0
+          ],
+          "nominal": 7.1,
+          "source": "Schaefer et al. AIAA 2017-1710"
+        },
+        "Cw2": {
+          "bounds": [
+            0.2,
+            0.5
+          ],
+          "nominal": 0.3,
+          "source": "Schaefer et al. AIAA 2017-1710"
+        },
+        "Cw3": {
+          "bounds": [
+            1.0,
+            3.0
+          ],
+          "nominal": 2.0,
+          "source": "Schaefer et al. AIAA 2017-1710"
+        },
+        "sigmaNut": {
+          "bounds": [
+            0.5,
+            1.0
+          ],
+          "nominal": 0.6667,
+          "source": "Schaefer et al. AIAA 2017-1710"
+        }
+      },
+      "screen": {
+        "fidelity": "coarse",
+        "method": "morris+lhs",
+        "n_lhs": 6,
+        "n_morris": 24,
+        "seed": 20261002
+      },
+      "split": {
+        "test": [
+          "pehill_re10595_holdout"
+        ],
+        "test_peek": false,
+        "train": [
+          "pehill_re5600"
+        ]
+      },
+      "stop_rules": [
+        {
+          "basis": "0.9 * baseline.objective_coarse",
+          "fidelity": "coarse",
+          "id": "STOP-A",
+          "threshold": 0.00249,
+          "type": "target_met"
+        },
+        {
+          "id": "STOP-B",
+          "max_generations": 15,
+          "type": "budget"
+        },
+        {
+          "id": "STOP-C",
+          "max_restarts": 2,
+          "min_rel_improvement": 0.01,
+          "type": "stall",
+          "window": 4
+        },
+        {
+          "id": "STOP-D",
+          "min_feasible_fraction": 0.5,
+          "type": "feasibility_collapse"
+        }
+      ]
+    },
+    "environment": {
+      "launcher": "sbatch array, one array per generation, 4 cores per case",
+      "of_source": "source ~/OpenFOAM-10/etc/bashrc",
+      "scratch": "/anvil/scratch/x-user/pehill_issue208_sa_calib",
+      "site": "anvil",
+      "study_root": ".",
+      "verified_by": [
+        "hpc_user_info",
+        "scontrol show config | grep MaxArraySize"
+      ]
+    },
+    "expected_behavior": {
+      "anchors": [
+        {
+          "expected": 0.002736,
+          "quantity": "Cf_RMSE",
+          "source": "stock SA on the coarse mesh, measured 2026-10-02 (phases/baseline_result.json)"
+        }
+      ]
+    },
+    "inventory": {
+      "must_ask": []
+    },
+    "mode": "E",
+    "physics_and_modeling": {
+      "turbulence": "SpalartAllmaras",
+      "wall_treatment": "wall-resolved (y+ ~ 1)"
+    }
+  },
+  "provenance": {
+    "branch": "issue-208-sa-calib",
+    "commit": "0b552fd"
+  },
+  "study": "pehill_issue208_sa_calib Re5600 \u2014 SA coefficient calibration against KKW DNS Cf"
+}

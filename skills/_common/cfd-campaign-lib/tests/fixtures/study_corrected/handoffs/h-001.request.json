@@ -1,0 +1,43 @@
+{
+  "deliverable": "contracts/design.contract.json",
+  "from": "CFDScientistAgent",
+  "from_issue": 208,
+  "id": "h-001",
+  "inputs": {
+    "baseline": {
+      "cores_per_case": 4,
+      "objective_coarse": 0.002736,
+      "objective_fine": 0.002769,
+      "solve_s_coarse": 72,
+      "solve_s_fine": 142
+    },
+    "constraints": [
+      "parallelize across cases as one array per generation",
+      "coarse screen, fine confirm"
+    ],
+    "frozen": {
+      "Cw1": "derived",
+      "kappa": 0.41
+    },
+    "manifest": "run_manifest.json",
+    "parameters": [
+      "Cb1",
+      "Cb2",
+      "Cv1",
+      "sigmaNut",
+      "Cw2",
+      "Cw3",
+      "Cs"
+    ],
+    "target": {
+      "fidelity": "fine",
+      "relative_improvement": 0.1
+    }
+  },
+  "question": "Design the identifiability screen, bounds, optimizer schedule and stop rules for calibrating 7 SA coefficients against Cf-RMSE on the periodic hill.",
+  "requested_at": "2026-10-03T00:30:00Z",
+  "schema": 1,
+  "status": "consumed",
+  "to_identity_class": "parameter_tuning_agent",
+  "tracking_issue": 211
+}

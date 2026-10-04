@@ -1,0 +1,33 @@
+{
+  "blockers": [],
+  "caveats": [
+    "calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology",
+    "Cs bound grounding is 'assumed'; the incumbent Cs=0.49 is interior"
+  ],
+  "checks_run": [
+    "recompute_rmse_raw",
+    "re_extract_cf",
+    "checkMesh",
+    "yplus",
+    "refcheck",
+    "plot_viewed",
+    "db_min",
+    "stop_rederived"
+  ],
+  "produced_at": "2026-10-03T06:32:00Z",
+  "producer": "cfd_judge",
+  "producer_kind": "subagent",
+  "recomputed": {
+    "cf_rmse_calibrated_fine": 0.002281,
+    "cf_rmse_stock_fine": 0.0027692246,
+    "db_min_coarse": 0.002095,
+    "stop_threshold_coarse": 0.0024624
+  },
+  "role": "judge",
+  "schema": 1,
+  "subject": {
+    "commit": "0b552fd",
+    "manifest_sha256": "65b78e50bca4d572ffeddecc3bc6e011c5b88fe2f33994cb4e64e522991d4fb8"
+  },
+  "verdict": "PASS"
+}

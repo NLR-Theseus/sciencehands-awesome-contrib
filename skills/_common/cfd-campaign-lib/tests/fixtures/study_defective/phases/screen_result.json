@@ -1,0 +1,53 @@
+{
+  "anchor": {
+    "expected": 0.002736,
+    "got": 0.002736393,
+    "pass": true,
+    "rel_error": 0.00014
+  },
+  "bound_report": [
+    {
+      "eval_id": "screen_morris_06",
+      "near": [
+        "Cb1@ub",
+        "Cb2@ub",
+        "Cs@ub"
+      ],
+      "objective": 0.0021303
+    }
+  ],
+  "bounds_decision": null,
+  "cost": {
+    "core_s": 2232,
+    "lead_turns": 1
+  },
+  "db_range": {
+    "max": 0.003612,
+    "min": 0.0021303,
+    "min_eval_id": "screen_morris_06"
+  },
+  "fidelity": "coarse",
+  "job_ids": [
+    "21023831"
+  ],
+  "n_cases": 31,
+  "n_converged": 30,
+  "n_failed": 1,
+  "next_inputs": {
+    "fixed": [],
+    "free": [
+      "Cb1",
+      "Cb2",
+      "Cv1",
+      "sigmaNut",
+      "Cw2",
+      "Cw3",
+      "Cs"
+    ],
+    "x0": "nominal"
+  },
+  "phase": "screen",
+  "produced_at": "2026-10-03T01:53:00Z",
+  "producer": "cfd_worker",
+  "schema": 1
+}

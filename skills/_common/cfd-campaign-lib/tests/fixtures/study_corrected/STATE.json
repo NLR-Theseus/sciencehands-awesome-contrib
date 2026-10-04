@@ -1,0 +1,36 @@
+{
+  "artifacts": {
+    "last_commit": "0b552fd",
+    "manifest": "run_manifest.json",
+    "results_db": "results_db.jsonl",
+    "tools": "tools/"
+  },
+  "entered_at": "2026-10-03T06:32:00Z",
+  "entered_by": "CFDScientistAgent",
+  "generation": 1,
+  "history": [
+    {
+      "by": "CFDScientistAgent",
+      "cost_usd": 0.19,
+      "entered_at": "2026-10-02T20:47:00Z",
+      "state": "INTAKE"
+    },
+    {
+      "by": "CFDScientistAgent",
+      "cost_usd": 1.2,
+      "entered_at": "2026-10-02T21:05:00Z",
+      "state": "PLAN"
+    }
+  ],
+  "issue": 208,
+  "next": "gate.sh deliverable + reportcheck, then post",
+  "open": {
+    "handoffs": [],
+    "must_ask": [],
+    "verdicts_pending": []
+  },
+  "schema": 1,
+  "shape": "4",
+  "state": "POST",
+  "study_id": "pehill_issue208_sa_calib"
+}
