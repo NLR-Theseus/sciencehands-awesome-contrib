@@ -1342,9 +1342,40 @@ def _verdict_rows(is_campaign):
         if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
         else:
             cr = judge.get("checks_run") or []; miss = [k for k in ("db_min", "stop_rederived") if k not in cr]
-            out.append(("JUDGECHECKS", "PASS" if not miss else "FAIL",
-                        "judge checks_run includes db_min + stop_rederived (%d checks)" % len(cr) if not miss
-                        else "judge checks_run lacks %s — on a campaign the judge re-derives the DB minimum and the stop decision itself (#208: incumbent and stop rule were both wrong and nobody recomputed them)" % miss))
+            jprobs = []
+            if miss: jprobs.append("checks_run lacks %s — on a campaign the judge re-derives the DB minimum and the stop decision (#208: both were wrong and nobody recomputed them)" % miss)
+            # §3b: the deterministic runner's file. The judge's FAIL must rest on a FAILed check or a contradicted
+            # claim; PASS over a FAILed check is impossible; stale checks and silent flips are refused.
+            cpath = os.path.join(vdir, "judge_checks.json"); cdoc = None
+            if os.path.isfile(cpath):
+                try: cdoc = json.load(open(cpath))
+                except Exception as e: jprobs.append("judge_checks.json not valid JSON: %s" % e)
+            if cdoc is not None and isinstance(cdoc, dict):
+                vs = (judge.get("subject") or {}).get("inputs_sha256"); cs = cdoc.get("inputs_sha256")
+                if vs and cs and vs != cs: jprobs.append("stale checks: subject.inputs_sha256 %s != judge_checks %s — re-run campaign_lib.py judge-checks" % (str(vs)[:12], str(cs)[:12]))
+                if not vs: jprobs.append("verdict lacks subject.inputs_sha256 (copy it from judge_checks.json)")
+                failed = [c.get("name") for c in (cdoc.get("checks") or []) if isinstance(c, dict) and c.get("status") == "FAIL"]
+                claims = judge.get("claims"); contradicted = []
+                if claims is None: jprobs.append("verdict lacks claims[] (claim -> evidence file+value -> verified|contradicted|unverifiable)")
+                elif not isinstance(claims, list): jprobs.append("claims must be a list")
+                else:
+                    for i, c in enumerate(claims):
+                        if not isinstance(c, dict) or not str(c.get("claim", "")).strip() or not str(c.get("evidence", "")).strip() or c.get("status") not in ("verified", "contradicted", "unverifiable"):
+                            jprobs.append("claims[%d] needs claim, evidence, status in verified|contradicted|unverifiable" % i)
+                        elif c.get("status") == "contradicted": contradicted.append(c)
+                vv = judge.get("verdict")
+                if vv == "PASS" and failed: jprobs.append("judge PASS over FAILed deterministic check(s) %s — a judge may not pass what the runner failed" % failed)
+                if vv == "FAIL" and not failed and not contradicted: jprobs.append("judge FAIL without evidence (no FAILed check, no contradicted claim) — objections need a cited file and value; otherwise they are questions[]")
+                prev = judge.get("previous")
+                if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs and prev.get("verdict") and prev.get("verdict") != vv and not str(judge.get("change_reason", "")).strip():
+                    jprobs.append("verdict flipped %s -> %s on UNCHANGED inputs without change_reason (same files, same verdict)" % (prev.get("verdict"), vv))
+                detail_ok = "judge checks_run ok; judge_checks.json: %s, floor %s, inputs sha matches; %d claim(s), %d question(s)" % (cdoc.get("summary"), cdoc.get("verdict_floor"), len(claims or []), len(judge.get("questions") or []))
+            else:
+                detail_ok = "judge checks_run includes db_min + stop_rederived (%d checks)" % len(cr)
+            if not jprobs and cdoc is None and not miss:
+                out.append(("JUDGECHECKS", "WARN", detail_ok + " — but no verdicts/judge_checks.json: the deterministic runner (campaign_lib.py judge-checks) was not run; legacy tolerance, new studies must have it"))
+            else:
+                out.append(("JUDGECHECKS", "PASS" if not jprobs else "FAIL", detail_ok if not jprobs else "; ".join(jprobs[:4]) + (" ..." if len(jprobs) > 4 else "")))
     return out
 # A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
 # turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the

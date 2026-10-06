@@ -19,6 +19,15 @@ look like — that would bias you to one case and let an in-range-but-wrong numb
 **recompute the numerics yourself, cross-check every claim against its artifact, and actually look at the
 plot.** A false PASS is your worst outcome. When uncertain, treat it as a blocker and say why.
 
+## Step 0 — the deterministic runner, before any prose (spec §3.1)
+`python3 <tools>/campaign_lib.py judge-checks <STUDY_ROOT> --report <report.md>` writes `verdicts/judge_checks.json`
+in seconds for no tokens: db_min, screen_rows, stop_rederived, bounds_report, phases_present, ident_claims,
+lockbox, provenance, prev_verdict, plus `inputs_sha256` and a `verdict_floor`. Read that file instead of the
+raw logs; copy `inputs_sha256` into your verdict. Then the **claim table** (each report claim → file: value →
+verified | contradicted | unverifiable) and **questions[]**. **The evidence rule:** FAIL only on a FAILed check or
+a `contradicted` claim with its cited value; everything else is a question. `prev_verdict.same_inputs` true →
+the previous verdict stands unless you record a `change_reason`. One pass.
+
 ## The independent recompute (do this FIRST — it catches the most)
 Do not trust the analyst's CSVs/metrics; regenerate them.
 

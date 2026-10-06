@@ -1327,7 +1327,7 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def verdict_valid(path, manifest_path, role, *, require_checks=()):
+def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=None):
     """Does verdicts/<role>_verdict.json COUNT? -> {"valid", "problems", "verdict"}.
 
     §3 rules: role matches; producer_kind in {subagent, cosolver, human} and NOT cosolver for
@@ -1379,7 +1379,288 @@ def verdict_valid(path, manifest_path, role, *, require_checks=()):
     missing = [c for c in require_checks if c not in (d.get("checks_run") or [])]
     if missing:
         problems.append(f"checks_run lacks {missing}")
+    if checks_path is not None and Path(checks_path).is_file():
+        try:
+            cdoc = json.loads(Path(checks_path).read_text())
+        except Exception as e:
+            problems.append(f"{checks_path} is not valid JSON: {e}"); cdoc = None
+        if cdoc is not None:
+            problems.extend(verdict_evidence_problems(d, cdoc))
     return {"valid": not problems, "problems": problems, "verdict": d}
+
+
+# ----------------------------------------------------------------------------- §3b judge_checks.json (deterministic judge runner)
+# The judge's arithmetic is code; the LLM judge interprets. Everything that can be recomputed from files
+# is recomputed here, once, for free, and written to verdicts/judge_checks.json. The judge then writes a
+# verdict whose FAIL must rest on a failed check here or on a contradicted claim with a cited value; anything
+# else it raises is a QUESTION, not a failure (#208: judge #2 called a true sentence confabulated).
+JUDGE_CHECKS_FILE = "judge_checks.json"
+CLAIM_STATUSES = ("verified", "contradicted", "unverifiable")
+_IDENT_CLAIM = re.compile(
+    r"(?:all|every)\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)\s+(?:are|were|remain)\s+jointly\s+identifiable"
+    r"|(\d+)\s+of\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)?\s*(?:are|were)?\s*jointly\s+identifiable", re.I)
+
+
+def _sha_or_none(p):
+    p = Path(p)
+    return sha256_file(p) if p.is_file() else None
+
+
+def _json_or_none(p):
+    """dict/list, None when absent, the string 'INVALID' when unparsable."""
+    p = Path(p)
+    if not p.is_file():
+        return None
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return "INVALID"
+
+
+def judge_checks(study_root, manifest="run_manifest.json", report=None, write=True):
+    """Recompute every judge check that is arithmetic on existing files; return (and write) the checks doc.
+
+    Checks (each {"name", "status": PASS|FAIL|WARN|SKIP, "found", "claimed", "detail"}):
+      manifest        manifest present and valid
+      db_min          campaign_result.best == incumbent(results_db, target_fidelity) over the WHOLE DB
+      screen_rows     the screen entered the DB
+      stop_rederived  stop_check() against the contract; any threshold/basis/fidelity flag is a FAIL
+      bounds_report   rows at/better than the incumbent on a bound need a recorded bounds_decision
+      phases_present  every DB phase has phases/<phase>_result.json
+      ident_claims    report text may not claim more jointly-identifiable parameters than the verdict modelled
+      lockbox         lockbox.json contacts <= max_contacts (test-set discipline)
+      provenance      DB job ids known to sacct (SKIP when sacct is not available here)
+      prev_verdict    the previous judge verdict and whether the INPUTS are unchanged since it
+    `inputs_sha256` fingerprints the judged inputs (manifest, DB, contract, phases, identifiability,
+    report); the judge copies it into subject.inputs_sha256 so a re-judge on unchanged inputs is detectable.
+    No simulation is re-run here; a confirmation run is a contract phase, not a judge action.
+    """
+    root = Path(study_root)
+    mpath = Path(manifest) if Path(manifest).is_absolute() else root / manifest
+    checks = []
+
+    def add(name, status, found=None, claimed=None, detail=""):
+        checks.append({"name": name, "status": status, "found": found, "claimed": claimed, "detail": detail})
+
+    man = _json_or_none(mpath)
+    if not isinstance(man, dict):
+        add("manifest", "FAIL", detail=f"{mpath} missing or not a JSON object"); man = {}
+    else:
+        add("manifest", "PASS", found=sha256_file(mpath)[:12])
+    db_path = root / "results_db.jsonl"
+    rows = read_db(db_path)
+    contract = _json_or_none(root / "contracts" / "design.contract.json")
+    if contract == "INVALID":
+        add("contract", "FAIL", detail="contracts/design.contract.json is not valid JSON"); contract = None
+    plan_campaign = (man.get("plan") or {}).get("campaign") or {}
+    is_campaign = bool(man.get("campaign_result")) or (man.get("plan") or {}).get("mode") == "E" or bool(rows)
+    rp = None
+    if report:
+        rp = Path(report) if Path(report).is_absolute() else root / report
+    rep_text = rp.read_text(errors="replace") if (rp is not None and rp.is_file()) else None
+
+    if is_campaign:
+        opt = (contract or {}).get("optimizer") or plan_campaign.get("optimizer") or {}
+        tf = opt.get("target_fidelity")
+        if not rows:
+            add("db_min", "FAIL", detail="results_db.jsonl missing or empty on a campaign deliverable")
+        else:
+            inc = incumbent(rows, tf)
+            best = (man.get("campaign_result") or {}).get("best") or {}
+            claimed, claimed_id = best.get("objective"), best.get("eval_id")
+            if inc is None:
+                add("db_min", "FAIL", claimed={"eval_id": claimed_id, "objective": claimed},
+                    detail=f"no feasible row at target fidelity {tf!r}")
+            else:
+                ok = _is_finite(claimed) and abs(float(claimed) - float(inc["objective"])) <= 1e-9 * max(1.0, abs(float(inc["objective"])))
+                add("db_min", "PASS" if ok else "FAIL",
+                    found={"eval_id": inc["eval_id"], "objective": inc["objective"], "fidelity": tf},
+                    claimed={"eval_id": claimed_id, "objective": claimed},
+                    detail="campaign_result.best is the results_db minimum at target fidelity" if ok else
+                    "campaign_result.best is NOT the results_db minimum at target fidelity (screen rows included) — #208")
+            n_screen = sum(1 for r in rows if r.get("phase") == "screen")
+            add("screen_rows", "PASS" if n_screen else "FAIL", found=n_screen,
+                detail="screen rows present in the DB" if n_screen else "no phase=screen rows — the screen never entered the DB (#208)")
+            if isinstance(contract, dict):
+                baseline = None
+                hdir = root / "handoffs"
+                for hp in (sorted(hdir.glob("*.request.json")) if hdir.is_dir() else []):
+                    d = _json_or_none(hp)
+                    if isinstance(d, dict) and (d.get("inputs") or {}).get("baseline"):
+                        baseline = d; break
+                try:
+                    st = stop_check(contract, rows, state=None, baseline=baseline)
+                    flags = [str(f) for f in (st.get("flags") or [])]
+                    add("stop_rederived", "FAIL" if flags else "PASS",
+                        found={"stop": st.get("stop"), "rule_id": st.get("rule_id"), "reason": st.get("reason"),
+                               "fired": st.get("fired"), "provisional": st.get("provisional"), "generations_done": st.get("generations_done")},
+                        claimed=(man.get("campaign_result") or {}).get("stop_reason"),
+                        detail="; ".join(flags) if flags else "stop rules re-derived from DB + contract; thresholds agree with their basis and fidelity")
+                except CampaignError as e:
+                    add("stop_rederived", "FAIL", detail=str(e))
+                try:
+                    params = contract.get("parameters") or {}
+                    nf = (contract.get("bounds_protocol") or {}).get("near_bound_frac", 0.05)
+                    br = bound_report(rows, params, nf) if params else []
+                    thresh = inc["objective"] if inc is not None else None
+                    relevant = [b for b in br if thresh is None or (_is_finite(b.get("objective")) and float(b["objective"]) <= float(thresh))]
+                    decisions = {}
+                    pdir = root / "phases"
+                    for pf in (sorted(pdir.glob("*_result.json")) if pdir.is_dir() else []):
+                        d = _json_or_none(pf)
+                        if isinstance(d, dict) and "bounds_decision" in d:
+                            decisions[pf.name] = d.get("bounds_decision")
+                    undecided = (not decisions) or any(v is None for v in decisions.values())
+                    if relevant and undecided:
+                        add("bounds_report", "FAIL", found=relevant[:5],
+                            detail="row(s) at or better than the incumbent sit within near_bound_frac of a bound and no phase result records a bounds_decision (§6 bounds_protocol)")
+                    elif relevant:
+                        add("bounds_report", "WARN", found=relevant[:5], detail="row(s) on a bound; bounds_decision recorded — the optimum may still lie outside the box")
+                    else:
+                        add("bounds_report", "PASS", detail="no row at or better than the incumbent sits near a bound")
+                except CampaignError as e:
+                    add("bounds_report", "FAIL", detail=str(e))
+            else:
+                add("stop_rederived", "FAIL", detail="no contracts/design.contract.json — stop rules cannot be re-derived (CAMPCONTRACT)")
+            # same rule as gate row CAMPPHASES (§7): optimize rows -> optimize_gen<NN>_result.json, anchor rows need
+            # no file, other phases -> <phase>_result.json; a screen/confirm/aposteriori/optimize_genNN file with no
+            # DB rows is an orphan.
+            pdir = root / "phases"
+            have = sorted(p.name for p in pdir.glob("*_result.json")) if pdir.is_dir() else []
+
+            def _pname(r):
+                ph, g = r.get("phase"), r.get("generation")
+                if ph == "optimize" and isinstance(g, int) and not isinstance(g, bool):
+                    return f"optimize_gen{g:02d}"
+                return None if ph == "anchor" else ph
+            need = sorted({n for n in (_pname(r) for r in rows) if n})
+            missing = [n for n in need if f"{n}_result.json" not in have]
+            orphans = []
+            for h in have:
+                n = h[:-len("_result.json")]
+                m = re.fullmatch(r"optimize_gen(\d+)", n)
+                if m:
+                    ok = any(r.get("phase") == "optimize" and r.get("generation") == int(m.group(1)) for r in rows)
+                elif n in ("screen", "confirm", "aposteriori"):
+                    ok = any(r.get("phase") == n for r in rows)
+                else:
+                    continue
+                if not ok:
+                    orphans.append(n)
+            probs = []
+            if missing:
+                probs.append(f"result file(s) missing for executed phase(s): {missing}")
+            if orphans:
+                probs.append(f"phase file(s) with no rows in results_db: {orphans}")
+            add("phases_present", "PASS" if not probs else "FAIL", found=have, claimed=need,
+                detail="; ".join(probs) if probs else f"{len(need)} executed phase(s) each have a result file and DB rows")
+
+    iv = _json_or_none(root / "identifiability_verdict.json")
+    if iv == "INVALID":
+        add("ident_claims", "FAIL", detail="identifiability_verdict.json is not valid JSON")
+    elif isinstance(iv, dict):
+        modelled = (iv.get("joint_identifiability") or {}).get("active_vars_modelled") or []
+        if rep_text is None:
+            add("ident_claims", "SKIP", found=len(modelled), detail="no report text given (report=...)")
+        else:
+            claims = [int(m.group(1) or m.group(2)) for m in _IDENT_CLAIM.finditer(rep_text)]
+            over = [n for n in claims if n > len(modelled)]
+            add("ident_claims", "FAIL" if over else "PASS", found=len(modelled), claimed=claims,
+                detail=f"report claims {over} jointly identifiable but the verdict modelled {len(modelled)}" if over
+                else "no identifiability claim exceeds what the verdict modelled")
+
+    lb = _json_or_none(root / "lockbox.json")
+    if isinstance(lb, dict):
+        n = len(lb.get("contacts") or []); mx = lb.get("max_contacts")
+        ok = mx is None or n <= mx
+        add("lockbox", "PASS" if ok else "FAIL", found=n, claimed=mx,
+            detail="test-set contacts within the lockbox budget" if ok else "test-set contacts EXCEED the lockbox budget")
+
+    jobs = sorted({str(r.get("job_id")).split("_")[0] for r in rows if r.get("job_id")})
+    if jobs:
+        import shutil
+        import subprocess
+        if shutil.which("sacct"):
+            try:
+                out = subprocess.run(["sacct", "-n", "-X", "-P", "-o", "JobID,State", "-j", ",".join(jobs[:200])],
+                                     capture_output=True, text=True, timeout=30).stdout
+                seen = {ln.split("|")[0].split("_")[0] for ln in out.splitlines() if ln.strip()}
+                miss = [j for j in jobs if j not in seen]
+                add("provenance", "PASS" if not miss else "FAIL", found=len(seen), claimed=len(jobs),
+                    detail=f"job ids unknown to sacct: {miss[:10]}" if miss else "every DB job id is known to the scheduler")
+            except Exception as e:  # noqa: BLE001
+                add("provenance", "SKIP", found=len(jobs), detail=f"sacct failed: {e}")
+        else:
+            add("provenance", "SKIP", found=len(jobs), detail="sacct not available on this host; run the checks on the cluster to verify job ids")
+
+    pdir = root / "phases"
+    inputs = {"manifest": _sha_or_none(mpath), "results_db": _sha_or_none(db_path),
+              "contract": _sha_or_none(root / "contracts" / "design.contract.json"),
+              "identifiability": _sha_or_none(root / "identifiability_verdict.json"),
+              "report": (_sha_or_none(rp) if rp is not None else None),
+              "phases": {p.name: sha256_file(p) for p in (sorted(pdir.glob("*_result.json")) if pdir.is_dir() else [])}}
+    inputs_sha = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    prev = _json_or_none(root / "verdicts" / "judge_verdict.json")
+    if isinstance(prev, dict):
+        same = (prev.get("subject") or {}).get("inputs_sha256") == inputs_sha
+        add("prev_verdict", "PASS",
+            found={"verdict": prev.get("verdict"), "produced_at": prev.get("produced_at"), "same_inputs": same,
+                   "manifest_current": (prev.get("subject") or {}).get("manifest_sha256") == inputs["manifest"]},
+            detail="inputs UNCHANGED since the previous verdict: the outcome must be the same unless change_reason says what else changed"
+            if same else "inputs changed since the previous verdict")
+    else:
+        add("prev_verdict", "SKIP", detail="no previous judge verdict")
+
+    summary = {s: sum(1 for c in checks if c["status"] == s) for s in ("PASS", "FAIL", "WARN", "SKIP")}
+    doc = {"schema": SCHEMA_VERSION, "producer": "campaign_lib.judge_checks", "produced_at": _utcnow(),
+           "study_root": str(root), "manifest": str(mpath), "is_campaign": is_campaign,
+           "inputs_sha256": inputs_sha, "inputs": inputs, "checks": checks, "summary": summary,
+           "verdict_floor": "FAIL" if summary["FAIL"] else "PASS"}
+    if write:
+        _write_json_atomic(root / "verdicts" / JUDGE_CHECKS_FILE, doc)
+    return doc
+
+
+def verdict_evidence_problems(verdict, checks):
+    """The evidence-bound rules a judge verdict must satisfy against its judge_checks.json doc (§3).
+
+    - subject.inputs_sha256 must equal the checks' inputs_sha256 (else the checks are stale for this verdict)
+    - PASS is impossible over a FAILed deterministic check
+    - FAIL needs evidence: a FAILed check, or a claim with status 'contradicted'; otherwise it is a QUESTION
+    - claims[] entries need claim, evidence and a status in CLAIM_STATUSES
+    - previous.{verdict, inputs_sha256}: a changed outcome on unchanged inputs needs change_reason
+    """
+    problems = []
+    if not isinstance(verdict, dict) or not isinstance(checks, dict):
+        return ["verdict and checks must be JSON objects"]
+    v = verdict.get("verdict")
+    vs = (verdict.get("subject") or {}).get("inputs_sha256")
+    cs = checks.get("inputs_sha256")
+    if vs and cs and vs != cs:
+        problems.append(f"stale checks: subject.inputs_sha256 {str(vs)[:12]} != judge_checks inputs_sha256 {str(cs)[:12]} — re-run judge_checks on the current inputs")
+    failed = [c.get("name") for c in (checks.get("checks") or []) if isinstance(c, dict) and c.get("status") == "FAIL"]
+    claims = verdict.get("claims")
+    contradicted = []
+    if claims is not None:
+        if not isinstance(claims, list):
+            problems.append("claims must be a list")
+        else:
+            for i, c in enumerate(claims):
+                if not isinstance(c, dict) or not str(c.get("claim", "")).strip() or not str(c.get("evidence", "")).strip() \
+                        or c.get("status") not in CLAIM_STATUSES:
+                    problems.append(f"claims[{i}] needs claim, evidence and status in {CLAIM_STATUSES}")
+                elif c.get("status") == "contradicted":
+                    contradicted.append(c)
+    if v == "PASS" and failed:
+        problems.append(f"PASS over {len(failed)} FAILed deterministic check(s) {failed} — a judge may not pass what the runner failed")
+    if v == "FAIL" and not failed and not contradicted:
+        problems.append("FAIL without evidence: no FAILed deterministic check and no claim with status 'contradicted' — "
+                        "raise it as a question (questions[]) instead; objections need a cited file and value")
+    prev = verdict.get("previous")
+    if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs \
+            and prev.get("verdict") and prev.get("verdict") != v and not str(verdict.get("change_reason", "")).strip():
+        problems.append(f"verdict changed {prev.get('verdict')} -> {v} on UNCHANGED inputs without change_reason — same files, same verdict (#208 judge loop)")
+    return problems
 
 
 # ----------------------------------------------------------------------------- legacy -> §4 migration
@@ -2069,6 +2350,63 @@ def _selftest():
         man.write_text('{"study": "x", "edited": true}\n')
         check("editing the manifest stales the verdict", not verdict_valid(wv("judge_verdict.json"), man, "judge")["valid"])
 
+        # --- judge_checks: the deterministic runner + the evidence-bound verdict rules
+        jr = root / "jstudy"; (jr / "contracts").mkdir(parents=True); (jr / "phases").mkdir(); (jr / "verdicts").mkdir()
+        jct = {"parameters": {"Cb1": {"bounds": [0.1, 0.2]}}, "optimizer": {"screen_fidelity": "coarse", "target_fidelity": "coarse"},
+               "stop_rules": [{"id": "STOP-A", "type": "target_met", "fidelity": "coarse", "threshold": 0.9, "basis": "0.9 * baseline.objective_coarse"}],
+               "baseline": {"objective_coarse": 1.0}, "bounds_protocol": {"near_bound_frac": 0.05}}
+        (jr / "contracts" / "design.contract.json").write_text(json.dumps(jct))
+        jrows = [{"eval_id": "screen_a", "phase": "screen", "generation": None, "fidelity": "coarse", "params": {"Cb1": 0.15}, "objective": 0.8, "feasible": True, "status": "ok", "job_id": "1_1", "wall_s": 1.0, "case_dir": "s/a", "ts": "2026-10-06T00:00:00Z"},
+                 {"eval_id": "gen00_0", "phase": "optimize", "generation": 0, "fidelity": "coarse", "params": {"Cb1": 0.196}, "objective": 0.85, "feasible": True, "status": "ok", "job_id": "2_0", "wall_s": 1.0, "case_dir": "o/0", "ts": "2026-10-06T00:01:00Z"}]
+        (jr / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in jrows))
+        (jr / "phases" / "screen_result.json").write_text(json.dumps({"phase": "screen", "producer": "cfd_worker", "bounds_decision": "kept"}))
+        (jr / "phases" / "optimize_gen00_result.json").write_text(json.dumps({"phase": "optimize_gen00", "producer": "cfd_worker", "bounds_decision": "kept"}))
+        jman = jr / "run_manifest.json"
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "gen00_0", "objective": 0.85}}}))
+        jd = judge_checks(jr, report=None)
+        st = {c["name"]: c["status"] for c in jd["checks"]}
+        check("judge_checks: wrong incumbent -> db_min FAIL", st.get("db_min") == "FAIL" and jd["verdict_floor"] == "FAIL", st)
+        check("judge_checks: stop re-derived PASS, bounds PASS (near-bound row is worse than incumbent), phases PASS",
+              st.get("stop_rederived") == "PASS" and st.get("bounds_report") == "PASS" and st.get("phases_present") == "PASS", st)
+        check("judge_checks file written", (jr / "verdicts" / JUDGE_CHECKS_FILE).is_file())
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}}}))
+        jd2 = judge_checks(jr, report=None)
+        check("judge_checks: correct incumbent -> floor PASS", jd2["verdict_floor"] == "PASS", jd2["summary"])
+        check("inputs_sha256 changes with the manifest", jd["inputs_sha256"] != jd2["inputs_sha256"])
+        jsha = sha256_file(jman)
+
+        def jv(**kw):
+            d = {"schema": 1, "role": "judge", "producer": "cfd_judge", "producer_kind": "subagent", "verdict": "PASS",
+                 "subject": {"manifest_sha256": jsha, "inputs_sha256": jd2["inputs_sha256"]}, "checks_run": ["db_min", "stop_rederived"], "claims": [], "questions": []}
+            d.update(kw); return d
+        chk_path = jr / "verdicts" / JUDGE_CHECKS_FILE
+        check("evidence rule: PASS with clean checks is valid", not verdict_evidence_problems(jv(), jd2))
+        check("evidence rule: PASS over a FAILed check rejected", any("PASS over" in p for p in verdict_evidence_problems(jv(), jd)))
+        nofe = verdict_evidence_problems(jv(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}]), jd2)
+        check("evidence rule: FAIL without failed check or contradicted claim rejected", any("without evidence" in p for p in nofe), nofe)
+        okfe = verdict_evidence_problems(jv(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}],
+                                            claims=[{"claim": "RMSE 2.4e-3", "evidence": "results_db.jsonl: 2.1e-3", "status": "contradicted"}]), jd2)
+        check("evidence rule: FAIL with a contradicted claim accepted", not okfe, okfe)
+        stale = verdict_evidence_problems(jv(subject={"manifest_sha256": jsha, "inputs_sha256": "0" * 64}), jd2)
+        check("evidence rule: stale inputs_sha256 rejected", any("stale checks" in p for p in stale), stale)
+        flip = verdict_evidence_problems(jv(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}],
+                                            claims=[{"claim": "c", "evidence": "e", "status": "contradicted"}],
+                                            previous={"verdict": "PASS", "inputs_sha256": jd2["inputs_sha256"]}), jd2)
+        check("idempotence: flipped verdict on unchanged inputs without change_reason rejected", any("UNCHANGED" in p for p in flip), flip)
+        check("idempotence: flip with change_reason accepted", not verdict_evidence_problems(jv(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}],
+              claims=[{"claim": "c", "evidence": "e", "status": "contradicted"}], previous={"verdict": "PASS", "inputs_sha256": jd2["inputs_sha256"]}, change_reason="report edited"), jd2))
+        badc = verdict_evidence_problems(jv(claims=[{"claim": "x", "status": "maybe"}]), jd2)
+        check("claims need claim, evidence, status", any("claims[0]" in p for p in badc), badc)
+        (jr / "verdicts" / "judge_verdict.json").write_text(json.dumps(jv()))
+        vv = verdict_valid(jr / "verdicts" / "judge_verdict.json", jman, "judge", require_checks=JUDGE_CAMPAIGN_CHECKS, checks_path=chk_path)
+        check("verdict_valid enforces the checks file when given", vv["valid"], vv)
+        (jr / "verdicts" / "judge_verdict.json").write_text(json.dumps(jv(subject={"manifest_sha256": jsha, "inputs_sha256": "1" * 64})))
+        check("verdict_valid rejects stale checks via checks_path",
+              not verdict_valid(jr / "verdicts" / "judge_verdict.json", jman, "judge", checks_path=chk_path)["valid"])
+        jd3 = judge_checks(jr, report=None)
+        pv = [c for c in jd3["checks"] if c["name"] == "prev_verdict"][0]
+        check("prev_verdict reports the previous verdict and input equality", pv["status"] == "PASS" and pv["found"]["same_inputs"] is False, pv)
+
         # --- migrate the #208 artifacts: the screen row must become the coarse incumbent
         csvp = root / "results.csv"
         csvp.write_text("case_id,source,Cb1,Cb2,Cv1,sigmaNut,Cw2,Cw3,Cs,RMSE,converged,job_id,wall_time_s\n"
@@ -2109,4 +2447,21 @@ def _selftest():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "selftest":
         sys.exit(_selftest())
+    if len(sys.argv) > 2 and sys.argv[1] in ("judge-checks", "judge_checks"):
+        # python campaign_lib.py judge-checks <study_root> [--manifest run_manifest.json] [--report report.md]
+        args = sys.argv[2:]
+        kw = {}
+        if "--manifest" in args:
+            kw["manifest"] = args[args.index("--manifest") + 1]
+        if "--report" in args:
+            kw["report"] = args[args.index("--report") + 1]
+        _doc = judge_checks(args[0], **kw)
+        for _c in _doc["checks"]:
+            print(f"  {_c['status']:4s} {_c['name']:16s} {_c['detail'][:110]}")
+        print(f"judge_checks: {_doc['summary']}  floor={_doc['verdict_floor']}  inputs_sha256={_doc['inputs_sha256'][:12]}  -> {Path(args[0]) / 'verdicts' / JUDGE_CHECKS_FILE}")
+        sys.exit(1 if _doc["verdict_floor"] == "FAIL" else 0)
+    if len(sys.argv) > 2 and sys.argv[1] == "read_db":
+        for _r in read_db(sys.argv[2]):
+            print(json.dumps(_r))
+        sys.exit(0)
     print(__doc__)

@@ -269,9 +269,25 @@ def build(name, defective):
     dump(root / "identifiability_verdict.json", IDENT)
     sha = hashlib.sha256((root / "run_manifest.json").read_bytes()).hexdigest()
     a, j = verdicts(defective, sha)
+    (root / "report.md").write_text(REPORT_DEFECTIVE if defective else REPORT_CORRECTED)
+    # §3.1: the deterministic runner's file. Both twins get one (built by the real library); the corrected
+    # twin's judge verdict carries the claim table, questions and the matching inputs_sha256; the defective
+    # twin's verdict (cosolver-written, stale, PASS over FAILed checks) must trip JUDGECHECKS.
+    sys.path.insert(0, str(HERE.parent))
+    import campaign_lib  # noqa: E402
+    cdoc = campaign_lib.judge_checks(root, report="report.md")
+    if not defective:
+        j["subject"]["inputs_sha256"] = cdoc["inputs_sha256"]
+        j["claims"] = [
+            {"claim": "incumbent at target (fine) fidelity is confirm_gen01_03 with Cf-RMSE 2.2810e-3", "evidence": "results_db.jsonl: confirm_gen01_03 objective 2.2810e-3, fidelity fine, feasible", "status": "verified"},
+            {"claim": "5 of 7 coefficients jointly identifiable", "evidence": "identifiability_verdict.json: active_vars_modelled has 5 entries", "status": "verified"},
+            {"claim": "the gain is curve-shape, not topology", "evidence": "no reattachment field in results_db or phases/", "status": "unverifiable"}]
+        j["questions"] = ["Record the reattachment position of the incumbent in phases/confirm_result.json so the topology claim can be checked."]
+        j["previous"] = {"verdict": None, "produced_at": None, "inputs_sha256": None}
+        j["change_reason"] = None
+        j["checks_run"] = ["judge_checks"] + [c for c in j.get("checks_run", []) if c != "judge_checks"]
     dump(root / "verdicts" / "analyst_verdict.json", a)
     dump(root / "verdicts" / "judge_verdict.json", j)
-    (root / "report.md").write_text(REPORT_DEFECTIVE if defective else REPORT_CORRECTED)
     (root / "plots").mkdir()
     (root / "plots" / "cf_rmse_history.png").write_bytes(b"\x89PNG\r\n\x1a\n fixture placeholder\n")
     if not defective:

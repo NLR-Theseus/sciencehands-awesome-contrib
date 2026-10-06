@@ -162,3 +162,13 @@ judge checks prose identifiability claims against.
 | reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
 
 A gate that cannot find `STATE.json` says so and continues; STATE is for agents, gates read the artifacts directly.
+
+## The judge is two layers (spec §3.1)
+1. **Code first:** `python3 <tools>/campaign_lib.py judge-checks <STUDY_ROOT> --report <report>` writes
+   `verdicts/judge_checks.json` (db_min, screen_rows, stop_rederived, bounds_report, phases_present, ident_claims,
+   lockbox, provenance, prev_verdict; `inputs_sha256`; `verdict_floor`). Seconds, no tokens, no re-run of any solver.
+2. **Then the referee:** the judge writes `claims[]` (claim → file: value → verified | contradicted | unverifiable) and
+   `questions[]`, copies `inputs_sha256` into `subject`, and records the `previous` verdict.
+**Evidence rule:** FAIL only on a FAILed check or a `contradicted` claim with its cited value; everything else is a
+question. PASS over a FAILed check is refused. Same inputs, same verdict (a flip needs `change_reason`). The lead
+hands the judge only STUDY_ROOT and re-invokes it only when `inputs_sha256` changed. Gate row `JUDGECHECKS` enforces all of this.

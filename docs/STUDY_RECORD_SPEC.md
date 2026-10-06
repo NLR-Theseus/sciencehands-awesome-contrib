@@ -161,6 +161,61 @@ Rules:
   A stale verdict is not a verdict; the lead re-runs the role.
 - The judge's `checks_run` must include `db_min` and `stop_rederived` for a campaign deliverable.
 
+### 3.1 The judge is two layers: a deterministic runner, then an evidence-bound referee
+
+**Layer 1, code.** Before judging, the judge runs `python <tools>/campaign_lib.py judge-checks <STUDY_ROOT>
+[--report <report>]`, which recomputes everything that is arithmetic on existing files and writes
+`verdicts/judge_checks.json`:
+
+```json
+{
+  "schema": 1, "producer": "campaign_lib.judge_checks", "produced_at": "2026-10-06T10:00:00Z",
+  "inputs_sha256": "7c1d...a0",
+  "inputs": {"manifest": "3b1f...", "results_db": "9a0c...", "contract": "...", "identifiability": "...", "report": "...", "phases": {"screen_result.json": "..."}},
+  "checks": [
+    {"name": "db_min", "status": "FAIL", "found": {"eval_id": "screen_morris_06", "objective": 0.0021303, "fidelity": "coarse"},
+     "claimed": {"eval_id": "gen01_02", "objective": 0.0024179}, "detail": "campaign_result.best is NOT the results_db minimum ..."},
+    {"name": "stop_rederived", "status": "PASS", "found": {"stop": true, "rule_id": "STOP-A"}, "claimed": "STOP-A", "detail": "..."}
+  ],
+  "summary": {"PASS": 6, "FAIL": 1, "WARN": 0, "SKIP": 2},
+  "verdict_floor": "FAIL"
+}
+```
+
+Checks: `manifest`, `db_min`, `screen_rows`, `stop_rederived`, `bounds_report`, `phases_present`,
+`ident_claims`, `lockbox`, `provenance` (job ids vs `sacct`, SKIP where unavailable), `prev_verdict`. No
+simulation is re-run: a confirmation run is a contract phase, never a judge action. The runner costs seconds and
+no tokens; the judge reads one small JSON instead of the raw logs.
+
+**Layer 2, the LLM as referee.** Its inputs are the checks file, the contract and verdict files, and the
+report. It writes a **claim table** and **questions** into the verdict:
+
+```json
+  "subject": {"manifest_sha256": "3b1f...", "results_db_sha256": "9a0c...", "inputs_sha256": "7c1d...a0", "commit": "0b552fd"},
+  "claims": [
+    {"claim": "calibrated Cf-RMSE 2.4314e-3 (fine)", "evidence": "results_db.jsonl confirm_gen01_03 objective 2.4314e-3", "status": "verified"},
+    {"claim": "reattachment moved to 5.1H", "evidence": "no reattachment field in results_db or phases/", "status": "unverifiable"}
+  ],
+  "questions": ["Why was gen01 stopped at coarse fidelity before the fine confirmation of gen01_02?"],
+  "previous": {"verdict": "PASS", "produced_at": "2026-10-03T06:32:00Z", "inputs_sha256": "7c1d...a0"},
+  "change_reason": null
+```
+
+**Evidence-bound rules (gate row `JUDGECHECKS`, library `verdict_evidence_problems`):**
+- `subject.inputs_sha256` equals the checks file's `inputs_sha256`; otherwise the checks are stale for this verdict.
+- A `PASS` over a `FAIL`ed deterministic check is refused.
+- A `FAIL` needs evidence: a `FAIL`ed check, or a claim with status `contradicted` citing the file and value.
+  Anything else the judge objects to goes into `questions[]` for the lead's next turn; it is not a failure.
+- `claims[]` entries carry `claim`, `evidence` and a status in {`verified`, `contradicted`, `unverifiable`}.
+  `unverifiable` is not `contradicted`: a sentence the files cannot confirm is a question, not a defect.
+- **Idempotence:** the judge records the previous verdict in `previous`; a changed outcome on unchanged
+  `inputs_sha256` needs a `change_reason`. Same files, same verdict.
+- **Fixed framing and budget:** the lead hands the judge only `STUDY_ROOT`; the task text comes from the
+  manifest's `task_verbatim`. One pass per invocation; the lead re-invokes the judge only when
+  `inputs_sha256` changed (`campaign_lib.judge_checks` reports `prev_verdict.same_inputs`).
+
+Legacy tolerance: a verdict without `judge_checks.json` WARNs (pre-runner study); present but inconsistent FAILs.
+
 ---
 
 ## 4. results_db.jsonl
@@ -295,7 +350,7 @@ refuses to start without the previous phase's file (`campaign_lib.require_phase`
 | campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale |
-| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable |
+| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, or a flipped verdict on unchanged inputs without `change_reason` (§3.1); WARN when the runner file is absent |
 | reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
 
 Existing rows are unchanged. A gate that cannot find `STATE.json` says so and continues; STATE is for agents,

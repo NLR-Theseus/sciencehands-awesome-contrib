@@ -228,3 +228,9 @@ probes, failure-rate alarms, resume) · `opt-problem-triage` (the identifiabilit
 (screen design, identifiability, CMA-ES ask/tell — delegates incumbent/stop_check/bound_report to this library) ·
 `docs/STUDY_RECORD_SPEC.md` (the file contract these functions implement; `gate.sh` rows TOOLS CAMPCONTRACT
 CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDENTCLAIM read the same files)
+
+## Judge runner (spec §3.1)
+`campaign_lib.judge_checks(study_root, manifest="run_manifest.json", report=None)` / CLI
+`python3 campaign_lib.py judge-checks <study_root> [--report report.md]` → `verdicts/judge_checks.json`, exit 1 when the
+floor is FAIL. `verdict_evidence_problems(verdict, checks)` and `verdict_valid(..., checks_path=...)` apply the
+evidence-bound rules (stale inputs, PASS over FAIL, FAIL without evidence, malformed claims, silent flips).

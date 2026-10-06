@@ -11,6 +11,7 @@
 #                     deliverable   VERDICTS FAIL (cosolver-written judge, stale sha) + JUDGECHECKS FAIL
 #                     reportcheck   IDENTCLAIM FAIL (claims all 7 jointly identifiable; verdict modelled 5)
 #   study_corrected : plancheck, campaigncheck, deliverable all GATE PASS; the three rows above PASS; IDENTCLAIM PASS
+#                     JUDGECHECKS PASS with verdicts/judge_checks.json present (§3.1: inputs sha matches, no PASS over a FAILed check, claims[] present)
 # The fixtures are COPIED to a temp dir first (the gate writes *_verdict.json next to the manifest) and the corrected
 # twin's verdict shas are re-stamped from the copied manifest so a checkout's line-ending policy cannot fake a stale verdict.
 set -uo pipefail
@@ -28,6 +29,18 @@ for role in ("analyst", "judge"):
     d = json.load(open(p)); d["subject"]["manifest_sha256"] = sha
     json.dump(d, open(p, "w"), indent=2, sort_keys=True)
 print(f"re-stamped corrected verdicts with manifest sha {sha[:12]}")
+# §3.1: re-run the deterministic runner on the COPY (its inputs_sha256 covers the copied bytes) and stamp it into the judge verdict
+PY
+python3 - "$TMP/study_corrected" "$HERE/.." <<'PY'
+import json, os, sys
+root, libdir = sys.argv[1], sys.argv[2]
+sys.path.insert(0, libdir)
+import campaign_lib
+doc = campaign_lib.judge_checks(root, report="report.md")
+p = os.path.join(root, "verdicts", "judge_verdict.json")
+d = json.load(open(p)); d.setdefault("subject", {})["inputs_sha256"] = doc["inputs_sha256"]
+json.dump(d, open(p, "w"), indent=2, sort_keys=True)
+print(f"judge_checks on the corrected copy: {doc['summary']} floor={doc['verdict_floor']}; verdict stamped with inputs {doc['inputs_sha256'][:12]}")
 PY
 
 FAILS=0
