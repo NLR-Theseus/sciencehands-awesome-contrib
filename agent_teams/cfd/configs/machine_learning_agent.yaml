@@ -23,7 +23,7 @@ consult_on: any modeling work even when it looks small---supervised prediction, 
 known_limitations: does not tune parameters-only handles form, 
 
 # --- capability overlay ---
-prompt: identity_classes/machine_learning_agent.j2
+prompt: identity_classes/v1.0.0.machine_learning_agent.j2
 
 
 openhands_tools:

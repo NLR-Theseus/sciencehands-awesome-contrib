@@ -9,7 +9,7 @@ consult_on: data cleaning, statistics, modeling, visualization, reproducible ana
 known_limitations: not a CFD specialist; defers simulation/HPC execution to the CFD sub-agents
 
 # --- capability overlay ---
-prompt: identity_classes/data_analysis_agent.j2
+prompt: identity_classes/v1.0.0.data_analysis_agent.j2
 # A Data Analysis Agent writes and runs code, so it KEEPS the base cosolver `coding`
 # guidance. It is a leaf specialist: it does the analysis itself and must NOT
 # sub-delegate, so drop the base `delegate` tool.

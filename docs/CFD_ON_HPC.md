@@ -105,7 +105,7 @@ cosolver_subagents:
 `172.17.0.1` is the **Docker host gateway** — how the cosolver's agent-server container
 reaches the FoamAgent container on the host. At runtime the tools appear to the cfd_worker
 as `foam_agent_plan`, `foam_agent_input_writer`, … The exact call shapes the cfd_worker uses
-are documented in `sciencehands/agents/prompts/cosolver/cfd_worker_system_prompt.j2` (§2).
+are documented in `sciencehands/agents/prompts/cosolver/v1.0.0.cfd_worker_system_prompt.j2` (§2).
 
 ---
 

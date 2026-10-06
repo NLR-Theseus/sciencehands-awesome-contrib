@@ -7,10 +7,10 @@ shared: &shared
   system_prompt:
     filename: v1.0.0.system_prompt.j2
     kwargs:
-      coding_filename: coding.j2
-      github_research_filename: github_research.j2
-      version_control_filename: version_control.j2
-      communication_filename: communication.j2
+      coding_filename: v1.0.0.coding.j2
+      github_research_filename: v1.0.0.github_research.j2
+      version_control_filename: v1.0.0.version_control.j2
+      communication_filename: v1.0.0.communication.j2
   skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal

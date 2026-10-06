@@ -24,7 +24,7 @@ consult_on: any significant plan before execution
 known_limitations: cannot comment on the utility or effectiveness of the plan itself
 
 # --- capability overlay ---
-prompt: identity_classes/plan_verifier_agent.j2
+prompt: identity_classes/v1.0.0.plan_verifier_agent.j2
 
 # A Plan Verifier Agent is a leaf specialist: it reads, synthesizes, and writes a report.
 # It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
