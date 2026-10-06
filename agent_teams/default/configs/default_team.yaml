@@ -5,12 +5,12 @@ shared: &shared
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
   system_prompt:
-    filename: v1.0.0.system_prompt.j2
+    filename: system_prompt.aa.j2
     kwargs:
-      coding_filename: v1.0.0.coding.j2
-      github_research_filename: v1.0.0.github_research.j2
-      version_control_filename: v1.0.0.version_control.j2
-      communication_filename: v1.0.0.communication.j2
+      coding_filename: coding.aa.j2
+      github_research_filename: github_research.aa.j2
+      version_control_filename: version_control.aa.j2
+      communication_filename: communication.aa.j2
   skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal

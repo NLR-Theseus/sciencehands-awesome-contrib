@@ -5,7 +5,7 @@ consult_on: Any CFD/OpenFoam task
 known_limitations: 
 
 
-prompt: identity_classes/v1.0.0.cfd_scientist_agent.j2
+prompt: identity_classes/cfd_scientist_agent.aa.j2
 
 # Optional LiteLLM aliases. Identity classes may override either field.
 #model: litellm_proxy/gpt-5-mini
