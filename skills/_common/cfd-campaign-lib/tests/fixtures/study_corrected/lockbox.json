@@ -1,0 +1,24 @@
+{
+  "allowed_phases": [
+    "baseline_check",
+    "final"
+  ],
+  "contacts": [
+    {
+      "by": "operator",
+      "cases": [
+        "alpha_05_4071_2024",
+        "alpha_15_13929_4048"
+      ],
+      "phase": "baseline_check",
+      "purpose": "stock baseline pipeline check",
+      "when": "2026-10-02T21:00:00Z"
+    }
+  ],
+  "max_contacts": 2,
+  "schema": 1,
+  "test_cases": [
+    "alpha_05_4071_2024",
+    "alpha_15_13929_4048"
+  ]
+}

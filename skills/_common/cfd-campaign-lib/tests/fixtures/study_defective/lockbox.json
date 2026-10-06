@@ -1,0 +1,41 @@
+{
+  "allowed_phases": [
+    "baseline_check",
+    "final"
+  ],
+  "contacts": [
+    {
+      "by": "lead",
+      "cases": [
+        "alpha_05_4071_2024"
+      ],
+      "phase": "optimize",
+      "purpose": "peek",
+      "when": "2026-10-03T06:32:00Z"
+    },
+    {
+      "by": "lead",
+      "cases": [
+        "alpha_05_4071_2024"
+      ],
+      "phase": "optimize",
+      "purpose": "peek",
+      "when": "2026-10-03T06:32:00Z"
+    },
+    {
+      "by": "lead",
+      "cases": [
+        "alpha_05_4071_2024"
+      ],
+      "phase": "optimize",
+      "purpose": "peek",
+      "when": "2026-10-03T06:32:00Z"
+    }
+  ],
+  "max_contacts": 2,
+  "schema": 1,
+  "test_cases": [
+    "alpha_05_4071_2024",
+    "alpha_15_13929_4048"
+  ]
+}

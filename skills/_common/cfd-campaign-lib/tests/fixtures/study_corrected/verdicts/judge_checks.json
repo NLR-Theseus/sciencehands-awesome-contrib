@@ -105,6 +105,16 @@
       "status": "PASS"
     },
     {
+      "claimed": 2,
+      "detail": "test-set contacts within budget; no DB row touched a test case outside the allowed phases",
+      "found": {
+        "contacts": 1,
+        "violations": []
+      },
+      "name": "lockbox",
+      "status": "PASS"
+    },
+    {
       "claimed": null,
       "detail": "sacct not available on this host; run the checks on the cluster to verify job ids",
       "found": 5,
@@ -143,13 +153,13 @@
   "inputs_sha256": "ad0ad2cbc2f38000c71c9ec7c075f09e6f119074163275e29db7b8c6b838b506",
   "is_campaign": true,
   "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected/run_manifest.json",
-  "produced_at": "2026-10-06T21:01:34Z",
+  "produced_at": "2026-10-06T21:22:41Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
   "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected",
   "summary": {
     "FAIL": 0,
-    "PASS": 6,
+    "PASS": 7,
     "SKIP": 3,
     "WARN": 1
   },

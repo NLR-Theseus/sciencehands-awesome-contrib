@@ -83,6 +83,16 @@
       "status": "FAIL"
     },
     {
+      "claimed": 2,
+      "detail": "test-set contacts EXCEED the lockbox budget; ",
+      "found": {
+        "contacts": 3,
+        "violations": []
+      },
+      "name": "lockbox",
+      "status": "FAIL"
+    },
+    {
       "claimed": null,
       "detail": "sacct not available on this host; run the checks on the cluster to verify job ids",
       "found": 4,
@@ -120,12 +130,12 @@
   "inputs_sha256": "fafb70cf6fc863a27f00cc183d8c2f85eb90db669955dd037ffb62e823b55f46",
   "is_campaign": true,
   "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective/run_manifest.json",
-  "produced_at": "2026-10-06T21:01:34Z",
+  "produced_at": "2026-10-06T21:22:41Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
   "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective",
   "summary": {
-    "FAIL": 4,
+    "FAIL": 5,
     "PASS": 3,
     "SKIP": 3,
     "WARN": 0

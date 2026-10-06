@@ -1389,6 +1389,266 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
     return {"valid": not problems, "problems": problems, "verdict": d}
 
 
+# ----------------------------------------------------------------------------- §3c lockbox.json (held-out test set discipline)
+LOCKBOX_FILE = "lockbox.json"
+
+
+def lockbox_read(study_root):
+    p = Path(study_root) / LOCKBOX_FILE
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def lockbox_init(study_root, max_contacts, test_cases=(), allowed_phases=("baseline_check", "final")):
+    """Create lockbox.json once: the study's test-contact budget, the test case names, the phases allowed to touch them."""
+    p = Path(study_root) / LOCKBOX_FILE
+    if p.is_file():
+        raise CampaignError(f"{p} exists — the lockbox is created once and only appended to")
+    if not isinstance(max_contacts, int) or isinstance(max_contacts, bool) or max_contacts < 1:
+        raise CampaignError("max_contacts must be a positive int")
+    doc = {"schema": SCHEMA_VERSION, "max_contacts": max_contacts, "test_cases": sorted(set(map(str, test_cases))),
+           "allowed_phases": list(allowed_phases), "contacts": []}
+    return _write_json_atomic(p, doc)
+
+
+def lockbox_record(study_root, purpose, cases, by, phase):
+    """Append ONE test-set contact. Refuses (raises) when the budget would be exceeded or the phase is not allowed:
+    the lead must stop, not record and continue. Returns the updated document."""
+    doc = lockbox_read(study_root)
+    if not isinstance(doc, dict):
+        raise CampaignError(f"no {LOCKBOX_FILE} in {study_root} — lockbox_init first")
+    if phase not in (doc.get("allowed_phases") or []):
+        raise CampaignError(f"phase {phase!r} may not touch the test set (allowed: {doc.get('allowed_phases')})")
+    if len(doc.get("contacts") or []) >= int(doc.get("max_contacts", 0)):
+        raise CampaignError(f"lockbox budget exhausted: {len(doc['contacts'])} of {doc['max_contacts']} contacts used — no further test-set contact")
+    if not str(purpose).strip() or not str(by).strip():
+        raise CampaignError("purpose and by are required")
+    doc.setdefault("contacts", []).append({"when": _utcnow(), "purpose": str(purpose), "by": str(by), "phase": phase,
+                                           "cases": sorted(set(map(str, cases)))})
+    _write_json_atomic(Path(study_root) / LOCKBOX_FILE, doc)
+    return doc
+
+
+def lockbox_violations(doc, db_rows):
+    """DB rows that touched a test case outside the allowed phases: [{eval_id, phase, case_dir, test_case}]."""
+    if not isinstance(doc, dict):
+        return []
+    tests = [str(t) for t in (doc.get("test_cases") or [])]
+    allowed = set(doc.get("allowed_phases") or [])
+    out = []
+    for r in db_rows:
+        hay = f"{r.get('case_dir', '')} {r.get('eval_id', '')}"
+        for t in tests:
+            if t and t in hay and r.get("phase") not in allowed:
+                out.append({"eval_id": r.get("eval_id"), "phase": r.get("phase"), "case_dir": r.get("case_dir"), "test_case": t})
+    return out
+
+
+# ----------------------------------------------------------------------------- §4b generation driver (the loop is code)
+# One generation = stage candidates, run them as ONE Slurm job array, harvest scores, append DB rows, tell the
+# optimizer, clean the run directories, checkpoint. The optimizer (ask/tell) lives in tuning_lib; this loop is
+# optimizer-agnostic and resumable: a checkpoint is written after submit and after harvest, so a job that dies at a
+# wall limit (September: 5 generations, then nothing) resumes from the pending array instead of starting over.
+CHECKPOINT_FILE = "optimizer/loop_checkpoint.json"
+_CD_KEYS = ("startFrom", "startTime", "endTime", "writeInterval", "purgeWrite", "stopAt")
+
+
+def set_controldict(path, **entries):
+    """Set/insert simple scalar controlDict entries (startFrom, startTime, endTime, writeInterval, purgeWrite)."""
+    p = Path(path)
+    txt = p.read_text()
+    for k, v in entries.items():
+        if k not in _CD_KEYS:
+            raise CampaignError(f"set_controldict: {k!r} not in {_CD_KEYS}")
+        pat = re.compile(r"^(\s*)" + re.escape(k) + r"\s+[^;]+;", re.M)
+        if pat.search(txt):
+            txt = pat.sub(lambda m: f"{m.group(1)}{k} {v};", txt, count=1)
+        else:
+            txt = txt.rstrip("\n") + f"\n{k} {v};\n"
+    p.write_text(txt)
+    return str(p)
+
+
+def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None):
+    """Copy a validated case and its converged solution, then run `sweeps` more iterations from it.
+
+    base_case/{0,constant,system,caseDef,fieldDef} and base_case/<converged_time>/ are copied; controlDict gets
+    startFrom latestTime, endTime = converged_time + sweeps, writeInterval = sweeps, purgeWrite 1. `apply_fn(dst)` (if
+    given) writes the candidate's parameters into the copy. Validity of the warm-start proxy is a per-model question:
+    September validated 2500 sweeps against full convergence for one model direction (Spearman 1.0); re-validate for
+    a new model before trusting it.
+    """
+    import shutil
+    base, dst = Path(base_case), Path(dst)
+    if dst.exists():
+        raise CampaignError(f"{dst} exists — stage into a fresh directory")
+    if not (base / str(converged_time)).is_dir():
+        raise CampaignError(f"{base}/{converged_time} missing — no converged state to warm-start from")
+    dst.mkdir(parents=True)
+    for sub in ("0", "constant", "system", "caseDef", "fieldDef", str(converged_time)):
+        src = base / sub
+        if src.is_dir():
+            shutil.copytree(src, dst / sub, symlinks=False)
+        elif src.is_file():
+            shutil.copy2(src, dst / sub)
+    t0 = float(converged_time)
+    end = int(t0 + sweeps) if float(t0 + sweeps).is_integer() else t0 + sweeps
+    set_controldict(dst / "system" / "controlDict", startFrom="latestTime", endTime=end, writeInterval=sweeps, purgeWrite=1)
+    if apply_fn is not None:
+        apply_fn(dst)
+    return str(dst)
+
+
+def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, partition=None, time_limit="02:00:00",
+                       cpus_per_task=1, env_lines=(), post_cmd=None, cleanup=True, keep=("log.simpleFoam", "score.json")):
+    """Write ONE Slurm job-array script running `run_cmd` in each case dir (array index = position), then `post_cmd`
+    (e.g. the scorer writing score.json), then an optional cleanup that deletes time and processor directories but
+    keeps `keep` (the file-count quota is the silent killer of long campaigns). Returns the script path."""
+    if not case_dirs:
+        raise CampaignError("write_array_script: no case dirs")
+    lines = ["#!/usr/bin/env bash", f"#SBATCH --job-name={job_name}", f"#SBATCH --array=0-{len(case_dirs) - 1}",
+             f"#SBATCH --time={time_limit}", f"#SBATCH --cpus-per-task={int(cpus_per_task)}", "#SBATCH --output=%x_%A_%a.out"]
+    if account:
+        lines.append(f"#SBATCH --account={account}")
+    if partition:
+        lines.append(f"#SBATCH --partition={partition}")
+    lines += ["set -uo pipefail", *env_lines, "CASES=(" + " ".join(f'"{Path(c).resolve()}"' for c in case_dirs) + ")",
+              'cd "${CASES[$SLURM_ARRAY_TASK_ID]}" || exit 2', f"{run_cmd}", "rc=$?"]
+    if post_cmd:
+        lines.append(f"{post_cmd} || true")
+    if cleanup:
+        keep_expr = " ".join(f"! -name '{k}'" for k in keep)
+        lines += ["# cleanup: drop time/processor dirs, keep logs + score (file-count quota)",
+                  "for d in [0-9]* processor*; do [ -d \"$d\" ] && [ \"$d\" != \"0\" ] && rm -rf -- \"$d\"; done",
+                  f"find . -maxdepth 1 -type f {keep_expr} ! -name 'log.*' ! -name '*.json' -delete 2>/dev/null || true"]
+    lines.append("exit $rc")
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(lines) + "\n")
+    os.chmod(p, 0o755)
+    return str(p)
+
+
+def submit_array(script, submit_fn=None):
+    """sbatch --parsable <script> -> job id (string). `submit_fn(script)` injects a fake for tests."""
+    if submit_fn is not None:
+        return str(submit_fn(script))
+    import subprocess
+    out = subprocess.run(["sbatch", "--parsable", str(script)], capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        raise CampaignError(f"sbatch failed: {out.stderr.strip()[-300:]}")
+    return out.stdout.strip().split(";")[0]
+
+
+_TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE"}
+
+
+def array_states(job_id, poll_fn=None):
+    """{task_index: STATE} for an array job via sacct; `poll_fn(job_id)` injects a fake."""
+    if poll_fn is not None:
+        return dict(poll_fn(job_id))
+    import subprocess
+    out = subprocess.run(["sacct", "-j", str(job_id), "-n", "-X", "-P", "-o", "JobID,State"], capture_output=True, text=True, timeout=60).stdout
+    states = {}
+    for ln in out.splitlines():
+        jid, _, st = ln.partition("|")
+        m = re.fullmatch(r"\d+_(\d+)", jid.strip())
+        if m:
+            states[int(m.group(1))] = st.strip().split()[0]
+    return states
+
+
+def wait_array(job_id, n_tasks, *, poll_fn=None, interval_s=60, deadline_s=None, sleep_fn=None):
+    """Block until every array task is terminal (or `deadline_s` passes). Returns {"done": bool, "states": {...}}."""
+    import time
+    sleep = sleep_fn or time.sleep
+    t0 = time.time()
+    while True:
+        st = array_states(job_id, poll_fn)
+        if len(st) >= n_tasks and all(s in _TERMINAL for s in st.values()):
+            return {"done": True, "states": st}
+        if deadline_s is not None and time.time() - t0 >= deadline_s:
+            return {"done": False, "states": st}
+        sleep(interval_s)
+
+
+def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
+    """Per-case {objective, feasible, status} from <case>/score.json; a missing/invalid file is an honest failed row."""
+    out = []
+    for c in case_dirs:
+        p = Path(c) / score_file
+        try:
+            d = json.loads(p.read_text())
+            v = d.get(key)
+            if _is_finite(v):
+                out.append({"case_dir": str(c), "objective": float(v), "feasible": bool(d.get("feasible", True)), "status": "ok", "wall_s": d.get("wall_s")})
+            else:
+                out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed", "wall_s": d.get("wall_s")})
+        except Exception:  # noqa: BLE001
+            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed", "wall_s": None})
+    return out
+
+
+def checkpoint_read(study_root):
+    p = Path(study_root) / CHECKPOINT_FILE
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def checkpoint_write(study_root, doc):
+    doc = dict(doc)
+    doc["schema"] = SCHEMA_VERSION
+    doc["updated_at"] = _utcnow()
+    return _write_json_atomic(Path(study_root) / CHECKPOINT_FILE, doc)
+
+
+def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, run_cmd, job_name, score_fn=None,
+                   post_cmd=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, deadline_s=None,
+                   array_kwargs=None, phase="optimize", eval_prefix=None):
+    """Run ONE generation end to end, resumably.
+
+    candidates  -- list of (eval_id, params); eval_prefix (default f"gen{generation:02d}_") names them when eval_id is None
+    stage_fn    -- stage_fn(study_root, eval_id, params) -> case_dir (e.g. warm_start_case + apply parameters)
+    run_cmd     -- shell command run inside each case dir by the array task (e.g. "simpleFoam > log.simpleFoam 2>&1")
+    post_cmd    -- shell command writing <case>/score.json (the scorer); or score_fn(case_dir) -> dict instead
+    Checkpoint protocol: {"generation", "job_id", "eval_ids", "case_dirs", "status": staged|submitted|harvested}. Call
+    again after an interruption: a "submitted" checkpoint waits on the SAME job id instead of re-staging; a
+    "harvested" one returns immediately. Returns {"status", "rows", "states", "job_id"}; rows are appended to the DB.
+    """
+    root = Path(study_root)
+    prefix = eval_prefix or f"gen{generation:02d}_"
+    ck = checkpoint_read(root)
+    if ck and ck.get("generation") == generation and ck.get("status") == "harvested":
+        return {"status": "harvested", "rows": ck.get("rows", []), "states": ck.get("states", {}), "job_id": ck.get("job_id")}
+    if ck and ck.get("generation") == generation and ck.get("status") == "submitted":
+        eval_ids, case_dirs, job_id = ck["eval_ids"], ck["case_dirs"], ck["job_id"]
+        params_by_id = {e: p for e, p in zip(eval_ids, ck["params"])}
+    else:
+        eval_ids, case_dirs, params_by_id = [], [], {}
+        for i, (eid, params) in enumerate(candidates):
+            eid = eid or f"{prefix}{i:02d}"
+            case_dirs.append(stage_fn(root, eid, params)); eval_ids.append(eid); params_by_id[eid] = dict(params)
+        script = write_array_script(root / "optimizer" / f"{job_name}.sh", case_dirs, run_cmd, job_name=job_name,
+                                    post_cmd=post_cmd, **(array_kwargs or {}))
+        job_id = submit_array(script, submit_fn)
+        checkpoint_write(root, {"generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
+                                "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script})
+    res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
+    if not res["done"]:
+        return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
+    scored = [score_fn(c) for c in case_dirs] if score_fn is not None else harvest_scores(case_dirs)
+    rows = []
+    for eid, c, sc in zip(eval_ids, case_dirs, scored):
+        row = {"eval_id": eid, "phase": phase, "generation": generation, "fidelity": fidelity, "params": params_by_id[eid],
+               "objective": sc.get("objective"), "feasible": bool(sc.get("feasible")) and sc.get("objective") is not None,
+               "status": sc.get("status", "ok" if sc.get("objective") is not None else "failed"),
+               "job_id": f"{job_id}_{eval_ids.index(eid)}", "wall_s": sc.get("wall_s"), "case_dir": str(c), "ts": _utcnow()}
+        if row["status"] == "failed":
+            row["objective"], row["feasible"] = None, False
+        db_append(root / "results_db.jsonl", row); rows.append(row)
+    checkpoint_write(root, {"generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
+                            "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"]})
+    return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
+
+
 # ----------------------------------------------------------------------------- §3b judge_checks.json (deterministic judge runner)
 # The judge's arithmetic is code; the LLM judge interprets. Everything that can be recomputed from files
 # is recomputed here, once, for free, and written to verdicts/judge_checks.json. The judge then writes a
@@ -1572,12 +1832,16 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                 detail=f"report claims {over} jointly identifiable but the verdict modelled {len(modelled)}" if over
                 else "no identifiability claim exceeds what the verdict modelled")
 
-    lb = _json_or_none(root / "lockbox.json")
+    lb = _json_or_none(root / LOCKBOX_FILE)
     if isinstance(lb, dict):
         n = len(lb.get("contacts") or []); mx = lb.get("max_contacts")
-        ok = mx is None or n <= mx
-        add("lockbox", "PASS" if ok else "FAIL", found=n, claimed=mx,
-            detail="test-set contacts within the lockbox budget" if ok else "test-set contacts EXCEED the lockbox budget")
+        viol = lockbox_violations(lb, rows)
+        ok = (mx is None or n <= mx) and not viol
+        add("lockbox", "PASS" if ok else "FAIL", found={"contacts": n, "violations": viol[:5]}, claimed=mx,
+            detail="test-set contacts within budget; no DB row touched a test case outside the allowed phases" if ok else
+            ("test-set contacts EXCEED the lockbox budget; " if (mx is not None and n > mx) else "") + (f"{len(viol)} DB row(s) touched a test case outside allowed phases" if viol else ""))
+    elif lb == "INVALID":
+        add("lockbox", "FAIL", detail="lockbox.json is not valid JSON")
 
     jobs = sorted({str(r.get("job_id")).split("_")[0] for r in rows if r.get("job_id")})
     if jobs:
@@ -2462,6 +2726,58 @@ def _selftest():
         jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}}}))
         st7 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
         check("metric_recompute SKIP without a recipe", st7["metric_recompute"]["status"] == "SKIP")
+        # --- lockbox: init once, record within budget and allowed phase, refuse otherwise, detect violations
+        lr = root / "lstudy"; lr.mkdir()
+        lockbox_init(lr, 2, test_cases=["alpha_05_4071_2024", "AR_1_Ret_360"], allowed_phases=["baseline_check", "final"])
+        check("lockbox init refuses a second init", raises(lambda: lockbox_init(lr, 2)))
+        lockbox_record(lr, "baseline check", ["alpha_05_4071_2024"], "operator", "baseline_check")
+        check("lockbox refuses a disallowed phase", raises(lambda: lockbox_record(lr, "peek", ["AR_1_Ret_360"], "lead", "optimize")))
+        lockbox_record(lr, "final submission", ["alpha_05_4071_2024", "AR_1_Ret_360"], "lead", "final")
+        check("lockbox refuses beyond the budget", raises(lambda: lockbox_record(lr, "again", ["AR_1_Ret_360"], "lead", "final")))
+        ldoc = lockbox_read(lr)
+        viol = lockbox_violations(ldoc, [{"eval_id": "gen03_02", "phase": "optimize", "case_dir": "runs/gen03/AR_1_Ret_360"},
+                                         {"eval_id": "final_01", "phase": "final", "case_dir": "runs/final/AR_1_Ret_360"}])
+        check("lockbox violation found for a test case in an optimize row only", len(viol) == 1 and viol[0]["eval_id"] == "gen03_02", viol)
+        # --- generation driver: resumable loop with fake Slurm
+        gr = root / "gstudy"; (gr / "optimizer").mkdir(parents=True)
+        base = gr / "base"; (base / "system").mkdir(parents=True); (base / "0").mkdir(); (base / "constant").mkdir(); (base / "20000").mkdir()
+        (base / "system" / "controlDict").write_text("application simpleFoam;\nstartFrom startTime;\nstartTime 0;\nendTime 20000;\nwriteInterval 4000;\n")
+        (base / "20000" / "U").write_text("converged\n")
+        def stage(sr, eid, params):
+            d = warm_start_case(base, 20000, Path(sr) / "runs" / eid, 2500)
+            (Path(d) / "params.json").write_text(json.dumps(params)); return d
+        cd = (gr / "runs" / "x").exists()
+        d0 = stage(gr, "probe", {"c": 1})
+        cdt = (Path(d0) / "system" / "controlDict").read_text()
+        check("warm start: latestTime, endTime 22500, writeInterval 2500, purgeWrite 1",
+              "startFrom latestTime;" in cdt and "endTime 22500;" in cdt and "writeInterval 2500;" in cdt and "purgeWrite 1;" in cdt and (Path(d0) / "20000" / "U").is_file(), cdt)
+        check("warm start refuses an existing dir", raises(lambda: warm_start_case(base, 20000, d0, 2500)))
+        polls = {"n": 0}
+        def fake_submit(script):
+            txt = Path(script).read_text(); assert "#SBATCH --array=0-2" in txt and "rm -rf" in txt; return "4242"
+        def fake_poll(job_id):
+            polls["n"] += 1
+            return {0: "COMPLETED", 1: "COMPLETED", 2: "RUNNING"} if polls["n"] < 2 else {0: "COMPLETED", 1: "FAILED", 2: "COMPLETED"}
+        def fake_score(case_dir):
+            eid = Path(case_dir).name
+            return {"objective": None, "feasible": False, "status": "failed"} if eid.endswith("01") else {"objective": 1.0 + int(eid[-1]), "feasible": True, "status": "ok", "wall_s": 3.0}
+        cands = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
+        r1 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="simpleFoam > log.simpleFoam 2>&1",
+                            job_name="gen00", score_fn=fake_score, submit_fn=fake_submit, poll_fn=fake_poll, sleep_fn=lambda s: None, deadline_s=0)
+        check("driver returns pending when the array is still running (deadline hit)", r1["status"] == "pending" and r1["job_id"] == "4242", r1)
+        ck = checkpoint_read(gr)
+        check("checkpoint recorded the submitted array", ck["status"] == "submitted" and ck["job_id"] == "4242" and len(ck["eval_ids"]) == 3, ck)
+        r2 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="x", job_name="gen00", score_fn=fake_score,
+                            submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("must not resubmit")), poll_fn=fake_poll, sleep_fn=lambda s: None)
+        check("resume waits on the same job and harvests", r2["status"] == "harvested" and len(r2["rows"]) == 3, r2["status"])
+        rows_g = read_db(gr / "results_db.jsonl")
+        check("driver appended 3 §4 rows, failed case honest", len(rows_g) == 3 and rows_g[1]["status"] == "failed" and rows_g[1]["objective"] is None and rows_g[1]["feasible"] is False
+              and rows_g[0]["job_id"] == "4242_0" and rows_g[2]["objective"] == 3.0, rows_g)
+        r3 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="x", job_name="gen00", score_fn=fake_score,
+                            submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("must not resubmit")), poll_fn=fake_poll)
+        check("a harvested generation is idempotent (no re-run, no duplicate rows)", r3["status"] == "harvested" and len(read_db(gr / "results_db.jsonl")) == 3)
+        hs = harvest_scores([d0])
+        check("harvest_scores: missing score.json is an honest failed row", hs[0]["status"] == "failed" and hs[0]["objective"] is None)
         # --- a DB without a campaign manifest is not judged as a campaign
         jman.write_text(json.dumps({"study": "suite-validation-only"}))
         st8 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
@@ -2520,6 +2836,16 @@ if __name__ == "__main__":
             print(f"  {_c['status']:4s} {_c['name']:16s} {_c['detail'][:110]}")
         print(f"judge_checks: {_doc['summary']}  floor={_doc['verdict_floor']}  inputs_sha256={_doc['inputs_sha256'][:12]}  -> {Path(args[0]) / 'verdicts' / JUDGE_CHECKS_FILE}")
         sys.exit(1 if _doc["verdict_floor"] == "FAIL" else 0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-record", "lockbox_record"):
+        # python campaign_lib.py lockbox-record <study_root> --purpose "..." --by <who> --phase <phase> --cases a,b
+        a = sys.argv[2:]
+        def _opt(name, default=None):
+            return a[a.index(name) + 1] if name in a else default
+        doc = lockbox_record(a[0], _opt("--purpose", ""), (_opt("--cases", "") or "").split(",") if _opt("--cases") else [],
+                             _opt("--by", ""), _opt("--phase", ""))
+        print(f"lockbox: {len(doc['contacts'])} of {doc['max_contacts']} contacts used"); sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
+        doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "read_db":
         for _r in read_db(sys.argv[2]):
             print(json.dumps(_r))

@@ -60,14 +60,14 @@ expect_rc() { # expect_rc <0|1>
 echo "================ study_defective (the #208 record) ================"
 D="$TMP/study_defective"
 run "$D" plancheck run_manifest.json;     expect_row CAMPSTOPFID FAIL; expect_row CAMPCONTRACT PASS; expect_row HANDOFFSEQ FAIL; expect_row TOOLS WARN; expect_rc 1
-run "$D" campaigncheck run_manifest.json; expect_row CAMPDBMIN FAIL; expect_row CAMPBOUNDS FAIL; expect_row CAMPPHASES PASS; expect_rc 1
+run "$D" campaigncheck run_manifest.json; expect_row CAMPDBMIN FAIL; expect_row CAMPBOUNDS FAIL; expect_row CAMPPHASES PASS; expect_row CAMPLOCKBOX FAIL; expect_rc 1
 run "$D" deliverable run_manifest.json report.md; expect_row VERDICTS FAIL; expect_row JUDGECHECKS FAIL; expect_row IDENTCLAIM FAIL; expect_rc 1
 
 echo
 echo "================ study_corrected (per docs/STUDY_RECORD_SPEC.md) ================"
 C="$TMP/study_corrected"
 run "$C" plancheck run_manifest.json;     expect_row TOOLS PASS; expect_row CAMPCONTRACT PASS; expect_row CAMPSTOPFID PASS; expect_row HANDOFFSEQ PASS; expect_rc 0
-run "$C" campaigncheck run_manifest.json; expect_row CAMPDBMIN PASS; expect_row CAMPBOUNDS PASS; expect_row CAMPPHASES PASS; expect_rc 0
+run "$C" campaigncheck run_manifest.json; expect_row CAMPDBMIN PASS; expect_row CAMPBOUNDS PASS; expect_row CAMPPHASES PASS; expect_row CAMPLOCKBOX PASS; expect_rc 0
 run "$C" deliverable run_manifest.json report.md; expect_row VERDICTS PASS; expect_row JUDGECHECKS PASS; expect_row IDENTCLAIM PASS; expect_rc 0
 
 echo

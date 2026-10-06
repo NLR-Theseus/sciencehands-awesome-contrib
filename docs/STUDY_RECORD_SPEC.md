@@ -233,9 +233,21 @@ synthetic field) before use; (4) the judge re-implements it independently from t
 implementations agreeing is the evidence; (5) a script that served a verified deliverable is nominated in the run
 card as a candidate library primitive, and a human promotes it.
 
-**`lockbox.json`** (next to the manifest; test-set discipline): `{"schema": 1, "max_contacts": 2, "contacts":
-[{"when": "2026-10-05T21:15:00Z", "purpose": "stock-SST baseline pipeline check", "by": "operator", "cases": ["..."]}]}`.
-The runner's `lockbox` check FAILs when `contacts` exceeds `max_contacts`; the limit is the study's, not a fixed number.
+**`lockbox.json`** (next to the manifest; test-set discipline): `{"schema": 1, "max_contacts": 2, "test_cases": ["..."],
+"allowed_phases": ["baseline_check", "final"], "contacts": [{"when": "2026-10-05T21:15:00Z", "purpose": "stock-SST
+baseline pipeline check", "by": "operator", "phase": "baseline_check", "cases": ["..."]}]}`. Created once with
+`campaign_lib.lockbox_init`; every test-set contact is appended with `lockbox_record` BEFORE the run, which refuses a
+contact beyond the budget or outside an allowed phase (the lead stops; it does not record and continue). The runner's
+`lockbox` check and gate row `CAMPLOCKBOX` FAIL when contacts exceed `max_contacts` or when any results-DB row touched a
+test case (by `case_dir` or `eval_id`) in a phase that is not allowed. The limit is the study's, not a fixed number.
+
+**The generation driver (§4b, `campaign_lib.run_generation`).** One generation is one Slurm job array: stage the
+candidates (`warm_start_case` copies the validated case and its converged solution and sets `startFrom latestTime`,
+`endTime = converged + sweeps`), `write_array_script` (run command, scorer writing `score.json`, cleanup of time and
+processor directories against the file-count quota), `submit_array`, `wait_array`, `harvest_scores`, one §4 row per
+candidate (a missing or invalid score is an honest failed row), checkpoint in `optimizer/loop_checkpoint.json` after
+submit and after harvest. A call after an interruption waits on the SAME job instead of re-staging; a harvested
+generation returns at once. The optimizer's ask/tell (tuning_lib) is the caller; stop rules are `stop_check`.
 
 **`verdicts/run_card.json`.** The judge's cross-run learning capture (what worked, the failure-to-fix trail, confirmed
 anchors with definitions, guidance received, caveats, a curation stub, nominated scripts). It is a separate file: the
@@ -379,6 +391,7 @@ refuses to start without the previous phase's file (`campaign_lib.require_phase`
 | campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |
 | campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
+| campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale |
 | deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, or a flipped verdict on unchanged inputs without `change_reason` (§3.1); WARN when the runner file is absent |
 | reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |

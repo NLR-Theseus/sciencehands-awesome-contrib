@@ -234,3 +234,16 @@ CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDEN
 `python3 campaign_lib.py judge-checks <study_root> [--report report.md]` → `verdicts/judge_checks.json`, exit 1 when the
 floor is FAIL. `verdict_evidence_problems(verdict, checks)` and `verdict_valid(..., checks_path=...)` apply the
 evidence-bound rules (stale inputs, PASS over FAIL, FAIL without evidence, malformed claims, silent flips).
+
+## Lockbox (spec §3.1)
+`lockbox_init(study_root, max_contacts, test_cases, allowed_phases)` once; `lockbox_record(study_root, purpose, cases,
+by, phase)` before every test-set contact (raises beyond budget or outside an allowed phase: stop, do not continue);
+`lockbox_violations(doc, rows)`; CLI `lockbox-record`, `lockbox-status`. Gate row `CAMPLOCKBOX`.
+
+## Generation driver (spec §4b) — the loop is code
+`warm_start_case(base, converged_time, dst, sweeps)`, `write_array_script(...)` (run + scorer + cleanup for the file
+quota), `submit_array`, `wait_array`, `harvest_scores`, and `run_generation(study_root, generation, candidates,
+fidelity=..., stage_fn=..., run_cmd=..., job_name=..., post_cmd|score_fn=...)` which appends §4 rows and checkpoints in
+`optimizer/loop_checkpoint.json`; calling it again after an interruption resumes on the same job. Pair with tuning_lib
+ask/tell and `stop_check`. Warm-start validity is per model: re-validate the sweep count against full convergence
+before trusting it for a new correction (September validated 2500 sweeps for one model direction only).

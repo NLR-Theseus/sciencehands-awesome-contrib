@@ -772,6 +772,21 @@ else:
     emit("CAMPPHASES", not _prob,
          f"{len(_need)} executed phase(s) each have a result file and DB rows: {_need}" if not _prob
          else f"{'; '.join(_prob)} — every executed phase writes phases/<phase>_result.json AND its rows (§7); the next phase refuses to start otherwise (campaign_lib.require_phase)")
+    # --- CAMPLOCKBOX: held-out test set discipline (§3.1 lockbox.json): contacts <= max_contacts, and no DB row touched a
+    # test case outside the allowed phases. Absent file -> WARN (legacy / no held-out set declared).
+    _lbp=os.path.join(_base,"lockbox.json")
+    if not os.path.isfile(_lbp):
+        warn("CAMPLOCKBOX","no lockbox.json next to the manifest — no held-out test-set budget declared (campaign_lib.lockbox_init); required when the study has test cases")
+    else:
+        try: _lb=json.load(open(_lbp))
+        except Exception as e: _lb=None; emit("CAMPLOCKBOX", False, f"lockbox.json not valid JSON: {e}")
+        if isinstance(_lb, dict):
+            _n=len(_lb.get("contacts") or []); _mx=_lb.get("max_contacts"); _tests=[str(t) for t in (_lb.get("test_cases") or [])]; _allowed=set(_lb.get("allowed_phases") or [])
+            _viol=[(r.get("eval_id"), r.get("phase"), t) for r in _rows for t in _tests if t and t in f"{r.get('case_dir','')} {r.get('eval_id','')}" and r.get("phase") not in _allowed]
+            _pr=[]
+            if _mx is not None and _n>_mx: _pr.append(f"{_n} test-set contacts recorded, budget {_mx}")
+            if _viol: _pr.append(f"{len(_viol)} DB row(s) touched a test case outside allowed phases {sorted(_allowed)}: {_viol[:3]}")
+            emit("CAMPLOCKBOX", not _pr, f"{_n} of {_mx} test-set contacts used; no DB row touched a test case outside {sorted(_allowed)}" if not _pr else "; ".join(_pr) + " — a parameter set chosen with any sight of the test cases is not a result (§3.1)")
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"

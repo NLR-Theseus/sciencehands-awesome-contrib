@@ -267,6 +267,11 @@ def build(name, defective):
     dump(root / "handoffs" / "h-001.response.json", {"schema": 1, "id": "h-001", "status": "answered", "contract": "contracts/design.contract.json",
                                                       "pr": "NLR-Theseus/sciencehands-awesome-contrib#211", "answered_at": "2026-10-03T00:40:00Z"})
     dump(root / "identifiability_verdict.json", IDENT)
+    # §3.1 lockbox: the defective twin over-spent its test-set budget; the corrected twin recorded one allowed contact
+    dump(root / "lockbox.json", {"schema": 1, "max_contacts": 2, "test_cases": ["alpha_05_4071_2024", "alpha_15_13929_4048"],
+                                 "allowed_phases": ["baseline_check", "final"],
+                                 "contacts": ([{"when": T["judge"], "purpose": "peek", "by": "lead", "phase": "optimize", "cases": ["alpha_05_4071_2024"]}] * 3) if defective
+                                 else [{"when": "2026-10-02T21:00:00Z", "purpose": "stock baseline pipeline check", "by": "operator", "phase": "baseline_check", "cases": ["alpha_05_4071_2024", "alpha_15_13929_4048"]}]})
     sha = hashlib.sha256((root / "run_manifest.json").read_bytes()).hexdigest()
     a, j = verdicts(defective, sha)
     (root / "report.md").write_text(REPORT_DEFECTIVE if defective else REPORT_CORRECTED)
