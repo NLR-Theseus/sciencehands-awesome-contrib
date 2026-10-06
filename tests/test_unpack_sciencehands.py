@@ -28,6 +28,19 @@ def _load_unpack_module():
 
 
 class ScienceHandsUnpackTests(unittest.TestCase):
+    def test_shell_entry_point_lists_repository_skills(self) -> None:
+        completed = subprocess.run(
+            ["./scripts/unpack.sh", "--list"],
+            cwd=REPO_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("cfd-case-setup", completed.stdout)
+        self.assertNotIn("./unpack.sh", (REPO_ROOT / "README.md").read_text())
+
     def _target(self, root: Path) -> Path:
         target = root / "sciencehands"
         config_dir = target / "agents" / "config" / "cosolver"
