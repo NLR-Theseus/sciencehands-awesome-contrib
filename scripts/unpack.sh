@@ -6,7 +6,7 @@
 # into <dir>/<skill-name>/ for direct client discovery.
 #
 # Usage:
-#   ./unpack.sh [DOMAIN ...] [options]
+#   ./scripts/unpack.sh [DOMAIN ...] [options]
 #
 #   With no DOMAIN args, every domain is unpacked. Pass one or more domain
 #   folder names (e.g. hpc-skills plasma-sim-skills) to narrow the set. The
@@ -37,7 +37,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-SOURCE_ROOT="$SCRIPT_DIR/skills"
+SOURCE_ROOT="$SCRIPT_DIR/../skills"
 
 # Team overlays have a different directory contract from generic client skill
 # discovery. Keep that implementation isolated and leave the legacy CLI intact.
@@ -84,7 +84,7 @@ done
 
 [[ "$MODE" == "symlink" || "$MODE" == "copy" ]] || die "--mode must be symlink or copy"
 case "$HARNESS" in claude|agents|all) ;; *) die "--harness must be claude, agents, or all" ;; esac
-[[ -d "$SOURCE_ROOT" ]] || die "skills/ not found next to unpack.sh ($SOURCE_ROOT)"
+[[ -d "$SOURCE_ROOT" ]] || die "skills/ not found at repository root ($SOURCE_ROOT)"
 
 _wanted() {
   local d="$1" want
