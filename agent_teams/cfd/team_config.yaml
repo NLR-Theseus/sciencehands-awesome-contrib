@@ -42,6 +42,9 @@ skill_packs:
   - source: cfd_judge
     target: cfd_judge
     domain: cfd
+    # The judge gets only the shared skills it uses (prompt mass: the default copies every _common skill,
+    # including the ML/tuning/examples/physics packs the judge never reads).
+    common_skills: [cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback]
   - source: cfd_literature
     target: cfd_literature
     domain: cfd
@@ -72,6 +75,14 @@ skills:
   # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
   # and machine_learning_agent identities consult through handoffs/ + contracts/,
   # so they need the schemas too.
+  # The judge must SEE the plot (rubric), know the quantity registry and the stats patterns; these live in the
+  # analyst pack and were referenced by the judge prompt without being installed for it.
+  - source: cfd_analyst/cfd-plot-review
+    target: cfd_judge/cfd-plot-review
+  - source: cfd_analyst/cfd-reference-data
+    target: cfd_judge/cfd-reference-data
+  - source: cfd_analyst/cfd-stats
+    target: cfd_judge/cfd-stats
   - source: _common/cfd-study-record
     target: optimizer/cfd-study-record
   - source: _common/cfd-study-record

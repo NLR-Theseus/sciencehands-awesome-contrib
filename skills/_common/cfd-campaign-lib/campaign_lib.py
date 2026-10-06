@@ -1453,7 +1453,10 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     if contract == "INVALID":
         add("contract", "FAIL", detail="contracts/design.contract.json is not valid JSON"); contract = None
     plan_campaign = (man.get("plan") or {}).get("campaign") or {}
-    is_campaign = bool(man.get("campaign_result")) or (man.get("plan") or {}).get("mode") == "E" or bool(rows)
+    is_campaign = bool(man.get("campaign_result")) or (man.get("plan") or {}).get("mode") == "E"
+    if rows and not is_campaign:
+        add("db_without_campaign", "WARN", found=len(rows),
+            detail="results_db.jsonl has rows but the manifest has no campaign_result and plan.mode is not E — campaign rows are not checked")
     rp = None
     if report:
         rp = Path(report) if Path(report).is_absolute() else root / report
@@ -1586,12 +1589,49 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                                      capture_output=True, text=True, timeout=30).stdout
                 seen = {ln.split("|")[0].split("_")[0] for ln in out.splitlines() if ln.strip()}
                 miss = [j for j in jobs if j not in seen]
-                add("provenance", "PASS" if not miss else "FAIL", found=len(seen), claimed=len(jobs),
-                    detail=f"job ids unknown to sacct: {miss[:10]}" if miss else "every DB job id is known to the scheduler")
+                add("provenance", "PASS" if not miss else "WARN", found=len(seen), claimed=len(jobs),
+                    detail=(f"job ids unknown to sacct: {miss[:10]} — a provenance gap (accounting purge, other cluster or user?), not proof of "
+                            "fabrication; the judge escalates only with other evidence") if miss else "every DB job id is known to the scheduler")
             except Exception as e:  # noqa: BLE001
                 add("provenance", "SKIP", found=len(jobs), detail=f"sacct failed: {e}")
         else:
             add("provenance", "SKIP", found=len(jobs), detail="sacct not available on this host; run the checks on the cluster to verify job ids")
+
+    # metric_recompute: the manifest may name a recompute RECIPE for the task's quantity (§3.1): a shell command run in
+    # STUDY_ROOT that prints a JSON line {"<key>": value}. The runner executes it and compares with the claimed value, so a
+    # quantity the post-processing library has never seen is still recomputed by code, not by prose. No recipe → SKIP and
+    # the judge recomputes by its own script (novel-quantity protocol).
+    obj = man.get("objective") if isinstance(man.get("objective"), dict) else {}
+    recipe = obj.get("recipe") if isinstance(obj.get("recipe"), dict) else None
+    if recipe and str(recipe.get("command", "")).strip():
+        import subprocess
+        key = str(recipe.get("key") or "objective")
+        claimed = ((man.get("campaign_result") or {}).get("best") or {}).get("objective") if is_campaign else obj.get("value")
+        try:
+            run = subprocess.run(str(recipe["command"]), shell=True, cwd=str(root), capture_output=True, text=True,
+                                 timeout=int(recipe.get("timeout_s", 600)))
+            val = None
+            for ln in reversed(run.stdout.strip().splitlines()):
+                try:
+                    j = json.loads(ln)
+                except Exception:
+                    continue
+                if isinstance(j, dict) and key in j:
+                    val = j[key]; break
+            if val is None or not _is_finite(val):
+                add("metric_recompute", "FAIL", claimed=claimed,
+                    detail=f"recipe command printed no JSON line with a finite {key!r} (exit {run.returncode}): {run.stderr.strip()[-200:]}")
+            elif not _is_finite(claimed):
+                add("metric_recompute", "WARN", found=val, detail="recipe recomputed a value but the manifest claims none to compare it with (objective.value or campaign_result.best.objective)")
+            else:
+                tol = float(recipe.get("rel_tol", 1e-6))
+                ok = abs(float(val) - float(claimed)) <= tol * max(1.0, abs(float(claimed)))
+                add("metric_recompute", "PASS" if ok else "FAIL", found=val, claimed=claimed,
+                    detail="recipe recompute agrees with the claimed metric" if ok else f"recipe recompute {val!r} != claimed {claimed!r} (rel_tol {tol})")
+        except Exception as e:  # noqa: BLE001
+            add("metric_recompute", "FAIL", detail=f"recipe command failed: {e}")
+    else:
+        add("metric_recompute", "SKIP", detail="no objective.recipe.command in the manifest — the judge recomputes the metric with its own script (novel-quantity protocol) and records it in the claim table")
 
     pdir = root / "phases"
     inputs = {"manifest": _sha_or_none(mpath), "results_db": _sha_or_none(db_path),
@@ -2406,6 +2446,26 @@ def _selftest():
         jd3 = judge_checks(jr, report=None)
         pv = [c for c in jd3["checks"] if c["name"] == "prev_verdict"][0]
         check("prev_verdict reports the previous verdict and input equality", pv["status"] == "PASS" and pv["found"]["same_inputs"] is False, pv)
+        # --- metric recipe hook: a command that prints a JSON line is run and compared with the claim
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}},
+                                    "objective": {"recipe": {"command": "echo '{\"objective\": 0.8}'", "key": "objective"}}}))
+        st4 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
+        check("metric_recompute PASS when the recipe agrees", st4["metric_recompute"]["status"] == "PASS", st4["metric_recompute"])
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}},
+                                    "objective": {"recipe": {"command": "echo '{\"objective\": 0.85}'"}}}))
+        st5 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
+        check("metric_recompute FAIL when the recipe disagrees", st5["metric_recompute"]["status"] == "FAIL", st5["metric_recompute"])
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}},
+                                    "objective": {"recipe": {"command": "echo not-json"}}}))
+        st6 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
+        check("metric_recompute FAIL when the recipe prints no JSON", st6["metric_recompute"]["status"] == "FAIL", st6["metric_recompute"])
+        jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}}}))
+        st7 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
+        check("metric_recompute SKIP without a recipe", st7["metric_recompute"]["status"] == "SKIP")
+        # --- a DB without a campaign manifest is not judged as a campaign
+        jman.write_text(json.dumps({"study": "suite-validation-only"}))
+        st8 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
+        check("rows without campaign_result/mode E -> no db_min, a WARN instead", "db_min" not in st8 and st8.get("db_without_campaign", {}).get("status") == "WARN", sorted(st8))
 
         # --- migrate the #208 artifacts: the screen row must become the coarse incumbent
         csvp = root / "results.csv"

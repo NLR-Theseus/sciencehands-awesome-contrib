@@ -165,12 +165,20 @@ def _copy_tree_contents(source: Path, target: Path) -> None:
             shutil.copy2(child, destination)
 
 
-def _copy_common_skills(domain: str, target: Path) -> None:
+def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = None) -> None:
+    """Copy the shared _common skills a pack receives. `allow` (team_config skill_packs[].common_skills) restricts
+    the copy to the named skills, so a pack is not loaded with shared skills it never uses."""
     common_root = SKILLS_ROOT / "_common"
+    if allow is not None:
+        missing = [n for n in allow if not (common_root / n).is_dir()]
+        if missing:
+            raise UnpackError(f"common_skills names unknown _common skills: {missing}")
     for source in common_root.iterdir():
         if not source.is_dir():
             continue
         name = source.name
+        if allow is not None and name not in allow:
+            continue
         include = domain == "cfd" and not name.startswith("hpc-")
         include = include or (
             domain in {"ml", "opt"}
@@ -445,7 +453,10 @@ def _prepare_stage(
         target = Path("skills") / target_name
         staged_target = stage / target
         _copy_tree_contents(source, staged_target)
-        _copy_common_skills(domain, staged_target)
+        allow = pack.get("common_skills")
+        if allow is not None and (not isinstance(allow, list) or not all(isinstance(x, str) for x in allow)):
+            raise UnpackError(f"skill_packs[{index}].common_skills must be a list of skill names")
+        _copy_common_skills(domain, staged_target, allow=allow)
         gate = SKILLS_ROOT / "_gate" / f"gate-{domain}.sh"
         if not gate.is_file():
             raise UnpackError(f"missing gate script: {gate}")

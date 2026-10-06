@@ -113,15 +113,17 @@
     },
     {
       "claimed": null,
-      "detail": "inputs UNCHANGED since the previous verdict: the outcome must be the same unless change_reason says what else changed",
-      "found": {
-        "manifest_current": true,
-        "produced_at": "2026-10-03T06:32:00Z",
-        "same_inputs": true,
-        "verdict": "PASS"
-      },
+      "detail": "no objective.recipe.command in the manifest \u2014 the judge recomputes the metric with its own script (novel-quantity protocol) and records it in the claim table",
+      "found": null,
+      "name": "metric_recompute",
+      "status": "SKIP"
+    },
+    {
+      "claimed": null,
+      "detail": "no previous judge verdict",
+      "found": null,
       "name": "prev_verdict",
-      "status": "PASS"
+      "status": "SKIP"
     }
   ],
   "inputs": {
@@ -140,15 +142,15 @@
   },
   "inputs_sha256": "ad0ad2cbc2f38000c71c9ec7c075f09e6f119074163275e29db7b8c6b838b506",
   "is_campaign": true,
-  "manifest": "skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected/run_manifest.json",
-  "produced_at": "2026-10-06T20:43:50Z",
+  "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected/run_manifest.json",
+  "produced_at": "2026-10-06T21:01:34Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
-  "study_root": "skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected",
+  "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected",
   "summary": {
     "FAIL": 0,
-    "PASS": 7,
-    "SKIP": 1,
+    "PASS": 6,
+    "SKIP": 3,
     "WARN": 1
   },
   "verdict_floor": "PASS"

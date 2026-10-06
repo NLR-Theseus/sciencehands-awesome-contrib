@@ -180,6 +180,15 @@ reference file — SAMPLE them, do not derive (no gradient, no sign trap). Cf is
 derived case, which is why it is the primitive that is fully worked out here. Do NOT overload `extract_cf`
 with other quantities — keep each quantity a named, separately-tested function.
 
+## When no primitive exists — the novel-quantity protocol (spec §3.1)
+The library will always lag the tasks. For a quantity it lacks, the analyst (and independently the judge) may author a
+script, under discipline: define the quantity in the manifest `objective.definition` (formula, normalisation, where
+evaluated, sign); implement it as a script in the study's `tools/`, never inline in prose; pass a known-answer test
+before use (a published value, a case where a primitive exists, or a planted synthetic field); record
+`objective.recipe` so `campaign_lib judge-checks` re-executes it (`metric_recompute`); the judge re-implements from the
+same definition and the two must agree. A script that served a verified deliverable is nominated in the judge's run
+card as a candidate primitive here, and a human promotes it with a known-answer selftest.
+
 ## Honesty
 - If `qoicheck` FAILs, the curve is not usable — surface it (fix the extraction/derivation or report the
   gap), never plot or report a degenerate/wrong-signed curve as valid.

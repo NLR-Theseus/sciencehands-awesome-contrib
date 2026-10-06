@@ -214,6 +214,36 @@ report. It writes a **claim table** and **questions** into the verdict:
   manifest's `task_verbatim`. One pass per invocation; the lead re-invokes the judge only when
   `inputs_sha256` changed (`campaign_lib.judge_checks` reports `prev_verdict.same_inputs`).
 
+**Evidence classes (the only grounds for a judge FAIL):** (a) a FAILed check in `judge_checks.json`; (b) a FAILed
+`gate.sh` row; (c) a claim marked `contradicted` with its cited file and value (the judge's own recompute against the
+reported metric, a plot against its CSV); (d) a task-adherence contradiction citing the task sentence and the
+artefact; (e) a reference-comparability mismatch with cited provenance. Everything else is a question or a caveat.
+
+**`objective.recipe` (manifest) and the runner's `metric_recompute` check.** The analyst records how the task's
+quantity is computed: `"objective": {"name": "...", "definition": "<formula, normalisation, evaluation locations,
+sign>", "value": <reported>, "recipe": {"command": "python3 tools/score.py --json", "key": "objective", "rel_tol": 1e-6,
+"timeout_s": 600}}`. The runner executes `command` in STUDY_ROOT, reads the last JSON line carrying `key`, and compares
+it with `objective.value` (or `campaign_result.best.objective` on a campaign). No recipe: `metric_recompute` is SKIP
+and the judge recomputes with its own script.
+
+**The novel-quantity protocol (analyst and judge).** The post-processing library will always lag the tasks. For a
+quantity it lacks: (1) write the definition into `objective.definition`; (2) implement it as a script in `tools/`, never
+inline in prose; (3) pass a known-answer test (a published value, a case where a primitive exists, or a planted
+synthetic field) before use; (4) the judge re-implements it independently from the same definition; two
+implementations agreeing is the evidence; (5) a script that served a verified deliverable is nominated in the run
+card as a candidate library primitive, and a human promotes it.
+
+**`lockbox.json`** (next to the manifest; test-set discipline): `{"schema": 1, "max_contacts": 2, "contacts":
+[{"when": "2026-10-05T21:15:00Z", "purpose": "stock-SST baseline pipeline check", "by": "operator", "cases": ["..."]}]}`.
+The runner's `lockbox` check FAILs when `contacts` exceeds `max_contacts`; the limit is the study's, not a fixed number.
+
+**`verdicts/run_card.json`.** The judge's cross-run learning capture (what worked, the failure-to-fix trail, confirmed
+anchors with definitions, guidance received, caveats, a curation stub, nominated scripts). It is a separate file: the
+judge never edits `run_manifest.json`, whose hash its verdict carries.
+
+**Mirror rule.** The cluster STUDY_ROOT is the source of truth and gates run there. The lead copies `verdicts/`
+verbatim into the repo (`cp`, never re-serialised); a re-formatted copy changes the hashes the verdicts cite.
+
 Legacy tolerance: a verdict without `judge_checks.json` WARNs (pre-runner study); present but inconsistent FAILs.
 
 ---

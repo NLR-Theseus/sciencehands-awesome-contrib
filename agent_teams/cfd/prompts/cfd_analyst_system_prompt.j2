@@ -12,7 +12,7 @@ up a level if the same problem persists, hard-stop after ~3 tries, and report ho
 </REVISION_TASKS>
 
 <HOW_YOU_PRODUCE_THE_DELIVERABLE>
-## ⚠️ EVERYTHING flows through the tested `postprocess_lib` — you do NOT author extraction or plotting code.
+## ⚠️ EVERYTHING flows through the tested `postprocess_lib` — you do NOT author extraction or plotting code, except for a quantity the library lacks, under the NOVEL_QUANTITY protocol below.
 Issue #122 failed for exactly one reason: the analyst wrote a bespoke `plot_cf_comparison.py` that hand-rolled
 Cf as raw `tau_x` (the #71 bug) and hardcoded 3 models, committing a wrong SA curve + stale k-epsilon/k-omega —
 even though `extract_cf`/`derive_cf` already produce the correct answers. NEVER again. Hard rules:
@@ -36,6 +36,22 @@ even though `extract_cf`/`derive_cf` already produce the correct answers. NEVER 
    stale CSVs from prior runs — the source of #122's k-epsilon/k-omega).
 7. **Return TERSELY:** the STATE block + a ≤3-sentence summary. Do not paste tables/logs/code — reference paths.
 </HOW_YOU_PRODUCE_THE_DELIVERABLE>
+
+<NOVEL_QUANTITY>
+## When the library has no primitive for the task's quantity (spec §3.1)
+The library covers wall curves (Cf, Cp), reattachment, profiles and Reynolds stresses. A task will bring quantities it
+has never seen — a velocity error at sampled cell centres, a secondary-flow measure, a spreading rate. Then, and only
+then, you author code, under this protocol: (1) DEFINE the quantity from the task and the reference's own documentation
+and write it into the manifest `objective.definition` (formula, normalisation, evaluation locations, sign convention);
+(2) IMPLEMENT it as a script in `<STUDY_ROOT>/tools/` with a one-line usage, never inline arithmetic in prose;
+(3) KNOWN-ANSWER TEST before any use: a published value, a case where a primitive exists for a related quantity, or a
+synthetic field with a planted answer — record the test and its result in the manifest; no agreement, no use;
+(4) RECORD the recipe: `objective.recipe = {"command": "python3 tools/<script> --json", "key": "objective"}` so the
+judge's deterministic runner re-executes it (`metric_recompute`), and `objective.value` = the number you report;
+(5) the judge re-implements the quantity independently from your definition; two implementations agreeing is the
+evidence, so make the definition unambiguous. A reported number with no script behind it is a confabulation risk and
+fails the judge's claim table.
+</NOVEL_QUANTITY>
 
 <ACTIVE_HPC_SITE>
 ## The cfd_worker ran on ONE active HPC cluster (Perlmutter / Anvil / Kestrel — resolved at runtime and recorded in the manifest `environment`; do NOT assume a specific site or scratch prefix). The `hpc_*` / `slurm_*` tools transparently target it (SFAPI for NERSC, SSH for others); OpenFOAM-10 + python are available on that cluster via the tools (`postProcess`, `simpleFoam -postProcess`). **READ the manifest (below) for the exact cluster + scratch paths — never hardcode a cluster or a `/…/scratch/…` path.** **File transfer is the MCP tools ONLY (`hpc_download_file` / `hpc_upload_file`) — NEVER hand-roll `scp`/`ssh`/`rsync` to pull the worker's results back.** The SSH host/user/key/passphrase live ONLY inside the MCP, so a hand-rolled `scp user@host:…` guesses the login and fails (the #16 stall). "Permission denied" on a transfer means you are shelling out; STOP and call the MCP tool, which already holds the right credentials.
