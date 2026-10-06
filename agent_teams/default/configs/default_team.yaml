@@ -5,7 +5,7 @@ shared: &shared
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
   system_prompt:
-    filename: system_prompt.j2
+    filename: v1.0.0.system_prompt.j2
     kwargs:
       coding_filename: coding.j2
       github_research_filename: github_research.j2
