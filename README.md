@@ -42,7 +42,7 @@ source tree.
 ### 1) List the available skills or domains
 
 ```bash
-./unpack.sh --list
+./scripts/unpack.sh --list
 ```
 
 This prints the discoverable nested skill set and is the easiest way to check what the catalog exposes.
@@ -52,15 +52,15 @@ This prints the discoverable nested skill set and is the easiest way to check wh
 If you want each skill available as a direct child of a managed skills directory:
 
 ```bash
-./unpack.sh --target "$HOME/.agents/skills" --mode symlink
+./scripts/unpack.sh --target "$HOME/.agents/skills" --mode symlink
 ```
 
 Useful options:
 
 ```bash
-./unpack.sh --help
-./unpack.sh --mode copy --target "$SKILLS_DIR"
-./unpack.sh --list
+./scripts/unpack.sh --help
+./scripts/unpack.sh --mode copy --target "$SKILLS_DIR"
+./scripts/unpack.sh --list
 ```
 
 The script supports optional `--root`, `--harness`, and `--list`; it keeps the install semantics compatible with either `.claude/skills` or `.agents/skills` deployment styles.
@@ -70,7 +70,7 @@ The script supports optional `--root`, `--harness`, and `--list`; it keeps the i
 To materialize the default team into a ScienceHands source tree:
 
 ```bash
-./unpack.sh \
+./scripts/unpack.sh \
   --team default \
   --sciencehands-root /path/to/sciencehands/sciencehands \
   --mode copy
@@ -89,7 +89,7 @@ declared variation when `--team` is supplied without `--variation`.
 To restore the original role config and remove the managed overlay:
 
 ```bash
-./unpack.sh --restore --sciencehands-root /path/to/sciencehands/sciencehands
+./scripts/unpack.sh --restore --sciencehands-root /path/to/sciencehands/sciencehands
 ```
 
 The installer intentionally refuses to overwrite unowned files. Team role
@@ -171,4 +171,3 @@ The `skill-search` helper is a lightweight stdlib-only discovery tool. It can po
 ## License
 
 This repository is licensed under the Apache License, Version 2.0. See the root `LICENSE` file for details.
-
