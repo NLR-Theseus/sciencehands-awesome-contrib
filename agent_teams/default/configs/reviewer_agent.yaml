@@ -8,7 +8,7 @@ consult_on: the significance, quality, validity of a scientific artifact
 known_limitations: the reviewer itself possesses knowledge gaps; these should be uncovered and considered when evaluating its assessments.
 
 # --- capability overlay ---
-prompt: identity_classes/reviewer_agent.j2
+prompt: identity_classes/reviewer_agent.aa.j2
 
 # A Reviewer Agent is a leaf specialist: it reads, synthesizes, and writes a report.
 # It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both

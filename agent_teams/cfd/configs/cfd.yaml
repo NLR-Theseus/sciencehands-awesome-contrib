@@ -5,12 +5,12 @@ shared: &shared
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
   system_prompt:
-    filename: system_prompt.j2
+    filename: system_prompt.aa.j2
     kwargs:
-      coding_filename: coding.j2
-      github_research_filename: github_research.j2
-      version_control_filename: version_control.j2
-      communication_filename: communication.j2
+      coding_filename: coding.aa.j2
+      github_research_filename: github_research.aa.j2
+      version_control_filename: version_control.aa.j2
+      communication_filename: communication.aa.j2
   skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal
@@ -106,14 +106,14 @@ cosolver_subagents:
   - name: cfd_architect
     description: >
       A sub-agent that acts as a senior CFD researcher who plans a validation/simulation task. Runs first, before compute. 
-    system_prompt: cfd_architect_system_prompt.j2
+    system_prompt: cfd_architect_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
     skills_dir: skills/cfd_architect
   - name: cfd_worker
     description: > 
       A sub-agent that owns the end-to-end computational loop for OpenFOAM CFD simulations on HPC, from case setup to parallel job submission, monitoring, convergence checking, and result reporting.
-    system_prompt: cfd_worker_system_prompt.j2
+    system_prompt: cfd_worker_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
       foam_agent: *foam_agent_http
@@ -121,14 +121,14 @@ cosolver_subagents:
   - name: cfd_analyst
     description: >
       A sub-agent that analyzes the results of CFD simulations and produces a comparative deliverable for evaluated models.
-    system_prompt: cfd_analyst_system_prompt.j2
+    system_prompt: cfd_analyst_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
     skills_dir: skills/cfd_analyst
   - name: cfd_judge
     description: >
       A sub-agent that conducts independent, adversarial review of the CFD deliverable. 
-    system_prompt: cfd_judge_system_prompt.j2
+    system_prompt: cfd_judge_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
     skills_dir: skills/cfd_judge

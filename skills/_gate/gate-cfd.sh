@@ -31,7 +31,7 @@
 #   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
 #
 # Domain-agnostic discipline (ledger -> run-your-gate -> fix FAILs -> parent re-verifies)
-# lives in agents/prompts/shared/task_adherence.j2; the CHECKS below are CFD-specific.
+# lives in agents/prompts/shared/task_adherence.aa.j2; the CHECKS below are CFD-specific.
 
 set -uo pipefail
 
