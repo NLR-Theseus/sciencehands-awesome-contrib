@@ -1,6 +1,17 @@
-// Provenance: /anvil/scratch/x-rpathak/closure_challenge/step2_full_model/fvOptions_template, September 2026 (issue
-// sciencehands_cfd_runs#120, Yang replication), audited by the operator; x7 here has the ORIGINAL sign — use the corrected
-// definition from featureCalc.C: x7 = 0.5*(1 + (lam1 - lam2)/(lam1 + lam2 + eps)). Tested on OpenFOAM-10 on the hill.
+// Provenance: /anvil/scratch/x-rpathak/closure_challenge/step2_full_model/fvOptions_template, September 2026
+// (Yang replication), audited by the operator. Tested on OpenFOAM-10 on the hill.
+//
+// x7 CORRECTED 2026-10-08. The original form was
+//     denom_diff = max(lam1 - lam2, 1e-12);  x7 = min(max(0.5*(1 + (lam1+lam2)/denom_diff), 0), 1);
+// Because lam1,lam2 >= 0 and the denominator is FLOORED at +1e-12, that ratio is always >= 1 (or enormous
+// when lam2 >= lam1), so the outer min() pinned x7 at exactly 1.0 in 100% of cells -- measured, not inferred.
+// x0 is also identically 1, so columns 0 and 7 were the same column: for each of the 5 tensor bases only
+// (C[i][0] + C[i][7]) was identifiable, i.e. FIVE exactly-flat directions in the 40-dimensional space.
+// CONSEQUENCE FOR THE RECORD: the September results were produced with those five directions degenerate, so
+// their coefficients are NOT comparable term-by-term with any produced after this fix; only the objective is.
+// The diagnostic featureCalc.C already carried the corrected form, so the instrument disagreed with its own
+// subject and could never reveal this. Any feature expression duplicated across these two files is a repeat
+// of that failure -- run `python3 check_feature_parity.py` after touching either.
 /*--------------------------------*- C++ -*----------------------------------*\
 | =========                 |                                                 |
 | \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
@@ -110,8 +121,10 @@ yangFullModel
 
         volScalarField x6(min(magGradD, dimensionedScalar("one", dimless, 1.0)));
 
-        volScalarField denom_diff(max(lam1 - lam2, dimensionedScalar("diff_min", dimless, 1e-12)));
-        volScalarField x7(min(max(0.5*(1.0 + (lam1 + lam2)/denom_diff), dimensionedScalar("zero", dimless, 0.0)), dimensionedScalar("one", dimless, 1.0)));
+        // x7 is naturally in [0,1] because lam1,lam2 >= 0 by their own clamps above: (lam1-lam2)/(lam1+lam2)
+        // is in [-1,1], so NO outer clamp is needed. An outer clamp here would hide a degenerate feature
+        // rather than prevent one -- see the provenance note at the top of this file.
+        volScalarField x7(0.5*(1.0 + (lam1 - lam2)/(lam1 + lam2 + dimensionedScalar("eps_x7", dimless, 1e-12))));
 
         // 40 coefficients C[5][8]: {0: bouss, 1: That1, 2: That2, 3: That3, 4: That_w}
         scalar C[5][8];
