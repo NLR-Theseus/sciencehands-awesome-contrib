@@ -1499,7 +1499,8 @@ def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None):
 
 
 def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, partition=None, time_limit="02:00:00",
-                       cpus_per_task=1, env_lines=(), post_cmd=None, cleanup=True, keep=("log.simpleFoam", "score.json")):
+                       cpus_per_task=1, env_lines=(), post_cmd=None, cleanup=True, keep=("log.simpleFoam", "score.json"),
+                       score_file="score.json"):
     """Write ONE Slurm job-array script running `run_cmd` in each case dir (array index = position), then `post_cmd`
     (e.g. the scorer writing score.json), then an optional cleanup that deletes time and processor directories but
     keeps `keep` (the file-count quota is the silent killer of long campaigns). Returns the script path."""
@@ -1517,9 +1518,23 @@ def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, part
         lines.append(f"{post_cmd} || true")
     if cleanup:
         keep_expr = " ".join(f"! -name '{k}'" for k in keep)
-        lines += ["# cleanup: drop time/processor dirs, keep logs + score (file-count quota)",
-                  "for d in [0-9]* processor*; do [ -d \"$d\" ] && [ \"$d\" != \"0\" ] && rm -rf -- \"$d\"; done",
-                  f"find . -maxdepth 1 -type f {keep_expr} ! -name 'log.*' ! -name '*.json' -delete 2>/dev/null || true"]
+        _rm = ["  # cleanup: drop time/processor dirs, keep logs + score (file-count quota)",
+               "  for d in [0-9]* processor*; do [ -d \"$d\" ] && [ \"$d\" != \"0\" ] && rm -rf -- \"$d\"; done",
+               f"  find . -maxdepth 1 -type f {keep_expr} ! -name 'log.*' ! -name '*.json' -delete 2>/dev/null || true"]
+        if post_cmd:
+            # A scorer was declared, so cleanup is CONDITIONAL on it having produced a score. `post_cmd` is run
+            # with `|| true` (a scorer bug must not fail the solve), which on its own would let an unscored case
+            # be deleted and become unrecoverable: the fields are the only way to re-score it. An unscored case
+            # therefore KEEPS its fields and the task exits non-zero, so the failure is visible in sacct instead
+            # of looking like a COMPLETED task whose evaluation merely failed.
+            lines += [f'if [ -s "{score_file}" ]; then'] + _rm + [
+                "else",
+                f'  echo "NO SCORE ({score_file} missing or empty) — keeping time directories so this case can be '
+                f're-scored; not a failed evaluation" >&2',
+                "  rc=3",
+                "fi"]
+        else:
+            lines += [ln[2:] for ln in _rm]        # no scorer declared -> nothing to wait for
     lines.append("exit $rc")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1572,19 +1587,36 @@ def wait_array(job_id, n_tasks, *, poll_fn=None, interval_s=60, deadline_s=None,
 
 
 def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
-    """Per-case {objective, feasible, status} from <case>/score.json; a missing/invalid file is an honest failed row."""
+    """Per-case {objective, feasible, status} from <case>/score.json.
+
+    THREE outcomes, not two — conflating the last with the middle is how a one-line dependency fault gets
+    reported as physics:
+      ok      the scorer ran and returned a finite objective
+      failed  the scorer RAN and reported no usable value (null/NaN) — a genuine failed evaluation
+      error   the scorer produced NO parseable output (file absent, empty, or malformed) — INFRASTRUCTURE,
+              not a data point. `run_generation` refuses to record an `error` row.
+    """
     out = []
     for c in case_dirs:
         p = Path(c) / score_file
+        if not p.is_file() or p.stat().st_size == 0:
+            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "error",
+                        "detail": f"{score_file} absent or empty — the scorer did not run to completion",
+                        "wall_s": None})
+            continue
         try:
             d = json.loads(p.read_text())
-            v = d.get(key)
-            if _is_finite(v):
-                out.append({"case_dir": str(c), "objective": float(v), "feasible": bool(d.get("feasible", True)), "status": "ok", "wall_s": d.get("wall_s")})
-            else:
-                out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed", "wall_s": d.get("wall_s")})
-        except Exception:  # noqa: BLE001
-            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed", "wall_s": None})
+        except Exception as e:  # noqa: BLE001
+            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "error",
+                        "detail": f"{score_file} is not valid JSON: {e}", "wall_s": None})
+            continue
+        v = d.get(key)
+        if _is_finite(v):
+            out.append({"case_dir": str(c), "objective": float(v), "feasible": bool(d.get("feasible", True)),
+                        "status": "ok", "wall_s": d.get("wall_s")})
+        else:
+            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed",
+                        "wall_s": d.get("wall_s")})
     return out
 
 
@@ -1635,6 +1667,16 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
     scored = [score_fn(c) for c in case_dirs] if score_fn is not None else harvest_scores(case_dirs)
+    # An `error` is an infrastructure fault (the scorer produced nothing), NOT an evaluation. Recording it would
+    # put a fabricated failure in the results DB and, with a generous failure_policy, steer the search. Refuse the
+    # whole generation: nothing is appended, the checkpoint stays `submitted`, and the conditional cleanup has kept
+    # the fields, so fixing the scorer and calling again re-scores without re-solving.
+    _err = [r for r in scored if r.get("status") == "error"]
+    if _err:
+        raise CampaignError(
+            f"{len(_err)} of {len(scored)} cases produced no parseable score — INFRASTRUCTURE fault, not failed "
+            f"evaluations, so no DB rows were written. Fix the scorer and call run_generation again (the fields were "
+            f"kept). First: {_err[0].get('case_dir')}: {_err[0].get('detail')}")
     rows = []
     for eid, c, sc in zip(eval_ids, case_dirs, scored):
         row = {"eval_id": eid, "phase": phase, "generation": generation, "fidelity": fidelity, "params": params_by_id[eid],
@@ -2776,8 +2818,44 @@ def _selftest():
         r3 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="x", job_name="gen00", score_fn=fake_score,
                             submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("must not resubmit")), poll_fn=fake_poll)
         check("a harvested generation is idempotent (no re-run, no duplicate rows)", r3["status"] == "harvested" and len(read_db(gr / "results_db.jsonl")) == 3)
+        # --- harvest_scores: THREE outcomes. "the scorer produced nothing" is INFRASTRUCTURE, not a data point.
         hs = harvest_scores([d0])
-        check("harvest_scores: missing score.json is an honest failed row", hs[0]["status"] == "failed" and hs[0]["objective"] is None)
+        check("harvest_scores: a MISSING score.json is an `error` (infrastructure), not a failed evaluation",
+              hs[0]["status"] == "error" and hs[0]["objective"] is None and "absent" in (hs[0].get("detail") or ""), hs[0])
+        (Path(d0) / "score.json").write_text("{not json")
+        check("harvest_scores: MALFORMED score.json is an `error`", harvest_scores([d0])[0]["status"] == "error")
+        (Path(d0) / "score.json").write_text(json.dumps({"objective": None, "wall_s": 2.0}))
+        hsn = harvest_scores([d0])
+        check("harvest_scores: the scorer RAN and reported null -> `failed` (a real failed evaluation)",
+              hsn[0]["status"] == "failed" and hsn[0]["objective"] is None and hsn[0]["wall_s"] == 2.0, hsn[0])
+        (Path(d0) / "score.json").write_text(json.dumps({"objective": 1.25, "feasible": True, "wall_s": 3.0}))
+        hso = harvest_scores([d0])
+        check("harvest_scores: a finite objective -> ok", hso[0]["status"] == "ok" and hso[0]["objective"] == 1.25, hso[0])
+        (Path(d0) / "score.json").unlink()
+
+        # --- run_generation REFUSES to record an infrastructure error as data
+        er = root / "estudy"; (er / "optimizer").mkdir(parents=True)
+        def stage_e(sr, eid, params):
+            d = Path(sr) / "runs" / eid; d.mkdir(parents=True); return str(d)      # no score.json ever written
+        check("run_generation raises rather than recording `error` rows as failed evaluations",
+              raises(lambda: run_generation(er, 0, [(None, {"c": 1})], fidelity="f", stage_fn=stage_e, run_cmd="x",
+                                            job_name="e0", submit_fn=lambda sc: "99", poll_fn=lambda j: {0: "COMPLETED"},
+                                            sleep_fn=lambda s: None)))
+        check("run_generation wrote NO db rows for an errored generation",
+              not (er / "results_db.jsonl").is_file() or len(read_db(er / "results_db.jsonl")) == 0)
+
+        # --- the generated array script must NOT delete the fields when there is no score
+        sc_guard = write_array_script(root / "g1.sh", [str(d0)], "solver > log.solver 2>&1", job_name="g1",
+                                      post_cmd="python3 score.py .")
+        gtxt = Path(sc_guard).read_text()
+        _rm_lines = [ln for ln in gtxt.splitlines() if "rm -rf" in ln]
+        check("array script: cleanup is GUARDED by a non-empty score.json when a scorer is declared",
+              'if [ -s "score.json" ]; then' in gtxt and all(ln.startswith("  ") for ln in _rm_lines), _rm_lines)
+        check("array script: an unscored case keeps its fields and exits non-zero (visible in sacct)",
+              "NO SCORE" in gtxt and "rc=3" in gtxt)
+        sc_plain = write_array_script(root / "g2.sh", [str(d0)], "solver", job_name="g2")   # no post_cmd
+        check("array script: with NO scorer declared the cleanup is unconditional (nothing to wait for)",
+              "if [ -s" not in Path(sc_plain).read_text() and "rm -rf" in Path(sc_plain).read_text())
         # --- a DB without a campaign manifest is not judged as a campaign
         jman.write_text(json.dumps({"study": "suite-validation-only"}))
         st8 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}

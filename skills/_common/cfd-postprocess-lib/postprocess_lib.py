@@ -847,6 +847,210 @@ def _fmt(v):
         return str(v)
 
 
+# ----------------------------------------------------------------------------- selftest
+def _selftest():
+    """Known-answer suite. Every expectation is derived BY HAND from the declared convention — never by
+    calling the routine under test, so a PASS could have been a FAIL. No OpenFOAM, no HPC, no network.
+
+    Covers the conventions that have actually produced wrong numbers: the Cf into-domain-normal sign flip,
+    Ubar normalization, column location BY HEADER, the tangent projection on a sloped wall, the
+    primary-bubble reattachment pick, the degeneracy/smoothness net, and series comparability.
+    """
+    import os
+    import tempfile
+    state = {"pass": 0, "fail": 0}
+
+    def check(name, cond, detail=None):
+        if bool(cond):
+            state["pass"] += 1
+        else:
+            state["fail"] += 1
+            # `detail` is often a numpy array — never use a truth test on it (that raises).
+            print("FAIL  %s%s" % (name, "" if detail is None else "  --  %s" % (detail,)))
+
+    def near(a, b, tol=1e-9):
+        if a is None or b is None:
+            return False
+        return abs(float(a) - float(b)) <= tol * max(1.0, abs(float(b)))
+
+    def raises(fn):
+        try:
+            fn()
+        except Exception:
+            return True
+        return False
+
+    td = tempfile.mkdtemp(prefix="pplib_selftest_")
+
+    def wall_file(name, rows, header):
+        q = os.path.join(td, name)
+        with open(q, "w") as f:
+            f.write("# " + header + "\n")
+            for r in rows:
+                f.write(" ".join("%.10g" % v for v in r) + "\n")
+        return q
+
+    # ---------------------------------------------------------------- extract_cf: sign, normalization, header
+    # FLAT wall (y=0), wSS_x = -0.005, Ubar = 1.  t_hat = (1,0).
+    # Cf = -2*(wSS . t_hat)/Ubar^2 = -2*(-0.005)/1 = +0.01   (attached => POSITIVE)
+    flat = [[0.1 * i, 0.0, 0.0, -0.005, 0.0, 0.0] for i in range(12)]
+    f_flat = wall_file("flat.xy", flat, "x y z wallShearStress_0 wallShearStress_1 wallShearStress_2")
+    x, cf = extract_cf(f_flat, Ubar=1.0)
+    check("extract_cf flat wall: attached wSS_x<0 -> Cf=+0.01", np.allclose(cf, 0.01), cf[:3])
+    check("extract_cf returns x sorted ascending", np.all(np.diff(x) > 0))
+
+    # Ubar = 2 divides by Ubar^2 = 4  ->  0.01/4 = 0.0025
+    _, cf2 = extract_cf(f_flat, Ubar=2.0)
+    check("extract_cf normalization: Ubar=2 -> Cf/4", np.allclose(cf2, 0.0025), cf2[:3])
+
+    # REVERSED flow: wSS_x = +0.005 -> Cf = -0.01 (sign structure is the whole point)
+    rev = [[0.1 * i, 0.0, 0.0, +0.005, 0.0, 0.0] for i in range(12)]
+    _, cfr = extract_cf(wall_file("rev.xy", rev, "x y z wallShearStress_0 wallShearStress_1 wallShearStress_2"))
+    check("extract_cf reversed wSS_x>0 -> Cf negative", np.allclose(cfr, -0.01), cfr[:3])
+
+    # COLUMN LOCATION BY HEADER: same physics, a `p` column inserted before wallShearStress.
+    # Position-based indexing would read the wrong column; by-header must give the IDENTICAL curve.
+    withp = [[0.1 * i, 0.0, 0.0, 7.25, -0.005, 0.0, 0.0] for i in range(12)]
+    _, cfp = extract_cf(wall_file("withp.xy", withp, "x y z p wallShearStress_0 wallShearStress_1 wallShearStress_2"))
+    check("extract_cf locates wallShearStress BY HEADER (p column inserted)", np.allclose(cfp, cf), cfp[:3])
+
+    # SLOPED wall y = x (45 deg): t_hat = (1,1)/sqrt(2), wSS = (-a,-a), a = 0.005
+    # Cf = -2*(-a/sqrt2 - a/sqrt2)/1 = 4a/sqrt2 = 2*sqrt(2)*a
+    a = 0.005
+    slope = [[0.1 * i, 0.1 * i, 0.0, -a, -a, 0.0] for i in range(12)]
+    _, cfs = extract_cf(wall_file("slope.xy", slope, "x y z wallShearStress_0 wallShearStress_1 wallShearStress_2"))
+    want = 2.0 * np.sqrt(2.0) * a
+    check("extract_cf 45deg wall: tangent projection -> 2*sqrt(2)*a",
+          np.allclose(cfs[2:-2], want, rtol=1e-9), (cfs[5], want))
+
+    # ---------------------------------------------------------------- extract_cp: IDENTITY sign, p_ref datum
+    # Cp = 2*(p - p_ref)/Ubar^2 ; p = 0.5, p_ref = 0, Ubar = 1 -> 1.0  (NO minus: unlike Cf)
+    prows = [[0.1 * i, 0.0, 0.0, 0.5] for i in range(12)]
+    f_p = wall_file("p.xy", prows, "x y z p")
+    _, cp = extract_cp(f_p, Ubar=1.0)
+    check("extract_cp identity sign: p=+0.5 -> Cp=+1.0", np.allclose(cp, 1.0), cp[:3])
+    _, cpr = extract_cp(f_p, Ubar=1.0, p_ref=0.25)
+    check("extract_cp p_ref datum: (0.5-0.25)*2 -> 0.5", np.allclose(cpr, 0.5), cpr[:3])
+    _, cpu = extract_cp(f_p, Ubar=2.0)
+    check("extract_cp normalization: Ubar=2 -> Cp/4", np.allclose(cpu, 0.25), cpu[:3])
+    nrows = [[0.1 * i, 0.0, 0.0, -0.5] for i in range(12)]
+    _, cpn = extract_cp(wall_file("pneg.xy", nrows, "x y z p"))
+    check("extract_cp keeps a negative p negative (no sign flip added)", np.allclose(cpn, -1.0), cpn[:3])
+
+    # ---------------------------------------------------------------- main_reattachment: the PRIMARY bubble
+    # A small positive blip on the lee slope precedes the deep bubble. "First neg->pos crossing" would
+    # answer ~1.667; the PRIMARY-bubble rule must walk from the GLOBAL minimum (x=3) and answer 6.5.
+    xb = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
+    cfb = np.array([0.01, -0.002, 0.001, -0.05, -0.04, -0.02, -0.01, 0.01, 0.02])
+    xr = main_reattachment(xb, cfb)
+    check("main_reattachment ignores the early lee-slope blip (-> 6.5, not 1.667)", near(xr, 6.5), xr)
+
+    # linear interpolation is exact: crossing midway between x=6 (-0.01) and x=7 (+0.01)
+    check("main_reattachment interpolates linearly to the zero crossing", near(xr, 6.5, 1e-12), xr)
+
+    # order-independence: the routine sorts by x itself
+    o = np.argsort(-xb)
+    check("main_reattachment is order-independent (sorts by x)", near(main_reattachment(xb[o], cfb[o]), 6.5))
+
+    # never reattaches downstream of the deepest point -> None
+    cfn = np.array([0.01, -0.002, 0.001, -0.05, -0.04, -0.02, -0.01, -0.005, -0.002])
+    check("main_reattachment returns None when it never reattaches", main_reattachment(xb, cfn) is None)
+    # no reversed flow at all -> None
+    check("main_reattachment returns None with no negative Cf",
+          main_reattachment(xb, np.full_like(xb, 0.01)) is None)
+
+    # ---------------------------------------------------------------- all_crossings: every crossing, audited
+    cr = all_crossings(xb, cfb)
+    check("all_crossings finds all 4 crossings", len(cr) == 4, cr)
+    check("all_crossings directions alternate pos->neg, neg->pos, pos->neg, neg->pos",
+          [d for _, d in cr] == ["pos->neg", "neg->pos", "pos->neg", "neg->pos"], cr)
+    check("all_crossings last crossing is the reattachment at 6.5", near(cr[-1][0], 6.5), cr[-1])
+
+    # ---------------------------------------------------------------- qoicheck: Cf is STRICT
+    xg = np.linspace(0, 9, 40)
+    good = 0.02 * np.sin(xg * 0.7) - 0.004          # both signs, smooth, O(1e-2)
+    ok, why = qoicheck(xg, good, "Cf")
+    check("qoicheck PASSes a smooth two-signed Cf", ok, why)
+
+    ok, why = qoicheck(xg, np.abs(good) + 0.001, "Cf")
+    check("qoicheck FAILs a single-signed Cf", (not ok) and any("single-signed" in r for r in why), why)
+
+    saw = 0.01 * ((-1.0) ** np.arange(len(xg)))      # alternating => every interior point an extremum
+    ok, why = qoicheck(xg, saw, "Cf")
+    check("qoicheck FAILs a sawtooth Cf", (not ok) and any("NOT SMOOTH" in r for r in why), why)
+
+    ok, why = qoicheck(xg, np.full_like(xg, 0.01), "Cf")
+    check("qoicheck FAILs a constant (degenerate) curve",
+          (not ok) and any("constant" in r for r in why), why)
+
+    ok, why = qoicheck(xg, good * 1000.0, "Cf")
+    check("qoicheck FAILs Cf outside the 1e-4..1 band", (not ok) and any("band" in r for r in why), why)
+
+    ok, why = qoicheck(np.arange(5.0), np.arange(5.0) * 0.01, "Cf")
+    check("qoicheck FAILs with too few finite points", (not ok) and any("too few" in r for r in why), why)
+
+    # NON-Cf: same degeneracy net, but NO forced sign and advisory-only band (ok stays True)
+    ok, why = qoicheck(xg, np.abs(good) + 0.001, "Cp")
+    check("qoicheck does NOT force a sign structure on Cp (ok=True)", ok, why)
+    ok, why = qoicheck(xg, good * 1e5, "Cp")
+    check("qoicheck flags an implausible Cp magnitude as ADVISORY (ok stays True)",
+          ok and any("implausibly large" in r for r in why), why)
+    ok, why = qoicheck(xg, np.full_like(xg, 2.0), "Cp")
+    check("qoicheck still FAILs a degenerate Cp (degeneracy is universal)", not ok, why)
+
+    # ---------------------------------------------------------------- derive_cf_from_meanfield (the derived path)
+    # Flat wall, LINEAR profile U = g*y with g = 2.0; row 0 is solid (U=V=0) so the wall is found at row 1.
+    # nu = Ubar*h/Re = 1*1/100 = 0.01 ;  Cf = 2*nu*(dU_t/dn)/Ubar^2 = 2*0.01*2.0/1 = 0.04
+    g_true, Re, nu = 2.0, 100.0, 0.01
+    nxg, nyg = 6, 8
+    yax = np.arange(nyg) * 0.1
+    xax = np.arange(nxg) * 0.1
+    lines = []
+    for iy in range(nyg):                            # x-FAST ordering (x varies fastest)
+        for ix in range(nxg):
+            U = 0.0 if iy == 0 else g_true * yax[iy]
+            lines.append([xax[ix], yax[iy], U, 0.0])
+    f_mf = os.path.join(td, "mean.dat")
+    np.savetxt(f_mf, np.array(lines))
+    xm, cfm = derive_cf_from_meanfield(f_mf, Re=Re, Ubar=1.0, h=1.0, n_pts=4)
+    fin = np.isfinite(cfm)
+    check("derive_cf_from_meanfield: linear profile g=2, nu=0.01 -> Cf=0.04",
+          fin.any() and np.allclose(cfm[fin], 2.0 * nu * g_true, rtol=1e-9), cfm)
+    check("derive_cf_from_meanfield returns the x axis", np.allclose(xm, xax), xm)
+
+    # ---------------------------------------------------------------- refuses to guess a column
+    check("extract_reynolds refuses an unverified component instead of guessing",
+          raises(lambda: extract_reynolds(f_mf, 0.2, component="uv")))
+    check("derive_cp_from_meanfield refuses without an explicit p_col",
+          raises(lambda: derive_cp_from_meanfield(f_mf, Ubar=1.0)))
+
+    # ---------------------------------------------------------------- declared convention + series
+    c1 = os.path.join(td, "a.csv")
+    c2 = os.path.join(td, "b.csv")
+    c3 = os.path.join(td, "c.csv")
+    write_series_csv(c1, xg, good, "Cf", "0.5*Ubar^2", "x/h", origin="crest", sign="attached+", source="RANS", Re=5600)
+    write_series_csv(c2, xg, good * 1.05, "Cf", "0.5*Ubar^2", "x/h", origin="crest", sign="attached+", source="LES", Re=5600)
+    write_series_csv(c3, xg, good, "Cf", "Ubar^2", "x/h", origin="crest", sign="attached+", source="RANS", Re=5600)
+    conv = read_convention(c1)
+    check("read_convention parses the declared header",
+          conv.get("quantity") == "Cf" and conv.get("normalization") == "0.5*Ubar^2" and conv.get("Re") == "5600", conv)
+    ok, why = seriescheck([c1, c2])
+    check("seriescheck PASSes two curves sharing the convention (source MAY differ)", ok, why)
+    ok, why = seriescheck([c1, c3])
+    check("seriescheck FAILs on a normalization mismatch", not ok, why)
+    bare = os.path.join(td, "bare.csv")
+    np.savetxt(bare, np.c_[xg, good], delimiter=",")
+    ok, why = seriescheck([c1, bare])
+    check("seriescheck FAILs a curve with no declared header", not ok, why)
+
+    if state["fail"]:
+        print("\nFAIL selftest: %d of %d postprocess_lib known-answer cases failed"
+              % (state["fail"], state["pass"] + state["fail"]))
+        return 1
+    print("PASS selftest: postprocess_lib agrees with all %d known-answer cases" % (state["pass"],))
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
@@ -964,6 +1168,8 @@ def main(argv):
                  _fmt(st.get("N_eff")), _fmt(st.get("rel_unc"))))
         print("  " + str(st.get("report") or st.get("reason") or ""))
         return 0 if st["verdict"].startswith("STATIONARY") else 1
+    elif cmd == "selftest":                      # selftest  — known-answer suite, no OpenFOAM, no HPC
+        return _selftest()
     else:
         print(__doc__)
         return 2
