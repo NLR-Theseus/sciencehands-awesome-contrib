@@ -7,7 +7,7 @@ description: >
 consult_on: Machine learning tasks requiring GPU compute nodes on HPC, HPC simulation, SLURM
 known_limitations: 
 
-prompt: identity_classes/hpc_agent.j2
+prompt: identity_classes/hpc_agent.aa.j2
 
 # No dedicated skill pack yet (common/hpc-skills has platform reference material but
 # isn't wired as an installable skill_pack) — inherits the base cosolver skills.

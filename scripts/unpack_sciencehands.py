@@ -413,7 +413,7 @@ def _prepare_stage(
         prompt_source = _safe_source(team_root, prompt_relative)
         if not prompt_source.is_file():
             raise UnpackError(f"missing identity prompt: {prompt_source}")
-        prompt_target = prompt_target_dir / "identity_classes" / f"{name}{prompt_source.suffix}"
+        prompt_target = prompt_target_dir / "identity_classes" / prompt_source.name
         (stage / prompt_target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(prompt_source, stage / prompt_target)
         installed.append(prompt_target)

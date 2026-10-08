@@ -11,24 +11,24 @@ role_config: configs/cfd.yaml
 identity_classes:
   cfd_scientist_agent:
     config: configs/cfd_scientist_agent.yaml
-    prompt: identity_classes/cfd_scientist_agent.j2
+    prompt: identity_classes/cfd_scientist_agent.aa.j2
   machine_learning_agent:
     config: configs/machine_learning_agent.yaml
-    prompt: identity_classes/machine_learning_agent.j2
+    prompt: identity_classes/machine_learning_agent.aa.j2
   parameter_tuning_agent:
     config: configs/parameter_tuning_agent.yaml
-    prompt: identity_classes/parameter_tuning_agent.j2
+    prompt: identity_classes/parameter_tuning_agent.aa.j2
   data_analysis_agent:
     config: configs/data_analysis_agent.yaml
-    prompt: identity_classes/data_analysis_agent.j2
+    prompt: identity_classes/data_analysis_agent.aa.j2
 
 # Subagent system prompts referenced by cfd.yaml's cosolver_subagents. Always
 # installed, regardless of which variation is selected.
 prompts:
-  - prompts/cfd_analyst_system_prompt.j2
-  - prompts/cfd_architect_system_prompt.j2
-  - prompts/cfd_judge_system_prompt.j2
-  - prompts/cfd_worker_system_prompt.j2
+  - prompts/cfd_analyst_system_prompt.aa.j2
+  - prompts/cfd_architect_system_prompt.aa.j2
+  - prompts/cfd_judge_system_prompt.aa.j2
+  - prompts/cfd_worker_system_prompt.aa.j2
 
 # Domain skill packs (each copied wholesale, plus auto-included _common skills
 # and a domain gate script — see unpack_sciencehands.py's _copy_common_skills).

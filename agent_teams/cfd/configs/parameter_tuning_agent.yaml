@@ -36,7 +36,7 @@ known_limitations: >
   class that can execute it.
 
 # --- capability overlay ---
-prompt: identity_classes/parameter_tuning_agent.j2
+prompt: identity_classes/parameter_tuning_agent.aa.j2
 
 # A Parameter Tuning Agent is a leaf specialist: it reads, synthesizes, and writes a report.
 # It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both

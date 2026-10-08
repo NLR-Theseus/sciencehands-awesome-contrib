@@ -55,7 +55,7 @@ class ScienceHandsUnpackTests(unittest.TestCase):
         (config_dir / "default.yaml").write_text(
             "role: cosolver\noriginal: true\n", encoding="utf-8"
         )
-        (prompt_dir / "system_prompt.j2").write_text(
+        (prompt_dir / "system_prompt.aa.j2").write_text(
             "Built-in prompt\n", encoding="utf-8"
         )
         return target
@@ -98,7 +98,12 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             self.assertTrue(
                 (
                     target / "agents" / "prompts" / "cosolver" / "identity_classes"
-                    / "cfd_scientist_agent.j2"
+                    / "cfd_scientist_agent.aa.j2"
+                ).is_file()
+            )
+            self.assertTrue(
+                (
+                    target / "agents" / "prompts" / "cosolver" / "cfd_worker_system_prompt.aa.j2"
                 ).is_file()
             )
             self.assertTrue(

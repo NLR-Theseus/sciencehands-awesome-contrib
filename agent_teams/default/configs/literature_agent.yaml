@@ -23,7 +23,7 @@ consult_on: prior work, related methods, citations, literature gaps
 known_limitations: does not run experiments or analyze datasets
 
 # --- capability overlay ---
-prompt: identity_classes/literature_agent.j2
+prompt: identity_classes/literature_agent.aa.j2
 # A Literature Agent reviews and synthesizes; it does not write or run code, so drop
 # the coding guidance section inherited from the base cosolver prompt.
 omit_prompt_includes:

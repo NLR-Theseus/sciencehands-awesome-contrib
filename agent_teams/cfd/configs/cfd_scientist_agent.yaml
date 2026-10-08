@@ -12,7 +12,7 @@ known_limitations: >
   those specialists for a campaign; the CFD agent runs the cases, they decide how the search is shaped.
 
 
-prompt: identity_classes/cfd_scientist_agent.j2
+prompt: identity_classes/cfd_scientist_agent.aa.j2
 
 # Optional LiteLLM aliases. Identity classes may override either field.
 #model: litellm_proxy/gpt-5-mini

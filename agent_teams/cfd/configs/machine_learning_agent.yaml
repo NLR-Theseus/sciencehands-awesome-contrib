@@ -36,7 +36,7 @@ known_limitations: >
   class that can execute it.
 
 # --- capability overlay ---
-prompt: identity_classes/machine_learning_agent.j2
+prompt: identity_classes/machine_learning_agent.aa.j2
 
 
 openhands_tools:
