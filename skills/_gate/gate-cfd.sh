@@ -331,6 +331,25 @@ elif ("etc/bashrc" in _ofs) or _ofs.startswith("source "):
     emit("PLANOFVER", True, f"OF source is a verified source path: {str(env.get('of_source',''))[:60]}")
 else:
     emit("PLANOFVER", False, f"of_source does not resolve to a verified OF-10 source path ({str(env.get('of_source',''))[:60]!r}) — state the site's VERIFIED source, never a system module")
+# --- ENVDECL: the environment CONTRACT for code this run executes (interpreter + packages), distinct from
+# PLANENV's site facts. Absent -> WARN (many tasks need only what the site ships). Malformed -> FAIL, because
+# the worker cannot realise it and the declared/resolved comparison is then void.
+_ip=env.get("interpreter"); _pk=env.get("packages")
+if _ip is None and _pk is None:
+    warn("ENVDECL","no environment.interpreter/packages declared - fine when the run needs only what the site ships; declare them when it needs a specific interpreter or package (cfd-environment)")
+else:
+    _ed=[]
+    if not isinstance(_ip,dict) or not (_ip.get("module") or _ip.get("version")):
+        _ed.append("environment.interpreter must name a module or a version (a site's DEFAULT python is often years behind its newest module)")
+    if _pk is not None:
+        if not isinstance(_pk,list): _ed.append("environment.packages must be a list")
+        else:
+            _bd=[x for x in _pk if not (isinstance(x,dict) and x.get("package") and x.get("version"))]
+            if _bd: _ed.append(f"{len(_bd)} package entr(y/ies) lack both `package` and a PINNED `version` - 'the latest' is not a contract")
+    _fb=str(env.get("fallback_policy","")).strip()
+    if _fb and _fb not in ("ask","self_coded_with_known_answer_test"):
+        _ed.append(f"fallback_policy {_fb!r} is not one of ask | self_coded_with_known_answer_test")
+    emit("ENVDECL", not _ed, (f"interpreter={(_ip or {}).get('module') or (_ip or {}).get('version')}, {len(_pk or [])} pinned package(s), fallback={_fb or 'ask (default)'}") if not _ed else "; ".join(_ed))
 inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
 emit("PLANASK", not ask, "no open must_ask" if not ask else f"{len(ask)} open must_ask question(s) — return NEEDS_INFO, do NOT hand off an under-specified plan")
 pm=p.get("physics_and_modeling") or {}
@@ -787,6 +806,54 @@ else:
             if _mx is not None and _n>_mx: _pr.append(f"{_n} test-set contacts recorded, budget {_mx}")
             if _viol: _pr.append(f"{len(_viol)} DB row(s) touched a test case outside allowed phases {sorted(_allowed)}: {_viol[:3]}")
             emit("CAMPLOCKBOX", not _pr, f"{_n} of {_mx} test-set contacts used; no DB row touched a test case outside {sorted(_allowed)}" if not _pr else "; ".join(_pr) + " — a parameter set chosen with any sight of the test cases is not a result (§3.1)")
+# --- ENVRESOLVED / ENVSELFCODED: environment provenance. Deliberately at the TOP level of this block, not
+# inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
+# results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
+_pe=((d.get("plan") or {}).get("environment") or {})
+_rv=(d.get("environment_resolved") or {})
+if not _rv:
+    if _pe.get("interpreter") or _pe.get("packages"):
+        emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no `environment_resolved` block records what was provisioned - the declaration is unverifiable (cfd-environment RESOLVE)")
+    else:
+        warn("ENVRESOLVED","no environment_resolved block (nothing was declared either)")
+else:
+    _rp={}
+    for _ek in ("provided_by_site","installed"):
+        for _ex in (_rv.get(_ek) or []):
+            if isinstance(_ex,dict) and _ex.get("package"): _rp[str(_ex["package"])]=str(_ex.get("version",""))
+    _dp={str(x.get("package")):str(x.get("version","")) for x in (_pe.get("packages") or []) if isinstance(x,dict) and x.get("package")}
+    _un={str(x.get("package")) for x in (_rv.get("unavailable") or []) if isinstance(x,dict) and x.get("package")}
+    _ep2=[]
+    _miss=[k for k in _dp if k not in _rp and k not in _un]
+    if _miss: _ep2.append(f"declared but neither resolved nor listed unavailable: {_miss}")
+    _why=str(_rv.get("delta_reason","")).strip()
+    _delta=[f"{k}: planned {_dp[k]} got {_rp[k]}" for k in _dp if k in _rp and _dp[k] and _rp[k] and _dp[k].lstrip("=~^>< ")!=_rp[k]]
+    if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]}")
+    _ri=(_rv.get("interpreter") or {}); _di=(_pe.get("interpreter") or {})
+    if _di.get("module") and _ri.get("module") and _di["module"]!=_ri["module"] and not _why:
+        _ep2.append(f"interpreter divergence with no `delta_reason`: planned {_di['module']} got {_ri['module']}")
+    emit("ENVRESOLVED", not _ep2, (f"{len(_rp)} package(s) resolved ({len(_rv.get('provided_by_site') or [])} from the site, {len(_rv.get('installed') or [])} installed), interpreter={_ri.get('module') or _ri.get('version')}" + ("; delta explained" if _why else "")) if not _ep2 else "; ".join(_ep2))
+_impl=[]
+def _collect(o,path="manifest"):
+    if isinstance(o,dict):
+        if isinstance(o.get("implementation"),dict): _impl.append((path,o["implementation"]))
+        for _ck,_cv in o.items(): _collect(_cv,f"{path}.{_ck}")
+    elif isinstance(o,list):
+        for _ci,_cv in enumerate(o): _collect(_cv,f"{path}[{_ci}]")
+_collect(d)
+_sc=[(q,i) for q,i in _impl if str(i.get("method","")).lower()=="self_coded"]
+if not _impl:
+    warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (cfd-environment)")
+elif not _sc:
+    emit("ENVSELFCODED", True, f"{len(_impl)} implementation block(s), none self-coded")
+else:
+    _bsc=[]
+    for q,i in _sc:
+        if not str(i.get("reason","")).strip(): _bsc.append(f"{q}: self_coded with no `reason`")
+        _kat=i.get("known_answer_test") or {}
+        if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
+            _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
+    emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"

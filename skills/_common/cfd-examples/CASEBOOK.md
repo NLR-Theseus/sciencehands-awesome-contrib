@@ -222,6 +222,36 @@ CHECK     caps must be enforced where they cannot be bypassed, not in the prose 
           (ref #60)
 ```
 
+## Environment — can the code run at all
+
+```
+SYMPTOM   ModuleNotFoundError for a package you believe is installed
+CAUSE     a different interpreter is running than the one the package was installed into
+CHECK     python3 -V and its path FIRST; cfd-environment probe step 1
+
+SYMPTOM   the resolver cannot find any compatible version of a package
+CAUSE     the interpreter is too old for current wheels — a site's default python is often years behind its
+          newest module
+CHECK     load a newer python module, then retry. A "version conflict" is usually a stale interpreter.
+
+SYMPTOM   an import works locally and fails on the cluster
+CAUSE     provisioning happened in the wrong place, or inside a job-array task where each task raced
+CHECK     resolve once at stage time into the study's own venv; never inside an array task
+
+SYMPTOM   an import works at stage time and fails at run time
+CAUSE     the venv is not activated in the job script, or it lives on a filesystem the compute node cannot
+          see
+CHECK     activate inside the job script; put the venv on shared scratch
+
+SYMPTOM   a package is present but behaves unexpectedly
+CAUSE     a version difference from what was planned
+CHECK     compare environment_resolved against plan.environment — the gate does this
+
+SYMPTOM   pip writes into $HOME and a later study behaves differently
+CAUSE     `pip install --user` is shared by every job that account runs
+CHECK     never --user; a venv inside the study's own directory
+```
+
 ## Agents, skills and cost
 
 ```

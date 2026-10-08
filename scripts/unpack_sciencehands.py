@@ -179,11 +179,19 @@ def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = Non
         name = source.name
         if allow is not None and name not in allow:
             continue
-        include = domain == "cfd" and not name.startswith("hpc-")
-        include = include or (
-            domain in {"ml", "opt"}
-            and (name.startswith("hpc-") or name.endswith("-revise-from-feedback"))
-        )
+        # A pack that NAMES a shared skill in `common_skills` gets it whatever its prefix: an explicit opt-in
+        # is a stronger signal than a naming heuristic, and the prefix rule below cannot express "this skill is
+        # domain-general" (the ml/opt packs need the environment skill as much as the cfd packs do, and naming
+        # it `hpc-*` to satisfy the rule would both lie about its scope and exclude the cfd packs).
+        # Backwards compatible: packs that list nothing keep the prefix behaviour.
+        if allow is not None and name in allow:
+            include = True
+        else:
+            include = domain == "cfd" and not name.startswith("hpc-")
+            include = include or (
+                domain in {"ml", "opt"}
+                and (name.startswith("hpc-") or name.endswith("-revise-from-feedback"))
+            )
         if include:
             shutil.copytree(source, target / name, dirs_exist_ok=True)
 
