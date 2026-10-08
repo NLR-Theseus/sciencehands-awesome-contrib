@@ -27,7 +27,7 @@ tested, uniform copy. One number is computed here once; the CSV, the plot, and t
 `postprocess_lib.py` sits next to this SKILL.md. It is copied into every agent's skill dir, so the path is
 `<your skills dir>/cfd-postprocess-lib/postprocess_lib.py`. Locate it and run it where the data is:
 ```bash
-LIB=$(find /workspace/skills -name postprocess_lib.py | head -1)
+LIB=<the cfd-postprocess-lib skill directory>/postprocess_lib.py   # the available-skills listing gives its path
 python "$LIB" extract_cf <wall_sample.xy> <Ubar>
 ```
 
@@ -46,7 +46,7 @@ python "$LIB" extract_cf <wall_sample.xy> <Ubar>
 | `magnitude_advisory(csvs)` | model + reference CSVs | `(verdict, notes)` | RELATIVE magnitude sanity: sibling-outlier → mis-extraction FAIL; reference-dominated → RMSE-is-magnitude-dominated advisory (below) |
 | `sample_profile(field, x, col)` | structured DNS/LES field + x-station | `(y/h, value)` | DIRECT-sample a wall-normal profile (mean-U, Reynolds stress, TKE) — no gradient, no sign trap (the robust path; only Cf must be *derived*) |
 | `extract_reynolds(rms, x, comp)` | DNS rms field + x + `uu\|vv\|ww` | `(y/h, stress)` | Reynolds-stress profile (para-database `rms_files.dat` verified; pass `col=` for other datasets — never guess) |
-| `plot_comparison(manifest)` | the run manifest.json | `(png, summary, seriescheck)` | **THE** canonical WALL-CURVE figure (Cf/Cp) — the manifest's models ONLY + reference; no glob, no hardcoded list, no bespoke matplotlib (the #122 fix) |
+| `plot_comparison(manifest)` | the run manifest.json | `(png, summary, seriescheck)` | **THE** canonical WALL-CURVE figure (Cf/Cp) — the manifest's models ONLY + reference; no glob, no hardcoded list, no bespoke matplotlib |
 | `plot_profiles(manifest)` | the run manifest.json (`profile_plot` + per-curve `profile_csv{station:csv}`) | `(png, summary, checks)` | **THE** canonical MULTI-STATION PROFILE figure (mean-U / Reynolds-stress profiles) — one panel per station, every model + reference overlaid, each curve run through `qoicheck`; the fix for the hand-authored-profile bug. Never hand-author a profile plot |
 | `extract_forces(force_dir, coeff)` | a case's `forceCoeffs` FO dir (OF-10 `forceCoeffs.dat`) | `(t, values)` | force-coefficient time-series (`Cd`/`Cl`/`Cm`/…). Columns BY HEADER (`Time Cm Cd Cl Cl(f) Cl(r)` — **Cm is col 1, the trap**); restart sub-dirs merged + deduped |
 | `forces_summary(t, v)` | a force series | `{mode, value, amplitude, converged, …}` | reduce a force series to a reported value: STEADY → last-window plateau; UNSTEADY → stationary time-average + amplitude |
@@ -62,7 +62,7 @@ quantity, normalization, coordinate, origin, sign, Re. That shared convention is
 | Cf, RANS/LES solved field | `extract_cf` | into-domain-normal sign flip applied |
 | Cf, DNS/LES mean field | `derive_cf_from_meanfield` | wall-normal gradient (the hard derived case) |
 | Cp, any wall p sample | `extract_cp` | identity sign — no trap |
-| mean-U / Reynolds-stress / TKE, DNS/LES | **sample the shipped profile directly** | robust; add `sample_profile()` with a declared header |
+| mean-U / Reynolds-stress / TKE, DNS/LES | **sample the shipped profile directly** | robust; add `sample_profile` with a declared header |
 | forces Cd/Cl/Cm | read the `forceCoeffs` FO table | identity sign; declare normalization |
 
 Consequences to internalize:
@@ -90,7 +90,7 @@ This check uses only RATIOS between the curves in THIS comparison, classifying e
 - **Reference-relative (analyst/judge-facing, an ADVISORY not a failure):** if the REFERENCE peak differs
   from the models' median peak by `>~3×` either way, any whole-curve/**RMSE** ranking is **magnitude-dominated**
   (it measures the magnitude offset, not shape) → rank by **shape/reattachment**, treat RMSE as comparative-only.
-  This is the **#117 lesson**: the DNS-derived Cf came out ~6× weaker than the RANS, so "SA best by RMSE" was
+  This is the **lesson**: the DNS-derived Cf came out ~6× weaker than the RANS, so "SA best by RMSE" was
   really "SA smallest in magnitude." A reference-relative gate flags this automatically instead of relying on
   the analyst to remember to caveat it in prose.
 - **Constant-offset / normalization suspect (ADVISORY):** if a MODEL tracks the reference SHAPE (correlation
@@ -148,32 +148,32 @@ python postprocess_lib.py plot_profiles  manifest.json profiles.png           # 
 - **Reattachment:** the FIRST neg→pos crossing downstream of the lee-side separation (`sep_hint`, crest≈0.5),
   i.e. the end of the PRIMARY bubble — never the widest bubble, never the windward-foot secondary crossing.
 
-## Why extract_cf reads columns BY HEADER (the #98 lesson)
-The worker's per-model samplers are NOT guaranteed identical — on #98 SA's sampler emitted `x y z p wSSx…`
+## Why extract_cf reads columns BY HEADER
+The worker's per-model samplers are NOT guaranteed identical — in one case SA's sampler emitted `x y z p wSSx…`
 while k-eps/k-omega emitted `x y z wSSx…` (no `p`). Fixed-position parsing then read the wrong columns for two
 of three models and corrupted their curves. `extract_cf` finds the `wallShearStress` columns by header token,
 so it is correct regardless of layout. **Corollary for the worker:** still prefer to sample all models the
 SAME way (identical FO/sampleDict) — uniform input + uniform extraction is the belt-and-suspenders that makes
 a cross-model comparison trustworthy.
 
-## The wall sample MUST be a PATCH/boundary sample (the #114 lesson)
+## The wall sample MUST be a PATCH/boundary sample
 `extract_cf` expects **wall-face BOUNDARY values**. The `wall.xy` you feed it MUST come from a `surfaces`
 FO sampling the wall **patch** — `type patch; patches (bottomWall); interpolate false;` on `wallShearStress`
-(the `## SECTION A` recipe in cfd-postprocess). Two ways to get this wrong, both fatal and both seen on #114:
+(the `## SECTION A` recipe in cfd-postprocess). Two ways to get this wrong, both fatal and both seen in one case:
 - **Reading `internalField`** (or `interpolate true` interior interpolation). Wall shear lives on the
   **boundary**, not the cell interiors — the interior `wallShearStress` is ~0/uniform, so the "Cf" is a flat
   or checkerboard artifact, not a wall quantity.
-- **Hand-parsing `polyMesh/faces`+`points`** to reconstruct the wall yourself. On #114 this collapsed ~55% of
+- **Hand-parsing `polyMesh/faces`+`points`** to reconstruct the wall yourself. In one case this collapsed ~55% of
   the points onto `x=0` and produced the sawtooth. **Never** reconstruct the wall from the mesh — let the FO
   sample the patch.
 The result of either is a Cf with >30% of points as local extrema, which **`qoicheck`/`gate.sh qoicheck` now
 FAIL mechanically (`QOISMOOTH`)** — a physical wall Cf reverses only a few times. The fix is ALWAYS "sample the
 wall patch," never "smooth the curve." Whoever produces the sample owns this: the worker samples; if the
 analyst/judge ever re-extract, feed `extract_cf` a **patch** sample and never re-author the parse (that is the
-#114 bug — the analyst wrote its own `extract_cf.py` reading `internalField`).
+That bug — the analyst wrote its own `extract_cf.py` reading `internalField`).
 
 ## Extending to other quantities (Cp, Reynolds stress, forces, TKE) — minimal + explicit
-Add a sibling `extract_<qty>()` with the SAME contract: read a real file, locate columns BY HEADER, return
+Add a sibling `extract_<qty>` with the SAME contract: read a real file, locate columns BY HEADER, return
 `(coord, value)` in ONE declared normalization, document the sign convention at the top of the function, and
 add its degeneracy signature to `qoicheck`. Direct DNS quantities (mean-U, Reynolds stresses, TKE) ship in the
 reference file — SAMPLE them, do not derive (no gradient, no sign trap). Cf is the one sign-contradictory

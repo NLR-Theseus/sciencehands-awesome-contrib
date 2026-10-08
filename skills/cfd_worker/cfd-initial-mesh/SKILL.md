@@ -51,7 +51,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
 - **Acquire real → build real → else FAIL. Never a wrong-geometry mesh.** This is the load-bearing
   rule of this skill (see the T1 bug below): a mesh that is the wrong shape makes every downstream
   QoI meaningless. A flat rectangle for a hill/step/airfoil case is a **FAIL**, not a fallback.
-- **A TRUSTED acquired mesh is LOCKED — correct around it, NEVER replace it (the #103 fix).** Once a mesh
+- **A TRUSTED acquired mesh is LOCKED — correct around it, NEVER replace it.** Once a mesh
   is acquired from a trusted source (para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes
   the geometry gate, TRUST it: any cyclic / OF-version / patch / BC problem is fixed **IN PLACE** (step
   6b), not by rebuilding. You may NOT abandon a good acquired mesh and build a replacement to dodge a
@@ -60,7 +60,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
 ## The bug this skill exists to kill (read this)
 On a live periodic-hill Re=5600 run, the real mesh download (`grid.p3d`) failed and the worker
 **silently fell back to FoamAgent's flat-box `blockMeshDict`** — a plain rectangle
-(9.0 × 3.035 × 0.1, `edges ();`, **no hill**). `checkMesh` said `Mesh OK.`, the solve "converged,"
+(9.0 × 3.035 × 0.1, `edges ;`, **no hill**). `checkMesh` said `Mesh OK.`, the solve "converged,"
 and the reattachment QoI was reported — but it was measured on a **flat channel with no separation**,
 so the number was physically meaningless. `Mesh OK` proves topology, **not geometry**. This skill
 replaces that silent flat-box fallback with: build the *real* geometry from a cited reference, or
@@ -233,7 +233,7 @@ head -2 grid_file          # line 1 = nBlocks; line 2 = per-block dims
   Extract it and author `0/`+`system/` for the case (Re=6e6/α=10°/M=0.15: U∞=(51.121,0,9.012), ν=8.65e-6).
   **If you MUST convert a raw Plot3D grid instead:** in `plot3dToFoam -2D <thickness>` the `<thickness>` is the
   SPANWISE extrusion depth — it MUST be THIN relative to the near-wall cell, **never `1`**. `-2D 1` on the fine
-  `n0012_449-129` grid (y+≪1, wall-normal ~1e-8) produced a **3×10⁷ aspect ratio → SA divergence/FPE (#159)** that
+  `n0012_449-129` grid (y+≪1, wall-normal ~1e-8) produced a **3×10⁷ aspect ratio → SA divergence/FPE** that
   no scheme/relaxation/potentialFoam change could rescue. Use a thin depth (~the smallest in-plane spacing, e.g.
   `-2D 0.001`), then **MANDATORY `gate.sh meshcheck <case>`** — Max aspect ratio ≪ 1e6 or the run WILL diverge.
   (Do NOT feed the `.p3d`; the `.p2d` gives clean `empty` front/back for a 2D run.)
@@ -260,12 +260,12 @@ named patches present.** Cells ≪ header-product, illegal cells > 0, or a lone 
 conversion is WRONG (usually the `-2D`/`-noBlank` flag) — fix the flag and reconvert; never submit it.
 
 ### 5. Acquisition genuinely FAILED → BUILD a genuine `blockMeshDict` for the REAL geometry
-**⛔ ENTRY GUARD (the #103 fix — read before entering this step).** Enter step 5 ONLY when step 3's `ls`
+**⛔ ENTRY GUARD (read before entering this step).** Enter step 5 ONLY when step 3's `ls`
 showed the download did NOT land (no grid on disk). **A mesh that WAS acquired from a trusted source
 (para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes the geometry gate is TRUSTED and
 LOCKED** — a cyclic / OF-version / patch / BC error on it is a **REPAIR task (step 6b, corrected IN
 PLACE), NEVER a rebuild trigger.** Do NOT abandon a good acquired mesh and build a replacement to dodge a
-*fixable* error — in #103 the worker churned the cyclic separation, then built a **FLAT box** and lost
+*fixable* error — in one case the worker churned the cyclic separation, then built a **FLAT box** and lost
 the hill entirely (the exact anti-pattern). If the in-place repair (6b) genuinely cannot be made within
 its bounded attempts, return **NEEDS_INFO** — do NOT fall back to building. Otherwise (a genuine
 acquisition failure): the goal is a mesh that is **demonstrably the intended shape**, authored from a
@@ -326,7 +326,7 @@ export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH
 command -v blockMesh 2>/dev/null && blockMesh 2>&1 | tee log.blockMesh | tail -40
 ```
 A missing `End` line / `FOAM FATAL ERROR` in the log means it FAILED — report that, do not claim
-success. **An `edges ();` (empty) block on a curved-geometry case is itself a FAIL signal** — a
+success. **An `edges ;` (empty) block on a curved-geometry case is itself a FAIL signal** — a
 flat lower wall means the shape was lost; do not proceed.
 
 ### 6. GEOMETRY GATE — PROVE it is the intended geometry (HARD, before any solve)
@@ -415,7 +415,7 @@ unspecified rotational none translational`). Repair the cyclic patches in
 #   separation (<∓Lx> 0 0);     # inlet: -Lx ; outlet: +Lx   (Lx = domain x-extent, e.g. 9)
 # WRONG sign -> checkMesh FATAL "distance between ... is 2*Lx" (or "patch centers is 2*Lx"); FLIP THE SIGN.
 # ⛔ Do NOT chase this with matchTolerance (it MASKS the mismatch, does not fix it) and do NOT rebuild the
-#    mesh — the fix is the separation SIGN. This is an IN-PLACE correction to the TRUSTED acquired mesh (#103).
+#    mesh — the fix is the separation SIGN. This is an IN-PLACE correction to the TRUSTED acquired mesh.
 checkMesh 2>&1 | grep -iE "Mesh OK|distance|FATAL"   # must print "Mesh OK." with the repaired cyclics
 ```
 Fix any other version-specific incompatibility `checkMesh`/`decomposePar` surfaces (patch-group /
@@ -454,7 +454,7 @@ whose script runs `decomposePar → srun -n N <solver> -parallel → reconstruct
 Convergence is judged by `../cfd-convergence` (with the cfd_analyst's cfd-stats math, via the
 cosolver), not here.
 
-> **PROVEN end-to-end** (Perlmutter job 56252104): para-database `case_1p0` mesh → OF-10 cyclic repair
+> **PROVEN end-to-end** (a real OpenFOAM-10 run): para-database `case_1p0` mesh → OF-10 cyclic repair
 > (step 6b) → FoamAgent writes only dicts+fields (kOmegaSST, `nu=1.786e-4`) + `meanVelocityForce`
 > `Ubar (1 0 0)` + `pRefCell/pRefValue` → 2-rank `simpleFoam` → **converged, 2964 iters, ~6-order
 > residual drop, ~2 min**. A flat box, a `blockMesh` rebuild, or a missing force/pRef is the failure mode.

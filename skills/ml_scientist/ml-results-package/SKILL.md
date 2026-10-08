@@ -23,6 +23,8 @@ manifest, and your final text message. Anything not in one of those did not happ
 ```
 $SCRATCH/<study>/
   ml_manifest.json          # the single source of truth
+  skills_read.json          # every skill you opened (campaign_lib.py record_skill_read --role machine_learning_agent)
+  provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
   journal/                  # one record + code + run_log per node
   data/                     # acquired inputs (or symlinks), test_ids.json, derived files
   models/                   # serialized artifacts; the chosen one clearly named
@@ -33,6 +35,7 @@ $SCRATCH/<study>/
 ## 2 — `ml_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
+  "skills_required": ["machine_learning_agent:<skill>", ...],   # the step skills this mode follows; mlcheck FAILS one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from ml-domain-ingest... },
   "problem_card": { ...from ml-problem-triage... },

@@ -37,6 +37,27 @@ The case leaves this skill only through a **completeness gate** — a NERSC 1-st
 refuses to spend a full Perlmutter job on a case with known FATALs.
 
 This is the systematic framework the T1 periodic-hill run lacked: FoamAgent handed back a flat
+## FIRST: ask the MESH what the setup requires — do not decide it by eye
+
+```
+python3 <this skill>/case_lib.py topology <case_dir>
+```
+
+Returns, from `constant/polyMesh/boundary` alone: whether the domain is **closed** (no inlet/outlet patch),
+its **cyclic pairs**, whether it therefore needs a **pressure reference** and a **driving force**, whether the
+case currently declares them, and any cyclic patch that is unmatched or missing its separation vector. Exit
+code is non-zero when the case does not satisfy what its own topology requires.
+
+Two reasons this is a command and not a judgement:
+
+* A closed domain with no pressure reference FATALs on the pressure equation. That is the **cheap** failure —
+  it fails loudly and immediately.
+* A periodic domain with nothing driving it **does not fail**. It converges to an under-driven flow that
+  passes every numerical check while answering the wrong operating point. That is the expensive one, because
+  the result looks finished. After the run, compare the ACHIEVED bulk velocity against the intended one.
+
+Run it before authoring, and again after, before you submit.
+
 blockMesh with **no `pRefCell` and no `meanVelocityForce`** — a closed/periodic `simpleFoam` case
 that either FATALs (`Unable to set reference cell for field p`) or runs a trivial no-drive flow. The
 1-step dry-run gate (Part B, Step 12) catches the missing `pRefCell` before a full job is spent; the
@@ -160,7 +181,7 @@ transform, etc.), apply this discipline to the **ONE failing element** — never
    then re-run the 1-step dry-run (Step 12).
 3. **NEVER substitute a DIFFERENT MECHANISM that changes the physics just to clear the FATAL.** This is
    the load-bearing rule. Swapping `meanVelocityForce`→a fixed `semiImplicitSource` (under-drives the
-   flow, #87), deleting a QoI FO to dodge a `libs` FATAL (A6.2, drops the convergence gate), or swapping
+   flow), deleting a QoI FO to dodge a `libs` FATAL (A6.2, drops the convergence gate), or swapping
    a BC to a different physical type all "run clean" but produce a **silently wrong** result. The
    physically-correct mechanism has a correct syntax — find it (step 1) and fix it (step 2). A change
    that alters what the case *physically represents* is a bug, not a fix. Physics-level correctness is
@@ -198,7 +219,7 @@ note the override in the report.
   "external flow."** A low-Mach validation is incompressible. The NACA0012 TMR case runs at **M=0.15**
   (Re=6e6) → `simpleFoam`. Picking `rhoSimpleFoam` for it FATAL-errored on missing
   `thermophysicalProperties` and (once patched) diverged with floating-point exceptions — that was the
-  airfoil (#139) break. When in doubt at low Mach, incompressible is the safe, convergent default.
+  airfoil break. When in doubt at low Mach, incompressible is the safe, convergent default.
 
 ### A2 — Required `0/` fields by solver × turbulence model
 
@@ -250,13 +271,13 @@ The patch NAMES + TYPES come from the mesh's real `constant/polyMesh/boundary`
 In OpenFOAM-10, momentum sources/constraints live in **`system/fvConstraints`** / `system/fvModels`
 — **NOT** `fvOptions` (that is the legacy name; do not use it in OF-10). The names below are **what to
 look for**, not permission to hard-code: only `meanVelocityForce` is proven on the OF-10 Foundation
-path (7 real-run refs; Perlmutter job 56252104). The rest are **candidate** entries — several read as
+path (7 real-run refs, verified on a real OpenFOAM-10 run). The rest are **candidate** entries — several read as
 ESI/legacy `fvOptions` names and are NOT guaranteed in OF-10 Foundation — so each is tagged for
 runtime confirmation. Do not write an unconfirmed name.
 
 | Physics needing a source | Entry (candidate) | Status |
 |---|---|---|
-| Periodic / no-inlet driving | `meanVelocityForce` in `system/fvConstraints` | **PROVEN OF-10** (job 56252104) |
+| Periodic / no-inlet driving | `meanVelocityForce` in `system/fvConstraints` | **PROVEN OF-10** (real run) |
 | Fixed pressure-gradient drive | `pressureGradientExplicitSource` (fvModels?) | confirm via banana trick — may be ESI/legacy, not guaranteed in OF-10 Foundation |
 | Rotating frame / turbomachinery | `MRF` / rotating `motion` | confirm via banana trick (exact OF-10 fvModel entry) |
 | Porous zone | `explicitPorositySource` (fvModels?) | confirm via banana trick — may be ESI/legacy, not guaranteed in OF-10 Foundation |
@@ -264,7 +285,7 @@ runtime confirmation. Do not write an unconfirmed name.
 | Heat / actuator | heat source / `actuationDiskSource` (fvModels?) | confirm via banana trick — may be ESI/legacy, not guaranteed in OF-10 Foundation |
 
 The PROVEN periodic driving force (a streamwise-cyclic case has **no inlet** to drive it) — **OF-10
-VERIFIED** (job 56252104). `meanVelocityForce` is an **fvConstraint** (it re-adjusts the pressure
+VERIFIED** (real run). `meanVelocityForce` is an **fvConstraint** (it re-adjusts the pressure
 gradient every iteration to HOLD the target bulk velocity `Ubar`):
 
 ```c
@@ -277,10 +298,10 @@ momentumSource
 }
 ```
 
-> **⚠️ THE #87 FAILURE — read this (it silently produced a 10×-wrong result):** `meanVelocityForce` is
+> **⚠️ THE FAILURE — read this (it silently produced a 10×-wrong result):** `meanVelocityForce` is
 > a **`Foam::fv::meanVelocityForce` fvConstraint** → it lives in `system/fvConstraints` (or
 > `constant/fvConstraints`). Putting it in **`fvModels`** yields the FATAL *"Unknown fvModel
-> meanVelocityForce"* (that error means WRONG FILE, not "unavailable"). In #87 the worker hit that FATAL
+> meanVelocityForce"* (that error means WRONG FILE, not "unavailable"). In one case the worker hit that FATAL
 > and **escaped by swapping in a fixed `semiImplicitSource` body force** — which runs clean but CANNOT
 > hold `Ubar`: the flow settled at ~10% of `Ubar`, so the effective Re was ~1/10 of target, the bubble
 > over-separated, and Cf came out ~10× too small. **A fixed `semiImplicitSource`/`explicit` momentum
@@ -348,14 +369,14 @@ other FO** by reading its shipped cfg (`grep -r libs $FOAM_ETC/caseDicts/postPro
 
 **A6.1 — WRITE THE QoI FO RIGHT THE FIRST TIME (do NOT ship FoamAgent's generated FO).** FoamAgent's
 `input_writer` repeatedly emits a **bare-word** `libs (fieldFunctionObjects);` — a guaranteed FATAL IO
-error that has burned real parallel jobs (#56: the bare-word FO FATAL-ed the full array solve, not a
+error that has burned real parallel jobs (the bare-word FO FATAL-ed the full array solve, not a
 cheap dry-run). So **do NOT stage the writer's FO verbatim.** After `input_writer`, **delete any FO block
 it wrote for the QoI and stage THIS block instead**, using the `patches(...)` name from the real
 `boundary` file. For the periodic-hill / BFS Cf QoI (wall-shear on the bottom wall), paste **VERBATIM**
 into `system/controlDict` `functions { ... }` — change ONLY the patch name and the write cadence,
 **never** the `libs` line. ⚠️ **This FO only WRITES the raw `wallShearStress` vector — kinematic (τ/ρ) and
 computed with the into-domain normal, so it reads NEGATIVE for attached flow. Do NOT reduce it as raw
-`τ_wx` (the #71 bug); the signed value is `Cf = −2·(w·t̂)/Ubar²` via skill `cfd-postprocess`** (project on
+`τ_wx`; the signed value is `Cf = −2·(w·t̂)/Ubar²` via skill `cfd-postprocess`** (project on
 the downstream wall-tangent `t̂`, flip the OF sign, kinematic → no ρ). This block just makes the
 correctly-framed field available at run time (FO-first):
 
@@ -389,14 +410,14 @@ a `#include`d preset). The FATAL text is `wrong token type - expected string, fo
 it is a `.so` file to `dlopen`, not a keyword:
 
 - CORRECT:   `libs ("libfieldFunctionObjects.so");`   ← the shared-object filename, in quotes
-- WRONG (bare word, the #56 authoring bug):        `libs (fieldFunctionObjects);`
-- WRONG (quoted the REGISTRY NAME, the #56 *repair* bug): `libs ("fieldFunctionObjects");`  ← still FATALs; `fieldFunctionObjects` is not a `.so`
+- WRONG (bare word, the authoring bug):        `libs (fieldFunctionObjects);`
+- WRONG (quoted the REGISTRY NAME, the *repair* bug): `libs ("fieldFunctionObjects");`  ← still FATALs; `fieldFunctionObjects` is not a `.so`
 
 Repair recipe: for each FO, look up its row in the A6 loader map (`wallShearStress`/`yPlus`/`surfaces`
 etc.), and rewrite the `libs` entry to the QUOTED `"lib*.so"` from that row (`wallShearStress` ->
 `"libfieldFunctionObjects.so"`; `surfaces`/`probes`/`sets` -> `"libsampling.so"`;
 `forceCoeffs`/`forces` -> `"libforces.so"`; `residuals`/`runTimeControl` -> `"libutilityFunctionObjects.so"`).
-Do NOT hand this class of FATAL to `foam_agent_apply_fixes` blind — it re-authored it wrong (#56 churned
+Do NOT hand this class of FATAL to `foam_agent_apply_fixes` blind — it re-authored it wrong ( churned
 ~16 submissions and never landed the fix); apply this one-line map yourself, then re-run the grep check
 (A6.3) before re-submitting. **Never "fix" a libs FATAL by deleting the QoI FO** — that silently discards
 the QoI half of the convergence dual gate (`../cfd-convergence`); the FO must survive with a correct
@@ -420,8 +441,8 @@ for so in $(grep -oE '"lib[A-Za-z0-9_]+\.so"' $SCRATCH/<case>/system/controlDict
 ```
 
 `LIBS CHECK FAIL` or any `MISSING` = do NOT submit. This mechanical check is what a passive prose rule
-did not enforce in #56 — it is now a hard pre-submit gate (Step 12) that runs **once per case**, so the
-multi-case / job-array path cannot bypass it the way #56 did.
+did not enforce in one case — it is now a hard pre-submit gate (Step 12) that runs **once per case**, so the
+multi-case / job-array path cannot bypass it the way did.
 
 **Write the QoI densely so the convergence plateau test is valid.** The FO must emit on a fine cadence
 (`writeControl timeStep; writeInterval <~50>;` — or `runTime` with a small interval) and the run must
@@ -446,8 +467,8 @@ stopping math.
 Steady runs need relaxation + `residualControl`; transient runs need CFL control (`maxCo`,
 `adjustTimeStep`). Do not mix a `steadyState` ddt with a transient solver, or vice-versa.
 
-### A7b — HIGH-Re EXTERNAL AERO / SEPARATED FLOW: a startup-robustness recipe is MANDATORY (the #150 divergence net)
-A cold-started high-Re airfoil / wing / hump / step solve DIVERGES or COLLAPSES without this (issue #150: a
+### A7b — HIGH-Re EXTERNAL AERO / SEPARATED FLOW: a startup-robustness recipe is MANDATORY (divergence net)
+A cold-started high-Re airfoil / wing / hump / step solve DIVERGES or COLLAPSES without this (a
 fresh SA airfoil blew up to **Cl = 5×10⁹ in 12 iterations**; k-ε collapsed to **Cl ≈ 0**; an over-dissipative
 first-order run **artificially stalled** the airfoil to Cl≈0). **If `plan.numerics_strategy` specifies these,
 APPLY them verbatim; if not, use this recipe for any Re ≳ 1e5 external / separated case:**
@@ -459,7 +480,7 @@ APPLY them verbatim; if not, use this recipe for any Re ≳ 1e5 external / separ
 - **Bounded/limited convection everywhere:** momentum `bounded Gauss linearUpwind grad(U)`; turbulence
   `bounded Gauss limitedLinear 1` (or `upwind`). NEVER plain `Gauss linear` on convection at high Re. And do
   **NOT run pure first-order `upwind` on momentum to the end** — it is over-dissipative and ARTIFICIALLY STALLS
-  the airfoil (Cl≈0, the #150 analyst's exact diagnosis). Start upwind for stability, move to `linearUpwind`
+  the airfoil (Cl≈0, the analyst's exact diagnosis). Start upwind for stability, move to `linearUpwind`
   once stable; do not stay first-order.
 - **Bound the turbulence fields** (`limit`/`bounded` k, omega, epsilon ≥ a small positive) so a first-iteration
   overshoot cannot go negative → FPE.
@@ -616,12 +637,12 @@ authoritative gate.** The case passes only if ALL hold (route anything unmet, or
 - **The A6.3 `libs` sanity check passes** — grep the staged `controlDict`; every `libs (...)` is a quoted
   `"lib*.so"` that exists in `$FOAM_LIBBIN`. Run it **once per case** (each job-array member), not once for
   the sweep — a bare word or a quoted registry name (`"fieldFunctionObjects"`) FAILS the gate. This is the
-  #56 fix: the bare-word FO bypassed the (single-case-only) dry-run via the job array and FATAL-ed the full
+  That fix: the bare-word FO bypassed the (single-case-only) dry-run via the job array and FATAL-ed the full
   solve; the check now binds every submission path.
 - **`residualControl` targets are reachable** (p `1e-5`, not a blind `1e-6`) so a healthy run stops AT
   its floor with a "solution converged" line instead of grinding to `endTime` (A5/A7 + `../cfd-convergence`).
 - **The NERSC 1-step PARALLEL dry-run is clean** (decomposePar + 1 parallel step at the real N — a
-  serial run skips decomposePar and misses the parallel-path FATALs, the #161 net) — this is the gate.
+  serial run skips decomposePar and misses the parallel-path FATALs, the net) — this is the gate.
   **⚠️ Site-specific glue** (`#SBATCH`
   account/partition/constraint/qos, the module loads, the OpenFOAM-source line, and the MPI launcher
   `srun` vs `mpirun`) comes from skill `cfd-hpc-site` for the **ACTIVE** cluster — the Perlmutter lines
@@ -641,7 +662,7 @@ authoritative gate.** The case passes only if ALL hold (route anything unmet, or
     && { echo "LIBS CHECK FAIL — fix per A6.2 before submitting"; exit 4; } || echo "LIBS CHECK OK"
   checkMesh 2>&1 | grep -iE "Mesh OK|FATAL"
   # PARALLEL dry-run — decomposePar + ONE parallel step at the real N. A serial run skips decomposePar
-  # and MISSES the parallel-path FATALs (malformed decomposeParDict / cyclic-in-parallel / Pstream — the #161 net):
+  # and MISSES the parallel-path FATALs (malformed decomposeParDict / cyclic-in-parallel / Pstream):
   decomposePar -force > log.decomposePar 2>&1 || { echo "decomposePar FATAL"; tail -20 log.decomposePar; exit 5; }
   srun -n N <solver> -parallel 2>&1 | tee log.dryrun | grep -iE "FOAM FATAL|MPI_Abort|End"
   #  ^ srun -n N → Perlmutter (cray-mpich) / mpirun -np N → Anvil (OpenMPI), per cfd-hpc-site; want End, no FATAL

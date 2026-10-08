@@ -22,6 +22,8 @@ manifest, and your final text message. Anything not in one of those did not happ
 ```
 $SCRATCH/<study>/
   opt_manifest.json         # the single source of truth
+  skills_read.json          # every skill you opened (campaign_lib.py record_skill_read --role parameter_tuning_agent)
+  provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
   opt_trace.jsonl           # every evaluation, append-only
   checkpoints/              # optimizer state for resume/warm-start
   eval/                     # per-evaluation logs, incl. the initial point and the held-out runs
@@ -32,6 +34,7 @@ $SCRATCH/<study>/
 ## 2 — `opt_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
+  "skills_required": ["parameter_tuning_agent:<skill>", ...],   # the step skills this mode follows; optcheck FAILS one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },

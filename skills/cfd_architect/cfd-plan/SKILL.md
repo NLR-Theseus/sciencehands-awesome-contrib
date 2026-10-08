@@ -70,8 +70,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
     `plan.environment.{site,launcher,scratch,verified_by}`, model/wall at
     `plan.physics_and_modeling.{turbulence,wall_treatment}`, and the acceptance criteria in the top-level
     `acceptance` array. **Do NOT nest these under improvised sub-objects** (e.g. a `regime` blob) — the content
-    being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the #150
-    schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
+    being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
     plan was handed off anyway). **The `acceptance` array is MANDATORY and must be non-empty** — it is what the
     judge recomputes against; a plan with no acceptance criteria is useless.
     Then run `bash $SCRATCH/gate.sh plancheck <manifest.json>` and **iterate until it is ALL-PASS.** You may

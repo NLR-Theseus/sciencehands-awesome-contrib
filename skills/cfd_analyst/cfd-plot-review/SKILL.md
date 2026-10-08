@@ -92,7 +92,7 @@ Run every item. State PASS/FAIL per item with the specific thing you saw.
 - **R5 Reference belongs to the same family.** The reference should look like a plausible member of the
   same plot — same axes range, same broad shape, comparable magnitude band as the models. A "reference"
   that is a wildly different curve (missing a peak every model has, shifted, at a different magnitude) is
-  the wrong/mislabeled-file tell (the #94/#98 wrong-DNS overlay) ⇒ FAIL, and say what looks alien.
+  the wrong/mislabeled-file tell (wrong-DNS overlay) ⇒ FAIL, and say what looks alien.
 - **R6 Physical markers where the crossings actually are.** If reattachment/suction-peak markers are drawn,
   they must sit where the curve ACTUALLY crosses/peaks in the image. A reattachment marker not at a visible
   Cf=0 crossing ⇒ FAIL.
@@ -108,8 +108,7 @@ OFF THE IMAGE and confirm they match.** Concretely:
 - Each visible zero-crossing / reattachment marker ≈ the crossing you computed from the CSV.
 If the picture says something the numbers do not (a peak the CSV lacks, a sign the CSV doesn't have, a
 reattachment at a different x than you computed), the plot was drawn from a DIFFERENT array than the
-gate-checked CSV — the deliverable is inconsistent with itself ⇒ **BLOCKER**. This is exactly the #98
-failure (plot used a wrong DNS copy; report quoted a reattachment the verified CSV did not contain).
+gate-checked CSV — the deliverable is inconsistent with itself ⇒ **BLOCKER**. This is exactly the failure (plot used a wrong DNS copy; report quoted a reattachment the verified CSV did not contain).
 
 ## 3. Output
 Return a short structured verdict — what you SAW per rubric item, the cross-check result, and PASS/FAIL:
@@ -128,7 +127,7 @@ not ship a plot you would block.
 ## Honesty rules (non-negotiable)
 - **Only report what the image showed.** If `view` did not return an actual image (vision off, download
   failed, file missing/empty), say so and mark the visual review NOT DONE — never fabricate a description.
-- **Never rationalize away a flag your own tools raised (the #31 lesson).** If `qoicheck` (or any gate) flags a
+- **Never rationalize away a flag your own tools raised.** If `qoicheck` (or any gate) flags a
   curve — a sawtooth, a magnitude outlier, a sign issue — that is a finding to INVESTIGATE and FIX, not to
   explain away as "expected." "The sawtooth is just interleaved upper/lower surfaces" is the DIAGNOSIS (surfaces
   not split → re-plot with them split, e.g. `plot_comparison` / `cfd-examples/plots/cp_surface.py`), never an

@@ -11,11 +11,13 @@ description: >
   legitimately disagree, so a recalled "expected value" is not evidence; (4) REFERENCE SENSITIVITY — if
   the "best model" flips under a plausible alternative reference, the conclusion is fragile → caveat.
   Applies to hill, airfoil, BFS, hump, channel — any benchmark; NEVER hardcode a case's numbers.
+triggers: ["/cfd-literature-crosscheck", "cross-check the literature", "is the reference right", "reference disagrees", "published value", "literature value", "wrong reference", "mislabelled reference", "reference sensitivity", "like-with-like"]
+version: 1.0.0
 ---
 
 # cfd-literature-crosscheck — is the reference RIGHT and COMPARABLE, not just internally consistent?
 
-## Why this exists (the #100 gap)
+## Why this exists
 A deliverable can pass converged / qoicheck / refcheck AND the judge's own recompute — all INTERNALLY
 consistent — and still be wrong or fragile because its REFERENCE isn't the right one, isn't comparable
 to the models, or is one of several disagreeing references. `gate.sh refcheck` checks the reference

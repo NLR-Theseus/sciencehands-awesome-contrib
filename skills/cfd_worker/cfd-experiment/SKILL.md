@@ -183,9 +183,9 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
    `numberOfSubdomains`** (`<solver> -parallel` via the site launcher — `srun -n N` / `mpirun -np N`,
    NOT a serial run). It surfaces setup FATALs (bare-word `libs`, missing `pRefCell`, a FO on a
    non-existent patch, a BC mismatch) AND the **parallel-path** FATALs a serial run cannot see — a
-   malformed `decomposeParDict` (the #161 `FOAM FATAL IO ERROR`→`MPI_Abort`), a cyclic-in-parallel
+   malformed `decomposeParDict` (the `FOAM FATAL IO ERROR`→`MPI_Abort`), a cyclic-in-parallel
    mismatch, or a Pstream/dummy-library FATAL — for the cost of one step instead of a full parallel
-   array. **A serial dry-run never runs `decomposePar`, so it MISSES exactly those (the #161 net).**
+   array. **A serial dry-run never runs `decomposePar`, so it MISSES exactly those.**
    This is the `cfd-case-setup` completeness gate (that skill's Step 12) — invoke it, do not re-derive it.
    - **Single case:** dry-run THAT case.
    - **Defined sweep / multi-case → dry-run at least ONE representative case FIRST.** Every variant

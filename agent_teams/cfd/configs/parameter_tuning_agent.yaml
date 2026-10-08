@@ -36,6 +36,8 @@ known_limitations: >
   class that can execute it.
 
 # --- capability overlay ---
+# Prompt ARM — see cfd_scientist_agent.yaml for the comparison discipline. `.aa` is the full procedural
+# prompt; `.ba` keeps conduct and contracts and moves every step's procedure to the skill named at that step.
 prompt: identity_classes/parameter_tuning_agent.aa.j2
 
 # A Parameter Tuning Agent is a leaf specialist: it reads, synthesizes, and writes a report.

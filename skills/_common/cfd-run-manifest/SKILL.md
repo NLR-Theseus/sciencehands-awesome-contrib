@@ -82,11 +82,11 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
 }
 ```
 
-**`models.<model>.ras_model` + `wall_functions` — the SETUP-AUDITABILITY fields (the #173 net).** Record the exact
+**`models.<model>.ras_model` + `wall_functions` — the SETUP-AUDITABILITY fields.** Record the exact
 OpenFOAM RAS model name (e.g. `SpalartAllmaras`, `kEpsilon`, `kOmegaSST`) and the near-wall treatment
 (`wall-resolved: nutLowReWallFunction` vs `high-Re wall functions: nutkWallFunction/epsilonWallFunction/kqRWallFunction`
 vs `nutUSpaldingWallFunction`). `gate.sh deliverable` **FAILs** a populated model that is missing these — because
-without them a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh — the #173 k-ε defect, which was
+without them a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh — the k-ε defect, which was
 *unverifiable* because the case dir wasn't committed) cannot be caught from the deliverable. `gate.sh render` prints
 them in the "Turbulence setup" table so the reviewer can see the actual near-wall setup.
 
@@ -128,9 +128,9 @@ similar case (`cfd-case-knowledge`), NOT by self-editing skills.
 **`mesh` is the WORKER's provenance block** — `provenance` drives `gate.sh meshdepth`: `built` ⇒ a PASSED `gate_meshindep` (independence study) is required; `trusted-acquired`/`provided` ⇒ `gate_meshcheck` + `gate_yplus` PASS + a non-empty `source` citation (the citation is the proof the study was already done). `wall_treatment` feeds `gate.sh yplus`.
 **`fix_log` + `repair_summary` are the CAPTURED LEARNINGS** (the worker's Fix-Log from `cfd-error-triage` §CAPTURE): every distinct failure and what fixed it, so the effort behind a result travels with the deliverable.
 
-**`converged` is the STOP-TRIGGER, not the verdict:** `residual` = residualControl early-stop, `endTime` = reached the cap. Convergence = `gate_converged: PASS` **AND** a MEASURED `qoi_drift_pct < 2%` — `endTime` alone is NEVER "converged", and `qoi_drift_pct` must be the real measured number, never `N/A` (a false PASS crowned an unconverged model in #100).
+**`converged` is the STOP-TRIGGER, not the verdict:** `residual` = residualControl early-stop, `endTime` = reached the cap. Convergence = `gate_converged: PASS` **AND** a MEASURED `qoi_drift_pct < 2%` — `endTime` alone is NEVER "converged", and `qoi_drift_pct` must be the real measured number, never `N/A` (a false PASS crowned an unconverged model in one case).
 
-**`wall_time_s` + `iterations` are the CANONICAL execution facts — store them, never re-type them in prose.** `wall_time_s` is the SLURM `sacct` **Elapsed converted to SECONDS** (`sacct -j <job_id> -o Elapsed -X`, `HH:MM:SS`→seconds); `iterations` is the last time-step written. `gate.sh render` builds the Execution Summary table from these (formatting the wall time itself), and `gate.sh reportcheck` FAILs a write-up whose wall-time doesn't match `wall_time_s` — the net for the #117 slip where a real `00:09:36` (9m36s) was hand-written as "9h 36m". Fill `wall_time_s` in seconds; let render format it.
+**`wall_time_s` + `iterations` are the CANONICAL execution facts — store them, never re-type them in prose.** `wall_time_s` is the SLURM `sacct` **Elapsed converted to SECONDS** (`sacct -j <job_id> -o Elapsed -X`, `HH:MM:SS`→seconds); `iterations` is the last time-step written. `gate.sh render` builds the Execution Summary table from these (formatting the wall time itself), and `gate.sh reportcheck` FAILs a write-up whose wall-time doesn't match `wall_time_s` — the net for the slip where a real `00:09:36` (9m36s) was hand-written as "9h 36m". Fill `wall_time_s` in seconds; let render format it.
 
 ## Environment provenance — `environment_resolved` and `implementation`
 

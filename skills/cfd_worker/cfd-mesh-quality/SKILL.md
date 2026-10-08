@@ -25,7 +25,7 @@ gate.
   the MIT closure-challenge cases — these were built + verified by their authors and already satisfy
   these targets. **Do NOT re-grade, re-mesh, reject, OR REPLACE-WITH-A-BUILD a validated downloaded
   mesh** — a trusted acquired mesh is LOCKED; fix any compat issue (cyclic / OF-version / patch) IN PLACE
-  per `../cfd-initial-mesh` §6b, NEVER rebuild it to dodge a fixable error (the #103 failure: churned the
+  per `../cfd-initial-mesh` §6b, NEVER rebuild it to dodge a fixable error (churned the
   cyclic, then built a flat box). For a downloaded mesh, the existing `../cfd-initial-mesh` checkMesh +
   GEOMETRY GATE is sufficient; run it and move on. (Downloaded-first is still the default; building is the
   last resort, only on a genuine acquisition failure.)

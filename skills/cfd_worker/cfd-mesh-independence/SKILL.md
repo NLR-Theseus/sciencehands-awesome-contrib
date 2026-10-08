@@ -66,7 +66,7 @@ mesh — this is a REQUIRED gate for both trusted and self-made meshes (see `cfd
    (`gate.sh operatingpoint`). A mesh-independence claim on an unconverged or under-driven mesh is
    meaningless — settle each mesh first.
 3. **Extract the SAME QoI the SAME way** on every mesh (`postprocess_lib` extract_cf / main_reattachment —
-   identical routine, per cfd-postprocess-lib; a per-mesh hand-extraction reintroduces the #114 class).
+   identical routine, per cfd-postprocess-lib; a per-mesh hand-extraction reintroduces the class).
 4. **Check stability across resolution:** `gate.sh meshindep <tol%> <coarse_qoi> <medium_qoi> <fine_qoi>`.
    Mesh-independent iff the relative change between the two FINEST meshes is below `tol` (default 3%),
    AND the change is SHRINKING with refinement (monotone asymptotic approach, not oscillating).

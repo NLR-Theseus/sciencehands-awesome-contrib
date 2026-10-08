@@ -4,7 +4,7 @@ description: >
   How the worker recovers from an OpenFOAM failure WITHOUT changing the physics. A FOAM FATAL ERROR (or a
   silently wrong run — flow not driven, fields NaN, mesh broken) is fixed by finding the ONE wrong element
   and correcting THAT element in place — never by substituting a different mechanism that dodges the error
-  but changes what is being solved (the #87 disaster: meanVelocityForce FATAL'd, someone swapped it for a
+  but changes what is being solved (meanVelocityForce FATAL'd, someone swapped it for a
   body-force semiImplicitSource, the flow then ran at 10% of Ubar and every Cf was 10x too small). Ships a
   compact FATAL->fix table for the errors this system actually hits, plus the one general recovery method
   (grep the shipped tutorials for a WORKING use of the exact feature, copy its correct placement/syntax).
@@ -22,7 +22,7 @@ an element errors, so the agent replaces it with a *different* mechanism that ru
 different problem. That is never acceptable. A run that executes but no longer answers the question is worse
 than a run that FATALs, because it looks like success.
 
-> Concretely (#87): `meanVelocityForce` in `fvModels` → `Unknown fvModel type meanVelocityForce` FATAL. The
+> Concretely: `meanVelocityForce` in `fvModels` → `Unknown fvModel type meanVelocityForce` FATAL. The
 > WRONG fix was to swap in a `semiImplicitSource` momentum source (a guessed body force) — the channel then
 > ran at |U|≈0.1 vs Ubar=1, effective Re ~10× low, and every Cf came out ~10× small but "converged." The
 > RIGHT fix: `meanVelocityForce` is an fvCONSTRAINT, so move it to `system/fvConstraints` — same physics,
@@ -60,7 +60,7 @@ tutorials + its own reviewer brain), and its `review` tool is **exactly** built 
 system hits (missing/misplaced keyword, cyclic/AMI mismatch, undefined FO entry, divergence). Treat it as a
 **first-class repair step from attempt 1**, run in parallel with the tutorial-grep — NOT something you reach for
 only after 2 wasted resubmits. Like a grad student, you try with your own skills AND ask the knowledge base
-early; you do NOT burn 5–6 blind resubmits first (the #117 waste: same `interpolationScheme`-undefined FATAL
+early; you do NOT burn 5–6 blind resubmits first (same `interpolationScheme`-undefined FATAL
 re-submitted ~7 min before anyone asked). **Give it the full context the user asked for: the problem statement,
 the complete case, and the exact error** — that is what makes its fix precise, not generic.
 
@@ -144,16 +144,23 @@ what fixed them" record.
 | `keyword <x> is undefined in dictionary` | a required sibling entry is missing | grep tutorials for the block; add the missing entry — do not delete the feature |
 | pressure equation singular / `solution singularity` on a closed (all-cyclic/wall) incompressible case | no pressure reference | set `pRefCell 0; pRefValue 0;` in `fvSolution` SIMPLE/PISO |
 | `Cannot find patchField ... cyclic` / cyclic AMI mismatch (periodic hill, ducts) | cyclic patch pair not matched (neighbourPatch, face count, transform) | repair the cyclic pair in `constant/polyMesh/boundary` (matching `neighbourPatch`, same nFaces, correct `transform`); re-`checkMesh` |
-| `distance between ... is 2*Lx` / `distance between patch centers is <≈2×domain>` (streamwise-cyclic acquired mesh) | wrong `separation` **SIGN** on the cyclic patches (OF-2.3.x→OF-10 repair) | **FLIP the separation sign** (inlet `-Lx`, outlet `+Lx`) with `transformType translational` in `constant/polyMesh/boundary`; re-`checkMesh`. ⛔ Do NOT crank `matchTolerance` (it MASKS the mismatch) and NEVER rebuild/replace a trusted acquired mesh to dodge this — it is an IN-PLACE repair (see `../cfd-initial-mesh` §6b; the #103 failure was churning matchTolerance then building a flat box) |
+| `distance between ... is 2*Lx` / `distance between patch centers is <≈2×domain>` (streamwise-cyclic acquired mesh) | wrong `separation` **SIGN** on the cyclic patches (OF-2.3.x→OF-10 repair) | **FLIP the separation sign** (inlet `-Lx`, outlet `+Lx`) with `transformType translational` in `constant/polyMesh/boundary`; re-`checkMesh`. ⛔ Do NOT crank `matchTolerance` (it MASKS the mismatch) and NEVER rebuild/replace a trusted acquired mesh to dodge this — it is an IN-PLACE repair (see `../cfd-initial-mesh` §6b; the failure was churning matchTolerance then building a flat box) |
 | `nan`/`inf` residuals, divergence, FPE (continuity errors exploding) | **CHECK THE MESH FIRST — via Tier-1 topology + non-orth/skew, NOT aspect ratio** (a clean-topology high-AR mesh converges); THEN CFL/relaxation/BC | **FIRST `gate.sh meshcheck <case>`** and act on a **MESHTOPO / MESHNONORTH / MESHSKEW FAIL** (negative/zero volumes, inside-out pyramids, non-closed cells, non-orthogonality > 85°, skewness > 20) — those are a real defect NO numerics change fixes → re-convert thin-spanwise / acquire the validated mesh. A high **`Max aspect ratio` alone is a WARN, NOT the cause** (proven CFL3D-validated NACA & periodic-hill meshes report AR ~3e7 and converge — see the Rules note) — do NOT rebuild the mesh on it. If meshcheck's Tier-1/non-orth/skew are CLEAN: reduce `deltaT`/relaxation, add `potentialFoam` init, verify BCs; never "restart and hope", never swap the turbulence model to force a pass |
+| `Trying to use the dummy Pstream library` | the MPI shim path is missing from the job script | add `export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH` before the solver |
+| `decomposePar` error / rank-count mismatch | the decomposition and the launcher disagree | make `numberOfSubdomains` == `srun -n N` == `--ntasks` — one number, three places |
+| `FOAM FATAL ... Unable to set reference cell for field p` | a closed/periodic domain has no fixed-pressure boundary, so the pressure level is undetermined | add `pRefCell 0; pRefValue 0;` to the `SIMPLE` sub-dict of `fvSolution` |
+| `FOAM FATAL ... unknown not found in table` on a cyclic `transform` | an acquired pre-OF-10 mesh's cyclic patches need repair | `transformType translational` + a `separation` vector in `constant/polyMesh/boundary` (`cfd-initial-mesh`) |
+| segfault / `MPI_Abort` right after "Create mesh" or field reading | a periodic case with no driving force, or a degenerate self-built mesh | add the driving constraint (`cfd-case-setup`) and/or use the acquired validated mesh rather than `blockMesh` |
+| residuals blow up / `nan` with a sound mesh | boundary conditions, relaxation, or the time step / Courant number | inspect BCs and `fvSolution` relaxation before touching anything else — **check the mesh first if it is self-built** |
+| `TIMEOUT` | the wall limit was shorter than the solve | raise `-t`, and move off a debug queue if the run needs longer than that queue allows |
 | `checkMesh` fails (non-orthogonality, negative volumes) | mesh quality | add `nNonOrthogonalCorrectors`; fix the mesh generation — never proceed on a broken mesh |
 | turbulence field missing (`nut`,`k`,`epsilon`,`omega`,`nuTilda`) for the chosen model | model needs those `0/` fields + BCs | add the required `0/` fields with correct wall BCs for THIS model (do not switch turbulence models to avoid it) |
 | function-object library not loaded (`wallShearStress`, `yPlus`) | lib not requested | add `libs ("libfieldFunctionObjects.so");` / quote the FO libs in `controlDict.functions` |
-| `keyword interpolationScheme is undefined` in a `surfaces`/`sampledSurface` FO (the #117 crash) | OF-10 requires `interpolationScheme` in the `surfaces` FO even when `interpolate false` | add `interpolationScheme cell;` to the FO block (see `../cfd-postprocess` §A2 template — copy it exactly, do not hand-write the FO) |
+| `keyword interpolationScheme is undefined` in a `surfaces`/`sampledSurface` FO | OF-10 requires `interpolationScheme` in the `surfaces` FO even when `interpolate false` | add `interpolationScheme cell;` to the FO block (see `../cfd-postprocess` §A2 template — copy it exactly, do not hand-write the FO) |
 | error NOT in this table, or tutorial-grep inconclusive after ~2 tries | needs the OpenFOAM knowledge base | CONSULT FoamAgent `review` (§Escalate) with the FATAL block + offending-dict text; apply ONLY the in-place element fix it names, then re-verify `operatingpoint` — never auto-apply a physics change |
 
 ## Rules
-- **On DIVERGENCE, diagnose the MESH before the numerics (the #159 lesson) — but via the RIGHT signal.** A
+- **On DIVERGENCE, diagnose the MESH before the numerics — but via the RIGHT signal.** A
   `nan`/`inf`/FPE with continuity errors exploding can be a **genuinely degenerate mesh**, so run
   **`gate.sh meshcheck <case>` FIRST** — and act on its **Tier-1 topology + non-orthogonality + skewness** rows
   (negative/zero volumes, inside-out pyramids, non-closed cells, non-orth > 85°, skew > 20): those are real
@@ -161,7 +168,7 @@ what fixed them" record.
   polyMesh. **Aspect ratio is NOT that signal and is NOT a hard-fail:** the proven CFL3D-validated NACA mesh
   (AR = 2.64e7) and periodic-hill meshes (AR ~3e7) report the same extreme AR and converge cleanly, and
   checkMesh's AR already excludes the empty/spanwise direction — so an extreme `Max aspect ratio` with clean
-  Tier-1/non-orth is a resolved-BL or far-field cell, not a defect. #159 burned **6 attempts** on
+  Tier-1/non-orth is a resolved-BL or far-field cell, not a defect. burned **6 attempts** on
   potentialFoam → relaxation → model-swaps: the waste was churning **numerics** without first reading the mesh's
   Tier-1/non-orth verdict — NOT that "AR 2.99e7" was itself the cause (a same-AR proven mesh converges). So:
   read the mesh mechanically first, fix a Tier-1/non-orth/skew FAIL by re-acquiring the mesh, and only if those
@@ -171,7 +178,7 @@ what fixed them" record.
   a different question)**; a coarser/altered mesh to dodge checkMesh ≠ a valid mesh. If the intended physics
   genuinely cannot run, report that — do not silently solve a different problem.
 - **A clean run is not a correct run.** After any fix, re-verify the operating point and QoI sanity
-  (`gate.sh operatingpoint`, `cfd-postprocess-lib qoicheck`) — the #87 wrong run "converged."
+  (`gate.sh operatingpoint`, `cfd-postprocess-lib qoicheck`) — the wrong run "converged."
 - **Ground fixes in the tutorials, not memory.** Spelling/placement of OF elements varies by version; the
   grep-the-tutorials method is authoritative. Cite the tutorial path you copied from in your report.
 - **Honest hand-off.** If you exhaust bounded retries, return the FATAL tail + the elements you changed +

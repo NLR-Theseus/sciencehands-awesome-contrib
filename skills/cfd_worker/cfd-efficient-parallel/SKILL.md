@@ -294,7 +294,7 @@ chain.
 ## Running MULTIPLE simulations together (model comparison / sweep / batch) — pack the HPC optimally
 
 Steps 1–6 size ONE case. When the task runs **N simulations** (e.g. "run base SA, k-epsilon, k-omega
-and compare their Cf"), do NOT run them one-at-a-time (that drops cases — the #58/#63 bug, where 2 of 3
+and compare their Cf"), do NOT run them one-at-a-time (that drops cases — the bug, where 2 of 3
 ran and the third was never launched), and do NOT fire a whole node per tiny case (a `-q regular` job
 array burns one 128-core node **per task**). The optimal rule:
 

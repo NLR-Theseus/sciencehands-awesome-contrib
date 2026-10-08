@@ -14,6 +14,13 @@ version: 1.3.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point
 
+## The computation is a library call — skill `cfd-tuning-lib`
+Screening designs, identifiability, CMA-ES ask/tell with resumable state, stop rules and bound reports are
+implemented and tested in `tuning_lib.py` (skill `cfd-tuning-lib`; the listing gives its directory). CALL it:
+do not write a search loop, a Morris design or a stop rule yourself. Open that skill before the first search
+step and record the read. If the task needs something the library lacks, say so, write only the missing
+piece, and record it as a `self_coded` implementation with a reason and a passing known-answer test.
+
 ## 1 — The TRACE (append-only, on disk, one row per evaluation)
 `$SCRATCH/<study>/opt_trace.jsonl`:
 ```

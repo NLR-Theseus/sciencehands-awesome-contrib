@@ -4,7 +4,8 @@
 # This is the executable "enforcement arm" of the cfd_worker skills: it does NOT advise,
 # it CHECKS. It greps the real staged case on $SCRATCH against the delegated task's
 # requirements (the requirements ledger) and prints an itemized PASS/FAIL verdict +
-# writes verdict.json, exiting NONZERO if any check FAILs. The completion gate in the
+# writes verdict.json. Exit 0 PASS (or every row N/A), 1 any FAIL / a crashed check / no rows, 2 usage,
+# 3 INCONCLUSIVE (no row passed, at least one WARN). The completion gate in the
 # worker prompt forbids reporting "done" while any row is FAIL; the cosolver re-runs this.
 #
 # It is a FAST STATIC check (greps only, no Slurm job) — run it via slurm_command on the
@@ -63,18 +64,30 @@ map_model() {
   esac
 }
 
-pass=0; fail=0
-declare -a ROWS
-row() { # row NAME PASS|FAIL|WARN "detail"
+pass=0; fail=0; warn=0
+ROWS=()   # assigned, not just declared: under set -u an unassigned array is "unbound" and the summary crashed
+row() { # row NAME PASS|FAIL|WARN|N/A|INFO "detail"
   ROWS+=("$1|$2|$3")
   printf "  %-12s %-4s %s\n" "$1" "$2" "$3"
-  [ "$2" = FAIL ] && fail=$((fail+1)); [ "$2" = PASS ] && pass=$((pass+1)); return 0
+  [ "$2" = FAIL ] && fail=$((fail+1)); [ "$2" = PASS ] && pass=$((pass+1)); [ "$2" = WARN ] && warn=$((warn+1)); return 0
+}
+
+# Every embedded Python check runs through py(). Each block reports problems as rows and exits 0, so a nonzero
+# exit is a CRASH: its rows never print. Without this the gate summed whatever rows were left and printed PASS —
+# an IndentationError in one block once produced ">>> GATE PASS (0 checks)". The crash is recorded here (the
+# block runs inside $(...), so a file, not a variable) and becomes a GATECRASH FAIL row in the summary.
+GATE_CRASHES="$(mktemp 2>/dev/null || mktemp ./.gate_crashes.XXXXXX)" || { echo "gate.sh: cannot create a temp file (TMPDIR and cwd unwritable), so a crashed check could not be detected — refusing to run"; exit 1; }
+trap 'rm -f "$GATE_CRASHES"' EXIT
+py() {
+  python3 "$@"; local rc=$?
+  [ "$rc" -ne 0 ] && printf '%s exited %s\n' "${FUNCNAME[1]:-gate}" "$rc" >> "$GATE_CRASHES"
+  return "$rc"
 }
 
 check_case() {
   local D="$1" REQMODEL="$2"
   echo "### gate.sh case: $D  (requested model: $REQMODEL)"
-  [ -d "$D" ] || { echo "  CASE FAIL: dir not found: $D"; return 9; }
+  [ -d "$D" ] || { row CASE FAIL "dir not found: $D"; return 9; }
   local CD="$D/system/controlDict" MT="$D/constant/momentumTransport" \
         PP="$D/constant/physicalProperties" FV="$D/system/fvSolution" \
         BND="$D/constant/polyMesh/boundary"
@@ -222,9 +235,10 @@ check_complete() { # completeness / dropped-case guard
     else echo "  $(basename "$D"): NOT converged (no residualControl line and no PASS verdict.json — for unsteady/quasi-steady runs record the dual-gate verdict.json)"; fi
   done
   if [ "${#dirs[@]}" -eq "$n" ] && [ "$conv" -eq "$n" ]; then
-    echo ">>> COMPLETE PASS: $n/$n cases converged"; return 0
+    row COMPLETE PASS "$n/$n cases converged"; return 0
   else
-    echo ">>> COMPLETE FAIL: requested $n, given ${#dirs[@]}, converged $conv — a multi-sim task needs ALL N converged (dropped-case guard)"; return 1
+    # A row, not a bare echo: the summary counts rows, and an echoed FAIL once ended in ">>> GATE PASS" with exit 0.
+    row COMPLETE FAIL "requested $n, given ${#dirs[@]}, converged $conv — a multi-sim task needs ALL N converged (dropped-case guard)"; return 1
   fi
 }
 
@@ -291,7 +305,7 @@ check_plancheck() { # ARCHITECT gate: the emitted plan is COMPLETE + GROUNDED be
   local M="$1"
   echo "### gate.sh plancheck: $M"
   [ -f "$M" ] || { row PLAN FAIL "manifest not found: $M"; return 9; }
-  local out; out=$(python3 - "$M" <<'PY'
+  local out; out=$(py - "$M" <<'PY'
 import sys,json,os,glob,re,ast
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"PLANJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
@@ -350,6 +364,32 @@ else:
     if _fb and _fb not in ("ask","self_coded_with_known_answer_test"):
         _ed.append(f"fallback_policy {_fb!r} is not one of ask | self_coded_with_known_answer_test")
     emit("ENVDECL", not _ed, (f"interpreter={(_ip or {}).get('module') or (_ip or {}).get('version')}, {len(_pk or [])} pinned package(s), fallback={_fb or 'ask (default)'}") if not _ed else "; ".join(_ed))
+# --- OVERLAYPROV: which prompt / skill / library TEXT this study ran on (installer OVERLAY_MANIFEST.json, copied by the
+# architect to provenance/overlay.json). Prompts are edited in place under fixed names, so without the hashes two runs
+# of "the same" arm cannot be shown to be the same, and an aa/ba comparison cannot say what it compared.
+_ovp=os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),"provenance","overlay.json")
+if not os.path.isfile(_ovp):
+    warn("OVERLAYPROV","no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there at plan time, or the record cannot show which prompt and skill versions ran")
+else:
+    try:
+        _ov=json.load(open(_ovp)); _of=_ov.get("files") or {}
+        _ok=isinstance(_of,dict) and len(_of)>0 and bool(_ov.get("variation_id"))
+        emit("OVERLAYPROV", _ok, (f"overlay recorded: variation {_ov.get('variation_id')}, {len(_of)} file hashes, contrib "
+             f"{str((_ov.get('contrib') or {}).get('commit'))[:10]}{' (dirty tree)' if (_ov.get('contrib') or {}).get('dirty') else ''}")
+             if _ok else "provenance/overlay.json lacks variation_id or file hashes")
+    except Exception as e:
+        emit("OVERLAYPROV", False, f"provenance/overlay.json not valid JSON: {e}")
+# --- PLANSKILLS: which skills this task's steps depend on, named by the lead. A sub-agent only has a skill
+# if a trigger keyword happened to appear in the brief or it read the file itself, so "which procedure did it
+# follow?" is unanswerable unless somebody declares the set. Absent -> WARN; declared -> the result side must
+# show each one was OPENED (SKILLREAD).
+_sq=p.get("skills_required")
+if _sq is None:
+    warn("PLANSKILLS","no plan.skills_required — name the skills this task's steps depend on; trigger matching depends on the words the brief happens to use, so an undeclared set cannot be checked")
+elif not isinstance(_sq,list) or not _sq:
+    emit("PLANSKILLS", False, "plan.skills_required must be a non-empty list of skill names")
+else:
+    emit("PLANSKILLS", True, f"{len(_sq)} skill(s) declared: {[str(x) for x in _sq][:6]}")
 inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
 emit("PLANASK", not ask, "no open must_ask" if not ask else f"{len(ask)} open must_ask question(s) — return NEEDS_INFO, do NOT hand off an under-specified plan")
 pm=p.get("physics_and_modeling") or {}
@@ -615,7 +655,7 @@ check_campaigncheck() { # CAMPAIGN result gate: the campaign's own provenance. p
   local M="$1"
   echo "### gate.sh campaigncheck: $M"
   [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
-  local out; out=$(python3 - "$M" <<'PY'
+  local out; out=$(py - "$M" <<'PY'
 import sys,json,os,glob,re
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"CAMPJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
@@ -806,54 +846,9 @@ else:
             if _mx is not None and _n>_mx: _pr.append(f"{_n} test-set contacts recorded, budget {_mx}")
             if _viol: _pr.append(f"{len(_viol)} DB row(s) touched a test case outside allowed phases {sorted(_allowed)}: {_viol[:3]}")
             emit("CAMPLOCKBOX", not _pr, f"{_n} of {_mx} test-set contacts used; no DB row touched a test case outside {sorted(_allowed)}" if not _pr else "; ".join(_pr) + " — a parameter set chosen with any sight of the test cases is not a result (§3.1)")
-# --- ENVRESOLVED / ENVSELFCODED: environment provenance. Deliberately at the TOP level of this block, not
-# inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
-# results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
-_pe=((d.get("plan") or {}).get("environment") or {})
-_rv=(d.get("environment_resolved") or {})
-if not _rv:
-    if _pe.get("interpreter") or _pe.get("packages"):
-        emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no `environment_resolved` block records what was provisioned - the declaration is unverifiable (cfd-environment RESOLVE)")
-    else:
-        warn("ENVRESOLVED","no environment_resolved block (nothing was declared either)")
-else:
-    _rp={}
-    for _ek in ("provided_by_site","installed"):
-        for _ex in (_rv.get(_ek) or []):
-            if isinstance(_ex,dict) and _ex.get("package"): _rp[str(_ex["package"])]=str(_ex.get("version",""))
-    _dp={str(x.get("package")):str(x.get("version","")) for x in (_pe.get("packages") or []) if isinstance(x,dict) and x.get("package")}
-    _un={str(x.get("package")) for x in (_rv.get("unavailable") or []) if isinstance(x,dict) and x.get("package")}
-    _ep2=[]
-    _miss=[k for k in _dp if k not in _rp and k not in _un]
-    if _miss: _ep2.append(f"declared but neither resolved nor listed unavailable: {_miss}")
-    _why=str(_rv.get("delta_reason","")).strip()
-    _delta=[f"{k}: planned {_dp[k]} got {_rp[k]}" for k in _dp if k in _rp and _dp[k] and _rp[k] and _dp[k].lstrip("=~^>< ")!=_rp[k]]
-    if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]}")
-    _ri=(_rv.get("interpreter") or {}); _di=(_pe.get("interpreter") or {})
-    if _di.get("module") and _ri.get("module") and _di["module"]!=_ri["module"] and not _why:
-        _ep2.append(f"interpreter divergence with no `delta_reason`: planned {_di['module']} got {_ri['module']}")
-    emit("ENVRESOLVED", not _ep2, (f"{len(_rp)} package(s) resolved ({len(_rv.get('provided_by_site') or [])} from the site, {len(_rv.get('installed') or [])} installed), interpreter={_ri.get('module') or _ri.get('version')}" + ("; delta explained" if _why else "")) if not _ep2 else "; ".join(_ep2))
-_impl=[]
-def _collect(o,path="manifest"):
-    if isinstance(o,dict):
-        if isinstance(o.get("implementation"),dict): _impl.append((path,o["implementation"]))
-        for _ck,_cv in o.items(): _collect(_cv,f"{path}.{_ck}")
-    elif isinstance(o,list):
-        for _ci,_cv in enumerate(o): _collect(_cv,f"{path}[{_ci}]")
-_collect(d)
-_sc=[(q,i) for q,i in _impl if str(i.get("method","")).lower()=="self_coded"]
-if not _impl:
-    warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (cfd-environment)")
-elif not _sc:
-    emit("ENVSELFCODED", True, f"{len(_impl)} implementation block(s), none self-coded")
-else:
-    _bsc=[]
-    for q,i in _sc:
-        if not str(i.get("reason","")).strip(): _bsc.append(f"{q}: self_coded with no `reason`")
-        _kat=i.get("known_answer_test") or {}
-        if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
-            _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
-    emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
+# SKILLREAD / ENVRESOLVED / ENVSELFCODED moved to `gate.sh deliverable` (_provenance_rows): this check exits above
+# when a manifest has no campaign_result, so rows placed here never ran for a single-case study -- the very
+# task (build a case) whose untriggered skills motivated SKILLREAD.
 PY
 )
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
@@ -867,7 +862,7 @@ check_litcheck() { # cfd_literature gate: the literature.json dossier is WELL-FO
   local L="$1"
   echo "### gate.sh litcheck: $L"
   [ -f "$L" ] || { row LIT FAIL "literature.json not found: $L"; return 9; }
-  local out; out=$(python3 - "$L" <<'PY'
+  local out; out=$(py - "$L" <<'PY'
 import sys,json
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"LITJSON|FAIL|literature.json not valid JSON: {e}"); sys.exit(0)
@@ -914,7 +909,7 @@ check_contractcheck() { # plan_verifier gate: the method_contract.json the verif
   local C="$1"
   echo "### gate.sh contractcheck: $C"
   [ -f "$C" ] || { row CONTRACT FAIL "method_contract.json not found: $C"; return 9; }
-  local out; out=$(python3 - "$C" <<'PY'
+  local out; out=$(py - "$C" <<'PY'
 import sys,json
 try: d=json.load(open(sys.argv[1]))
 except Exception as e: print(f"CONTRACTJSON|FAIL|method_contract.json not valid JSON: {e}"); sys.exit(0)
@@ -1084,6 +1079,124 @@ check_freshcheck() { # INTEGRITY (the #150 net): a result counts as a REAL FRESH
   else row FRESHWALLTIME WARN "no wall_time_s provided — record sacct Elapsed as wall_time_s so a copy/no-op (fast wall-time vs iterations) can be caught"; fi
 }
 
+_solver_log() { # THE SOLVER'S LOG, not the newest log. A case dir also holds postProcess / foamToVTK / wrapper logs
+  # written AFTER the solve; picking the newest `log.*` read those, so every solver signature came back absent and the
+  # rows WARNed while the gate printed PASS (found on 27 verified cases). Order: log.<application> named in
+  # system/controlDict; else the newest log.*Foam that is not a utility; else the newest log.* containing solver
+  # iterations. Prints nothing when no solver log exists, and every caller treats that as a FAIL.
+  local D="$1" app f
+  app=$(sed -n 's/^[[:space:]]*application[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\)[[:space:]]*;.*/\1/p' "$D/system/controlDict" 2>/dev/null | head -1)
+  if [ -n "$app" ] && [ -f "$D/log.$app" ]; then echo "$D/log.$app"; return 0; fi
+  f=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
+  if [ -n "$f" ]; then echo "$f"; return 0; fi
+  for f in $(ls -t "$D"/log.* 2>/dev/null); do
+    grep -q -m1 'Solving for' "$f" 2>/dev/null && { echo "$f"; return 0; }
+  done
+  return 0
+}
+
+check_runcheck() { # THE RUN'S MECHANICAL SIGNATURES, IN ONE CALL. The worker previously made five separate
+  # tool calls (tail the log, grep nProcs, grep "solution converged", grep "Finalising parallel run", cat the
+  # QoI history) and then applied a four-part rule by hand. Every part of that is mechanical, and the worker is
+  # the most expensive agent in the system by turn count, so it belongs in one command that returns a verdict.
+  # Pair with `gate.sh converged <case>` for the QoI-plateau half; this covers the parallel/shutdown/preprocess
+  # half. args: <case_dir> [expected_ranks]
+  local D="$1" WANT="${2:-}"
+  echo "### gate.sh runcheck: $D"
+  [ -d "$D" ] || { row RUN FAIL "case dir not found: $D"; return 9; }
+  local LOG; LOG=$(_solver_log "$D")
+  [ -z "$LOG" ] && { row RUNLOG FAIL "no solver log in $D (log.<application> from system/controlDict, a log.*Foam, or any log with 'Solving for' lines) — nothing to verify; a run with no log is not a run"; return 1; }
+  row RUNLOG PASS "solver log: $(basename "$LOG") (the solver's log, not merely the newest log.*)"
+
+  # (1) did it actually decompose across ranks? "ran in parallel" is a claim; nProcs is the record.
+  local NP; NP=$(grep -m1 -oE 'nProcs[[:space:]]*:[[:space:]]*[0-9]+' "$LOG" 2>/dev/null | grep -oE '[0-9]+$')
+  if [ -z "$NP" ]; then
+    row RUNPROCS WARN "no \`nProcs\` line in the log — a serial run, or the log is truncated. State which."
+  elif [ -n "$WANT" ] && [ "$NP" != "$WANT" ]; then
+    row RUNPROCS FAIL "ran on $NP rank(s), $WANT expected — the decomposition is not what was planned, so the wall time and the cost model are both wrong"
+  else
+    row RUNPROCS PASS "decomposed across $NP rank(s)"
+  fi
+
+  # (2) residual floor. Its ABSENCE is not failure: residualControl tighter than the physical floor reaches
+  # endTime without the line. That is why this is a WARN that defers to the QoI plateau, never a FAIL.
+  if grep -qE 'solution converged|SIMPLE solution converged' "$LOG" 2>/dev/null; then
+    row RUNFLOOR PASS "solver reported its residual floor reached"
+  else
+    row RUNFLOOR WARN "no 'solution converged' line — residualControl may be tighter than the physical floor (16 of 27 verified cases print none). NOT a failure and NOT success: \`gate.sh residualfloor\` is the FAIL-capable decay guard and \`gate.sh converged\` decides on the QoI plateau"
+  fi
+
+  # (3) clean shutdown. A missing finalise with a populated log is a kill, an OOM or a node failure — all of
+  # which leave plausible-looking partial output.
+  if grep -qE 'Finalising parallel run|^End$' "$LOG" 2>/dev/null; then
+    row RUNFINAL PASS "clean shutdown"
+  else
+    row RUNFINAL FAIL "no 'Finalising parallel run' / 'End' — the solver did not exit cleanly (killed, OOM, node failure, or wall limit). Partial output from an unclean exit still looks like output"
+  fi
+
+  # (4) preprocessing. A FATAL here explains a solver failure that looks mysterious downstream.
+  local PREP=""; for f in "$D"/log.blockMesh "$D"/log.decomposePar "$D"/log.checkMesh; do
+    [ -f "$f" ] && grep -qE 'FOAM FATAL|FATAL ERROR' "$f" 2>/dev/null && PREP="$PREP $(basename "$f")"
+  done
+  if [ -n "$PREP" ]; then
+    row RUNPREP FAIL "FATAL in preprocessing:$PREP — diagnose THIS before the solver log; a malformed decomposeParDict aborts MPI and the solver log then shows only the abort"
+  else
+    row RUNPREP PASS "no FATAL in blockMesh/decomposePar/checkMesh logs"
+  fi
+
+  # (6) CONSERVATION — the third signal of the dual gate, and the one it was missing. Low residuals and a flat
+  # QoI can both hold while the solve is UNCONSERVED, and nothing else in the stack notices. OpenFOAM prints
+  # the continuity errors every step, so the cheap leg costs one log read:
+  #   global      ~ machine-zero  -> the step balances
+  #   cumulative  not growing     -> no slow leak over the run
+  # The STRONG leg (inlet/outlet mass-flux imbalance) is deliberately NOT here: on a periodic domain there is
+  # no net inlet or outlet, so a flux check is meaningless and would fire a false alarm on exactly the case
+  # class this project tests most. Add it per-case for through-flow geometries, never globally.
+  # Judged over the FINAL window only. The cumulative error is a running sum from iteration 1, so first-vs-last
+  # measures the start-up transient, not a leak: that rule failed the verified NASA hump (cumulative -0.0087 ->
+  # -0.111) while its final-window drift was 1.0e-6. A leak is a ONE-SIGNED drift: the window's net change is a large
+  # fraction of the local error summed over the same window. Thresholds from the 27 verified MITTCL cases: max
+  # |global| in the window 7.7e-9 (limit 1e-6), max one-signed fraction 0.05 (limit 0.5), plus a 1e-8 noise floor.
+  local CONSOUT=""
+  if command -v python3 >/dev/null 2>&1; then
+    CONSOUT=$(py - "$LOG" <<'PY'
+import re, sys
+rows = re.findall(r"time step continuity errors : sum local = ([-0-9.eE+]+), global = ([-0-9.eE+]+), cumulative = ([-0-9.eE+]+)",
+                  open(sys.argv[1], errors="replace").read())
+if not rows:
+    print("WARN\tno 'time step continuity errors' line — conservation not verifiable from this log; the gate then runs on two signals, not three"); sys.exit()
+v = [(float(a), float(b), float(c)) for a, b, c in rows]
+n = len(v); w = min(200, max(20, n // 10)); tail = v[-w:]
+gmax = max(abs(g) for _, g, _ in tail)
+drift = tail[-1][2] - tail[0][2]
+lsum = sum(abs(s_) for s_, _, _ in tail)
+frac = abs(drift) / lsum if lsum > 0 else 0.0
+if gmax > 1e-6:
+    print("FAIL\tglobal continuity error reaches %.2e in the last %d steps — the step does not balance. Low residuals and a flat QoI can BOTH hold on an unconserved solve; this is the leg that catches it" % (gmax, w))
+elif abs(drift) > 1e-8 and frac > 0.5:
+    print("FAIL\tcumulative continuity drifted %+.2e over the last %d steps and %.0f%% of the local error over them is one-signed — a slow leak, not noise" % (drift, w, 100 * frac))
+else:
+    print("PASS\tlast %d steps: max |global| %.1e, cumulative drift %+.1e (%.0f%% one-signed) — conserved" % (w, gmax, drift, 100 * frac))
+PY
+)
+  fi
+  if [ -z "$CONSOUT" ]; then
+    row RUNCONS WARN "continuity not parsed (no python3, or an unreadable log)"
+  else
+    row RUNCONS "${CONSOUT%%$'\t'*}" "${CONSOUT#*$'\t'}"
+  fi
+  # (5) a solve that lasted seconds is not a solve, whatever the log says.
+  local ET; ET=$(grep -oE 'ExecutionTime = [0-9.]+' "$LOG" 2>/dev/null | tail -1 | grep -oE '[0-9.]+')
+  if [ -n "$ET" ]; then
+    if awk -v t="$ET" 'BEGIN{exit !(t < 10)}'; then
+      row RUNTIME FAIL "ExecutionTime ${ET}s — a solve this short did not converge anything; check it is not a copied or immediately-diverged case"
+    else row RUNTIME PASS "ExecutionTime ${ET}s"; fi
+  else
+    row RUNTIME WARN "no ExecutionTime in the log"
+  fi
+  return 0
+}
+
 check_ofcheck() { # ENFORCE the PROJECT INVARIANT: every solve runs on OpenFOAM 10. FoamAgent is built on OF-10 and
   # BOTH Anvil and Perlmutter run source-built OF-10, so a system module like `openfoam/8` is the WRONG OpenFOAM —
   # its dict syntax + solver behaviour differ from the OF-10 the case was authored for (the #153 bug: the worker
@@ -1099,8 +1212,7 @@ check_ofcheck() { # ENFORCE the PROJECT INVARIANT: every solve runs on OpenFOAM 
     row OFMODULE FAIL "$(basename "$badmod") does \`module load openfoam\` — a SYSTEM OpenFOAM module (e.g. openfoam/8) is the WRONG version. Use the site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or \`source ~/OpenFOAM-10/etc/bashrc\`); Perlmutter \`source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc\`. Remove the module load and re-submit."
   else row OFMODULE PASS "no \`module load openfoam\` in run scripts (uses the site OF-10 source)"; fi
   # (2) POST-RUN: the solver log header records the ACTUAL OF version that ran — it MUST be 10
-  local LOG; LOG=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
-  [ -z "$LOG" ] && LOG=$(ls -t "$D"/log.simpleFoam "$D"/log.pimpleFoam "$D"/log.* 2>/dev/null | head -1)
+  local LOG; LOG=$(_solver_log "$D")
   if [ -z "$LOG" ]; then
     row OFVERSION WARN "no solver log yet — cannot confirm the OF version that ran; re-run ofcheck after the solve"
   else
@@ -1138,13 +1250,62 @@ check_residualfloor() { # RESIDUAL half of the dual gate (the QoI-plateau half i
   local D="$1" ceil="${2:-1e-3}" win="${3:-20}"
   echo "### gate.sh residualfloor: $D (momentum/pressure residual < ${ceil}, plateau window ${win})"
   [ -d "$D" ] || { row RESID FAIL "case dir not found: $D"; return 9; }
-  local LOG; LOG=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
-  [ -z "$LOG" ] && LOG=$(ls -t "$D"/log.simpleFoam "$D"/log.pimpleFoam "$D"/log.*Foam 2>/dev/null | head -1)
+  local LOG; LOG=$(_solver_log "$D")
   [ -z "$LOG" ] && { row RESID FAIL "MISSING solver log in $D — the residual half of convergence CANNOT be verified (absent instrumentation is a FAIL, not a silent pass). Run the solve and re-run residualfloor on its log."; return 0; }
   command -v python3 >/dev/null 2>&1 || { row RESID WARN "no python3 to parse residuals in $(basename "$LOG")"; return 0; }
-  local out; out=$(python3 - "$LOG" "$ceil" "$win" <<'PY'
-import sys, re
+  local out; out=$(py - "$LOG" "$ceil" "$win" "$D" <<'PY'
+import sys, re, os
 log, ceil, win = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
+case_dir = sys.argv[4] if len(sys.argv) > 4 else ""
+# DEGENERATE COMPONENTS. A component that is identically ~0 (Uy on a 1-D channel, Uy/Uz of a stock-SST duct with no
+# secondary flow, the transverse component of a 2-D case) or a pressure that is uniform (periodic domains driven by a
+# momentum source) has a residual normalised by ~nothing: it stays O(1) on a converged solve. The verified channel
+# failed here on Uy (0.4) and p (0.12) while its force balance closed to 0.03%. Excluded only when the FIELD says so:
+# max|Ui| < 1e-8 max|U|, or (pmax - pmin) < 1e-8 * 0.5 max|U|^2. A real secondary flow (~1e-2 of the bulk) stays checked.
+def _latest_dir(d):
+    best = None
+    for name in (os.listdir(d) if d and os.path.isdir(d) else []):
+        try: t = float(name)
+        except ValueError: continue
+        if t > 0 and os.path.isfile(os.path.join(d, name, "U")) and (best is None or t > best[0]): best = (t, name)
+    return os.path.join(d, best[1]) if best else None
+def _internal(path, vector):
+    txt = open(path, errors="replace").read()
+    m = re.search(r"internalField\s+uniform\s+(\([^)]*\)|[-0-9.eE+]+)", txt)
+    if m: return [[float(x) for x in m.group(1).strip("()").split()]]
+    m = re.search(r"internalField\s+nonuniform\s+List<\w+>\s*\d+\s*\(", txt)
+    if not m: return None
+    body = txt[m.end():].split("\n)")[0]
+    if vector: return [[float(x) for x in t.split()] for t in re.findall(r"\(([^()]*)\)", body)]
+    return [[float(x)] for x in body.split()]
+def _field_dirs(d):
+    # A parallel run that was never reconstructed keeps its fields ONLY in processor*/<time>/. Read every subdomain:
+    # the maximum over all of them is the field's maximum, so the degeneracy test stays exact.
+    top = _latest_dir(d)
+    if top: return [top]
+    procs = sorted(x for x in (os.listdir(d) if d and os.path.isdir(d) else []) if re.fullmatch(r"processor\d+", x))
+    return [x for x in (_latest_dir(os.path.join(d, q)) for q in procs) if x]
+degenerate = {}
+try:
+    U, P, p_everywhere = [], [], True
+    dirs = _field_dirs(case_dir)
+    for fd in dirs:
+        U += _internal(os.path.join(fd, "U"), True) or []
+        pp = os.path.join(fd, "p")
+        pl = _internal(pp, False) if os.path.isfile(pp) else None
+        if pl: P += pl
+        else: p_everywhere = False
+    if U:
+        umax = max(sum(c * c for c in u) ** 0.5 for u in U)
+        if umax > 0:
+            for i, c in enumerate("xyz"):
+                r = max(abs(u[i]) for u in U) / umax
+                if r < 1e-8: degenerate["U" + c] = r
+            if P and p_everywhere:
+                pv = (max(x[0] for x in P) - min(x[0] for x in P)) / (0.5 * umax * umax)
+                if pv < 1e-8: degenerate["p"] = pv
+except Exception:
+    degenerate = {}
 txt = open(log, errors="replace").read()
 series = {}
 for m in re.finditer(r'Solving for (\w+),\s*Initial residual\s*=\s*([0-9.eE+\-]+)', txt):
@@ -1154,10 +1315,12 @@ def emit(n, s, msg): print("%s\t%s\t%s" % (n, s, msg))
 if not series:
     emit("RESIDFLOOR", "FAIL", "no 'Initial residual' lines in the solver log — cannot verify the residual half of convergence (is this the solver log?)"); sys.exit(0)
 def is_core(f): return f in ("p", "p_rgh") or re.match(r'^U[xyz]?$', f)
-core_fail, notes = [], []
+core_fail, notes, excluded = [], [], []
 for f in sorted(series):
     v = series[f]
     if len(v) < 3: continue
+    if f in degenerate:
+        excluded.append("%s(%.0e)" % (f, degenerate[f])); continue
     final = v[-1]; early = max(v[:max(1, len(v)//5)])
     drop = (early/final) if final > 0 else 9e99
     if is_core(f):
@@ -1170,9 +1333,10 @@ for f in sorted(series):
 if core_fail:
     emit("RESIDFLOOR", "FAIL", "momentum/pressure residuals did NOT decay to a floor: %s — they must drop >=100x to below %.0g. Run longer / tighten residualControl; high residuals = not converged (the residual half of the dual gate)." % ("; ".join(core_fail), ceil))
 else:
-    emit("RESIDFLOOR", "PASS", "momentum+pressure residuals decayed to floor [%s]" % (" ".join(notes[:6])))
+    emit("RESIDFLOOR", "PASS", "momentum+pressure residuals decayed to floor [%s]%s" % (" ".join(notes[:6]),
+         ("; excluded degenerate components (field ~0 relative to the flow, residual normalisation meaningless): " + " ".join(excluded)) if excluded else ""))
 # plateau sanity on p: is it STILL descending in the last window? (residual analog of the QoI-plateau)
-pf = "p" if "p" in series else ("p_rgh" if "p_rgh" in series else None)
+pf = next((f for f in ("p", "p_rgh", "Ux", "Uy", "Uz") if f in series and f not in degenerate), None)
 if pf and len(series[pf]) >= 2*win:
     w = series[pf][-win:]; h = win//2
     head = sum(w[:h])/h; tail = sum(w[h:])/(len(w)-h)
@@ -1180,7 +1344,7 @@ if pf and len(series[pf]) >= 2*win:
     if ratio >= 10:
         emit("RESIDPLATEAU", "WARN", "p residual STILL DESCENDING over the last %d steps (%.0fx within the window) — the run stopped MID-descent, not on a plateau; extend endTime (residual analog of the QoI plateau)." % (win, ratio))
     else:
-        emit("RESIDPLATEAU", "PASS", "p residual flat over the last %d steps (plateaued)" % win)
+        emit("RESIDPLATEAU", "PASS", "%s residual flat over the last %d steps (plateaued)" % (pf, win))
 PY
 )
   while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
@@ -1202,7 +1366,7 @@ check_stationary() { # UNSTEADY convergence: is the QoI time-series STATISTICALL
   if [ -z "$FC" ]; then row STATIONARY WARN "no forceCoeffs history under $D/postProcessing — unsteady stationarity needs a forceCoeffs (or probe) time-series. If this is a STEADY run, use 'converged' instead; if UNSTEADY, register a forceCoeffs FO and re-run."; return 0; fi
   local FCDIR; FCDIR=$(dirname "$(dirname "$FC")")           # postProcessing/<foName>
   command -v python3 >/dev/null 2>&1 || { row STATIONARY WARN "no python3 to assess stationarity"; return 0; }
-  local out; out=$(python3 - "$libp" "$FCDIR" "$coeff" "$tol" <<'PY'
+  local out; out=$(py - "$libp" "$FCDIR" "$coeff" "$tol" <<'PY'
 import sys, os
 libp, fcdir, coeff, tol = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
 sys.path.insert(0, os.path.dirname(libp))
@@ -1241,10 +1405,9 @@ check_conservation() { # GLOBAL CONSERVATION: (1) solver continuity errors bound
   echo "### gate.sh conservation: $D (mass-flux imbalance tol ${tol}% of throughput)"
   [ -d "$D" ] || { echo "  CONSERV FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row CONSERV WARN "no python3 to parse conservation"; return 0; }
-  local LOG; LOG=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
-  [ -z "$LOG" ] && LOG=$(ls -t "$D"/log.simpleFoam "$D"/log.pimpleFoam "$D"/log.*Foam 2>/dev/null | head -1)
+  local LOG; LOG=$(_solver_log "$D")
   local FLUX; FLUX=$(ls "$D"/postProcessing/*/*/surfaceFieldValue.dat 2>/dev/null)
-  local out; out=$(python3 - "${LOG:-}" "$tol" $FLUX <<'PY'
+  local out; out=$(py - "${LOG:-}" "$tol" $FLUX <<'PY'
 import sys, re, os
 log = sys.argv[1]; tol = float(sys.argv[2]); flux_files = sys.argv[3:]
 def emit(n, s, m): print("%s\t%s\t%s" % (n, s, m))
@@ -1369,7 +1532,7 @@ check_deliverable() { # DELIVERABLE-completeness gate for a compare-vs-reference
   [ -f "$M" ] || { echo "  DELIVERABLE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row DELIVER WARN "no python3 to parse manifest JSON — verify the manifest by hand"; return 0; }
   local out
-  out=$(python3 - "$M" <<'PY'
+  out=$(py - "$M" <<'PY'
 import json, sys, os, re
 try:
     m = json.load(open(sys.argv[1]))
@@ -1388,6 +1551,84 @@ def _sha(p):
     with open(p, "rb") as f:
         for ch in iter(lambda: f.read(1 << 20), b""): h.update(ch)
     return h.hexdigest()
+def _provenance_rows(d):
+    # Declared -> opened skills, and declared -> provisioned environment. Runs for EVERY deliverable, campaign or
+    # not, because both exits of this gate call it (they used to live in campaigncheck, below an early exit).
+    out = []
+    def emit(n, ok, msg): out.append((n, "PASS" if ok else "FAIL", msg))
+    def warn(n, msg): out.append((n, "WARN", msg))
+    # --- SKILLREAD: declared -> OPENED. A trigger is a hope; a read is a fact. Same move as the anchor
+    # (declared -> executed) and the results DB (reported -> complete by rule).
+    _sqr=[str(x) for x in (((d.get("plan") or {}).get("skills_required")) or [])]
+    _srd=None
+    _srp=os.path.join(_base,"skills_read.json")
+    if os.path.isfile(_srp):
+        try: _srd=json.load(open(_srp))
+        except Exception as e: _srd="INVALID"
+    if not _sqr:
+        warn("SKILLREAD","plan.skills_required is empty — nothing to check (declare it so this becomes checkable)")
+    elif _srd is None:
+        emit("SKILLREAD", False, f"{len(_sqr)} skill(s) declared but no skills_read.json records that any was opened — record each with campaign_lib.record_skill_read; an untriggered skill is LISTED, never injected, so a prompt claiming it is 'in your context' can be false")
+    elif _srd == "INVALID":
+        emit("SKILLREAD", False, "skills_read.json is not valid JSON")
+    else:
+        # `role:name` must be opened by THAT reader; a bare `name` by anyone (campaign_lib.skills_read_problems).
+        _reads=[(str(r.get("role","")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r,dict)]
+        _unread=[q for q in _sqr if not any(n==q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr==q.rpartition(":")[0]) for rr,n in _reads)]
+        # Name who DID open each unmet skill: a reader recorded under a different spelling ("worker" for "cfd_worker")
+        # otherwise reads as "never opened", which sends the fix to the wrong place.
+        _seen={q: sorted({rr for rr,n in _reads if n==q.rpartition(":")[2]}) for q in _unread}
+        _unread=[q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]
+        emit("SKILLREAD", not _unread, f"all {len(_sqr)} declared skill(s) recorded as opened" if not _unread else f"declared but never opened: {_unread} — the procedure it was supposed to follow was not in front of it")
+    # --- ENVRESOLVED / ENVSELFCODED: environment provenance. Deliberately at the TOP level of this block, not
+    # inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
+    # results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
+    _pe=((d.get("plan") or {}).get("environment") or {})
+    _rv=(d.get("environment_resolved") or {})
+    if not _rv:
+        if _pe.get("interpreter") or _pe.get("packages"):
+            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no `environment_resolved` block records what was provisioned - the declaration is unverifiable (cfd-environment RESOLVE)")
+        else:
+            warn("ENVRESOLVED","no environment_resolved block (nothing was declared either)")
+    else:
+        _rp={}
+        for _ek in ("provided_by_site","installed"):
+            for _ex in (_rv.get(_ek) or []):
+                if isinstance(_ex,dict) and _ex.get("package"): _rp[str(_ex["package"])]=str(_ex.get("version",""))
+        _dp={str(x.get("package")):str(x.get("version","")) for x in (_pe.get("packages") or []) if isinstance(x,dict) and x.get("package")}
+        _un={str(x.get("package")) for x in (_rv.get("unavailable") or []) if isinstance(x,dict) and x.get("package")}
+        _ep2=[]
+        _miss=[k for k in _dp if k not in _rp and k not in _un]
+        if _miss: _ep2.append(f"declared but neither resolved nor listed unavailable: {_miss}")
+        _why=str(_rv.get("delta_reason","")).strip()
+        _delta=[f"{k}: planned {_dp[k]} got {_rp[k]}" for k in _dp if k in _rp and _dp[k] and _rp[k] and _dp[k].lstrip("=~^>< ")!=_rp[k]]
+        if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]}")
+        _ri=(_rv.get("interpreter") or {}); _di=(_pe.get("interpreter") or {})
+        if _di.get("module") and _ri.get("module") and _di["module"]!=_ri["module"] and not _why:
+            _ep2.append(f"interpreter divergence with no `delta_reason`: planned {_di['module']} got {_ri['module']}")
+        emit("ENVRESOLVED", not _ep2, (f"{len(_rp)} package(s) resolved ({len(_rv.get('provided_by_site') or [])} from the site, {len(_rv.get('installed') or [])} installed), interpreter={_ri.get('module') or _ri.get('version')}" + ("; delta explained" if _why else "")) if not _ep2 else "; ".join(_ep2))
+    _impl=[]
+    def _collect(o,path="manifest"):
+        if isinstance(o,dict):
+            if isinstance(o.get("implementation"),dict): _impl.append((path,o["implementation"]))
+            for _ck,_cv in o.items(): _collect(_cv,f"{path}.{_ck}")
+        elif isinstance(o,list):
+            for _ci,_cv in enumerate(o): _collect(_cv,f"{path}[{_ci}]")
+    _collect(d)
+    _sc=[(q,i) for q,i in _impl if str(i.get("method","")).lower()=="self_coded"]
+    if not _impl:
+        warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (cfd-environment)")
+    elif not _sc:
+        emit("ENVSELFCODED", True, f"{len(_impl)} implementation block(s), none self-coded")
+    else:
+        _bsc=[]
+        for q,i in _sc:
+            if not str(i.get("reason","")).strip(): _bsc.append(f"{q}: self_coded with no `reason`")
+            _kat=i.get("known_answer_test") or {}
+            if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
+                _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
+        emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
+    return out
 def _verdict_rows(is_campaign):
     out = []
     vdir = os.path.join(_base, "verdicts")
@@ -1486,7 +1727,7 @@ if _cr is not None:
     rows.append(("PLOT", "PASS" if _plot else "FAIL",
                  f"plot recorded: {_plot}" if _plot
                  else "no plot recorded — a campaign needs its objective history/landscape shown, not only a number"))
-    rows += _verdict_rows(True)
+    rows += _verdict_rows(True) + _provenance_rows(m)
     for r in rows:
         print("%s\t%s\t%s" % r)
     sys.exit(0)
@@ -1564,7 +1805,7 @@ if prov.get("branch"):
     rows.append(("RUNPROV", "PASS", "run branch recorded: %s%s" % (prov.get("branch"), (" @ %s" % prov.get("commit")) if prov.get("commit") else "")))
 else:
     rows.append(("RUNPROV", "WARN", "no provenance.branch — record this run's branch + deliverable_files so the judge can flag a stale/mismatched PR link (PR-minimal; PR posting itself stays with the cosolver/core)"))
-rows += _verdict_rows(False)
+rows += _verdict_rows(False) + _provenance_rows(m)
 for n, s, dd in rows:
     print("%s\t%s\t%s" % (n, s, dd))
 PY
@@ -1600,7 +1841,7 @@ check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the dur
   [ -f "$M" ] || { echo "  REPORTCHK FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row REPORTCHK WARN "no python3 — cannot scan the write-up; verify every number-vs-manifest by hand"; return 0; }
   local out
-  out=$(python3 - "$T" "$M" <<'PY'
+  out=$(py - "$T" "$M" <<'PY'
 import json, sys, re, os
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
@@ -1792,7 +2033,7 @@ check_render() { # Phase 2: RENDER the canonical numeric deliverable sections FR
   local M="$1"
   [ -f "$M" ] || { echo "RENDER FAIL: manifest not found: $M" >&2; return 9; }
   command -v python3 >/dev/null 2>&1 || { echo "RENDER FAIL: no python3 to render" >&2; return 9; }
-  python3 - "$M" <<'PY'
+  py - "$M" <<'PY'
 import json, sys, re
 m = json.load(open(sys.argv[1]))
 def isnum(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
@@ -1955,7 +2196,7 @@ check_judge() { # THE JUDGE'S MECHANICAL ARM: verify the COMMITTED artifacts vs 
   local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
   [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
   local out
-  out=$(python3 - "$M" "$libp" "$@" <<'PY'
+  out=$(py - "$M" "$libp" "$@" <<'PY'
 import sys, os, json, re, numpy as np
 M, libp = sys.argv[1], sys.argv[2]; committed = sys.argv[3:]
 sys.path.insert(0, os.path.dirname(libp))
@@ -2021,8 +2262,7 @@ check_repaircheck() { # ENFORCE the FoamAgent-consult — the "natural but not E
   [ -d "$D" ] || { row REPAIR FAIL "case dir not found: $D"; return 9; }
   [ -z "$M" ] && [ -f "$D/run_manifest.json" ] && M="$D/run_manifest.json"
   # A CONFIRMED clean success needs no repair record: newest solver log ends with 'End' AND no FOAM FATAL anywhere.
-  local LOG; LOG=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
-  [ -z "$LOG" ] && LOG=$(ls -t "$D"/log.simpleFoam "$D"/log.pimpleFoam "$D"/log.*Foam 2>/dev/null | head -1)
+  local LOG; LOG=$(_solver_log "$D")
   local fatal; fatal=$(grep -lE 'FOAM FATAL' "$D"/log.* 2>/dev/null | head -1)
   local ended=0; [ -n "$LOG" ] && tail -n 40 "$LOG" 2>/dev/null | grep -qE '^[[:space:]]*End([[:space:]]|$)' && ended=1
   local REC="$D/foamagent_repair.json"
@@ -2035,7 +2275,7 @@ check_repaircheck() { # ENFORCE the FoamAgent-consult — the "natural but not E
     return 0
   fi
   command -v python3 >/dev/null 2>&1 || { row REPAIR WARN "no python3 to parse $REC — verify the FoamAgent-consult record by hand"; return 0; }
-  local out; out=$(python3 - "$REC" "${M:-/dev/null}" <<'PY'
+  local out; out=$(py - "$REC" "${M:-/dev/null}" <<'PY'
 import sys, json
 rec_p, man_p = sys.argv[1], sys.argv[2]
 def emit(n, ok, m): print("%s\t%s\t%s" % (n, "PASS" if ok else "FAIL", m))
@@ -2119,7 +2359,7 @@ check_meshdepth() { # PROVENANCE-CONDITIONAL mesh depth (the step-4 rule): a SEL
   echo "### gate.sh meshdepth: $M"
   [ -f "$M" ] || { row MESHDEPTH FAIL "manifest not found: $M"; return 9; }
   command -v python3 >/dev/null 2>&1 || { row MESHDEPTH WARN "no python3 to parse the manifest mesh block"; return 0; }
-  local out; out=$(python3 - "$M" <<'PY'
+  local out; out=$(py - "$M" <<'PY'
 import sys, json, re
 try: m = json.load(open(sys.argv[1]))
 except Exception as e: print("MESHDEPTH\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
@@ -2166,7 +2406,7 @@ check_reconcile() { # RECONCILE the FACTS (manifest) against the CONTRACT (plan 
   [ -f "$M" ] || { echo "  RECONCILE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row RECONCILE WARN "no python3 to parse manifest — reconcile by hand"; return 0; }
   local out
-  out=$(python3 - "$M" <<'PY'
+  out=$(py - "$M" <<'PY'
 import json, sys, re, itertools
 try: m=json.load(open(sys.argv[1]))
 except Exception as e: print("RECONCILE\tFAIL\tmanifest not valid JSON: %s"%e); sys.exit(0)
@@ -2240,6 +2480,7 @@ case "$mode" in
   meshcheck)     check_meshcheck "$@";;
   freshcheck)    check_freshcheck "$@";;
   ofcheck)       check_ofcheck "$@";;
+  runcheck)      check_runcheck "$@";;
   complete)      check_complete "$@";;
   qoicheck)      check_qoicheck "$@";;
   converged)     check_converged "$@";;
@@ -2262,5 +2503,13 @@ case "$mode" in
 esac
 
 echo "----"
+# A gate that crashed, emitted nothing, or verified nothing must never print PASS: that is indistinguishable from a
+# check that ran and held. Exit codes: 0 PASS or N/A, 1 FAIL, 2 usage, 3 INCONCLUSIVE (nothing verified).
+if [ -s "$GATE_CRASHES" ]; then
+  while IFS= read -r c; do row GATECRASH FAIL "an embedded check crashed ($c): its rows are missing, so this run did not check what it names. The traceback is above."; done < "$GATE_CRASHES"
+fi
 if [ "$fail" -gt 0 ]; then echo ">>> GATE FAIL ($fail check(s) failed, $pass passed) — this check did NOT pass. Fix each FAIL before relying on it (worker: before submit / before reporting done; analyst/judge: treat as a blocker)."; exit 1
+elif [ "${#ROWS[@]}" -eq 0 ]; then echo ">>> GATE FAIL (no row emitted) — nothing was checked, so this is NOT a pass. Read the error output above and the arguments given."; exit 1
+elif [ "$pass" -eq 0 ] && [ "$warn" -gt 0 ]; then echo ">>> GATE INCONCLUSIVE (0 passed, $warn WARN) — nothing was verified, so this is NOT a pass. Resolve each WARN, or record in the study why it cannot be resolved."; exit 3
+elif [ "$pass" -eq 0 ]; then echo ">>> GATE N/A (every row N/A or INFO) — this check does not apply to this study; nothing failed and nothing was verified."; exit 0
 else echo ">>> GATE PASS ($pass checks; $( [ "$mode" = case ] && echo 'static per-case' ) ) — this check passed."; exit 0; fi

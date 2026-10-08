@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -40,6 +41,31 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEAMS_ROOT = REPO_ROOT / "agent_teams"
 SKILLS_ROOT = REPO_ROOT / "skills"
+OVERLAY_MANIFEST_FILENAME = "OVERLAY_MANIFEST.json"
+
+
+def _contrib_revision() -> dict:
+    """{commit, dirty} of this contrib checkout, or nulls when git is unavailable. Dirty matters: an install from an
+    uncommitted tree cannot be reproduced from the commit alone, and the file hashes are then the only record."""
+    try:
+        head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], capture_output=True, text=True, timeout=10)
+        if head.returncode == 0:
+            return {"commit": head.stdout.strip(), "dirty": bool(status.stdout.strip())}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"commit": None, "dirty": None}
+# Repo documents a skill cites as its authority, copied INTO that skill's directory at install time. Only skills/,
+# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/STUDY_RECORD_SPEC.md` deferred to a file no
+# agent could open. The single source stays in docs/; the installed copy rides along with every copy of the skill.
+SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"]}
+
+
+def _copy_companion_docs(skill_name: str, destination: Path) -> None:
+    for doc in SKILL_COMPANION_DOCS.get(skill_name, []):
+        if not doc.is_file():
+            raise UnpackError(f"companion document missing for skill {skill_name}: {doc}")
+        shutil.copy2(doc, destination / doc.name)
 MCP_ROOT = REPO_ROOT / "mcp"
 OWNERSHIP_FILENAME = ".sciencehands-awesome-contrib.json"
 ACTIVE_TEAM_FILENAME = "_active_team.json"
@@ -194,6 +220,7 @@ def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = Non
             )
         if include:
             shutil.copytree(source, target / name, dirs_exist_ok=True)
+            _copy_companion_docs(name, target / name)
 
 
 def _validate_skill_tree(path: Path) -> None:
@@ -431,6 +458,10 @@ def _prepare_stage(
         if not config_source.is_file():
             raise UnpackError(f"missing identity config: {config_source}")
         config_text = config_source.read_text(encoding="utf-8")
+        # The engine loads the prompt the INSTALLED config names, and only the prompt chosen above is installed. Write
+        # that choice into the config so the two cannot disagree: a hand-edited `prompt:` line, or a variation `prompt`
+        # override, used to point the engine at a file that was never copied.
+        config_text = _apply_scalar_override(config_text, "prompt", f"identity_classes/{prompt_source.name}")
         if "skills_dir" in identity_overrides:
             config_text = _apply_scalar_override(config_text, "skills_dir", identity_overrides["skills_dir"])
         config_target = config_target_dir / f"{name}.yaml"
@@ -484,6 +515,7 @@ def _prepare_stage(
             raise UnpackError(f"missing skill: {source / 'SKILL.md'}")
         target = Path("skills") / target_name
         shutil.copytree(source, stage / target)
+        _copy_companion_docs(source.name, stage / target)
         _check_skill_descriptions(stage, stage / target)
         installed.append(target)
 
@@ -529,6 +561,21 @@ def _prepare_stage(
         json.dumps(active_team, indent=2) + "\n", encoding="utf-8"
     )
     installed.append(active_team_path)
+
+    # Provenance of the agent surface. Prompts are edited in place under fixed names (the .aa sub-agent prompts are
+    # shared by both arms of the aa/ba comparison), so a filename does not say what text ran. The hash of every
+    # installed prompt, config, skill text, library and gate script does. It sits in skills/, where any agent finds it
+    # two directories above a listed SKILL.md; the architect copies it into the study record (provenance/overlay.json).
+    overlay_path = Path("skills") / OVERLAY_MANIFEST_FILENAME
+    files = {}
+    for top in ("agents", "skills"):
+        for f in sorted((stage / top).rglob("*")):
+            if f.is_file() and f.suffix in {".j2", ".yaml", ".yml", ".md", ".py", ".sh"}:
+                files[f.relative_to(stage).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    overlay = {"schema": 1, "team": manifest["team"], "variation_id": variation_id,
+               "installed_identities": identities, "contrib": _contrib_revision(), "files": files}
+    (stage / overlay_path).write_text(json.dumps(overlay, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    installed.append(overlay_path)
 
     return installed
 

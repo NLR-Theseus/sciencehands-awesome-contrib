@@ -44,6 +44,43 @@ class ScienceHandsUnpackTests(unittest.TestCase):
         self.assertIn("cfd-case-setup", completed.stdout)
         self.assertNotIn("./unpack.sh", (REPO_ROOT / "README.md").read_text())
 
+    def test_installed_config_names_the_installed_identity_prompt(self) -> None:
+        # The engine loads the prompt the installed config names; only the prompt the variation chose is copied.
+        # Both arms of the aa/ba comparison must install a config whose `prompt:` exists on disk.
+        for variation, lead_prompt in (("SH_CFD_TEAM_0", "cfd_scientist_agent.aa.j2"),
+                                       ("SH_CFD_TEAM_0_BA", "cfd_scientist_agent.ba.j2")):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                done = self._run("--team", "cfd", "--variation", variation, "--sciencehands-root", str(target))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                cfg_dir = target / "agents" / "config" / "cosolver"
+                prompt_root = target / "agents" / "prompts" / "cosolver"
+                checked = 0
+                for cfg in sorted(cfg_dir.glob("*.yaml")):
+                    named = [l.split(":", 1)[1].strip() for l in cfg.read_text().splitlines() if l.startswith("prompt:")]
+                    if not named:
+                        continue
+                    self.assertEqual(len(named), 1, f"{cfg.name} has {len(named)} prompt lines")
+                    self.assertTrue((prompt_root / named[0]).is_file(), f"{cfg.name} names {named[0]}, which was not installed")
+                    checked += 1
+                self.assertGreaterEqual(checked, 4)
+                self.assertIn(lead_prompt, (cfg_dir / "cfd_scientist_agent.yaml").read_text())
+
+    def test_overlay_manifest_records_the_hash_of_each_installed_prompt(self) -> None:
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            done = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA", "--sciencehands-root", str(target))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            ov = json.loads((target / "skills" / "OVERLAY_MANIFEST.json").read_text())
+            self.assertEqual(ov["variation_id"], "SH_CFD_TEAM_0_BA")
+            lead = "agents/prompts/cosolver/identity_classes/cfd_scientist_agent.ba.j2"
+            self.assertEqual(ov["files"][lead], hashlib.sha256((target / lead).read_bytes()).hexdigest())
+            self.assertIn("skills/cfd_worker/cfd-case-setup/SKILL.md", ov["files"])
+            restored = self._run("--restore", "--sciencehands-root", str(target))
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertFalse((target / "skills" / "OVERLAY_MANIFEST.json").exists())
+
     def _target(self, root: Path) -> Path:
         target = root / "sciencehands"
         config_dir = target / "agents" / "config" / "cosolver"

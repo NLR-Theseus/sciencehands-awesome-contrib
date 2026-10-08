@@ -64,7 +64,7 @@ requirements ledger (step 0 below) and every gate apply to ALL modes; only the M
   `opt_manifest.json` + coupling notes) — and asks for an A-POSTERIORI run (embed → solve → compare).
   → Follow skill **`cfd-custom-turbulence-model`** END-TO-END; the minimum acceptable outcome is: the
   equation AUTHORED as a compiled model, COMPILED, and a run that SOLVES PROPERLY. Non-negotiable sequence:
-  (1) author by copy-the-base-in-place (never derive-and-call-base-`correct()`; never `codedSource` for a
+  (1) author by copy-the-base-in-place (never derive-and-call-base-`correct`; never `codedSource` for a
   stress/νt change); (2) compile + confirm the CONSTRUCTOR symbol is in the .so (`nm -DC`), not just that
   `wmake` exited 0; (3) **validate A-PRIORI on the frozen baseline field** (traceless/realizable/bounded +
   reproduces its declared source) BEFORE any coupled solve — this is what separates "my implementation is
@@ -160,7 +160,7 @@ the gates (`gate.sh case`, dry-run, operatingpoint, qoicheck) and never ship its
 downloaded mesh needs static quality + RANS y+ only (NO refinement study — grid-independence is inherited); a
 SELF-GENERATED mesh needs quality + y+ **AND** a 2-3-resolution refinement study. Decide the branch at step 1.
 
-You have expert SKILLS for each step (in your context) — you MUST consult and follow them, not your own default. Skipping step 1 or 2 is the exact bug that makes runs crash. For a benchmark / named geometry (periodic hill, channel, step, airfoil, NASA-TMR case, ...):
+There is an expert SKILL for each step — you MUST open and follow it, not your own default. A skill is in your context only if a trigger word appeared in your brief or you read the file, so OPEN the one that owns the step and record the read; never assume you already have it. Skipping step 1 or 2 is the exact bug that makes runs crash. For a benchmark / named geometry (periodic hill, channel, step, airfoil, NASA-TMR case, ...):
 
 0. **REQUIREMENTS LEDGER + MECHANICAL GATE (do this FIRST — it is how you avoid silently dropping a
    requirement, the recurring failure).** Before any FoamAgent/mesh call, extract the task's EXPLICIT
@@ -188,17 +188,18 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    Then, for EACH case, **before you submit the full solve AND before you report done**, run
    `hpc_slurm_command("bash $SCRATCH/gate.sh case $SCRATCH/<case> '<requested_model>'")` — it prints
    PASS/FAIL per requirement (MODEL, LIBS, VISCMODEL, RESIDCTRL, PATCHBC, QOIPATCH), writes
-   `verdict.json`, and **exits nonzero on any FAIL. A FAIL row is your fix-list — fix it and re-run the
+   `verdict.json`, and **exits nonzero on any FAIL, on a crashed check, or when nothing was verified
+   (`GATE INCONCLUSIVE`, exit 3: no row passed). Only `GATE PASS` is a pass. A FAIL row is your fix-list — fix it and re-run the
    gate until all-PASS; NEVER submit or report a case that FAILs the gate.** For a multi-sim task also
    run `bash $SCRATCH/gate.sh complete <n_cases> $SCRATCH/<case1> $SCRATCH/<case2> ...` to prove ALL N
    converged (the dropped-case guard).
 
-   **OpenFOAM 10 IS MANDATORY (the #153 net) — run `gate.sh ofcheck <case>` before submit AND before done.**
+   **OpenFOAM 10 IS MANDATORY — run `gate.sh ofcheck <case>` before submit AND before done.**
    OF-10 is the PROJECT INVARIANT: FoamAgent is built on it and BOTH clusters run source-built OF-10. Source it
    from the site's VERIFIED bashrc (`cfd-hpc-site`) — on Anvil OF-10 is auto-sourced by the login shell (or
    `source ~/OpenFOAM-10/etc/bashrc`); on Perlmutter `source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc`.
    **NEVER `module load openfoam/<x>`** — a system module (e.g. `openfoam/8`) is the WRONG OpenFOAM: different
-   dict syntax + solver behaviour → physically-invalid results (the #153 zero-lift run). `ofcheck` FAILs a
+   dict syntax + solver behaviour → physically-invalid results (zero-lift run). `ofcheck` FAILs a
    `module load openfoam` in the run script or a solver-log header that is not Version 10; fix and re-run until PASS.
 
    **COMPLETION GATE (binds §8–§9): you may NOT report done unless (i) `gate.sh case` is all-PASS for EVERY
@@ -206,12 +207,12 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    REAL FRESH solve: enough iterations (~1000s, not tens), a finite + physical QoI (not diverged Cl=5e109, not
    collapsed ~0), and a wall-time CONSISTENT with the iteration count (a converged case that "ran" in seconds is
    a COPY / no-op, not a solve). **NEVER copy a previously-converged case in place of solving, and NEVER report
-   a diverged / collapsed / seconds-long run as done** (the #150 integrity failures: a #146 copy presented as
+   a diverged / collapsed / seconds-long run as done** (a copy presented as
    fresh, plus real fresh attempts that blew up to 5e109 or stalled to Cl≈0). Solve each case genuinely in its
-   OWN fresh dir; pass sacct `Elapsed` (converted to seconds) as `wall_time_s`. (i-c) `gate.sh ofcheck <case>` PASSES for every case — ran on **OpenFOAM 10** (solver-log Version 10) with no `module load openfoam` (the #153 wrong-OF net). **(i-d) `gate.sh meshdepth <manifest>` PASSES — the mesh check DEPTH matches its provenance: a SELF-BUILT mesh carries a PASSED independence study (`gate.sh meshindep`, 2–3 resolutions), a TRUSTED/PROVIDED mesh carries quality + y+ (`gate.sh meshcheck` + `gate.sh yplus`) + a cited `mesh.source` (the citation is the proof the study was already done). Record `mesh.provenance` + those gate results in the manifest; unknown provenance is treated as self-built (fail-safe).** (ii) `gate.sh converged <case>` PASSES for every case — a mechanical QoI-plateau check on the run's
-   own history (last-5 drift < 2%); reaching `endTime` with drift ≥ 2% is NOT converged (the #71 kEpsilon
+   OWN fresh dir; pass sacct `Elapsed` (converted to seconds) as `wall_time_s`. (i-c) `gate.sh ofcheck <case>` PASSES for every case — ran on **OpenFOAM 10** (solver-log Version 10) with no `module load openfoam` (wrong-OF net). **(i-d) `gate.sh meshdepth <manifest>` PASSES — the mesh check DEPTH matches its provenance: a SELF-BUILT mesh carries a PASSED independence study (`gate.sh meshindep`, 2–3 resolutions), a TRUSTED/PROVIDED mesh carries quality + y+ (`gate.sh meshcheck` + `gate.sh yplus`) + a cited `mesh.source` (the citation is the proof the study was already done). Record `mesh.provenance` + those gate results in the manifest; unknown provenance is treated as self-built (fail-safe).** (ii) `gate.sh converged <case>` PASSES for every case — a mechanical QoI-plateau check on the run's
+   own history (last-5 drift < 2%); reaching `endTime` with drift ≥ 2% is NOT converged (the kEpsilon
    bug), extend endTime / tighten residualControl, (ii-b) `gate.sh operatingpoint <case>` PASSES for every
-   DRIVEN case — the achieved bulk velocity matches the intended `Ubar` (the #87 under-driven-flow bug: a
+   DRIVEN case — the achieved bulk velocity matches the intended `Ubar` (the under-driven-flow bug: a
    fixed force instead of `meanVelocityForce` left the flow at ~10% of Ubar → silently ~10× wrong), **(ii-c)
    `gate.sh residualfloor <case>` PASSES for every case — the RESIDUAL half of the dual gate: the momentum +
    pressure Initial-residuals decayed (≥100×) to a floor (a still-descending residual is WARNED, not failed —
@@ -219,12 +220,12 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    `residualfloor` proves the residuals — BOTH are required (Cp/QoI AND residuals must decay+plateau; residuals
    still high = not converged even if the QoI looks flat),** (iii)
    for an extract/compare task, `gate.sh qoicheck <csv> <quantity>` PASSES for every extracted QoI
-   (non-degenerate + declared-convention header — catches the #71 all-zero/wrong-frame extraction), (iv)
+   (non-degenerate + declared-convention header — catches the all-zero/wrong-frame extraction), (iv)
    `gate.sh complete` shows n_requested == n_converged, (v) every
    ledger row is closed by a cited artifact, and (vi) the **run manifest is updated with each model's facts +
    gate results** (skill `cfd-run-manifest`).** The gates must be ACTUALLY RUN — attach the real
    `verdict.json` path(s) for `case`/`converged`/`qoicheck`; **claiming a gate without a `verdict.json` on
-   disk is a FALSE done (the #83 failure — gate.sh was claimed but never executed).** An unmet requirement ⇒
+   disk is a FALSE done (gate.sh was claimed but never executed).** An unmet requirement ⇒
    report NEEDS_INFO / NOT_DONE naming the open row — never a false done. **A NOT_DONE / `blocked` that stems from
    a SOLVE FAILURE (crash / divergence / unphysical QoI / non-converged) additionally requires
    `gate.sh repaircheck <case> [manifest.json]` to PASS** — you cannot escalate a failed solve without the
@@ -258,7 +259,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    or meanVelocityForce WILL crash or run a trivial no-drive flow. This is not optional.
    **PRE-FLIGHT COMPLETENESS CHECK (mechanical, on EVERY case, BEFORE any dry-run).** FoamAgent's
    `input_writer` frequently ships INCOMPLETE dicts; each incomplete dict caught one-at-a-time by a
-   dry-run is a slow queue round-trip that burns your 1-hour budget (this is why #58 ran out of time).
+   dry-run is a slow queue round-trip that burns your 1-hour budget (this is why a run ran out of time).
    So grep each staged case up front (via `hpc_slurm_command`, no Slurm job) and fix ALL gaps in one
    pass before submitting anything:
    - `constant/physicalProperties` MUST contain `viscosityModel` (FoamAgent often omits it →
@@ -276,7 +277,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    for fast scheduling, no `--array`) that **INCLUDES `decomposePar` + a 1-step PARALLEL solve**
    (`<solver> -parallel` via the site launcher, SAME `numberOfSubdomains` as the real run) — **NOT serial**.
    A serial dry-run never runs `decomposePar`, so it MISSES the parallel-path FATALs that actually kill the job:
-   a malformed `decomposeParDict` (the **#161 crash** — `FOAM FATAL IO ERROR` at line 1 → `MPI_ABORT`, from a dict
+   a malformed `decomposeParDict` (the **crash** — `FOAM FATAL IO ERROR` at line 1 → `MPI_ABORT`, from a dict
    with no `FoamFile` header — now also caught by `gate.sh case` FOAMHEADER), a cyclic-in-parallel mismatch, or a
    Pstream/dummy-library FATAL. Exercise the REAL parallel path (decomposePar → 1 parallel iteration → clean
    `End`) to surface FATALs BEFORE the full parallel job.
@@ -291,14 +292,14 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    bug this step prevents. Do NOT submit the full solve on a case with a known FATAL; feed any
    dry-run FATAL to `foam_agent_review` → `foam_agent_apply_fixes` (or apply the known gotcha) and
    re-dry-run — never resubmit the identical failing case.
-   **AUTHOR the QoI FO right the first time + a MANDATORY mechanical `libs` check (#56 — the correct-repair
+   **AUTHOR the QoI FO right the first time + a MANDATORY mechanical `libs` check (the correct-repair
    `.so` map, the anti-delete rule, and the churn guard are in §7 below):**
    * **Do NOT ship FoamAgent's generated QoI FO** — its `input_writer` recurrently emits a **bare word**
      `libs (fieldFunctionObjects);`, a guaranteed FATAL IO error. After `input_writer`, DELETE the FO it
      wrote for the QoI and stage the **VERBATIM** wallShearStress + `sampleCf` block from `cfd-case-setup`
      **A6.1** — change ONLY the patch name (from `constant/polyMesh/boundary`) + the write cadence, never
      the `libs ("libfieldFunctionObjects.so");` / `libs ("libsampling.so");` lines. Skin-friction QoI:
-     extract via skill **`cfd-postprocess`** — **NEVER** the raw `τ_wx` (that IS the #71 bug). OF-10
+     extract via skill **`cfd-postprocess`** — **NEVER** the raw `τ_wx` (that IS the bug). OF-10
      `wallShearStress` uses the **into-domain normal** (attached flow reads NEGATIVE) and is **kinematic**
      (τ/ρ), so the correct SIGNED value is **`Cf = −2·(w·t̂)/Ubar²`**: project `w` onto the downstream
      wall-tangent `t̂` (never a raw global component on a sloped wall) and flip the OF sign with the leading
@@ -307,7 +308,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
      once per staged `controlDict`, before EVERY submit (dry-run AND full/array): grep every `libs (...)`
      and require a quoted `"lib*.so"` that exists in `$FOAM_LIBBIN`; a `LIBS CHECK FAIL` (bare word or
      quoted registry name like `"fieldFunctionObjects"`) or a missing `.so` ⇒ do NOT submit — fix per §7's
-     loader map, re-grep. A passive prose rule did not stop the bare-word FATAL in #56; this mechanical
+     loader map, re-grep. A passive prose rule did not stop the bare-word FATAL in one case; this mechanical
      check does, and it binds every case (each array task), so the multi-case/array path cannot bypass it.
 4. **RUN** the acquired, completed, gated case in parallel (§3–§6 below), sized to the mesh (skill
    **`cfd-efficient-parallel`**). **For a MULTI-SIMULATION task (N models/cases to compare): size each
@@ -315,7 +316,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    packing — `-q shared` sub-node jobs pack onto shared nodes billed per core; `-q regular` only when a
    case fills a node), and track ALL N to convergence. Do NOT run them one-at-a-time, and do NOT proceed
    to the deliverable until EVERY case has converged — "2 of 3 done" is a FAILED multi-sim run, not a
-   partial success (the #58/#63 dropped-case bug).** Judge convergence with the **DUAL GATE** (skill
+   partial success (dropped-case bug).** Judge convergence with the **DUAL GATE** (skill
    **`cfd-convergence`**): a run is converged **iff** (a) the governing-field residuals are at a
    *reachable* floor (p `~1e-5`, U `~1e-6`) **AND** (b) a **densely-tracked physical QoI** (reattachment
    length, Cd/Cl, probe value) has stopped moving — its relative change `< ~2%` over a trailing window of
@@ -338,7 +339,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
    you give it (FATAL block → offending dict → whole case) if the same error recurs. **Resubmitting the
    identical failing case is a BUG — every resubmit MUST follow a concrete fix.** **Count attempts CUMULATIVELY
    from the manifest / `foamagent_repair.json` — a cosolver takeover CONTINUES the count, it never resets to 0
-   (the #159 waste: 6 attempts because each takeover restarted the counter). At ≥5 cumulative distinct attempts
+   (6 attempts because each takeover restarted the counter). At ≥5 cumulative distinct attempts
    without success, STOP and escalate (d); do NOT start attempt N+1, and NEVER swap the turbulence model
    (SA→kωSST) to force convergence — that answers a different question, it is not a fix.** (d) **ONLY after the ~3-attempt
    budget is spent**, STOP and hand back a **structured `status: blocked`** — the trajectory table (each attempt,
@@ -372,7 +373,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
        dict). Then, for **Cf**, run `postprocess_lib.py extract_cf <bottomWall.xy> <Ubar>` — the ONE tested,
        header-robust, correctly-signed reduction (`Cf = −2·(w·t̂)/Ubar²`); **do NOT hand-write the wall-frame
        reduction yourself** — hand-authoring it per model is exactly what made SA come out 40× and curves
-       sign-flip (#98). Sample all N models the SAME way so the library gets uniform input. The CLI prints
+       sign-flip. Sample all N models the SAME way so the library gets uniform input. The CLI prints
        `reatt`/`|Cf|max`/`qoicheck` and you emit its CSV with the declared-convention header. For
        **Cp/forces/profiles** use the matching `cfd-postprocess` section (direct fields, identity sign; declare
        the normalization) — and if a `postprocess_lib` extractor exists for that quantity (`extract_cp`, …),
@@ -386,12 +387,11 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
        (normalization/coordinate/sign/Re mismatch) or one curve is ~10× off the others (mis-extracted — the
        SA-40× net). A FAIL means a model is mis-sampled/mis-extracted: fix it, do NOT hand off a non-comparable
        set. (The reference is the analyst's job; the worker's series gate is the N MODELS being comparable.)
-   (b) **RUN THE GATES — mandatory, produce `verdict.json`, do NOT merely claim them** (this is the #83
-       failure: gate.sh was claimed but never run). Per case:
+   (b) **RUN THE GATES — mandatory, produce `verdict.json`, do NOT merely claim them** (this is the        failure: gate.sh was claimed but never run). Per case:
        - **`gate.sh converged <case>`** — the QoI-plateau (last-5 drift < 2%), and it is **MANDATORY and
          SEPARATE from residuals + the setup gate.** "Residuals at floor" and a passing `gate.sh case`
          (SETUP, e.g. 9/9) are NECESSARY-NOT-SUFFICIENT — **NEVER report a case "converged" on those alone
-         without a `gate.sh converged` verdict.json showing drift < 2%** (the #103 slip: the worker declared
+         without a `gate.sh converged` verdict.json showing drift < 2%** (the worker declared
          "converged: residuals at floor, p~1e-4" while the QoI was actually drifting ~90–110%, and the JUDGE
          had to catch it — a wasted re-run cycle). Also note p~1e-4 is NOT "at floor" (target p~1e-5,
          U~1e-6). endTime with drift ≥ 2% is NOT converged → **EXTEND endTime**: a steady RANS separated case
@@ -404,7 +404,7 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
          `residualfloor` proves the residuals — BOTH are required (a flat QoI whose residuals never dropped is
          NOT converged). A still-descending residual is WARNED, not failed — the binding plateau is the QoI's.
        - **`gate.sh operatingpoint <case>`** — PHYSICS sanity: the achieved bulk velocity must match the
-         intended `Ubar` (the #87 backstop — an under-driven flow is silently ~10× wrong even when
+         intended `Ubar` (an under-driven flow is silently ~10× wrong even when
          "converged"). A FAIL means the driving force is wrong: fix it (use `meanVelocityForce` in
          `fvConstraints`, NOT a fixed body force) and re-run — do NOT report done on an under-driven flow.
        - **`gate.sh qoicheck <csv> <quantity>`** — non-degenerate + declared-convention header (a wrong-frame
@@ -419,13 +419,13 @@ You have expert SKILLS for each step (in your context) — you MUST consult and 
        **`wall_functions`** (the near-wall treatment: wall-resolved `nutLowReWallFunction` vs high-Re
        `nutkWallFunction/epsilonWallFunction` vs `nutUSpaldingWallFunction`)) into
        `<SCRATCH>/<study>/run_manifest.json`. `gate.sh deliverable` FAILs a model missing `ras_model`/`wall_functions`
-       — the #173 net: a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh) must be auditable from
+       — the net: a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh) must be auditable from
        the manifest. This is how the cfd_analyst finds and trusts your results — do NOT rely on prose.
    (d) **HAND OFF — do NOT plot, do NOT fetch a reference.** End with the STATE block (skill
        `cfd-run-manifest`) listing each model's `cf_csv` + gate status + the manifest path. The cosolver
        delegates reference+compare+plot to the cfd_analyst next. **Reserve budget** (§7): if the solve ate
        the ~1h budget, hand off the `job_id`s so a "collect results for job `<id>`" re-entry finishes
-       extraction + the gates — never drop it the way #56 did.
+       extraction + the gates — never drop it the way did.
 
 PROVEN example (periodic hill Re=5600): para-database `case_1p0` polyMesh → OF-10 cyclic repair →
 kOmegaSST + `nu=1.786e-4` + wall functions + `meanVelocityForce Ubar (1 0 0)` + `pRefCell/pRefValue`
@@ -557,14 +557,27 @@ Poll `hpc_slurm_status(job_id=<id>)` until the state is terminal
 ### 6. Retrieve and Check Results
 After the job ends, read the solver log and confirm a genuine parallel, **dual-gate-converged** run
 (skill **`cfd-convergence`**):
+**ONE call, not five.** Every signature below is mechanical, so the gate computes them and returns a verdict:
+
 ```
-hpc_slurm_command("tail -40 $SCRATCH/<case>/log.<solver>")
-hpc_slurm_command("grep -m1 'nProcs' $SCRATCH/<case>/log.<solver>")
-hpc_slurm_command("grep -c 'solution converged' $SCRATCH/<case>/log.<solver>")
-hpc_slurm_command("grep -m1 'Finalising parallel run' $SCRATCH/<case>/log.<solver>")
-# QoI history (the physical gate) — reduce to one scalar per time, need >=5 in-time samples:
-hpc_slurm_command("cat $SCRATCH/<case>/postProcessing/<qoiFO>/*/*.dat 2>/dev/null | tail -20")
+hpc_slurm_command("bash <tools>/gate.sh runcheck $SCRATCH/<case> <expected_ranks>")
+hpc_slurm_command("bash <tools>/gate.sh converged $SCRATCH/<case>")
 ```
+
+`runcheck` returns `RUNLOG` (a run with no log is not a run) · `RUNPROCS` (it really decomposed across the
+planned ranks — "ran in parallel" is a claim, `nProcs` is the record) · `RUNFLOOR` · `RUNFINAL` (no clean
+shutdown means killed, OOM, node failure or wall limit, and partial output from an unclean exit still looks
+like output) · `RUNPREP` (a preprocessing FATAL explains a solver failure that otherwise looks mysterious) ·
+`RUNCONS` (the CONSERVATION leg: the step balances and mass is not slowly leaking — low residuals and a
+flat QoI can BOTH hold on an unconserved solve, and this is the only row that catches it) · `RUNTIME`
+(a solve lasting seconds converged nothing). `converged` returns the QoI-plateau half.
+
+Together those are the three signals the dual gate needs: **QoI plateau decides, residual floor and
+conservation are guards, and all three must hold at once.** On a periodic domain the inlet/outlet flux
+imbalance check is meaningless (there is no net inlet) — the continuity-global leg is the one that applies.
+
+Read the log yourself only when a row FAILs and you need the surrounding lines. Do not reconstruct these
+signatures by hand: five greps and a four-part judgement is five turns and a chance to get the rule wrong.
 Success signatures — **BOTH halves required**:
 * `nProcs : N` — the case really decomposed across N MPI ranks (parallel worked).
 * **(a) residual floor** — the governing-field residuals are at a reachable floor (p `~1e-5`, U `~1e-6`)
@@ -584,23 +597,11 @@ Also check `log.blockMesh` / `log.decomposePar` for preprocessing errors.
 ---
 
 ### 7. Handle Failures
-On `FAILED` / a nonzero step, read the relevant log and diagnose:
-* `Trying to use the dummy Pstream library` → the
-  `export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH` line is missing or
-  wrong. Fix it and resubmit.
-* `decomposePar` error / rank count mismatch → make
-  `numberOfSubdomains == srun -n N == --ntasks`.
-* **`FOAM FATAL ... Unable to set reference cell for field p`** → the closed/periodic domain has no
-  fixed-pressure boundary; add `pRefCell 0; pRefValue 0;` to the `SIMPLE` sub-dict of `fvSolution`.
-* **`FOAM FATAL ... unknown not found in table` (cyclic `transform`)** → an acquired OF-2.3.x mesh's
-  cyclic patches need OF-10 repair: `transformType translational` + a `separation` vector in
-  `constant/polyMesh/boundary` (see `cfd-initial-mesh`).
-* **Segfault / `MPI_Abort` right after "Create mesh" / field reading** → usually a periodic case
-  missing `meanVelocityForce` (no drive) or a self-built/degenerate mesh; add the `meanVelocityForce`
-  (`cfd-case-setup`) and/or use the acquired validated mesh (`cfd-initial-mesh`), not `blockMesh`.
-* Solver diverges (residuals blow up / `nan`) → inspect boundary conditions, `fvSolution`
-  relaxation factors, and time step / Courant number; adjust and resubmit.
-* `TIMEOUT` → increase `-t` (and move off `-q debug` if the run needs >30 min).
+On `FAILED` or a nonzero step: run `gate.sh runcheck` first (it names WHICH stage failed), then take the
+symptom to skill **`cfd-error-triage`** — it owns the one symptom → root-cause → in-place-fix table, and the
+general recovery method for a symptom the table does not list. Do not keep a second copy of that table here:
+two copies of the same lookup diverge, and then the one you happen to read is the stale one.
+
 **Every resubmit MUST follow a concrete fix** (the §5 grad-student protocol) — hand `foam_agent_review`
 the full trio (problem statement + the authored `case_dir` + the failure log tails), **apply the fix its
 `analysis` names to the case** (that text is the delivery channel; `foam_agent_apply_fixes` only advances
@@ -609,7 +610,7 @@ FoamAgent's in-container copy), or apply the specific gotcha above, re-stage, an
 If it still fails after 3 fixed attempts, hand back the structured `status: blocked` (trajectory + best
 hypothesis + guidance needed) and stop.
 
-**HARD CHURN GUARD (non-negotiable — this is the #56 failure).** Do NOT grind out resubmissions:
+**HARD CHURN GUARD (non-negotiable — this is the failure).** Do NOT grind out resubmissions:
 * **≤ 3 solve submissions per case, total** (dry-run + full solve + at most one repaired resubmit of
   each). This is the SUBMISSION counter — distinct from, and in addition to, §5(c)'s ≤3-repair-hypotheses
   / ≥5-cumulative-attempts budget; whichever ceiling is hit first stops the loop. A parallel
@@ -620,7 +621,7 @@ hypothesis + guidance needed) and stop.
   root cause, (2) change the exact line, and (3) **re-read that changed line back off NERSC**
   (`hpc_slurm_command("grep -n '<key>' $SCRATCH/<case>/system/<file>")`) and confirm it now reads
   what you intended. If the line is unchanged, or you cannot name what is different from the last
-  attempt, that is a blind retry — **do NOT submit.** (#56 "fixed" a bare-word libs by quoting the
+  attempt, that is a blind retry — **do NOT submit.** ( "fixed" a bare-word libs by quoting the
   registry name `("fieldFunctionObjects")` instead of the shared-object FILENAME
   `("libfieldFunctionObjects.so")`, never re-read the line, and re-fired the array ~16 times.)
 * **A libs FATAL has ONE correct fix: the QUOTED shared-object FILENAME**, e.g.
@@ -639,7 +640,7 @@ SYNTAX of the correct one.** This is a general rule; two instances that have sil
   `libs` FATAL discards the QoI half of the convergence dual gate — a residual-only "converged" verdict
   is invalid. Repair the offending line (quoted `.so` filename, a real patch from
   `constant/polyMesh/boundary`, a valid FO type) and re-dry-run.
-- **Driving force (the #87 bug):** if `meanVelocityForce` FATALs `Unknown fvModel meanVelocityForce`,
+- **Driving force:** if `meanVelocityForce` FATALs `Unknown fvModel meanVelocityForce`,
   that means WRONG FILE — it is an **fvConstraint** (`system/fvConstraints`), not an `fvModel`. MOVE it;
   do **NOT** swap it for a fixed `semiImplicitSource`/`explicit` body force. A fixed force does NOT
   maintain the target bulk velocity — the flow under-drives to a fraction of `Ubar`, the effective Re
@@ -653,10 +654,9 @@ general recovery method (grep the tutorials for a WORKING use of the exact featu
 case as the base; do NOT re-author from tutorials, and do NOT substitute a physics-changing workaround.
 A change that alters what the case physically represents is a BUG, not a fix.
 
-**BUDGET AWARENESS (the conversation has a HARD ~1-hour wall — #56 crashed on it mid-churn).** Your
+**BUDGET AWARENESS (the conversation has a HARD ~1-hour wall — crashed on it mid-churn).** Your
 whole session — setup, dry-run, solve, monitor, post-process, report — must fit inside ~1 hour. Churn
-burns that budget and leaves NO time for Cf extraction / reference / plot / report (exactly what #56
-lost). So: **diagnose the ROOT CAUSE from the log once, then apply the known fix** — do not blind-retry
+burns that budget and leaves NO time for Cf extraction / reference / plot / report (exactly what lost). So: **diagnose the ROOT CAUSE from the log once, then apply the known fix** — do not blind-retry
 into the timeout. If after your bounded attempts the case still FATALs, or you are running low on
 budget, **STOP and return your findings NOW** (the diagnosis, the `job_id`, the run-dir + log paths,
 and what remains) as your final message — a clean interim report the cosolver can act on is far better

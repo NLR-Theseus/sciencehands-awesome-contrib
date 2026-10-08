@@ -30,6 +30,10 @@ a new example (grow the library from every successful run).
    `qoicheck`) — the example is a starting point, still gated. 5. **Contribute back**: a genuinely new,
    validated script/config goes into the matching folder as a new example.
 
+**Something went wrong, rather than "how do I do this"?** That is the `casebook` skill, not this one — grep
+`casebook/CASEBOOK.md` by the symptom you observed. This library is for BUILDING; the casebook is for
+DIAGNOSING.
+
 ## Index (what's here — grows over time)
 - **`case-setup-notes.md`** — verified per-case-family SETUP + plotting gotchas extracted from our validated
   dataset cases (periodic/driven internal flows; airfoil AoA-plane + liftDir + span + Cp surface-split;

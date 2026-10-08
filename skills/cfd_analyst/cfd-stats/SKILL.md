@@ -111,14 +111,14 @@ from pathlib import Path
 log = Path("<LOG_TXT>").read_text(errors="replace")   # NERSC-fetched log.<solver> text
 fields = ["Ux", "Uy", "p", "k", "epsilon", "omega"]
 hist = {f: [] for f in fields}
-for line in log.splitlines():
+for line in log.splitlines:
     m = re.search(r"Solving for (\w+),.*Final residual = ([-+0-9.eE]+)", line)
     if m and m.group(1) in hist:
         hist[m.group(1)].append(float(m.group(2)))
 
 # Plateau test: last 10% of samples have (max-min)/max < 5%
 plateau = {}
-for f, vals in hist.items():
+for f, vals in hist.items:
     if len(vals) < 50:
         plateau[f] = {"converged": False, "reason": "too few samples", "n_samples": len(vals)}
         continue
@@ -164,7 +164,7 @@ print(json.dumps({"drift_last_10pct": float(drift),
 
 **Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** — QoI-plateau last-5
 drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
-5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the #100 k-ε case: real drift 2.24%).
+5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24%).
 Measure max−min over ≥5 samples (endpoints alone miss non-monotonic drift).
 
 ---
@@ -227,7 +227,7 @@ even when a later bubble happens to be wider, and NOT the windward-foot secondar
 canonical implementation — `cfd-postprocess-lib` — and every model AND the reference must use it, so the
 numbers are uniform and comparable:
 ```bash
-LIB=$(find /workspace/skills -name postprocess_lib.py | head -1)
+LIB=<the cfd-postprocess-lib skill directory>/postprocess_lib.py   # the available-skills listing gives its path
 python "$LIB" reattach <model_cf_csv> 0.5        # -> reatt=<x_r>  crossings=[(x,dir)...]
 ```
 or in-process:
@@ -237,8 +237,7 @@ import postprocess_lib as L
 x, cf = np.loadtxt("<model_cf_csv>", delimiter=",", comments="#", unpack=True)
 print("reatt =", L.main_reattachment(x, cf, sep_hint=0.5), " crossings =", L.all_crossings(x, cf))
 ```
-Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson from
-#98:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
+Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
 EXTRACTION that misread the sampler columns — not from the crossing pick (on a correctly-extracted curve
 widest-bubble and separation-anchored agree). So extract Cf AND compute reattachment with the SAME tested
 library; do not hand-write either. (Our past per-model reattachments for this case are the regression
@@ -271,7 +270,7 @@ L2_rel = float(sqrt(trapz((qm-qr)**2, yc) / (trapz(qr**2, yc) + 1e-30)))  # norm
 peak_m = float(np.max(np.abs(qm))); y_peak_m = float(yc[np.argmax(np.abs(qm))])
 peak_r = float(np.max(np.abs(qr))); y_peak_r = float(yc[np.argmax(np.abs(qr))])
 ```
-Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag()` a signed stress like
+Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag` a signed stress like
 ⟨u'v'⟩** — its sign carries the physics (do the RMSE on the signed values). For multi-station profiles,
 tabulate per station.
 

@@ -685,6 +685,7 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
             "case_ids": sorted(want_ids), "roles": list(roles),
             "n_parameter_sets_scored": len(scored),
             "n_failed_cases": n_failed,
+            "n_cases_declared": n_total,
             "failure_rate": n_failed / max(n_total, 1)}
 
 
@@ -1389,6 +1390,59 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
     return {"valid": not problems, "problems": problems, "verdict": d}
 
 
+# ----------------------------------------------------------------------------- §4c sensitivity (is each parameter real?)
+def sensitivity_report(rows, parameters, *, fidelity=None):
+    """Per parameter: it VARIED across usable rows -- did the objective move at all?
+
+    Works on any design (screen, LHS, grid, an optimizer generation); it only needs rows where the parameter
+    took more than one value. Returns {param: {n_distinct, obj_spread, rel_spread, moves}}.
+
+    A parameter that varied while the objective did not move is one of three things, none of them a finding:
+    it is degenerate with another parameter, the solver never reads it (a misnamed dictionary key is silently
+    ADDED to an OpenFOAM dict and then does nothing), or it is dead inside the model. Spending a budget to
+    optimise it produces an arbitrary number that a re-run will not reproduce.
+    """
+    use = [r for r in rows if r.get("status") == "ok" and _is_finite(r.get("objective"))
+           and isinstance(r.get("params"), dict) and (fidelity is None or r.get("fidelity") == fidelity)]
+    objs = [float(r["objective"]) for r in use]
+    span = (max(objs) - min(objs)) if len(objs) > 1 else 0.0
+    scale = max(abs(o) for o in objs) if objs else 0.0
+    out = {}
+    for name in (parameters or {}):
+        vals = {}
+        for r, o in zip(use, objs):
+            if name in r["params"]:
+                vals.setdefault(repr(r["params"][name]), []).append(o)
+        n_distinct = len(vals)
+        if n_distinct < 2:
+            out[name] = {"n_distinct": n_distinct, "obj_spread": None, "rel_spread": None, "moves": None,
+                         "detail": "did not vary across usable rows -- cannot tell"}
+            continue
+        flat = [o for v in vals.values() for o in v]
+        spread = max(flat) - min(flat)
+        rel = spread / scale if scale > 0 else 0.0
+        out[name] = {"n_distinct": n_distinct, "obj_spread": spread, "rel_spread": rel,
+                     "moves": rel > 1e-9, "detail": None}
+    out["_overall"] = {"n_rows": len(use), "obj_span": span, "obj_scale": scale}
+    return out
+
+
+def check_sensitivity(rows, parameters, *, fidelity=None, min_rel_spread=1e-9):
+    """RAISE when a parameter varied and the objective did not move. Returns the report when every parameter
+    that varied moved the objective (parameters that never varied are reported, not refused -- a one-at-a-time
+    screen legitimately holds most of them fixed)."""
+    rep = sensitivity_report(rows, parameters, fidelity=fidelity)
+    dead = [k for k, v in rep.items() if not k.startswith("_") and v.get("moves") is False
+            and (v.get("rel_spread") or 0.0) <= min_rel_spread]
+    if dead:
+        raise CampaignError(
+            f"{len(dead)} parameter(s) varied without moving the objective at all: {dead}. That is an ERROR, "
+            f"not a finding -- the parameter is degenerate with another, is not read by the solver (a misnamed "
+            f"dict key is silently added and then ignored), or is dead inside the model. Fix it before spending "
+            f"budget; an optimum reported for a parameter with no effect is arbitrary.")
+    return rep
+
+
 # ----------------------------------------------------------------------------- §3c lockbox.json (held-out test set discipline)
 LOCKBOX_FILE = "lockbox.json"
 
@@ -1443,6 +1497,239 @@ def lockbox_violations(doc, db_rows):
     return out
 
 
+# ----------------------------------------------------------------------------- §5 job scripts from SITE FACTS
+# The directives, the env block and the launcher are a FUNCTION of what the site tool reported -- not a
+# judgement. Assembling them by hand is where three recurring failures come from: a directive the site does
+# not accept (the job is rejected), a missing MPI shim line (the solver falls back to the serial Pstream and
+# FATALs), and a rank count that disagrees between the launcher and the decomposition. So: pass the site
+# facts through VERBATIM, emit only the keys that are present, and let the function keep the ranks consistent.
+_SBATCH_KEYS = (("account", "--account"), ("partition", "--partition"),
+                ("constraint", "--constraint"), ("qos", "--qos"), ("reservation", "--reservation"))
+
+
+def sbatch_directives(site, *, job_name, ntasks, time_limit, nodes=1, array=None, cpus_per_task=None,
+                      output=None, extra=()):
+    """#SBATCH lines from a site-facts mapping (as returned by the site/user-info tool).
+
+    A key ABSENT from `site` emits no directive. That is the whole point: a site that has no notion of
+    `constraint` or `qos` REJECTS the job if one is sent, and a default carried over from another centre is
+    exactly how that happens. Never pass a value the tool did not return.
+    """
+    if not isinstance(site, dict):
+        raise CampaignError("sbatch_directives: `site` must be the mapping the site tool returned")
+    if not isinstance(ntasks, int) or isinstance(ntasks, bool) or ntasks < 1:
+        raise CampaignError("sbatch_directives: ntasks must be a positive int")
+    if not str(time_limit).strip():
+        raise CampaignError("sbatch_directives: time_limit is required -- take it from a MEASURED cost, not a guess")
+    out = [f"#SBATCH --job-name={job_name}", f"#SBATCH --nodes={int(nodes)}",
+           f"#SBATCH --ntasks={ntasks}", f"#SBATCH --time={time_limit}"]
+    if array is not None:
+        out.append(f"#SBATCH --array={array}")
+    if cpus_per_task:
+        out.append(f"#SBATCH --cpus-per-task={int(cpus_per_task)}")
+    out.append(f"#SBATCH --output={output or ('%x_%A_%a.out' if array is not None else '%x_%j.out')}")
+    for key, flag in _SBATCH_KEYS:
+        v = site.get(key)
+        if v is not None and str(v).strip() != "":
+            out.append(f"#SBATCH {flag}={v}")
+    out.extend(str(e) for e in extra)
+    return out
+
+
+def site_env_lines(site):
+    """The site's environment block, VERBATIM from the site facts. [] when the site needs none.
+
+    Some sites auto-source the solver in the login shell and need nothing; others need module loads, a
+    source line and an MPI shim on LD_LIBRARY_PATH. Copying one site's block to another breaks both.
+    """
+    if not isinstance(site, dict):
+        raise CampaignError("site_env_lines: `site` must be the mapping the site tool returned")
+    env = site.get("env_lines")
+    if env is None:
+        return []
+    if isinstance(env, str):
+        return [l for l in env.splitlines() if l.strip()]
+    if isinstance(env, (list, tuple)):
+        return [str(l) for l in env if str(l).strip()]
+    raise CampaignError("site_env_lines: env_lines must be a string or a list of lines")
+
+
+def launcher_cmd(site, *, ntasks, solver, parallel=True):
+    """The site's MPI launcher, filled in. `site['launcher']` is a template using {n} and {solver}."""
+    tmpl = str(site.get("launcher") or "").strip()
+    if not tmpl:
+        raise CampaignError(
+            "launcher_cmd: the site facts carry no `launcher` -- ask the site tool rather than assuming "
+            "`srun` or `mpirun`; they are not interchangeable and the wrong one fails at run time")
+    cmd = tmpl.replace("{n}", str(ntasks)).replace("{solver}", solver)
+    if parallel and "-parallel" not in cmd:
+        cmd += " -parallel"
+    return cmd
+
+
+def write_run_script(path, case_dir, *, site, job_name, ntasks, time_limit, solver="simpleFoam",
+                     decompose=True, nodes=1, post_cmd=None, extra_directives=()):
+    """ONE case, ONE script, assembled from the site facts. Returns the script path.
+
+    Keeps the rank count consistent in the three places it must agree -- the directive, the launcher, and
+    `numberOfSubdomains` -- and refuses when the case's decomposeParDict disagrees, because that mismatch
+    aborts MPI at run time with an error that points at the dict rather than at the plan.
+    """
+    cdir = Path(case_dir)
+    dp = cdir / "system" / "decomposeParDict"
+    if decompose and dp.is_file():
+        m = re.search(r"numberOfSubdomains\s+(\d+)", dp.read_text(errors="replace"))
+        if m and int(m.group(1)) != ntasks:
+            raise CampaignError(
+                f"decomposeParDict says numberOfSubdomains {m.group(1)} but the script would request "
+                f"{ntasks} task(s). One number, three places (directive, launcher, dict) -- fix the dict or "
+                f"the request before submitting; a mismatch aborts MPI at run time.")
+    lines = ["#!/usr/bin/env bash"]
+    lines += sbatch_directives(site, job_name=job_name, ntasks=ntasks, time_limit=time_limit, nodes=nodes,
+                               extra=extra_directives)
+    lines += ["set -uo pipefail", *site_env_lines(site), f'cd "{cdir.resolve()}" || exit 2']
+    if decompose:
+        lines += ["if [ ! -d processor0 ]; then decomposePar > log.decomposePar 2>&1 || exit 3; fi"]
+    lines += [f"{launcher_cmd(site, ntasks=ntasks, solver=solver)} > log.{solver} 2>&1", "rc=$?"]
+    if post_cmd:
+        lines.append(f"{post_cmd} || true")
+    lines.append("exit $rc")
+    q = Path(path)
+    q.parent.mkdir(parents=True, exist_ok=True)
+    q.write_text("\n".join(lines) + "\n")
+    os.chmod(q, 0o755)
+    return str(q)
+
+
+# ----------------------------------------------------------------------------- §5b environment_resolved (probe + record)
+# The COMPARISON of declared against resolved belongs to the gate (row ENVRESOLVED) and lives there only --
+# one rule, one home. This function is the other half: it PROBES what is actually available and writes the
+# record. It deliberately does NOT install anything: installing is a state change with a blast radius
+# (a cluster venv is shared, `--user` is shared by every job that account runs), so it stays an explicit act
+# by whoever is accountable for the machine.
+def resolve_environment(study_root, contract, *, probe_fn=None):
+    """Probe against `plan.environment` and write `environment_resolved.json`. Returns the record.
+
+    `contract` is the plan's environment block: {interpreter: {...}, packages: [{package, version}, ...]}.
+    Each package lands in exactly one bucket -- provided_by_site (importable as-is), or unavailable (with the
+    reason). `installed` stays empty here and is appended by whoever installs, so the record always says who
+    did what. `probe_fn(name) -> version|None` is injectable for testing.
+    """
+    if not isinstance(contract, dict):
+        raise CampaignError("resolve_environment: `contract` must be the plan.environment mapping")
+
+    def _default_probe(name):
+        import importlib
+        try:
+            m = importlib.import_module(name)
+        except Exception:  # noqa: BLE001 - any import failure means "not available here"
+            return None
+        return str(getattr(m, "__version__", "") or "present")
+
+    probe = probe_fn or _default_probe
+    import platform
+    rec = {"schema": SCHEMA_VERSION, "when": _utcnow(),
+           "interpreter": {"version": platform.python_version(), "path": sys.executable,
+                           "module": (contract.get("interpreter") or {}).get("module")},
+           "provided_by_site": [], "installed": [], "unavailable": []}
+    for spec in (contract.get("packages") or []):
+        if not isinstance(spec, dict) or not spec.get("package"):
+            raise CampaignError(f"resolve_environment: package entry without a name: {spec!r}")
+        name = str(spec["package"])
+        got = probe(name)
+        if got is None:
+            rec["unavailable"].append({"package": name, "reason": "not importable in this environment",
+                                       "action": "ask"})
+        else:
+            rec["provided_by_site"].append({"package": name, "version": got, "via": "already importable"})
+    _write_json_atomic(Path(study_root) / "environment_resolved.json", rec)
+    return rec
+
+
+# ----------------------------------------------------------------------------- §3d skills_read.json (what was OPENED)
+# A skill is only in an agent's context if it was TRIGGERED (its keyword appeared in the message) or if the
+# agent READ the file. Triggering depends on the words the lead happened to use, so "did it have the
+# procedure?" is unanswerable from the outside -- and a prompt asserting a skill is "always in your context"
+# is a sentence the agent acts on that can be false. A read, by contrast, is a fact: record it.
+SKILLS_READ_FILE = "skills_read.json"
+
+
+def record_skill_read(study_root, skill_path, *, role, note=None):
+    """Append one READ to skills_read.json: {name, role, path, sha256, when}. Idempotent per (name, role, sha256).
+
+    WHERE to run it: in the agent's sandbox, where the listed SKILL.md path exists, against the study directory in the
+    repo checkout; then upload skills_read.json to the cluster STUDY_ROOT, where the gate reads it next to the manifest.
+    `role` is the reader (cfd_worker, cfd_architect, ...): without it a planner's read satisfied an executor's
+    requirement. What this records is that the reader OPENED the file at that content hash -- compliance, not
+    comprehension; the gate can check the first, never the second.
+    """
+    if not isinstance(role, str) or not role.strip():
+        raise CampaignError("record_skill_read: `role` is required (the reader, e.g. cfd_worker) -- an unattributed "
+                            "read lets one agent's read satisfy another agent's requirement")
+    sp = Path(skill_path)
+    if not sp.is_file():
+        raise CampaignError(f"record_skill_read: {sp} is not a file — record what you actually opened")
+    digest = sha256_file(sp)
+    # A skill's NAME is its directory (skills/<pack>/<name>/SKILL.md). Resolve first, so a relative path still
+    # yields the real directory -- a read recorded with an empty name can never match a declared requirement,
+    # which would make SKILLREAD fail for every study.
+    rp = sp.resolve()
+    name = rp.parent.name if rp.name.upper().startswith("SKILL") else rp.stem
+    if not name:
+        raise CampaignError(f"record_skill_read: cannot derive a skill name from {sp} — pass the SKILL.md "
+                            f"inside its own directory, so the name is the directory")
+    doc = read_skills_read(study_root) or {"schema": SCHEMA_VERSION, "read": []}
+    for r in doc["read"]:
+        if r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip():
+            return doc
+    entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
+    if note:
+        entry["note"] = str(note)
+    doc["read"].append(entry)
+    _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, doc)
+    return doc
+
+
+KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "cfd_literature",
+                      "plan_verifier", "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
+
+
+def record_skill_reads(study_root, skill_paths, *, role, note=None):
+    """Record several reads in one call (one call and one upload per phase, not per skill). Same rules as
+    record_skill_read; every path must exist, and nothing is written unless all of them do."""
+    paths = [Path(x) for x in (skill_paths or [])]
+    missing = [str(x) for x in paths if not x.is_file()]
+    if not paths or missing:
+        raise CampaignError(f"record_skill_reads: no paths given, or not files: {missing} — record what you actually opened")
+    doc = None
+    for x in paths:
+        doc = record_skill_read(study_root, x, role=role, note=note)
+    return doc
+
+
+def read_skills_read(study_root):
+    q = Path(study_root) / SKILLS_READ_FILE
+    if not q.is_file():
+        return None
+    try:
+        return json.loads(q.read_text())
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def skills_read_problems(required, doc):
+    """Declared-but-never-opened skills. `required` is plan.skills_required: `name` (any reader satisfies it) or
+    `role:name` (only that reader does). Returns the unmet entries, as written."""
+    reads = [(str(r.get("role", "")), str(r.get("name"))) for r in ((doc or {}).get("read") or []) if isinstance(r, dict)]
+    unmet = []
+    for req in [str(x) for x in (required or [])]:
+        role, _, name = req.rpartition(":")
+        ok = any(n == name and (not role or rr == role) for rr, n in reads)
+        if not ok:
+            unmet.append(req)
+    return unmet
+
+
 # ----------------------------------------------------------------------------- §4b generation driver (the loop is code)
 # One generation = stage candidates, run them as ONE Slurm job array, harvest scores, append DB rows, tell the
 # optimizer, clean the run directories, checkpoint. The optimizer (ask/tell) lives in tuning_lib; this loop is
@@ -1468,7 +1755,7 @@ def set_controldict(path, **entries):
     return str(p)
 
 
-def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None):
+def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None, proxy_validation=None):
     """Copy a validated case and its converged solution, then run `sweeps` more iterations from it.
 
     base_case/{0,constant,system,caseDef,fieldDef} and base_case/<converged_time>/ are copied; controlDict gets
@@ -1478,6 +1765,27 @@ def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None):
     a new model before trusting it.
     """
     import shutil
+    # The warm start is a FIDELITY PROXY: `sweeps` iterations from a converged state stand in for full
+    # convergence. Whether it preserves the RANKING of candidates is a per-model question -- a proxy validated
+    # for one model direction can reorder candidates for another, and the objective looks healthy throughout.
+    # So the proxy must carry its own validation: {"model": ..., "n_pairs": >=3, "rank_correlation": >=0.9}.
+    # Pass proxy_validation=False only for a non-ranking use (a single probe), and say so in the manifest.
+    if proxy_validation is None:
+        raise CampaignError(
+            "warm_start_case needs `proxy_validation={'model':..., 'n_pairs':N, 'rank_correlation':r}` — running "
+            "`sweeps` from a converged state is a proxy for convergence, and whether it preserves the RANKING is "
+            "per-model. Validate it (run N candidates both ways, report the rank correlation) or pass "
+            "proxy_validation=False for a non-ranking probe and record that choice.")
+    if proxy_validation is not False:
+        if not isinstance(proxy_validation, dict):
+            raise CampaignError("proxy_validation must be a dict or False")
+        _np = proxy_validation.get("n_pairs"); _rc = proxy_validation.get("rank_correlation")
+        _bad = []
+        if not str(proxy_validation.get("model", "")).strip(): _bad.append("no `model` — a validation is for ONE model")
+        if not (isinstance(_np, int) and not isinstance(_np, bool) and _np >= 3): _bad.append("n_pairs must be an int >= 3")
+        if not (_is_finite(_rc) and float(_rc) >= 0.9): _bad.append("rank_correlation must be >= 0.9 (the proxy must preserve the ORDER, not the value)")
+        if _bad:
+            raise CampaignError("proxy_validation is not usable: " + "; ".join(_bad))
     base, dst = Path(base_case), Path(dst)
     if dst.exists():
         raise CampaignError(f"{dst} exists — stage into a fresh directory")
@@ -1527,10 +1835,10 @@ def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, part
             # be deleted and become unrecoverable: the fields are the only way to re-score it. An unscored case
             # therefore KEEPS its fields and the task exits non-zero, so the failure is visible in sacct instead
             # of looking like a COMPLETED task whose evaluation merely failed.
-            lines += [f'if [ -s "{score_file}" ]; then'] + _rm + [
+            lines += [f"if python3 -c '{_SCORE_GUARD_PY}' \"{score_file}\" objective 2>/dev/null; then"] + _rm + [
                 "else",
-                f'  echo "NO SCORE ({score_file} missing or empty) — keeping time directories so this case can be '
-                f're-scored; not a failed evaluation" >&2',
+                f'  echo "NO SCORE ({score_file} missing, empty, malformed or without an objective key) — keeping time '
+                f'directories so this case can be re-scored; not a failed evaluation" >&2',
                 "  rc=3",
                 "fi"]
         else:
@@ -1586,6 +1894,42 @@ def wait_array(job_id, n_tasks, *, poll_fn=None, interval_s=60, deadline_s=None,
         sleep(interval_s)
 
 
+def score_status(path, key="objective"):
+    """THE classification of a score file, shared by harvest_scores and the job script's cleanup guard.
+
+    ok      a JSON object whose `key` is a finite number
+    failed  a JSON object whose `key` is present but null / NaN / not a number: the scorer RAN and found nothing usable
+    error   absent, empty, not JSON, not an object, or no `key` at all: the scorer did not report (infrastructure)
+    Returns (status, value, doc, detail). Cleanup in the array script is allowed exactly when status != "error".
+    """
+    p = Path(path)
+    if not p.is_file() or p.stat().st_size == 0:
+        return "error", None, None, f"{p.name} absent or empty — the scorer did not run to completion"
+    try:
+        d = json.loads(p.read_text())
+    except Exception as e:  # noqa: BLE001
+        return "error", None, None, f"{p.name} is not valid JSON: {e}"
+    if not isinstance(d, dict):
+        return "error", None, None, f"{p.name} is JSON but not an object ({type(d).__name__})"
+    if key not in d:
+        return "error", None, d, f"{p.name} has no `{key}` key — the scorer did not report (keys: {sorted(d)[:6]})"
+    v = d.get(key)
+    if _is_finite(v):
+        return "ok", float(v), d, ""
+    return "failed", None, d, f"`{key}` is {v!r}"
+
+
+# The job script's cleanup guard: exit 0 exactly when score_status(...) != "error". Kept beside score_status and
+# checked against it by the selftest on every kind of score file, so the shell and the harvest cannot disagree again
+# (the guard used to test only "non-empty", so a malformed score deleted the evidence that harvest then called an
+# infrastructure error). No single quotes inside: it is passed to `python3 -c '...'`. No python3 on the node means
+# the guard fails, and a failing guard KEEPS the fields: the safe direction.
+_SCORE_GUARD_PY = ("import json,sys\n"
+                   "try: d=json.load(open(sys.argv[1]))\n"
+                   "except Exception: sys.exit(1)\n"
+                   "sys.exit(0 if isinstance(d,dict) and sys.argv[2] in d else 1)")
+
+
 def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
     """Per-case {objective, feasible, status} from <case>/score.json.
 
@@ -1598,25 +1942,14 @@ def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
     """
     out = []
     for c in case_dirs:
-        p = Path(c) / score_file
-        if not p.is_file() or p.stat().st_size == 0:
-            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "error",
-                        "detail": f"{score_file} absent or empty — the scorer did not run to completion",
-                        "wall_s": None})
-            continue
-        try:
-            d = json.loads(p.read_text())
-        except Exception as e:  # noqa: BLE001
-            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "error",
-                        "detail": f"{score_file} is not valid JSON: {e}", "wall_s": None})
-            continue
-        v = d.get(key)
-        if _is_finite(v):
-            out.append({"case_dir": str(c), "objective": float(v), "feasible": bool(d.get("feasible", True)),
-                        "status": "ok", "wall_s": d.get("wall_s")})
-        else:
-            out.append({"case_dir": str(c), "objective": None, "feasible": False, "status": "failed",
-                        "wall_s": d.get("wall_s")})
+        status, v, d, detail = score_status(Path(c) / score_file, key)
+        row = {"case_dir": str(c), "objective": v, "feasible": False, "status": status,
+               "wall_s": (d or {}).get("wall_s") if isinstance(d, dict) else None}
+        if status == "ok":
+            row["feasible"] = bool(d.get("feasible", True))
+        if detail:
+            row["detail"] = detail
+        out.append(row)
     return out
 
 
@@ -1634,7 +1967,7 @@ def checkpoint_write(study_root, doc):
 
 def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, run_cmd, job_name, score_fn=None,
                    post_cmd=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, deadline_s=None,
-                   array_kwargs=None, phase="optimize", eval_prefix=None):
+                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None):
     """Run ONE generation end to end, resumably.
 
     candidates  -- list of (eval_id, params); eval_prefix (default f"gen{generation:02d}_") names them when eval_id is None
@@ -1686,6 +2019,11 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         if row["status"] == "failed":
             row["objective"], row["feasible"] = None, False
         db_append(root / "results_db.jsonl", row); rows.append(row)
+    # `require_sensitivity={param: spec}` (give it on the FIRST generation / the screen): every parameter that
+    # varied must have moved the objective. Enforced here, after the rows are in the DB, so it costs the caller
+    # no extra turn and cannot be forgotten.
+    if require_sensitivity:
+        check_sensitivity(rows, require_sensitivity, fidelity=fidelity)
     checkpoint_write(root, {"generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
                             "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"]})
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
@@ -2780,20 +3118,192 @@ def _selftest():
         viol = lockbox_violations(ldoc, [{"eval_id": "gen03_02", "phase": "optimize", "case_dir": "runs/gen03/AR_1_Ret_360"},
                                          {"eval_id": "final_01", "phase": "final", "case_dir": "runs/final/AR_1_Ret_360"}])
         check("lockbox violation found for a test case in an optimize row only", len(viol) == 1 and viol[0]["eval_id"] == "gen03_02", viol)
+        # --- resolve_environment: PROBE and RECORD; the comparison stays in the gate (one rule, one home)
+        er2 = root / "estudy2"; er2.mkdir()
+        _ctr = {"interpreter": {"module": "python/3.9.5"},
+                "packages": [{"package": "there", "version": "1.0"}, {"package": "missing", "version": "2.0"}]}
+        _rec = resolve_environment(er2, _ctr, probe_fn=lambda n: "1.0.3" if n == "there" else None)
+        check("resolve_environment buckets an importable package as provided_by_site",
+              [x["package"] for x in _rec["provided_by_site"]] == ["there"], _rec["provided_by_site"])
+        check("resolve_environment buckets a missing package as unavailable with an action",
+              _rec["unavailable"] and _rec["unavailable"][0]["action"] == "ask", _rec["unavailable"])
+        check("resolve_environment records the interpreter actually running, not the one asked for",
+              _rec["interpreter"]["version"] and _rec["interpreter"]["module"] == "python/3.9.5", _rec["interpreter"])
+        check("resolve_environment does NOT claim to have installed anything", _rec["installed"] == [])
+        check("resolve_environment writes the record next to the study",
+              (er2 / "environment_resolved.json").is_file())
+        check("resolve_environment refuses a package entry with no name",
+              raises(lambda: resolve_environment(er2, {"packages": [{"version": "1"}]})))
+        check("resolve_environment refuses a non-mapping contract",
+              raises(lambda: resolve_environment(er2, ["scipy"])))
+        # --- job scripts from SITE FACTS: only what the site reported, and the ranks agree everywhere
+        site_min = {"account": "ACC", "partition": "shared", "launcher": "mpirun -np {n} {solver}"}
+        site_full = {"account": "ACC", "partition": "regular", "constraint": "cpu", "qos": "debug",
+                     "launcher": "srun -n {n} {solver}",
+                     "env_lines": ["module load PrgEnv-gnu", "source /x/OpenFOAM-10/etc/bashrc"]}
+        d_min = sbatch_directives(site_min, job_name="j", ntasks=4, time_limit="02:00:00")
+        check("sbatch: a key ABSENT from the site facts emits NO directive (an unsupported one is rejected)",
+              not any("constraint" in l or "qos" in l for l in d_min), d_min)
+        check("sbatch: the keys that ARE present are emitted verbatim",
+              "#SBATCH --account=ACC" in d_min and "#SBATCH --partition=shared" in d_min, d_min)
+        d_full = sbatch_directives(site_full, job_name="j", ntasks=8, time_limit="01:00:00")
+        check("sbatch: constraint and qos appear when the site reports them",
+              "#SBATCH --constraint=cpu" in d_full and "#SBATCH --qos=debug" in d_full, d_full)
+        check("sbatch: ntasks is carried into the directive", "#SBATCH --ntasks=8" in d_full)
+        check("sbatch refuses a non-positive ntasks",
+              raises(lambda: sbatch_directives(site_min, job_name="j", ntasks=0, time_limit="1:00")))
+        check("sbatch refuses a missing time limit (take it from a MEASURED cost)",
+              raises(lambda: sbatch_directives(site_min, job_name="j", ntasks=1, time_limit="  ")))
+        check("sbatch array form uses the array output pattern",
+              any("%A_%a" in l for l in sbatch_directives(site_min, job_name="j", ntasks=1,
+                                                          time_limit="1:00", array="0-3")))
+        check("site_env_lines: a site needing nothing yields no lines", site_env_lines(site_min) == [])
+        check("site_env_lines: verbatim, in order", site_env_lines(site_full)[0] == "module load PrgEnv-gnu")
+        check("launcher_cmd fills n and solver and adds -parallel",
+              launcher_cmd(site_full, ntasks=8, solver="simpleFoam") == "srun -n 8 simpleFoam -parallel")
+        check("launcher_cmd refuses to GUESS a launcher when the site did not report one",
+              raises(lambda: launcher_cmd({"account": "A"}, ntasks=2, solver="simpleFoam")))
+        rs = root / "rstudy" / "case"; (rs / "system").mkdir(parents=True)
+        (rs / "system" / "decomposeParDict").write_text("numberOfSubdomains 8;\n")
+        sp = write_run_script(root / "rstudy" / "run.sh", rs, site=site_full, job_name="r",
+                              ntasks=8, time_limit="02:00:00")
+        txt = Path(sp).read_text()
+        check("write_run_script: one script, site env + decomposePar guard + launcher",
+              "module load PrgEnv-gnu" in txt and "decomposePar" in txt
+              and "srun -n 8 simpleFoam -parallel" in txt and "#SBATCH --ntasks=8" in txt, txt[:200])
+        check("write_run_script REFUSES a rank count that disagrees with decomposeParDict",
+              raises(lambda: write_run_script(root / "rstudy" / "bad.sh", rs, site=site_full, job_name="r",
+                                              ntasks=4, time_limit="02:00:00")))
+        # --- skills_read: a read is a fact; a trigger is a hope
+        kr = root / "kstudy"; kr.mkdir()
+        sk = kr / "SKILL.md"; sk.write_text("# a skill\nprocedure\n")
+        check("record_skill_read refuses a path that is not a file",
+              raises(lambda: record_skill_read(kr, kr / "nope" / "SKILL.md", role="cfd_worker")))
+        check("record_skill_read refuses an unattributed read",
+              raises(lambda: record_skill_read(kr, sk, role="")) and raises(lambda: record_skill_read(kr, sk, role=None)))
+        # a relative bare path must still resolve to a real directory name, never "" -- in its OWN study root,
+        # so it cannot perturb the ordered assertions below
+        rr = root / "relstudy"; rr.mkdir(); (rr / "SKILL.md").write_text("x\n")
+        _cwd = os.getcwd()
+        try:
+            os.chdir(rr)
+            _rel = record_skill_read(rr, "SKILL.md", role="cfd_worker")
+            check("record_skill_read derives the name from the RESOLVED directory, never empty",
+                  _rel["read"][-1]["name"] == "relstudy", _rel["read"][-1])
+        finally:
+            os.chdir(_cwd)
+        d1 = record_skill_read(kr, sk, role="cfd_architect", note="step 0")
+        check("record_skill_read stores name, role, path, sha256 and a timestamp",
+              len(d1["read"]) == 1 and d1["read"][0]["name"] == "kstudy" and d1["read"][0]["role"] == "cfd_architect"
+              and len(d1["read"][0]["sha256"]) == 64 and d1["read"][0]["note"] == "step 0", d1["read"][0])
+        check("recording the SAME content by the SAME reader twice is idempotent",
+              len(record_skill_read(kr, sk, role="cfd_architect")["read"]) == 1)
+        check("a role-prefixed requirement is NOT met by another reader (the attribution is the point)",
+              skills_read_problems(["cfd_worker:kstudy"], read_skills_read(kr)) == ["cfd_worker:kstudy"])
+        check("a bare requirement is met by any reader",
+              skills_read_problems(["kstudy"], read_skills_read(kr)) == [])
+        record_skill_read(kr, sk, role="cfd_worker")
+        check("the same skill read by a second reader is a second record, and meets that reader's requirement",
+              len(read_skills_read(kr)["read"]) == 2 and skills_read_problems(["cfd_worker:kstudy"], read_skills_read(kr)) == [])
+        k2 = kr / "two"; k2.mkdir(); (k2 / "SKILL.md").write_text("# second\n")
+        k3 = kr / "three"; k3.mkdir(); (k3 / "SKILL.md").write_text("# third\n")
+        _before = len(read_skills_read(kr)["read"])
+        check("record_skill_reads refuses the whole batch when one path is missing (nothing half-written)",
+              raises(lambda: record_skill_reads(kr, [k2 / "SKILL.md", kr / "nope.md"], role="cfd_worker"))
+              and len(read_skills_read(kr)["read"]) == _before)
+        record_skill_reads(kr, [k2 / "SKILL.md", k3 / "SKILL.md"], role="cfd_worker")
+        check("record_skill_reads records several skills in one call",
+              skills_read_problems(["cfd_worker:two", "cfd_worker:three"], read_skills_read(kr)) == [])
+        sk.write_text("# a skill\nprocedure CHANGED\n")
+        check("a CHANGED skill is a new read (the hash is the point)",
+              len(record_skill_read(kr, sk, role="cfd_worker")["read"]) == 5)
+        check("skills_read_problems names a declared skill that was never opened",
+              skills_read_problems(["kstudy", "cfd-case-setup"], read_skills_read(kr)) == ["cfd-case-setup"])
+        check("skills_read_problems is empty when every declared skill was opened",
+              skills_read_problems(["kstudy"], read_skills_read(kr)) == [])
+        check("skills_read_problems treats a missing file as nothing read",
+              skills_read_problems(["x"], read_skills_read(root / "no_such")) == ["x"])
+        # --- cleanup guard == score_status, on every kind of score file (the shell and the harvest must agree)
+        import subprocess
+        gd = root / "guard"; gd.mkdir()
+        kinds = {"absent": None, "empty": "", "malformed": "{not json", "list": "[1, 2]", "number": "3.5",
+                 "no_key": json.dumps({"error": "ImportError: scipy"}), "null": json.dumps({"objective": None}),
+                 "nan": '{"objective": NaN}', "finite": json.dumps({"objective": 1.25})}
+        agree = []
+        for k, body in kinds.items():
+            f = gd / f"{k}.json"
+            if body is not None:
+                f.write_text(body)
+            st = score_status(f)[0]
+            shell_ok = subprocess.run(["python3", "-c", _SCORE_GUARD_PY, str(f), "objective"], capture_output=True).returncode == 0
+            agree.append((k, st, shell_ok, (st != "error") == shell_ok))
+        check("cleanup guard and score_status agree on absent/empty/malformed/list/number/no-key/null/NaN/finite",
+              all(a for *_, a in agree), agree)
+        check("score_status: no objective key is an infrastructure `error`, not a failed evaluation",
+              score_status(gd / "no_key.json")[0] == "error" and score_status(gd / "null.json")[0] == "failed"
+              and score_status(gd / "list.json")[0] == "error" and score_status(gd / "finite.json")[:2] == ("ok", 1.25))
+        _scr = write_array_script(gd / "arr.sh", [str(gd)], "true", job_name="g", post_cmd="true")
+        check("the generated array script tests the score with the shared guard, not file size",
+              _SCORE_GUARD_PY.split("\n")[0] in Path(_scr).read_text() and '[ -s "score.json" ]' not in Path(_scr).read_text())
         # --- generation driver: resumable loop with fake Slurm
         gr = root / "gstudy"; (gr / "optimizer").mkdir(parents=True)
         base = gr / "base"; (base / "system").mkdir(parents=True); (base / "0").mkdir(); (base / "constant").mkdir(); (base / "20000").mkdir()
         (base / "system" / "controlDict").write_text("application simpleFoam;\nstartFrom startTime;\nstartTime 0;\nendTime 20000;\nwriteInterval 4000;\n")
         (base / "20000" / "U").write_text("converged\n")
+        _pv = {"model": "kOmegaSST+beta", "n_pairs": 6, "rank_correlation": 1.0}
         def stage(sr, eid, params):
-            d = warm_start_case(base, 20000, Path(sr) / "runs" / eid, 2500)
+            d = warm_start_case(base, 20000, Path(sr) / "runs" / eid, 2500, proxy_validation=_pv)
             (Path(d) / "params.json").write_text(json.dumps(params)); return d
         cd = (gr / "runs" / "x").exists()
         d0 = stage(gr, "probe", {"c": 1})
         cdt = (Path(d0) / "system" / "controlDict").read_text()
         check("warm start: latestTime, endTime 22500, writeInterval 2500, purgeWrite 1",
               "startFrom latestTime;" in cdt and "endTime 22500;" in cdt and "writeInterval 2500;" in cdt and "purgeWrite 1;" in cdt and (Path(d0) / "20000" / "U").is_file(), cdt)
-        check("warm start refuses an existing dir", raises(lambda: warm_start_case(base, 20000, d0, 2500)))
+        check("warm start refuses an existing dir", raises(lambda: warm_start_case(base, 20000, d0, 2500, proxy_validation=_pv)))
+        # --- the warm start is a FIDELITY PROXY and must carry its own per-model validation
+        def raises_msg(fn, needle):
+            """A PASS must have been able to FAIL for the REASON under test — `raises` alone lets an unrelated
+            error impersonate the guard (it did, for this very case, until a mutation audit caught it)."""
+            try:
+                fn()
+            except Exception as e:                      # noqa: BLE001
+                return needle.lower() in str(e).lower()
+            return False
+        check("warm start refuses a proxy with NO validation, naming the proxy requirement",
+              raises_msg(lambda: warm_start_case(base, 20000, gr / "runs" / "nv", 2500),
+                         "needs `proxy_validation"))
+        check("warm start refuses a validation with no model",
+              raises(lambda: warm_start_case(base, 20000, gr / "runs" / "nm", 2500,
+                                             proxy_validation={"n_pairs": 6, "rank_correlation": 1.0})))
+        check("warm start refuses too few validation pairs",
+              raises(lambda: warm_start_case(base, 20000, gr / "runs" / "fp", 2500,
+                                             proxy_validation={"model": "m", "n_pairs": 2, "rank_correlation": 1.0})))
+        check("warm start refuses a proxy that does not preserve the ORDER",
+              raises(lambda: warm_start_case(base, 20000, gr / "runs" / "lo", 2500,
+                                             proxy_validation={"model": "m", "n_pairs": 8, "rank_correlation": 0.4})))
+        check("warm start allows an explicit non-ranking probe (False)",
+              isinstance(warm_start_case(base, 20000, gr / "runs" / "pr", 2500, proxy_validation=False), str))
+        # --- sensitivity: a parameter that varied without moving the objective is an ERROR, not a finding
+        _sr = [{"status": "ok", "objective": 1.0, "params": {"a": 1, "dead": 7}, "fidelity": "f"},
+               {"status": "ok", "objective": 2.0, "params": {"a": 2, "dead": 8}, "fidelity": "f"},
+               {"status": "ok", "objective": 3.0, "params": {"a": 3, "dead": 9}, "fidelity": "f"}]
+        _rp = sensitivity_report(_sr, {"a": {}, "dead": {}}, fidelity="f")
+        check("sensitivity: a live parameter is reported as moving the objective", _rp["a"]["moves"] is True, _rp["a"])
+        _dead = [dict(r, params={"a": r["params"]["a"], "dead": 7}) for r in _sr]
+        _rp2 = sensitivity_report(_dead, {"a": {}, "dead": {}}, fidelity="f")
+        check("sensitivity: a parameter that never varied is 'cannot tell', not dead",
+              _rp2["dead"]["moves"] is None and "cannot tell" in _rp2["dead"]["detail"], _rp2["dead"])
+        _flat = [{"status": "ok", "objective": 5.0, "params": {"a": i, "dead": i}, "fidelity": "f"} for i in (1, 2, 3)]
+        check("check_sensitivity RAISES when a varied parameter moves nothing",
+              raises(lambda: check_sensitivity(_flat, {"a": {}, "dead": {}}, fidelity="f")))
+        check("check_sensitivity passes when every varied parameter moves the objective",
+              isinstance(check_sensitivity(_sr, {"a": {}}, fidelity="f"), dict))
+        check("check_sensitivity does NOT refuse a parameter that merely never varied "
+              "(a one-at-a-time screen holds most of them fixed)",
+              isinstance(check_sensitivity(_dead, {"a": {}, "dead": {}}, fidelity="f"), dict))
+        check("sensitivity ignores failed rows", sensitivity_report(
+              _sr + [{"status": "failed", "objective": None, "params": {"a": 99}, "fidelity": "f"}],
+              {"a": {}}, fidelity="f")["_overall"]["n_rows"] == 3)
         polls = {"n": 0}
         def fake_submit(script):
             txt = Path(script).read_text(); assert "#SBATCH --array=0-2" in txt and "rm -rf" in txt; return "4242"
@@ -2849,8 +3359,9 @@ def _selftest():
                                       post_cmd="python3 score.py .")
         gtxt = Path(sc_guard).read_text()
         _rm_lines = [ln for ln in gtxt.splitlines() if "rm -rf" in ln]
-        check("array script: cleanup is GUARDED by a non-empty score.json when a scorer is declared",
-              'if [ -s "score.json" ]; then' in gtxt and all(ln.startswith("  ") for ln in _rm_lines), _rm_lines)
+        check("array script: cleanup is GUARDED by the shared score guard when a scorer is declared",
+              "if python3 -c '" + _SCORE_GUARD_PY + "' \"score.json\" objective" in gtxt
+              and all(ln.startswith("  ") for ln in _rm_lines), _rm_lines)
         check("array script: an unscored case keeps its fields and exits non-zero (visible in sacct)",
               "NO SCORE" in gtxt and "rc=3" in gtxt)
         sc_plain = write_array_script(root / "g2.sh", [str(d0)], "solver", job_name="g2")   # no post_cmd
@@ -2914,6 +3425,37 @@ if __name__ == "__main__":
             print(f"  {_c['status']:4s} {_c['name']:16s} {_c['detail'][:110]}")
         print(f"judge_checks: {_doc['summary']}  floor={_doc['verdict_floor']}  inputs_sha256={_doc['inputs_sha256'][:12]}  -> {Path(args[0]) / 'verdicts' / JUDGE_CHECKS_FILE}")
         sys.exit(1 if _doc["verdict_floor"] == "FAIL" else 0)
+    if len(sys.argv) > 3 and sys.argv[1] in ("resolve_env", "resolve-env"):
+        # python campaign_lib.py resolve_env <study_root> <manifest.json>   (reads plan.environment)
+        _m = json.loads(Path(sys.argv[3]).read_text())
+        _ctr = ((_m.get("plan") or {}).get("environment") or {})
+        _r = resolve_environment(sys.argv[2], _ctr)
+        print(f"interpreter {_r['interpreter']['version']} ({_r['interpreter']['path']})")
+        for _b in ("provided_by_site", "installed", "unavailable"):
+            for _x in _r[_b]:
+                print(f"  {_b:<17} {_x.get('package')} {_x.get('version') or _x.get('reason','')}")
+        sys.exit(1 if _r["unavailable"] else 0)
+    if len(sys.argv) > 3 and sys.argv[1] in ("record_skill_read", "record-skill-read"):
+        # python campaign_lib.py record_skill_read <study dir in your checkout> <listed SKILL.md path> --role <you> [--note x]
+        _a = sys.argv[4:]
+        _opt = lambda k: _a[_a.index(k) + 1] if k in _a and _a.index(k) + 1 < len(_a) else None
+        _paths = []
+        for _x in sys.argv[3:]:
+            if _x.startswith("--"):
+                break
+            _paths.append(_x)
+        _role = _opt("--role")
+        if _role and _role not in KNOWN_READER_ROLES:
+            print(f"WARNING: role {_role!r} is not one of {KNOWN_READER_ROLES} — a plan requirement written with the "
+                  f"canonical id will not match it", file=sys.stderr)
+        _d = record_skill_reads(sys.argv[2], _paths, role=_role, note=_opt("--note"))
+        print(f"recorded {len(_d['read'])} skill read(s); latest: {_d['read'][-1]['name']} "
+              f"{_d['read'][-1]['sha256'][:12]}")
+        sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("skills_read", "skills-read"):
+        _d = read_skills_read(sys.argv[2])
+        print(json.dumps(_d, indent=1) if _d else "no skills_read.json")
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-record", "lockbox_record"):
         # python campaign_lib.py lockbox-record <study_root> --purpose "..." --by <who> --phase <phase> --cases a,b
         a = sys.argv[2:]

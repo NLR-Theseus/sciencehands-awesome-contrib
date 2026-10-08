@@ -18,7 +18,7 @@ description: >
 **Do not hardcode a cluster.** Every run has exactly one ACTIVE site. You discover it at runtime and
 apply that site's recipe. Writing a Perlmutter `srun`/`m4756`/cray-mpich script on Anvil (or vice
 versa) makes the job connect to the right cluster and then FAIL — and even when the *mechanics* are
-right, naming the wrong cluster in a posted comment is a reported defect (issue #100 said "NERSC
+right, naming the wrong cluster in a posted comment is a reported defect (A task said "NERSC
 Perlmutter" while running on Anvil). Correct execution AND correct wording both come from here.
 
 ## THE OTHER ONE RULE — OpenFOAM 10, always (NEVER a system module)
@@ -26,10 +26,10 @@ Every site runs **source-built OpenFOAM 10**, and OF-10 is what FoamAgent and ev
 site's VERIFIED OF-10 source (Anvil: auto-sourced by the login shell, or `source ~/OpenFOAM-10/etc/bashrc`;
 Perlmutter: `source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc`). **NEVER `module load
 openfoam/<anything>`** — a system module (e.g. `openfoam/8`) is the WRONG OpenFOAM: its dict syntax + solver
-behaviour differ from OF-10 → physically-invalid results (the #153 zero-lift run came from `module load
+behaviour differ from OF-10 → physically-invalid results (the zero-lift run came from `module load
 openfoam/8` despite this skill forbidding it). Enforcement is mechanical: **`gate.sh ofcheck <case>`** FAILs a
 `module load openfoam` in any run script OR a solver-log header that is not Version 10 — run it before submit
-AND before done; a prose rule alone was not enough (#153).
+AND before done; a prose rule alone was not enough.
 
 ## STEP 1 — DETECT the active site (always, first thing before any batch script)
 Call `hpc_hpc_user_info`. It returns `scratch`, `account`, `partition`, `constraint`, `qos`, `home`,
@@ -143,7 +143,7 @@ preference:
   submit, get a `job_id` immediately, and poll cheaply — which is also the only way a campaign's
   `--array` economics work at all.
 
-Observed on issue #200: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
+Observed in one run: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
 the solve itself took 5.5 minutes, and the conversation hit its 9000-second ceiling **34 minutes after the
 science was already finished** — with nothing committed and `sacct` empty. `gate.sh plancheck` now FAILs
 **PLANEXEC** on a foreground/login-node launcher unless `environment.foreground_justification` is set, which is
@@ -152,5 +152,5 @@ reserved for things that genuinely are not solves (a sub-minute dry-run, a `chec
 **And the OpenFOAM you name is part of this decision.** `module load openfoam/<x>` is a SYSTEM module: the wrong
 version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source. `gate.sh plancheck` FAILs
 **PLANOFVER** on a `module load openfoam` in `environment.of_source` — and note that marking `of_verified: true`
-because the module *exists* is not the same as it being the right version. That exact mistake shipped on #200
+because the module *exists* is not the same as it being the right version. That exact mistake shipped in one case
 (`module load openfoam/8-20210316`, `of_verified: true`).

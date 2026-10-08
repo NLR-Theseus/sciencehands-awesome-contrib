@@ -30,7 +30,7 @@ modeling — that is the architect's, implemented by the worker.
 - **Re** = U·L/ν (pick the case's reference length). Sets turbulent vs transitional; near-wall stiffness.
 - **Ma** = U/a (a≈340 m/s air). **Ma < 0.3 → INCOMPRESSIBLE** (`simpleFoam`/`pimpleFoam`); ≥0.3 → compressible
   (`rhoSimpleFoam`/`rhoPimpleFoam`). Decide by Ma, NEVER by the geometry's name (a low-Mach "airfoil" is
-  incompressible — the #139 rhoSimpleFoam break).
+  incompressible — the rhoSimpleFoam break).
 - **Pr / heat transfer?** — buoyant/conjugate solver only if the task involves temperature.
 - **Steady vs unsteady** — massive separation, vortex shedding, or a time-dependent QoI → transient (URANS/LES)
   + time-averaging; otherwise steady RANS. State which, and whether the QoI needs averaging.

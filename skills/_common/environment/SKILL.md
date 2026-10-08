@@ -92,7 +92,19 @@ repair loop it cannot win.
 
 ## RESOLVE — whoever executes, at run time
 
-Write `environment_resolved` next to the manifest, same shape plus what actually happened:
+Probe and record in one call — do not hand-author this JSON:
+
+```
+python3 <tools>/campaign_lib.py resolve_env <STUDY_ROOT> <manifest.json>
+```
+
+`resolve_environment(study_root, plan.environment)` probes each declared package, buckets it as
+`provided_by_site` or `unavailable`, records the interpreter **actually running** (not the one asked for), and
+writes the file. It deliberately **does not install**: installing is a state change with a blast radius — a
+cluster venv is shared, and `--user` is shared by every job that account runs — so it stays an explicit act
+by whoever is accountable for the machine, who then appends to `installed`.
+
+The record's shape:
 
 ```json
 {"interpreter": {"module": "...", "version": "...", "path": "..."},
@@ -136,6 +148,6 @@ same on every site; only the resolution mechanism differs.
 ## Related
 
 `cfd-hpc-site` (partitions, accounts, the OpenFOAM source — this skill owns the *interpreter and packages*,
-not the queue) · `hpc-run` (wall limits from measured cost) · `cfd-examples/CASEBOOK.md` (grep a symptom
+not the queue) · `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a symptom
 you have seen before) · `opt-method-select` / `ml-method-select` (the use-a-tested-library rule this
 provisions for)

@@ -18,6 +18,9 @@ version: 1.2.0
 The method decision is dominated by a handful of measured properties. Establish them first (many come from
 `opt-domain-ingest` §3), write the PROBLEM CARD, then let `opt-method-select` read it.
 
+**The search itself is a library call** (skill `cfd-tuning-lib`, see `opt-search-loop`): triage decides WHAT to
+run; the library runs it.
+
 ## A — What KIND of optimization is this?
 **Is this even my job?** If the model FORM itself is unknown (not just its parameter values), that is
 `ml_scientist`'s task — say so and hand back (see the prompt's ROLE block). You tune a GIVEN parametrization.
@@ -105,3 +108,73 @@ problem_card: { mode: "TUNE|CALIBRATE|DESIGN|RESUME|REVISE",
 ```
 Announce the card and proceed — FYI, not a permission request. If two method classes are defensible and a
 short probe (a few dozen cheap evaluations each) would decide between them, **run the probe**; do not ask.
+
+## The MODE card — classify before anything is spent
+
+Key the decision on **what is unknown and what is provided** (a verifiable path, a readable citation), never
+on the topic's name. The mode decides the budget, the method family and what "done" means.
+
+Key the decision on WHAT IS UNKNOWN
+and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the topic's name. The shapes:
+- **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path.
+- **MODE C — CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
+  problem). → **identifiability comes first**: screen each variable's sensitivity and fix the ones the
+  data cannot constrain at their cited values, saying so. Use the budget-tiered ladder in
+  `opt-problem-triage` §C (one-at-a-time, then Morris/Sobol screening, then Jacobian rank and profile
+  likelihood) and record WHICH rung you reached. **The misfit you assemble decides the answer**, so build
+  it deliberately (`opt-objective-design`). The deliverable is a parameter *and its uncertainty* — a
+  confidence region, possibly a set rather than a point.
+- **MODE D — DESIGN.** Search a design/configuration space. → feasibility and constraints usually dominate;
+  the space is often mixed-typed, which rules out several otherwise-obvious methods.
+- **MODE S — RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
+  **Never restart a search you have already paid for.**
+- **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see `<REVISION_TASKS>` below.
+- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself
+  (typically a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is
+  shaped). You have no compute here and must not try to acquire any. Return a report whose payload is DIRECTLY
+  USABLE — prose a caller cannot transcribe into a plan is a consult that achieved nothing:
+  * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
+    evaluation and the failure rate they reported (`opt-method-select`).
+  * `identifiability` — the rung to reach FIRST and whether it must precede the main campaign
+    (`opt-problem-triage`). Say plainly if the parameter set looks non-identifiable from the cases on offer: a
+    campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
+    answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
+  * `multi_fidelity` — the schedule, if the physics allows one (coarse for screening, full for finalists).
+  * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
+    an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
+    into the failure region instead of repelling it.
+  * `generation_0` — the actual parameter sets to evaluate first, as an EXPLICIT list, so the caller runs them
+    without re-deriving your design. A screening design (Morris trajectories, LHS) is YOURS to emit; the
+    caller's campaign loop expands grids and explicit lists only.
+  * `budget` — evaluations per fidelity derived from THEIR measured cost per evaluation, as a cap.
+  State clearly that you ran nothing, and that the caller's FIRST obligation before any generation is the anchor
+  check: on known parameters the evaluator must reproduce the known answer, or every number after it is
+  unverified by construction.
+  **THE CONSULT'S DELIVERABLE IS A CONTRACT FILE, PRODUCED BY THE LIBRARY (study record spec §5–§6; skill
+  `cfd-study-record`).** A CFD lead consults you through `handoffs/h-NNN.request.json` on ITS study record. You
+  work on your OWN tracking issue — the engine routes one cosolver per issue, so a consult posted on the CFD
+  issue reaches nobody (3 hours were lost that way in one case) — and the coadvisor relays the request file's PATH
+  to you, never its content: read the file (`STUDY_ROOT` and the repo path are in it; never search for it).
+  (i) **Measured inputs are mandatory.** `inputs.baseline` (objective per fidelity, solve time per fidelity,
+  `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path. A request missing any
+  of them, or sent before `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json`
+  `{"status": "NEEDS_INFO", "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field —
+  never a design built on guessed costs or unconfirmed coefficient names ( 's design was built around a
+  coefficient that did not exist). (ii) **Produce `contracts/design.contract.json` by calling skill
+  `cfd-tuning-lib`'s `tuning_lib.write_contract(...)`** with the §6 fields — parameters with `nominal`, `bounds`,
+  `source`, `grounding: cited|assumed`; `frozen`; `objective`; `screen` with the identifiability rungs;
+  `optimizer` with `screen_fidelity`, `target_fidelity`, `x0: "db_best"`; `stop_rules` each carrying `fidelity`
+  and `basis` (the gate recomputes `basis` from the request's baseline, 1 % tolerance); `anchor`;
+  `bounds_protocol`; `confirmation`; `failure_policy`; `library_calls` into `tuning_lib`. The library validates
+  and writes the file; you do NOT hand-author scripts, optimizer loops, stop logic or a screening driver for the
+  CFD side — the cfd_worker executes your contract through `tuning_lib` ask/tell and `campaign_lib`, and the
+  incumbent it optimizes from is `campaign_lib.incumbent` over the whole results DB. (iii) **Run `gate.sh
+  contractcheck <contract>` yourself**, then write `handoffs/h-NNN.response.json` `{"status": "answered",
+  "contract": "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract
+  that passes `contractcheck`; prose in a comment, however complete, is not a deliverable.
+Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
+fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap,
+not a target**: when it is spent, STOP and report the best-so-far with the cap named.
+
+The identity prompt asks the question; this card answers it. If a request's vocabulary suggests one mode and
+what-is-unknown suggests another, what-is-unknown wins.

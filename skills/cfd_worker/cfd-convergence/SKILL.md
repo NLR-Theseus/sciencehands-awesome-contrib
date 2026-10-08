@@ -75,7 +75,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   `residuals`/`runTimeControl` → `"libutilityFunctionObjects.so"`). Other QoI-FO FATALs: point
   `patches(...)` at a real name from `constant/polyMesh/boundary`, or use a banana-trick-confirmed FO
   type. A run that reached "convergence" only after its QoI FO was deleted is reported as
-  **NOT converged (QoI instrumentation removed)**, not CONVERGED. (This is the #56 failure: to escape
+  **NOT converged (QoI instrumentation removed)**, not CONVERGED. (This is the failure: to escape
   the libs FATAL the worker deleted the `wallShearStress` FO, silently dropping the QoI dual gate.)
 
 ## Overview
@@ -551,7 +551,7 @@ viz / interpret / paper, and do NOT chain into `cfd-experiment`.
   — an unchanged line or an unnamed difference is a blind retry (a BUG). The conversation has a hard
   ~1-hour wall: diagnose the root cause once and apply the known fix rather than blind-retrying into the
   timeout; if still failing or low on budget, **STOP and return the diagnosis + `job_id` + log paths**
-  as the report rather than churning (the #56 crash: ~16 resubmits exhausted the 1-hour limit before any
+  as the report rather than churning (~16 resubmits exhausted the 1-hour limit before any
   Cf/plot/report was produced).
 - **Honest status.** A `FOAM FATAL ERROR`, `MPI_Abort`, segfault, missing `End` line, or `nan`/`inf`
   is a **failed** run — even if `sacct` shows `COMPLETED`. Confirm the solver log before any plateau

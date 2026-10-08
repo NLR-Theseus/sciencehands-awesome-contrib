@@ -258,6 +258,26 @@ verbatim into the repo (`cp`, never re-serialised); a re-formatted copy changes 
 
 Legacy tolerance: a verdict without `judge_checks.json` WARNs (pre-runner study); present but inconsistent FAILs.
 
+### 3.2 `skills_read.json` — what was OPENED, by whom
+
+A skill reaches an agent only if a trigger word appears in its brief or the agent opens the file; nothing else puts it
+in context. So the study declares and records reads:
+
+```json
+{"schema": 1, "read": [{"name": "cfd-case-setup", "role": "cfd_worker", "path": "<listed SKILL.md path>",
+                        "sha256": "…", "when": "2026-10-08T10:00:00Z", "note": "step 2"}]}
+```
+
+- **Declared** by the architect in `plan.skills_required`: `name` (any reader meets it) or `role:name` (only that
+  reader does). Declaring in the plan keeps it independent of which lead prompt is running.
+- **Recorded** with `campaign_lib.py record_skill_read <study dir in the repo checkout> <SKILL.md path> [...] --role
+  <reader>`, once per phase with every skill opened in it, run in the sandbox where the listed paths exist; then
+  `skills_read.json` is uploaded to the cluster STUDY_ROOT once, where gates read it next to the manifest. The reader
+  id is the canonical one (`campaign_lib.KNOWN_READER_ROLES`). Idempotent per (name, role, sha256); a changed skill is
+  a new read.
+- **Gated** by `SKILLREAD` (unmet entries FAIL) and `PLANSKILLS` (WARN when nothing is declared).
+- It records that a reader opened a file at a content hash. That is compliance, not comprehension.
+
 ---
 
 ## 4. results_db.jsonl

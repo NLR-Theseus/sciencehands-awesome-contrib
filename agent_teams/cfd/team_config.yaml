@@ -44,7 +44,7 @@ skill_packs:
     domain: cfd
     # The judge gets only the shared skills it uses (prompt mass: the default copies every _common skill,
     # including the ML/tuning/examples/physics packs the judge never reads).
-    common_skills: [environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback]
+    common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback]
   - source: cfd_literature
     target: cfd_literature
     domain: cfd
@@ -56,15 +56,17 @@ skill_packs:
     domain: ml
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill.
-    common_skills: [environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback]
+    # express a domain-general shared skill. cfd-ml-lib and cfd-campaign-lib: the identity prompt names ml_lib and
+    # requires campaign_lib (read records); a library that is not listed is a library the agent cannot find.
+    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib]
   - source: optimizer
     target: optimizer
     domain: opt
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill.
-    common_skills: [environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback]
+    # express a domain-general shared skill. cfd-tuning-lib and cfd-campaign-lib: the identity prompt names tuning_lib
+    # and requires campaign_lib (read records); tuning_lib imports its sibling cfd-campaign-lib.
+    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib]
   - source: plan_verifier
     target: plan_verifier
     domain: cfd
@@ -78,6 +80,9 @@ skills:
   # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
   - source: _common/cfd-study-record
     target: cosolver/cfd-study-record
+  # The lead records its own skill reads and runs the judge runner before delegating; both need campaign_lib listed.
+  - source: _common/cfd-campaign-lib
+    target: cosolver/cfd-campaign-lib
   # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
   # every cfd-domain pack via _common/, but the opt/ml packs receive only the
   # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
@@ -116,6 +121,23 @@ variations:
       - machine_learning_agent
       - parameter_tuning_agent
       - data_analysis_agent
+  SH_CFD_TEAM_0_BA:
+    description: >
+      The B arm of the aa/ba prompt comparison: SH_CFD_TEAM_0 with the restructured (.ba) identity prompts for the
+      lead and both specialists. Everything else (sub-agent prompts, skills, configs) is identical, so the identity
+      prompt is the only varying factor. Install this variation to run the B arm; never hand-edit a config's prompt.
+    identities:
+      - cfd_scientist_agent
+      - machine_learning_agent
+      - parameter_tuning_agent
+      - data_analysis_agent
+    overrides:
+      cfd_scientist_agent:
+        prompt: identity_classes/cfd_scientist_agent.ba.j2
+      machine_learning_agent:
+        prompt: identity_classes/machine_learning_agent.ba.j2
+      parameter_tuning_agent:
+        prompt: identity_classes/parameter_tuning_agent.ba.j2
   SH_CFD_TEAM_1:
     description: >
       Lean CFD team: parameter tuning is disabled, and the machine-learning

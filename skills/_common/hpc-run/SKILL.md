@@ -65,7 +65,7 @@ preference:
   submit, get a `job_id` immediately, and poll cheaply — which is also the only way a campaign's
   `--array` economics work at all.
 
-Observed on issue #200: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
+Observed in one run: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
 the solve itself took 5.5 minutes, and the conversation hit its 9000-second ceiling **34 minutes after the
 science was already finished** — with nothing committed and `sacct` empty. `gate.sh plancheck` now FAILs
 **PLANEXEC** on a foreground/login-node launcher unless `environment.foreground_justification` is set, which is
@@ -74,5 +74,5 @@ reserved for things that genuinely are not solves (a sub-minute dry-run, a `chec
 **And the OpenFOAM you name is part of this decision.** `module load openfoam/<x>` is a SYSTEM module: the wrong
 version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source. `gate.sh plancheck` FAILs
 **PLANOFVER** on a `module load openfoam` in `environment.of_source` — and note that marking `of_verified: true`
-because the module *exists* is not the same as it being the right version. That exact mistake shipped on #200
+because the module *exists* is not the same as it being the right version. That exact mistake shipped in one case
 (`module load openfoam/8-20210316`, `of_verified: true`).

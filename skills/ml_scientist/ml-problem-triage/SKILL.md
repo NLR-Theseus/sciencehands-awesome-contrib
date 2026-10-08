@@ -18,6 +18,9 @@ version: 1.2.0
 Two orthogonal questions, answered BEFORE any code, both recorded in `ml_manifest.json.problem_card`.
 Getting either wrong is expensive in opposite directions.
 
+**The split, the fit and the metric are library calls** (skill `cfd-ml-lib`, see `ml-train-loop`): triage decides
+WHAT to build; the library builds it.
+
 ## A — What KIND of problem is this? (sets the METHOD CLASS)
 Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name exactly one primary class:
 

@@ -1,7 +1,7 @@
 ---
 name: cfd-campaign-lib
 description: >
-  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (docs/STUDY_RECORD_SPEC.md). campaign_lib.py: expand_design (grid/explicit, stable order), stage_generation (a VALIDATED base case per parameter set, runtime-read OpenFOAM coeff dict, ONE sbatch array from a CALLER-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), x0_from_db, stop_check (thresholds recomputed from their basis), bound_report, write_phase_result/require_phase, STATE.json, verdict_valid, migrate_legacy_db. One agent turn PER GENERATION, never per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
+  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design (grid/explicit, stable order), stage_generation (a VALIDATED base case per parameter set, runtime-read OpenFOAM coeff dict, ONE sbatch array from a CALLER-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), x0_from_db, stop_check (thresholds recomputed from their basis), bound_report, write_phase_result/require_phase, STATE.json, verdict_valid, migrate_legacy_db. One agent turn PER GENERATION, never per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
 triggers: ["/cfd-campaign-lib", "campaign_lib", "results_db", "incumbent", "stop_check", "bound_report", "phase_result", "STATE.json"]
 version: 1.1.0
 ---
@@ -9,7 +9,7 @@ version: 1.1.0
 
 ## The rule (this is the whole point)
 When a task needs **more than a handful of cases of the SAME validated setup**, you do not run them the way you
-run one hard case. One from-scratch case cost **159 LLM turns** on issue #195. A thousand evaluations at that rate
+run one hard case. One from-scratch case cost **159 LLM turns** in one run. A thousand evaluations at that rate
 is tens of thousands of dollars of reasoning to do arithmetic a loop does for free.
 
 So: **the agent's turns are spent ONCE on design and validation, and then ONE turn PER GENERATION — never per
@@ -150,16 +150,16 @@ into a region where the solver cannot converge — the objective may still look 
 sentinel is generous. Treat a climbing failure rate as a reason to stop and re-examine the bounds, not as noise.
 See `opt-search-loop` for the two failure-rate alarms.
 
-## The study record — the artifacts ARE the protocol (docs/STUDY_RECORD_SPEC.md)
-Issue #208: a screen row that beat the optimizer never entered the campaign's results, a stop threshold computed
+## The study record — the artifacts ARE the protocol (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory)
+a screen row that beat the optimizer never entered the campaign's results, a stop threshold computed
 from the FINE baseline was labelled COARSE, and the judge's verdict lived only in a chat reply. Every one of those
 is now a typed file this library writes or refuses, and a `gate.sh` row reads the same file.
 
 **§4 `results_db.jsonl` — `incumbent` is the DB minimum and there is NO other definition of best.**
 ```python
-cl.db_append(db, {"eval_id": "screen_morris_06", "phase": "screen", "generation": None, "fidelity": "coarse",
+cl.db_append(db, {"eval_id": "screen_m06", "phase": "screen", "generation": None, "fidelity": "coarse",
                   "params": {...}, "objective": 0.0021303, "feasible": True, "status": "converged",
-                  "job_id": "21023831_6", "wall_s": 64, "case_dir": "phaseA_screen/morris_06", "ts": "...Z"})
+                  "job_id": "4242_6", "wall_s": 64, "case_dir": "phaseA_screen/m06", "ts": "...Z"})
 rows = cl.read_db(db)
 best = cl.incumbent(rows, "coarse")          # feasible row with the minimum objective AT THAT FIDELITY (None if none)
 x0   = cl.x0_from_db(rows, "coarse")         # the optimizer starts HERE — screen rows included, always
@@ -181,7 +181,7 @@ rep = cl.bound_report(rows, contract["parameters"], contract["bounds_protocol"][
 ```
 `target_met` needs `fidelity` (the lib raises without it) and is compared only against rows of that fidelity; its
 `threshold` is RECOMPUTED from `basis` (`"0.9 * baseline.objective_coarse"`) against the baseline, and a stated
-threshold more than 1 % off is flagged and the recomputed value used (#208: 0.00249 = 0.9 × fine, labelled coarse).
+threshold more than 1 % off is flagged and the recomputed value used (0.00249 = 0.9 × fine, labelled coarse).
 A hit at a non-target fidelity is `provisional` — confirm at `optimizer.target_fidelity` before claiming. `budget`,
 `stall` (window / min_rel_improvement / max_restarts → `action: "restart"` until restarts run out) and
 `feasibility_collapse` follow the contract fields. `state` is the optimizer sidecar (`generation`, `history`,
@@ -204,12 +204,12 @@ verdict is not a verdict.
 cl.migrate_legacy_db("phaseB_cmaes/cmaes_trace.jsonl", "phaseA_screen/results.csv", "results_db.jsonl",
                      screen_fidelity="coarse")     # -> {n_screen, n_optimize, incumbent: {fidelity: {...}}}
 ```
-converts the #208-style artifacts (trace rows `eval_id/iter/fidelity/params/objective`; screen CSV
+converts artifacts of that kind (trace rows `eval_id/iter/fidelity/params/objective`; screen CSV
 `case_id,source,<params>,RMSE,converged,job_id,wall_time_s`) into §4 rows — unconverged screen cases become honest
 failed rows — so `campaigncheck CAMPDBMIN/CAMPBOUNDS/CAMPPHASES` can run on it. `screen_fidelity` is required: the
 CSV carries none and the library never defaults one.
 
-`tests/run_gate_fixtures.sh` drives `gate.sh` over a fixture study that reproduces #208 and its corrected twin
+`tests/run_gate_fixtures.sh` drives `gate.sh` over a fixture study that reproduces that defect and its corrected twin
 (`tests/make_fixtures.py` regenerates them).
 
 ## Verify
@@ -226,7 +226,7 @@ fidelity, a stale verdict and a cosolver-written judge verdict — a check that 
 probes, failure-rate alarms, resume) · `opt-problem-triage` (the identifiability ladder — screen BEFORE you spend)
 · `cfd-postprocess-lib` (the extractor `extract_fn` should call) · `hpc-run` (wall limit from MEASURED cost) · `cfd-tuning-lib`
 (screen design, identifiability, CMA-ES ask/tell — delegates incumbent/stop_check/bound_report to this library) ·
-`docs/STUDY_RECORD_SPEC.md` (the file contract these functions implement; `gate.sh` rows TOOLS CAMPCONTRACT
+`STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) (the file contract these functions implement; `gate.sh` rows TOOLS CAMPCONTRACT
 CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDENTCLAIM read the same files)
 
 ## Judge runner (spec §3.1)

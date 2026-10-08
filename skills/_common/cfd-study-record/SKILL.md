@@ -1,13 +1,13 @@
 ---
 name: cfd-study-record
 description: >
-  The study record is the protocol between every CFD identity and sub-agent (docs/STUDY_RECORD_SPEC.md, schema 1). One STUDY_ROOT per issue holds STATE.json, run_manifest.json, results_db.jsonl, tools/, verdicts/, handoffs/, contracts/ and phases/. Every handoff is a typed JSON file with a fixed name, a producer and a timestamp; every turn starts by reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, the lead's turn rule, every file schema with its exact name, the artifacts-are-the-protocol rules, the gate rows that enforce them, and how to locate STUDY_ROOT and the staged tools WITHOUT searching the filesystem. Always on for every cfd pack. Exists because on issue #208 every wrong turn came from an agent not knowing something that already existed on disk.
+  The study record is the protocol between every CFD identity and sub-agent (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory, schema 1). One STUDY_ROOT per issue holds STATE.json, run_manifest.json, results_db.jsonl, tools/, verdicts/, handoffs/, contracts/ and phases/. Every handoff is a typed JSON file with a fixed name, a producer and a timestamp; every turn starts by reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, the lead's turn rule, every file schema with its exact name, the artifacts-are-the-protocol rules, the gate rows that enforce them, and how to locate STUDY_ROOT and the staged tools WITHOUT searching the filesystem. Always on for every cfd pack. Exists because in one run every wrong turn came from an agent not knowing something that already existed on disk.
 version: 1.0.0
 ---
 
 # Study record — artifacts are the protocol
 
-Source of truth: `docs/STUDY_RECORD_SPEC.md` (schema 1). If a prompt and this skill disagree, the spec wins;
+Source of truth: `STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) (schema 1). If a prompt and this skill disagree, the spec wins;
 if this skill and the spec disagree, the spec wins. Three rules:
 
 1. **Every handoff is a file.** A consult, a verdict, a plan, a phase result: each is a JSON file with a fixed
@@ -52,7 +52,7 @@ state transition. `tools/` is never committed (it is a copy of installed skills)
 `STUDY_ROOT` is recorded in `plan.environment.study_root` in `run_manifest.json` and in the issue's AGENTS.md.
 Every tool path is in `plan.environment.tools` (`gate_sh`, `postprocess_lib`, `campaign_lib`, `tuning_lib`,
 `ml_lib`, `reference/<name>`), staged into `STUDY_ROOT/tools/` by cfd_architect at PLAN time. **No agent ever
-runs `find /`, `find $HOME`, `locate` or a `which` hunt for a tool or a file this layout names** — on #208 each
+runs `find /`, `find $HOME`, `locate` or a `which` hunt for a tool or a file this layout names** — in one case each
 such call cost a 15-minute timeout. A tool that is not staged is a plancheck `TOOLS` failure: report it to the
 lead for cfd_architect to fix. If no manifest exists yet (INTAKE), STUDY_ROOT is `cases/<study_id>/` in the repo
 and `<scratch>/<study_id>/` on the site, where `<scratch>` comes from the HPC `user_info` tool, never a guess.

@@ -15,7 +15,7 @@ version: 1.0.0
 ---
 # cfd-tuning-lib — the specialist configures it, the worker calls it, nobody re-writes it
 
-On issue #216 the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
+On the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
 propose, CMA-ES update, two smoke tests). They worked once. This library is those scripts with planted-answer
 tests, so that every campaign runs the SAME loop and two campaigns stay comparable. `campaign_lib` owns the
 cases and the results DB; `tuning_lib` owns the search decisions that turn DB rows into the next generation.
@@ -67,7 +67,7 @@ verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline
 
 ## Dependencies
 `numpy`, `SALib`, `scipy`, `cma` — imported lazily, so `--help` and the selftest scaffolding work without them.
-`ensure_deps()` runs `python -m pip install --quiet SALib scipy cma` ONCE on ImportError and re-imports; if a
+`ensure_deps` runs `python -m pip install --quiet SALib scipy cma` ONCE on ImportError and re-imports; if a
 package is still missing it raises a `TuningError` naming it. Versions are recorded in the state sidecar and
 in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment`.
 
@@ -112,4 +112,4 @@ generations — measured 4e-3 worst case in 2-D — so the planted criterion is 
 `cfd-campaign-lib` (staging, arrays, harvest, results_db — the rows this library consumes) ·
 `opt-problem-triage` (the identifiability ladder this implements rungs 2–3 of) · `opt-method-select` (why
 CMA-ES, the popsize rule, restart policy) · `opt-search-loop` (stop rules, failure-rate alarms) ·
-`docs/STUDY_RECORD_SPEC.md` §4 results_db, §6 contract, §7 phase results, §8 gates
+`STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) §4 results_db, §6 contract, §7 phase results, §8 gates

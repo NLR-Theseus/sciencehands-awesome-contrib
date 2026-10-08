@@ -266,6 +266,44 @@ else:
     else:
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
 
+# --- SKILLREAD / OVERLAYPROV: the study-record rows the CFD gate also runs (gate-cfd.sh _provenance_rows, plancheck);
+# same rules there; this block is byte-identical in gate-ml.sh and gate-opt.sh (tests/test_offline_suites.py checks it).
+# Declared -> OPENED: each skill in skills_required must appear in skills_read.json
+# next to this manifest (written by campaign_lib.py record_skill_read). `role:name` must be opened by THAT reader, a
+# bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _obj(x): return x if isinstance(x, dict) else {}
+_sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
+if not isinstance(_sqr, list):
+    fails.append("SKILLREAD: skills_required must be a list of `role:name` or `name` entries"); _sqr = []
+_sqr = [str(x) for x in _sqr]
+_srp = os.path.join(_base, "skills_read.json"); _srd = None
+if os.path.isfile(_srp):
+    try: _srd = json.load(open(_srp))
+    except Exception: _srd = "INVALID"
+if not _sqr:
+    warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
+elif _srd is None:
+    fails.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, never injected")
+elif not isinstance(_srd, dict):
+    fails.append("SKILLREAD: skills_read.json is not valid JSON")
+else:
+    _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
+    _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
+    _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
+    if _unread:
+        fails.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]))
+_ovp = os.path.join(_base, "provenance", "overlay.json")
+if not os.path.isfile(_ovp):
+    warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
+else:
+    try:
+        _ov = json.load(open(_ovp)); _of = _obj(_ov).get("files")
+        if not (isinstance(_of, dict) and _of and _obj(_ov).get("variation_id")):
+            fails.append("OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes")
+    except Exception as e:
+        fails.append(f"OVERLAYPROV: provenance/overlay.json not valid JSON: {e}")
+
 verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "opt_verdict.json")
 try:
@@ -383,8 +421,30 @@ m=json.load(open(sys.argv[1])); m["problem_card"]={"objectives":2}; json.dump(m,
 PYX
   if optcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: multiple objectives with no declared trade-off were allowed to PASS"; rc=1; fi
 
+  # (12) STUDY-RECORD rows shared with the CFD gate. Each FAIL case must fail ON ITS ROW: a crash or an unrelated
+  # FAIL also exits nonzero, and a test that accepts any nonzero exit passes for the wrong reason.
+  _fails_with() { # _fails_with <manifest> <needle> <what>
+    local o; if o="$(optcheck "$1" 2>&1)"; then echo "SELFTEST FAIL: $3 was allowed to PASS"; rc=1
+    elif ! printf '%s\n' "$o" | grep -qF -- "$2"; then echo "SELFTEST FAIL: $3 failed, but not on '$2'"; rc=1; fi
+  }
+  mkdir -p "$d/sr/provenance"
+  python3 - "$d/b.json" "$d/sr/m.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["skills_required"]=["parameter_tuning_agent:opt-search-loop"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _fails_with "$d/sr/m.json" "SKILLREAD: 1 skill(s) declared but no skills_read.json" "a declared skill with no read record"
+  printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"optimizer","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  _fails_with "$d/sr/m.json" "opened only by: optimizer" "a skill opened only under a misspelled role"
+  printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"parameter_tuning_agent","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a declared skill opened by its own role did not PASS"; rc=1; }
+  echo '{}' > "$d/sr/provenance/overlay.json"
+  _fails_with "$d/sr/m.json" "OVERLAYPROV: provenance/overlay.json lacks" "an overlay record with no hashes"
+  echo '{"variation_id":"V","files":{"a.j2":"0"}}' > "$d/sr/provenance/overlay.json"
+  optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a complete overlay record did not PASS"; rc=1; }
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 11 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 16 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }
