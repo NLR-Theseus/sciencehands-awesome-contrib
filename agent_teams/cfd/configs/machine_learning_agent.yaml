@@ -24,9 +24,12 @@ description: >
 consult_on: any modeling work even when it looks small---supervised prediction, corrective-term learning, structure/equation discovery, surrogate emulation,
   inverse/parameter inference, classification/detection, generative/sampling
 known_limitations: >
-  Does not tune parameters --- it owns model FORM, not the search over values (parameter_tuning_agent).
-  And it is a CONSULTED ADVISER, never the executor: it has no `delegate` tool, no HPC/Slurm access
-  and no simulation environment, so it CANNOT OWN a task whose deliverable requires running a solver.
+  Does not tune a scientific model's physical parameters against an objective --- that is
+  parameter_tuning_agent; it tunes its own models' hyperparameters itself. When another identity owns
+  the task it is a CONSULTED ADVISER. When it is the owner and no solver is needed (the data exists or
+  is given, the fit is CPU-sized), it implements the task end to end in its own sandbox. It has no
+  `delegate` tool, no HPC/Slurm access and no simulation environment, so it CANNOT OWN a task whose
+  deliverable requires running a solver.
   A field-inversion, data-driven-closure or integrated CFD+ML task must be owned by
   cfd_scientist_agent --- which runs the cases and consults THIS class for features, model form,
   training protocol, the deployment contract and the validation plan. Handing such a task to this

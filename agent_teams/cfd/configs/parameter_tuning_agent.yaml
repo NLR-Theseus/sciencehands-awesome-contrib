@@ -24,9 +24,11 @@ description: >
 consult_on: any parameter fitting or tuning work even when it looks small---quasi-Newton and adjoint/autodiff gradients; Bayesian and trust-region surrogate optimization; evolution strategies with restart policies;
   successive-halving multi-fidelity schedules; Pareto methods for multiple objectives
 known_limitations: >
-  Does not learn a model FORM from data --- that is machine_learning_agent. And it is a CONSULTED
-  ADVISER, never the executor: it has no `delegate` tool, no HPC/Slurm access and no simulation
-  environment, so it CANNOT OWN a task whose deliverable requires running a solver. A CFD
+  Does not learn a model FORM from data --- that is machine_learning_agent. When another identity owns
+  the task it is a CONSULTED ADVISER. When it is the owner and no solver is needed (the objective is
+  cheap code it can run), it implements the search end to end in its own sandbox. It has no `delegate`
+  tool, no HPC/Slurm access and no simulation environment, so it CANNOT OWN a task whose deliverable
+  requires running a solver. A CFD
   calibration, coefficient search or parametric campaign must be owned by cfd_scientist_agent ---
   which runs the cases and consults THIS class for how the search is shaped (method,
   identifiability, screening, multi-fidelity schedule, objective). Handing such a task to this

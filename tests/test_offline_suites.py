@@ -116,5 +116,46 @@ class StudyRecordRowsInSpecialistGates(unittest.TestCase):
                                  "a read recorded by campaign_lib was not seen by the gate: the formats disagree")
 
 
+
+class PromptFilesExist(unittest.TestCase):
+    """Every prompt file a team config names must exist where it will be looked up. Engine prompts (the shared
+    system prompt and its includes) live in the engine checkout this repo is a submodule of; a name the engine
+    does not ship crashes EVERY cosolver at start (FileNotFoundError in the agent server, issue #225)."""
+
+    ENGINE_PROMPTS = REPO.parents[1] / "sciencehands" / "agents" / "prompts"
+
+    def _yaml(self, path):
+        import yaml
+        return yaml.safe_load(path.read_text())
+
+    def test_engine_prompt_names_exist_in_this_engine(self):
+        if not self.ENGINE_PROMPTS.is_dir():
+            self.skipTest(f"no engine checkout at {self.ENGINE_PROMPTS} (contrib checked out standalone)")
+        shipped = {p.name for p in self.ENGINE_PROMPTS.rglob("*.j2")}
+        # Only the team installed into THIS engine has to match it; another team may follow a newer engine.
+        active = self.ENGINE_PROMPTS.parents[1] / "_active_team.json"
+        team = json.loads(active.read_text()).get("team", "cfd") if active.is_file() else "cfd"
+        for cfg in sorted((REPO / "agent_teams" / team).glob("configs/*.yaml")):
+            sp = ((self._yaml(cfg) or {}).get("shared") or {}).get("system_prompt") or {}
+            names = [sp.get("filename")] + list((sp.get("kwargs") or {}).values())
+            for n in [x for x in names if x]:
+                with self.subTest(config=cfg.name, prompt=n):
+                    self.assertIn(n, shipped, f"{cfg.name} names engine prompt {n!r}, which this engine does not ship")
+
+    def test_team_prompt_files_exist_in_contrib(self):
+        for team in sorted((REPO / "agent_teams").iterdir()):
+            if not (team / "configs").is_dir():
+                continue
+            have = {p.relative_to(team).as_posix() for p in team.rglob("*.j2")}
+            names = {p.name for p in team.rglob("*.j2")}
+            for cfg in sorted((team / "configs").glob("*.yaml")):
+                text = cfg.read_text()
+                for n in sorted(set(re.findall(r"(?m)^\s*prompt:\s*(\S+\.j2)", text))):
+                    with self.subTest(config=f"{team.name}/{cfg.name}", prompt=n):
+                        self.assertIn(n, have, f"{cfg.name} names identity prompt {n!r}, not in {team.name}/")
+                for n in sorted(set(re.findall(r"(?m)^\s*system_prompt:\s*(\S+\.j2)", text))):
+                    with self.subTest(config=f"{team.name}/{cfg.name}", prompt=n):
+                        self.assertIn(n, names, f"{cfg.name} names sub-agent prompt {n!r}, not in {team.name}/")
+
 if __name__ == "__main__":
     unittest.main()
