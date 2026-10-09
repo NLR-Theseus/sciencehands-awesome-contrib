@@ -168,10 +168,11 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   `bounds_protocol`; `confirmation`; `failure_policy`; `library_calls` into `tuning_lib`. The library validates
   and writes the file; you do NOT hand-author scripts, optimizer loops, stop logic or a screening driver for the
   CFD side — the cfd_worker executes your contract through `tuning_lib` ask/tell and `campaign_lib`, and the
-  incumbent it optimizes from is `campaign_lib.incumbent` over the whole results DB. (iii) **Run `gate.sh
-  contractcheck <contract>` yourself**, then write `handoffs/h-NNN.response.json` `{"status": "answered",
+  incumbent it optimizes from is `campaign_lib.incumbent` over the whole results DB. (iii) **Run `python3
+  tuning_lib.py contract-check <contract> --baseline <request>` yourself** (your own gate.sh has no contract mode;
+  this is the check), then write `handoffs/h-NNN.response.json` `{"status": "answered",
   "contract": "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract
-  that passes `contractcheck`; prose in a comment, however complete, is not a deliverable.
+  that passes it; prose in a comment, however complete, is not a deliverable.
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
 fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap,
 not a target**: when it is spent, STOP and report the best-so-far with the cap named.

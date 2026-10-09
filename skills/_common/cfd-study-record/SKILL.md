@@ -7,6 +7,8 @@ version: 1.0.0
 
 # Study record — artifacts are the protocol
 
+> **Usage card: `USAGE.md` in this directory** lists every record file with the library call that writes it, and every gate mode with its arguments and the rows it emits (CFD), or the conditions it fails on (ML, tuning). Read it instead of the gate or library source.
+
 Source of truth: `STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) (schema 1). If a prompt and this skill disagree, the spec wins;
 if this skill and the spec disagree, the spec wins. Three rules:
 

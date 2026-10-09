@@ -15,6 +15,8 @@ version: 1.0.0
 ---
 # cfd-ml-lib — DATA -> MODEL -> USE -> CLAIM, as code with a refusal in it
 
+> **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
+
 ## The rule
 When a shape-5 study needs per-cell features from OpenFOAM fields, a train/test dataset, a fitted correction,
 a solver-readable deployment, or the held-out a-posteriori record, **run `ml_lib.py` (or import it) — do not
@@ -52,7 +54,7 @@ case files (Cf/x_r via `postprocess_lib`), never from a chat message.
 - `aposteriori_record` **raises** if the claimed case id is in the training split recorded in
   `ml/dataset.meta.json` or in the contract, if it is not in the contract's test list, if the QoI differs from
   `contract.aposteriori.qoi`, or if the dataset metadata is not on disk (no metadata = no claim).
-- `validate_model_contract` / `contract-check` fails the same overlap at contract time (`gate.sh contractcheck`).
+- `validate_model_contract` / `contract-check` fails the same overlap at contract time (`ml_lib.py contract-check`; the CFD gate's `contractcheck` routes a model contract to it).
 
 ## Exact calls
 ```bash

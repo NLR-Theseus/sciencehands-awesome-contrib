@@ -17,6 +17,8 @@ version: 1.0.0
 
 # cfd-case-setup — make the OpenFOAM-10 case physically complete + correct, then gate it
 
+> **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
+
 > **First, the decision layer.** Consult **`cfd-physics-modeling`** (the case-free "which solver / model / y+ /
 > schemes / BC families, and why" procedure + its Do-NOTs) to CHOOSE or VERIFY solver + turbulence model + y+ +
 > schemes + BCs before wiring the dicts — especially in MODE C (build-from-scratch) or when the plan is thin. It

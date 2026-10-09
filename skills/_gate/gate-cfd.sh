@@ -84,6 +84,13 @@ py() {
   return "$rc"
 }
 
+_find_lib() { # _find_lib <name.py>: beside this gate (a study's tools/), in a skill dir beside it, or in the installed skills
+  local n="$1" d c; d="$(dirname "$0")"
+  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../_common/*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
+  find "$d/.." -maxdepth 3 -name "$n" 2>/dev/null | head -1 | grep . && return 0
+  find /workspace/sciencehands_overlay/skills /workspace/skills /tmp/sciencehands -name "$n" 2>/dev/null | head -1
+}
+
 check_case() {
   local D="$1" REQMODEL="$2"
   echo "### gate.sh case: $D  (requested model: $REQMODEL)"
@@ -905,10 +912,46 @@ check_contractcheck() { # plan_verifier gate: the method_contract.json the verif
   # it checks STRUCTURE (a grounded canonical source + a declared form + declared hard_constraints), never any
   # domain value. `method_fidelity: not_applicable` PASSES (a discovery / built-in-method task needs no method
   # contract). A hollow contract on an applicable task is a FAIL — the verifier cannot pass a plan against nothing.
-  # args: <method_contract.json>
+  # args: <contract.json> [baseline_request.json]
+  # ONE name for every contract: a search DESIGN contract (parameter_tuning_agent: screen/optimizer/stop_rules) is
+  # validated by tuning_lib.py contract-check and a MODEL contract (machine_learning_agent: features/targets/model_form)
+  # by ml_lib.py contract-check; only a METHOD contract is checked by the rows below. Before this routing, a design
+  # contract got four method-contract FAILs it could never pass, and two agents hunted for "the right gate".
   local C="$1"
   echo "### gate.sh contractcheck: $C"
-  [ -f "$C" ] || { row CONTRACT FAIL "method_contract.json not found: $C"; return 9; }
+  [ -f "$C" ] || { row CONTRACT FAIL "contract not found: $C"; return 9; }
+  local kind; kind=$(py - "$C" <<'PY'
+import json, sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: print("method"); sys.exit(0)
+keys = set(d) if isinstance(d, dict) else set(); ic = d.get("identity_class") if isinstance(d, dict) else None
+if ic == "parameter_tuning_agent" or {"screen", "optimizer", "stop_rules"} <= keys: print("design")
+elif ic == "machine_learning_agent" or {"features", "targets", "model_form"} <= keys: print("model")
+else: print("method")
+PY
+)
+  if [ "$kind" = design ] || [ "$kind" = model ]; then
+    local name lib res rc; [ "$kind" = design ] && name=tuning_lib.py || name=ml_lib.py
+    lib="$(_find_lib "$name")"
+    if [ -z "$lib" ]; then
+      row CONTRACTKIND FAIL "$kind contract: $name not found next to the gate, in tools/ or the skills tree; validate it with: python3 $name contract-check $C"
+      return 0
+    fi
+    local args=("$lib" contract-check "$C"); [ "$kind" = design ] && [ -n "${2:-}" ] && args+=(--baseline "$2")
+    res="$(python3 "${args[@]}" 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ]; then row CONTRACTKIND PASS "$kind contract validated by $name contract-check"
+    else
+      local why; why="$(printf '%s' "$res" | python3 -c 'import sys, json
+t = sys.stdin.read()
+try:
+    d = json.loads(t); r = d.get("reasons") or d.get("error") or d
+    print("; ".join(map(str, r)) if isinstance(r, list) else str(r))
+except Exception:
+    L = [l for l in t.splitlines() if l.strip()]; print(L[-1] if L else "")' 2>/dev/null | cut -c1-220)"
+      row CONTRACTKIND FAIL "$kind contract fails $name contract-check (exit $rc): $why"
+    fi
+    return 0
+  fi
   local out; out=$(py - "$C" <<'PY'
 import sys,json
 try: d=json.load(open(sys.argv[1]))
@@ -2499,7 +2542,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <method_contract.json> | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

@@ -15,6 +15,8 @@ version: 1.0.0
 ---
 # cfd-tuning-lib — the specialist configures it, the worker calls it, nobody re-writes it
 
+> **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
+
 On the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
 propose, CMA-ES update, two smoke tests). They worked once. This library is those scripts with planted-answer
 tests, so that every campaign runs the SAME loop and two campaigns stay comparable. `campaign_lib` owns the

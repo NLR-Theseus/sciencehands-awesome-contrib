@@ -7,6 +7,8 @@ version: 1.1.0
 ---
 # cfd-campaign-lib — call the tested campaign loop; do NOT re-author it per task
 
+> **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
+
 ## The rule (this is the whole point)
 When a task needs **more than a handful of cases of the SAME validated setup**, you do not run them the way you
 run one hard case. One from-scratch case cost **159 LLM turns** in one run. A thousand evaluations at that rate

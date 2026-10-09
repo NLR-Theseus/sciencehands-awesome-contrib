@@ -97,7 +97,7 @@ ever searches the filesystem for a tool or a file that this layout names.**
 | `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
 | `BASELINE_DONE` | lead | every required case validated; baseline QoI and solve time measured | `phases/baseline_result.json` |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
-| `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` | STATE |
+| `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
 | `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
 | `OPTIMIZE` | lead → cfd_worker, **one generation per delegation** | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` |

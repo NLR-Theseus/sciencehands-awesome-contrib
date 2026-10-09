@@ -51,6 +51,8 @@ SUITES = [
      r">>> FIXTURE TEST PASS", None),
     ("gate-cfd logs", ["bash", str(SK / "_gate/tests/run_gate_logs.sh")],
      r">>> GATE LOG TEST PASS", None),
+    ("usage cards", [sys.executable, str(REPO / "scripts/gen_usage_cards.py"), "--check"],
+     r"PASS usage cards: (\d+) checked", 6),
 ]
 
 
@@ -156,6 +158,74 @@ class PromptFilesExist(unittest.TestCase):
                 for n in sorted(set(re.findall(r"(?m)^\s*system_prompt:\s*(\S+\.j2)", text))):
                     with self.subTest(config=f"{team.name}/{cfg.name}", prompt=n):
                         self.assertIn(n, names, f"{cfg.name} names sub-agent prompt {n!r}, not in {team.name}/")
+
+
+class ContractCheckRouting(unittest.TestCase):
+    """One contract check, one name: `gate.sh contractcheck` validates a METHOD contract itself and routes a search
+    DESIGN contract to tuning_lib.py contract-check and a MODEL contract to ml_lib.py contract-check. Before the routing,
+    a valid design contract got four method-contract FAILs it could never pass (2026-10-09)."""
+
+    GATE = SK / "_gate" / "gate-cfd.sh"
+
+    def _gate(self, *args):
+        p = subprocess.run(["bash", str(self.GATE), "contractcheck", *map(str, args)], capture_output=True, text=True)
+        rows = [l for l in p.stdout.splitlines() if l.startswith("  ")]
+        return p.returncode, "\n".join(rows), p.stdout
+
+    def setUp(self):
+        import importlib.util
+        self.td = Path(tempfile.mkdtemp())
+        spec = importlib.util.spec_from_file_location("tuning_lib", SK / "_common/cfd-tuning-lib/tuning_lib.py")
+        t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+        params = {n: {"nominal": 1.0, "bounds": [0.5, 1.5], "source": "test", "grounding": "cited"} for n in ("a", "b")}
+        self.baseline = self.td / "baseline.json"
+        base = {"objective_coarse": 1.0, "objective_fine": 1.0, "solve_s_coarse": 10, "cores_per_case": 1}
+        self.baseline.write_text(json.dumps(base))
+        t.write_contract(self.td / "design.json", baseline=base, producer="TestAgent", for_handoff="h-000",
+            parameters=params, frozen={},
+            objective={"quantity": "J", "aggregate": "rms", "normalization": "none", "reference": "ref.dat"},
+            screen={"method": "morris+lhs", "n_morris_traj": 2, "n_lhs": 4, "fidelity": "coarse", "seed": 1,
+                    "identifiability": {"individual": "morris_mu_star", "joint": "hessian_active_set", "min_points_per_param": 5}},
+            optimizer={"method": "cmaes", "popsize_rule": "batch_size", "maxiter": 5, "x0": "db_best",
+                       "screen_fidelity": "coarse", "target_fidelity": "coarse"},
+            stop_rules=[{"id": "STOP-A", "type": "target_met", "fidelity": "coarse", "basis": "0.7 * baseline.objective_coarse", "threshold": 0.7},
+                        {"id": "STOP-B", "type": "budget", "max_generations": 5}],
+            anchor={"quantity": "J", "fidelity": "coarse", "expected": 1.0, "tol_frac": 0.02},
+            bounds_protocol={"near_bound_frac": 0.08, "action": "report"},
+            confirmation={"fidelity": "coarse", "candidates": "db_best"}, failure_policy="report best-found")
+        bad = json.loads((self.td / "design.json").read_text()); bad.pop("failure_policy")
+        (self.td / "design_bad.json").write_text(json.dumps(bad))
+        (self.td / "method_na.json").write_text(json.dumps({"method": "builtin", "applicability": {"method_fidelity": "not_applicable"}}))
+        (self.td / "model_bad.json").write_text(json.dumps({"schema": 1, "identity_class": "machine_learning_agent",
+                                                            "features": [], "targets": [], "model_form": "x"}))
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def test_valid_design_contract_passes_via_tuning_lib(self):
+        rc, rows, out = self._gate(self.td / "design.json", self.baseline)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("CONTRACTKIND PASS design contract validated by tuning_lib.py", rows)
+        self.assertNotIn("CONTRACTFORM", rows, "a design contract must not get method-contract rows")
+
+    def test_broken_design_contract_fails_with_the_reason(self):
+        rc, rows, out = self._gate(self.td / "design_bad.json")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONTRACTKIND FAIL", rows)
+        self.assertIn("failure_policy", rows)
+
+    def test_method_contract_keeps_its_own_rows(self):
+        rc, rows, out = self._gate(self.td / "method_na.json")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("CONTRACTFORM PASS", rows)
+        self.assertNotIn("CONTRACTKIND", rows)
+
+    def test_broken_model_contract_fails_via_ml_lib(self):
+        rc, rows, out = self._gate(self.td / "model_bad.json")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONTRACTKIND FAIL model contract fails ml_lib.py contract-check", rows)
+        self.assertIn("missing", rows)
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,8 @@ version: 1.0.0
 ---
 # cfd-postprocess-lib — call the tested primitives; do NOT re-derive Cf/reattachment by hand
 
+> **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
+
 ## The rule (this is the whole point)
 When you need Cf, a DNS-derived reference, a reattachment length, or a sign/degeneracy sanity check, **run
 `postprocess_lib.py` (or import it) — do not write your own extraction/gradient/crossing code.** The recurring
