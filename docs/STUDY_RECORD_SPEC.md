@@ -101,8 +101,8 @@ from the clock and appends the history entry; the example times below are illust
 | `PLAN` | lead → cfd_architect | intake done | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json` |
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
 | `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
-| `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
-| `MESH_SETTLED` | lead → cfd_worker, one delegation for the whole mesh study | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`) and `gate.sh meshdepth` all-PASS: ONE production mesh, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`) |
+| `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
+| `MESH_SETTLED` | lead → cfd_worker, one delegation for the whole mesh study | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`; for a suite, `mesh.cases.<case id>` with one such block per case) and `gate.sh meshdepth` all-PASS: ONE production mesh per case, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`). The delegation waits for its levels' array (bounded wait) and, when production is not the mesh VALIDATE used, re-points `models.<m>.case_dir` to the production case and re-runs `gate.sh case`/`qoicheck` there |
 | `BASELINE_DONE` | lead | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
@@ -134,9 +134,12 @@ from the clock and appends the history entry; the example times below are illust
 
 **Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for
 another session (CONSULT_REQUESTED until the response file exists), or when the study is DONE. Everything else
-chains: the lead's own checks and its delegations to its own sub-agents. Note the time at step 1 (`date -u`) and
-start a delegation only if the elapsed time + its expected duration + 20 minutes stays under the turn ceiling;
-an optimizer stretch's expected duration is its driver job's wall time. Each transition writes its files and
+chains: the lead's own checks and its delegations to its own sub-agents. The turn ceiling is ~9000 s (150 min).
+Note the time at step 1 (`date -u`) and start a delegation only if the elapsed time + its expected duration + 20
+minutes stays under it: an optimizer stretch or a mesh study takes its job's wall time; an open-ended case BUILD
+starts only within the first hour of a turn. At most one chained REVISE cycle per turn (a fix, re-analysis and
+re-judge; a second cycle waits for the next turn). A delegation that returns a job still RUNNING is waited for
+with a bounded `squeue` command when that fits, otherwise the turn ends with `next: collect job <id>`. Each transition writes its files and
 advances STATE before the next one starts, so a cut turn loses at most the transition in progress. Before this
 step existed, every transition ended the turn and nothing restarted a session, so studies stalled overnight.
 
@@ -176,7 +179,8 @@ Rules:
   convention the engine does not enforce; it exists to stop amnesia and accidental self-certification.
 - `verdict` ∈ {`PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with a
   `fix_owner`. `PASS_WITH_LIMITATIONS` requires `limitations[]`, each `{id, limitation, evidence, effect_on_claim}`
-  with a unique id; the posted report names every id under a Limitations heading (gate row `VERDICTS`).
+  with a unique id of the form `L1`, `L2`, ...; the posted report names every id after a Limitations heading (a
+  markdown or bold heading containing the word, an HTML heading, or a `Limitations:` label; gate row `VERDICTS`).
 - The judge's final verdict carries `stage: "final"` and `axes: {integrity, scientific_validity}` (§3.1); the
   verdict is FAIL if either axis is FAIL, else the science value.
 - `subject.manifest_sha256` must equal the sha256 of the current `run_manifest.json` for the verdict to count.
@@ -514,7 +518,8 @@ applies and the table above is the effective behaviour.
 | 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → MESH_SETTLED → BASELINE_DONE → ANALYZE → JUDGE → POST |
 | 4 | … → MESH_SETTLED → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → DESIGN_REVIEWED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
 | 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → MESH_SETTLED (supplied meshes: quality, y+, spot-check or waiver) → BASELINE_DONE → consult/campaign as 4 over the suite |
-| 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → BASELINE_DONE → as 2 |
+| 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → MESH_SETTLED (per case) → BASELINE_DONE → as 2 |
+| 1, 2 held-out | after θ* is frozen, the held-out flows are evaluated ONCE as phase `final` (a lockbox contact, allowed phase `final`), then ANALYZE |
 | 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |
 
 The lead's identity prompt carries only the turn rule (§2.2) and the lane boundaries. Everything else it needs

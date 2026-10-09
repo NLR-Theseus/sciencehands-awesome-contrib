@@ -58,7 +58,7 @@ your recomputed values: a plot showing what the CSV lacks was drawn from another
 No image returned → say vision is off; never claim a view you did not get.
 
 ## Step 5 — task adherence, both directions
-From `task_verbatim`: every sub-ask present AND nothing present that was not asked (stale k-epsilon curves on an
+From `issue.md` (`task_verbatim` only when it is absent): every sub-ask present AND nothing present that was not asked (stale k-epsilon curves on an
 SA-only task). Cite the task sentence and the artefact for any contradiction.
 
 ## Step 6 — reference comparability (skill cfd-literature-crosscheck)

@@ -118,6 +118,11 @@ Then back to the library: `harvest_generation` → `aggregate` → `record`. Res
 are retried deliberately.
 
 ## Step 4b — if the plan carries a SUITE, use the suite API
+**With the driver:** make ONE evaluation directory per parameter set that holds the N sub-cases: `evaluator.stage()`
+stages each flow's case (on that flow's production mesh, or its finer mesh when `fidelity` names the finer set) under
+it, `RUN_CMD` runs them (a loop, or one task per flow inside the job), and `POST_CMD` scores them with
+`aggregate_suite` into the ONE `score.json` the driver reads. The contract's `anchor` is the aggregate at the nominal
+parameters; anchor every flow separately here with `validate_anchor` before any generation.
 A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the single-case ones:
 `load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
 `harvest_suite_generation` → `aggregate_suite(..., roles=("train",))`. The array becomes `n_params × m_cases`.

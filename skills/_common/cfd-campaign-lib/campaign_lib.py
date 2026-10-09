@@ -1508,6 +1508,9 @@ def _limitation_problems(lims):
     out = [f"limitations {bad} need id, limitation, evidence and effect_on_claim"] if bad else []
     if len(set(ids)) != len(ids):
         out.append("limitation ids must be unique (the report cites them)")
+    odd = [i for i in ids if not re.fullmatch(r"[A-Za-z]+[0-9]+", i)]
+    if odd:
+        out.append(f"limitation ids must look like L1, L2 (letters then digits) so the report cites them unambiguously: {odd}")
     return out
 
 
@@ -2190,21 +2193,24 @@ def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
 
 
 class _sigterm_deferred:
-    """Block SIGTERM for a few lines (POSIX, main thread); a signal that arrives meanwhile is delivered on exit."""
+    """Block SIGTERM for a few lines (POSIX, main thread only: Python runs handlers there); a signal that arrives
+    meanwhile is delivered on exit. The previous signal mask is restored, so a SIGTERM already blocked by a launcher
+    stays blocked."""
     def __enter__(self):
-        self._on = False
+        self._old = None
         try:
             import signal
-            if hasattr(signal, "pthread_sigmask"):
-                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM}); self._on = True
+            import threading
+            if hasattr(signal, "pthread_sigmask") and threading.current_thread() is threading.main_thread():
+                self._old = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
         except (ValueError, OSError):
-            pass
+            self._old = None
         return self
 
     def __exit__(self, *exc):
-        if self._on:
+        if self._old is not None:
             import signal
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            signal.pthread_sigmask(signal.SIG_SETMASK, self._old)
         return False
 
 
@@ -3490,6 +3496,12 @@ def _selftest():
                 _inside = _got["n"]
             check("SIGTERM is held off inside the submit+record window and delivered right after it",
                   _inside == 0 and _got["n"] == 1, (_inside, _got))
+            _sg.pthread_sigmask(_sg.SIG_BLOCK, {_sg.SIGTERM})
+            with _sigterm_deferred():
+                pass
+            check("a SIGTERM already blocked before the window stays blocked after it",
+                  _sg.SIGTERM in _sg.pthread_sigmask(_sg.SIG_BLOCK, set()))
+            _sg.pthread_sigmask(_sg.SIG_UNBLOCK, {_sg.SIGTERM})
         finally:
             _sg.signal(_sg.SIGTERM, _old)
         import subprocess as _sp
@@ -3526,6 +3538,9 @@ def _selftest():
         ok_pwl = verdict_evidence_problems(jw(verdict="PASS_WITH_LIMITATIONS", limitations=lim,
                                               axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)
         check("PASS_WITH_LIMITATIONS with named limitations and consistent axes is valid", not ok_pwl, ok_pwl)
+        check("limitation ids that the posted report cannot cite unambiguously are rejected (as the gate does)",
+              any("look like L1" in p for p in verdict_evidence_problems(jw(verdict="PASS_WITH_LIMITATIONS",
+                  limitations=[dict(lim[0], id="L-1")], axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)))
         check("PASS_WITH_LIMITATIONS without limitations is rejected",
               any("no limitations" in p for p in verdict_evidence_problems(
                   jw(verdict="PASS_WITH_LIMITATIONS", axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)))

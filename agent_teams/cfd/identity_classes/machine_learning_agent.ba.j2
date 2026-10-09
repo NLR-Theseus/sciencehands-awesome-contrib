@@ -118,8 +118,10 @@ A skill is in your context only if a trigger word happened to appear in your bri
 Triggers depend on words someone else chose, so **you cannot assume you have a procedure.** Before each step
 in §2, open the skill named there and record the read
 (`campaign_lib.py record_skill_read <study dir> <SKILL.md path> [...] --role machine_learning_agent`, run where those paths exist,
-once per step with every skill you opened). At triage, list those skills in the manifest's `skills_required`
-(`machine_learning_agent:<skill>`): `gate.sh mlcheck` fails a declared skill with no recorded read. If anything tells
+once per step with every skill you opened). When you OWN the task, list those skills in your manifest's
+`skills_required` (`machine_learning_agent:<skill>`): `gate.sh mlcheck` fails a declared skill with no recorded read.
+In a CONSULT the manifest is the requester's: never edit it (its hash is under review); record your reads in the
+study's `skills_read.json` and name them in your response. If anything tells
 you a procedure is "already in your context", check rather than believe it.
 
 

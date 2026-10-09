@@ -89,9 +89,10 @@ Two hard rules that follow:
      TIMEOUT) is **NEVER** reported as "submitted".
    The cosolver re-invokes you (`collect results for job <id>`, §below) to read the finished job, extract the
    QoI, and report. Every turn still ends with a final message — never silence.
-   **The one exception is an optimizer stretch's driver job (STUDY_RECORD_RULES rule 5):** after the same sanity
-   check you WAIT for it in this delegation, because its own deadline bounds the wait and handing it off would stall
-   the study between stretches. Wait with the bounded command in rule 5 (it prints the time and the newest phase
+   **The exceptions are bounded batches of a study's own phases — an optimizer stretch's driver job, the mesh
+   study's levels, the screen and the confirmation (STUDY_RECORD_RULES rule 5):** after the same sanity check you
+   WAIT for them in this delegation, because their size and deadline bound the wait and handing them off would stall
+   the study. Wait with the bounded command in rule 5 (it prints the time and the newest phase
    file, so no two checks are identical), then read `optimizer/drive_report.json` and report.
 </HOW_YOU_RETURN_WORK>
 

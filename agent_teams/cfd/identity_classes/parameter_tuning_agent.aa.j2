@@ -104,7 +104,8 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
     answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
   * `multi_fidelity` — single-fidelity on the production mesh when the requester's mesh study passed (screen and
     target fidelity both its name, final result once on the finer mesh); a coarse-screen/full-target schedule
-    only when the fidelities disagree beyond the tolerance.
+    only when the fidelities disagree beyond the tolerance. A search fidelity that is not a mesh level (a short
+    run, an offline model) needs `optimizer.fidelity_reason` in the contract (plancheck MESHFID).
   * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
     an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
     into the failure region instead of repelling it.

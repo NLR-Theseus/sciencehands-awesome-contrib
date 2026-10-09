@@ -42,8 +42,11 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 
 **Chain what needs no outside input.** Outside input is a human (NEEDS_INFO, a review), another session
 (CONSULT_REQUESTED until the response file exists), or DONE; your own checks and your delegations to your own
-sub-agents chain. Note the time at step 1 (`date -u`); start a delegation only if elapsed + its expected duration
-+ 20 minutes stays under the ceiling. A study whose every transition ends the turn stalls until someone pokes it.
+sub-agents chain. Your turn's ceiling is ~150 minutes. Note the time at step 1 (`date -u`); start a delegation only
+if elapsed + its expected duration + 20 minutes stays under it — a driver stretch or a mesh study: its job's wall
+time; a case BUILD (open-ended): only within the first hour of a turn. At most ONE chained REVISE cycle per turn. A
+delegation that returns a job still RUNNING: wait with a bounded `squeue` command if it fits, else end the turn with
+`next: collect job <id>`. A study whose every transition ends the turn stalls until someone pokes it.
 
 **ONE phase per `delegate`.** An optimizer stretch (one driver job) is one phase. A delegation that spans several
 phases gets cut by the ceiling with nothing written.
@@ -134,8 +137,9 @@ ask the question before anything is spent, not to guess the answer.
 These four are conduct no gate can supply on its own:
 
 * **Held-out data is a lockbox.** Before anything touches a held-out test case, initialise the lockbox once
-  (`campaign_lib.lockbox_init`) and record each contact BEFORE it happens (`lockbox_record`). A refusal means stop
-  and ask; never record and continue.
+  (`campaign_lib.lockbox_init`, its allowed phases being the ones that may touch them: `final` for a calibration's
+  single held-out evaluation, `aposteriori` for a model's) and record each contact BEFORE it happens
+  (`lockbox_record`). A refusal means stop and ask; never record and continue.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
 * **Write `report.md` before the final review** (the analyst's text report and `gate.sh render` tables; a
@@ -146,8 +150,9 @@ These four are conduct no gate can supply on its own:
   (`verdicts/design_review.json` must be a PASS on the current contract), and the RESULT before posting. Save the
   issue text verbatim as `issue.md` at INTAKE: the judge judges against the issue, not against the plan.
 * **Act on the verdict's axes.** FAIL on integrity alone (a record) → fix the record, re-run the runner, ask for an
-  integrity re-check; the science axis carries over. PASS_WITH_LIMITATIONS → post with a Limitations section that
-  names each limitation by its id, and post the judge's `verdicts/referee_report.md` with the result. Run
+  integrity re-check; the science axis carries over. PASS_WITH_LIMITATIONS → post with a Limitations section (a
+  heading such as `## Limitations`) that names each limitation by its id (L1, L2, ...), and post the judge's `verdicts/referee_report.md` as its own comment (not inside
+  the final text the gate checks: it carries the judge's recomputed values). Run
   `gate.sh deliverable <manifest> <final text>` WITH the text before posting: only then are the limitations checked.
 * **A campaign's generations run as code.** One `cfd_worker` delegation per stretch runs ONE driver job
   (`tuning_lib.py drive`): it asks, runs each generation as one array, tells and checks the stop rules, and

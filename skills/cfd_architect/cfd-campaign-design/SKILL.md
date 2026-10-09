@@ -124,7 +124,8 @@ applied to a campaign: a budget derived from a guess is how a campaign gets kill
 (the coarser mesh of the pair that agreed within the tolerance), so the campaign is single-fidelity and the final
 result is run once on the finer mesh. A cheaper fidelity (a coarser mesh, a short run) is worth a multi-fidelity
 schedule only when it DISAGREES with the production mesh beyond the tolerance; then screen on it and make the
-claim on the production mesh. Record the choice in `design`; `plancheck` row MESHFID checks it.
+claim on the production mesh. A cheaper fidelity that is not a mesh level (a short run) carries its reason in
+`optimizer.fidelity_reason` (contract, copied into `plan.campaign`); `plancheck` row MESHFID checks it.
 
 ### 7. The anchor the evaluator must reproduce
 Give the worker a **known answer** for at least one quantity, with its source, and the `tol_frac` you consider

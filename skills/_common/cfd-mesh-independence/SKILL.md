@@ -95,7 +95,11 @@ wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cf
 (The names, cell counts and zeros are placeholders.) Level names are the fidelity names the contract and
 results_db use. The `qoi` keys are the names in `plan.numerics_strategy.mesh_plan.tracked_quantities`; the optimized
 quantity's name there is binding: the contract's `objective.quantity` must use it (gate MESHQTY, `contract-check`).
-The whole study is ONE delegation, state MESH_SETTLED, before the baseline is declared.
+The whole study is ONE delegation, state MESH_SETTLED, before the baseline is declared: submit the levels as one
+array and wait for it in the delegation (bounded wait). If production is not the mesh VALIDATE used, point
+`models.<m>.case_dir` at the production case and re-run `gate.sh case` / `qoicheck` there. **A suite** (several flows,
+each with its own mesh) records one block per flow: `"mesh": {"cases": {"<case id>": {<a block as above>}, ...}}`;
+`gate.sh meshdepth` checks each case on its own.
 
 Gate rows: `gate.sh meshdepth` → MESHDEPTH (depth matches provenance), MESHRATIO, MESHTOL, MESHQTY, MESHPROD,
 MESHSPOT (trusted mesh); `gate.sh plancheck` → MESHFID (the campaign searches and claims on the production mesh);

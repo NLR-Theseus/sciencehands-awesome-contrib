@@ -578,17 +578,19 @@ if isinstance(camp,dict):
              else f"plan.campaign DIFFERS from the contract: {_diff[:4]}{' ...' if len(_diff)>4 else ''} — copy the contract into the plan; two documents that both claim to be the design is how a wrong bound or threshold survives review")
 # --- MESHFID: the campaign runs on the production mesh; a second, cheaper fidelity only when it DISAGREES with the
 #     production mesh beyond the mesh tolerance (cfd-mesh-independence). Two meshes that agree are one fidelity.
-_mesh=d.get("mesh") or {}
+_mesh=d.get("mesh") if isinstance(d.get("mesh"),dict) else {}
 _mprod=_mesh.get("production")
 _fsrc=_ct if isinstance(_ct,dict) and _ct else (camp if isinstance(camp,dict) and camp else None)
 if _fsrc is not None:
-    if not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
+    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"): print("MESHFID|N/A|a suite (mesh.cases): each case searches on its own production mesh; the contract's fidelity names the set")
+    elif not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
     else:
         _mprod=str(_mprod)
         _op=_fsrc.get("optimizer") if isinstance(_fsrc.get("optimizer"),dict) else {}
         _scr=_fsrc.get("screen") if isinstance(_fsrc.get("screen"),dict) else {}
         _search=sorted({str(x) for x in (_scr.get("fidelity"), _op.get("screen_fidelity")) if x})
-        _why=str(_op.get("fidelity_reason") or "").strip()
+        _pop=(camp.get("optimizer") if isinstance(camp,dict) and isinstance(camp.get("optimizer"),dict) else {})
+        _why=str(_op.get("fidelity_reason") or _pop.get("fidelity_reason") or "").strip()
         _tg=_op.get("target_fidelity")
         _lvl={str(l.get("name")):l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name")}
         _mt=_mesh.get("tolerance_pct")
@@ -679,8 +681,13 @@ if _reqs:
     _bpath=os.path.join(_base,"phases","baseline_result.json")
     _bres=_load(_bpath) if os.path.isfile(_bpath) else None
     _prob=[]; _nd=0
+    _answered=str((_ct or {}).get("for_handoff") or "") if isinstance(_ct,dict) else ""
+    _design_reqs=[hp for hp in _reqs if isinstance(_load(hp),dict) and str((_load(hp) or {}).get("to_identity_class") or "")=="parameter_tuning_agent"]
+    _mesh_req=next((hp for hp in _design_reqs if os.path.basename(hp).startswith(_answered+".") ), None) if _answered else None
+    _mesh_req=_mesh_req or (_design_reqs[-1] if _design_reqs else None)   # the request the contract answers, else the latest
     for hp in _reqs:
-        hd=_load(hp) or {}
+        hd=_load(hp)
+        if not isinstance(hd,dict): _prob.append(f"{os.path.basename(hp)}: not a JSON object"); continue
         hid=hd.get("id") or os.path.basename(hp)
         cls=str(hd.get("to_identity_class") or "")
         if not (cls in ("parameter_tuning_agent","machine_learning_agent") or str(hd.get("deliverable") or "").startswith("contracts/")): continue
@@ -692,7 +699,7 @@ if _reqs:
         if not (isinstance(bl,dict) and any(str(k).startswith("objective") and _isnum(v) for k,v in bl.items())): _prob.append(f"{hid}: inputs.baseline carries no measured objective_* — a design consult without measured facts is a guess")
         _mprod_h=(d.get("mesh") or {}).get("production") if isinstance(d.get("mesh"),dict) else None
         _im=(hd.get("inputs") or {}).get("mesh") if isinstance((hd.get("inputs") or {}).get("mesh"),dict) else {}
-        if cls=="parameter_tuning_agent" and _mprod_h and str(_im.get("production"))!=str(_mprod_h): _prob.append(f"{hid}: the study's mesh is settled (production {_mprod_h!r}) but inputs.mesh does not name it — the design would search on the wrong mesh")
+        if cls=="parameter_tuning_agent" and hp==_mesh_req and _mprod_h and str(_im.get("production"))!=str(_mprod_h): _prob.append(f"{hid}: the study's mesh is settled (production {_mprod_h!r}) but inputs.mesh does not name it — the design would search on the wrong mesh")
     if _nd==0: emit("HANDOFFSEQ", True, f"{len(_reqs)} handoff request(s), none a design consult")
     else: emit("HANDOFFSEQ", not _prob, f"{_nd} design consult(s) requested after phases/baseline_result.json ({(_bres or {}).get('produced_at')}) with measured baseline inputs" if not _prob else f"{_prob[:3]} — BASELINE_DONE precedes CONSULT_REQUESTED (§2.1); the tuning agent designs against MEASURED objective/solve-time/core facts, never against a plan")
 PY
@@ -734,7 +741,7 @@ emit("CAMPGENS", bool(g) and not _gbad,
      else (f"generation(s) {_gbad} missing objective/failure_rate — a rising failure rate with an improving objective is the campaign's most dangerous signature and cannot be seen without both" if g else "no generations recorded"))
 _db=c.get("results_db")
 _dbp_m=(str(_db) if os.path.isabs(str(_db)) else os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),str(_db))) if _db else None
-_db_ok=bool(_db) and (os.path.exists(str(_db)) or os.path.exists(_dbp_m))   # relative paths are relative to the manifest
+_db_ok=bool(_db) and os.path.exists(_dbp_m)   # a relative path is relative to the manifest (never the cwd)
 emit("CAMPDB", _db_ok,
      f"results DB on disk: {_db}" if _db_ok
      else f"results_db missing or not on disk ({_db!r}) — scratch is not storage and a campaign with no per-case record cannot be re-examined")
@@ -887,14 +894,16 @@ else:
          else f"{'; '.join(_prob)} — every executed phase writes phases/<phase>_result.json AND its rows (§7); the next phase refuses to start otherwise (campaign_lib.require_phase)")
     # --- MESHFINAL: the final result was run ONCE on the mesh finer than production, and the mesh effect there is
     #     below min(tolerance, claimed improvement / 10) (cfd-mesh-independence). Read from the DB, never from prose.
-    _mesh=d.get("mesh") or {}
+    _mesh=d.get("mesh") if isinstance(d.get("mesh"),dict) else {}
     _mprod=_mesh.get("production")
     def _fnum(x):
         try: return None if isinstance(x,bool) else float(x)
         except (TypeError,ValueError): return None
     _lv=sorted([l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
     _ln=[str(l["name"]) for l in _lv]
-    if not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1:
+    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"):
+        print("MESHFINAL|N/A|a suite (mesh.cases): the final check runs every case on its finer mesh in one evaluation (cfd-evaluator-build step 4b); not checked here")
+    elif not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1:
         print("MESHFINAL|N/A|no mesh finer than mesh.production recorded — nothing to run the final result on")
     else:
         _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
@@ -1791,10 +1800,14 @@ def _verdict_rows(is_campaign):
                 probs.append("%s: limitation ids must look like L1, L2 (letters then digits) so the report can cite them unambiguously: %s" % (role, _ids))
             elif _posted:
                 _pt = open(_posted, errors="replace").read()
-                _head = re.search(r"(?im)^[ \t]*(?:#{1,6}[ \t]*|[*_]{1,2}[ \t]*|<h[1-6]>[ \t]*)?(?:[A-Za-z]+[ \t]+){0,2}limitations?[ \t]*[:*_]*[ \t]*(?:</h[1-6]>)?[ \t]*$", _pt)
+                _head = re.search(r"(?im)^[ \t]*#{1,6}[ \t].*(?<![A-Za-z])limitations?(?![A-Za-z])"                     # ## 6. Limitations and caveats
+                                  r"|^[ \t]*(?:\*\*|__)(?:(?!\*\*|__).)*(?<![A-Za-z])limitations?(?![A-Za-z]).*?(?:\*\*|__)"   # **5. Limitations**
+                                  r"|<h[1-6][^>]*>[^<]*(?<![A-Za-z])limitations?(?![A-Za-z])"                            # <h2 id="lim">Limitations
+                                  r"|^[ \t]*(?:\d+[.)][ \t]*)?(?:known[ \t]+)?limitations?[ \t]*:", _pt)   # Limitations: L1 ...
                 _after = _pt[_head.start():] if _head else ""
                 _undis = [i for i in _ids if not re.search(r"(?<![A-Za-z0-9.])" + re.escape(i) + r"(?![A-Za-z0-9]|\.\d)", _after)]
-                if _undis or not _head: probs.append("%s: limitation(s) %s not disclosed in the posted text — a PASS_WITH_LIMITATIONS posts its limitations, by id, under a Limitations heading" % (role, _undis or "(no line starting with a Limitations heading)"))
+                if not _head: probs.append("%s: the posted text has no Limitations heading (e.g. `## Limitations`, `**Limitations**`, `Limitations:`) — a PASS_WITH_LIMITATIONS posts its limitations, by id, under one" % role)
+                elif _undis: probs.append("%s: limitation(s) %s not under the Limitations heading of the posted text" % (role, _undis))
         elif vv == "FAIL":
             bl = v.get("blockers") or []
             if not bl: probs.append("%s: FAIL with no blockers" % role)
@@ -1810,10 +1823,10 @@ def _verdict_rows(is_campaign):
                     "; limitations disclosed in the posted text" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" and _posted else
                     ("; NOT YET CHECKED that the limitations are disclosed: run `gate.sh deliverable <manifest> <posted text>` before posting" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" else "")) if not probs
                 else "; ".join(probs[:4]) + (" ..." if len(probs) > 4 else "") + " — a verdict in a chat reply, a cosolver-written review, or a verdict on a previous manifest is not a verdict (§3)"))
-    if is_campaign:
+    if is_campaign or (judge is not None and os.path.isfile(os.path.join(vdir, "judge_checks.json"))):
         if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
         else:
-            cr = judge.get("checks_run") or []; miss = [k for k in ("db_min", "stop_rederived") if k not in cr]
+            cr = judge.get("checks_run") or []; miss = [k for k in ("db_min", "stop_rederived") if k not in cr] if is_campaign else []
             jprobs = []
             if miss: jprobs.append("checks_run lacks %s — on a campaign the judge re-derives the DB minimum and the stop decision (#208: both were wrong and nobody recomputed them)" % miss)
             # §3b: the deterministic runner's file. The judge's FAIL must rest on a FAILed check or a contradicted
@@ -1856,27 +1869,28 @@ def _verdict_rows(is_campaign):
                 out.append(("JUDGECHECKS", "WARN", detail_ok + " — but no verdicts/judge_checks.json: the deterministic runner (campaign_lib.py judge-checks) was not run; legacy tolerance, new studies must have it"))
             else:
                 out.append(("JUDGECHECKS", "PASS" if not jprobs else "FAIL", detail_ok if not jprobs else "; ".join(jprobs[:4]) + (" ..." if len(jprobs) > 4 else "")))
-        # DESIGNREVIEW: the judge reviewed the plan + contract against the issue BEFORE the campaign spent (§2.1
-        # DESIGN_REVIEWED); it counts on the CURRENT contract only. Absent -> WARN (studies before the review existed).
-        _drp = os.path.join(vdir, "design_review.json"); _cp = os.path.join(_base, "contracts", "design.contract.json")
-        if not os.path.isfile(_drp):
-            out.append(("DESIGNREVIEW", "WARN", "no verdicts/design_review.json — the campaign design was never reviewed against the issue before it ran"))
-        else:
-            try: _dr = json.load(open(_drp))
-            except Exception as e: _dr = None; out.append(("DESIGNREVIEW", "FAIL", "design_review.json not valid JSON: %s" % e))
-            if _dr is not None and not isinstance(_dr, dict): out.append(("DESIGNREVIEW", "FAIL", "design_review.json is not a JSON object"))
-            if isinstance(_dr, dict):
-                _dp = []
-                if _dr.get("stage") != "design": _dp.append("stage %r != 'design'" % _dr.get("stage"))
-                if _dr.get("producer_kind") not in ("subagent", "human"): _dp.append("producer_kind %r — the judge sub-agent (or a human) writes the design review, never the lead" % _dr.get("producer_kind"))
-                if _dr.get("verdict") == "REVISE": _dp.append("REVISE with %d finding(s) never closed by a re-review" % (len(_dr["findings"]) if isinstance(_dr.get("findings"), list) else 0))
-                elif _dr.get("verdict") != "PASS": _dp.append("verdict %r" % _dr.get("verdict"))
-                if not os.path.isfile(_cp):
-                    if _dp: out.append(("DESIGNREVIEW", "FAIL", "; ".join(_dp)))
-                    else: out.append(("DESIGNREVIEW", "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"))
-                else:
-                    if (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale or untied: subject.contract_sha256 is not the contract the campaign ran")
-                    out.append(("DESIGNREVIEW", "PASS" if not _dp else "FAIL", "design reviewed against the issue on the current contract" if not _dp else "; ".join(_dp)))
+    if is_campaign:
+            # DESIGNREVIEW: the judge reviewed the plan + contract against the issue BEFORE the campaign spent (§2.1
+            # DESIGN_REVIEWED); it counts on the CURRENT contract only. Absent -> WARN (studies before the review existed).
+            _drp = os.path.join(vdir, "design_review.json"); _cp = os.path.join(_base, "contracts", "design.contract.json")
+            if not os.path.isfile(_drp):
+                out.append(("DESIGNREVIEW", "WARN", "no verdicts/design_review.json — the campaign design was never reviewed against the issue before it ran"))
+            else:
+                try: _dr = json.load(open(_drp))
+                except Exception as e: _dr = None; out.append(("DESIGNREVIEW", "FAIL", "design_review.json not valid JSON: %s" % e))
+                if _dr is not None and not isinstance(_dr, dict): out.append(("DESIGNREVIEW", "FAIL", "design_review.json is not a JSON object"))
+                if isinstance(_dr, dict):
+                    _dp = []
+                    if _dr.get("stage") != "design": _dp.append("stage %r != 'design'" % _dr.get("stage"))
+                    if _dr.get("producer_kind") not in ("subagent", "human"): _dp.append("producer_kind %r — the judge sub-agent (or a human) writes the design review, never the lead" % _dr.get("producer_kind"))
+                    if _dr.get("verdict") == "REVISE": _dp.append("REVISE with %d finding(s) never closed by a re-review" % (len(_dr["findings"]) if isinstance(_dr.get("findings"), list) else 0))
+                    elif _dr.get("verdict") != "PASS": _dp.append("verdict %r" % _dr.get("verdict"))
+                    if not os.path.isfile(_cp):
+                        if _dp: out.append(("DESIGNREVIEW", "FAIL", "; ".join(_dp)))
+                        else: out.append(("DESIGNREVIEW", "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"))
+                    else:
+                        if (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale or untied: subject.contract_sha256 is not the contract the campaign ran")
+                        out.append(("DESIGNREVIEW", "PASS" if not _dp else "FAIL", "design reviewed against the issue on the current contract" if not _dp else "; ".join(_dp)))
     return out
 # A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
 # turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the
@@ -2545,85 +2559,93 @@ check_meshdepth() { # PROVENANCE-CONDITIONAL mesh depth (the step-4 rule): a SEL
 import sys, json, re, os
 try: m = json.load(open(sys.argv[1]))
 except Exception as e: print("MESHDEPTH\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
-mesh = m.get("mesh") or {}
-prov = str(mesh.get("provenance", "")).strip().lower()
+if not isinstance(m, dict): print("MESHDEPTH\tFAIL\tmanifest is not a JSON object"); sys.exit(0)
+def _d(x): return x if isinstance(x, dict) else {}
 def norm(p):
     if re.search(r'built|self|generat|blockmesh', p): return 'built'
     if re.search(r'trust|acquir|download|benchmark|databas', p): return 'trusted'
     if re.search(r'provid|user|supplied', p): return 'provided'
     return 'unknown'
-kind = norm(prov)
-def out(n, s, msg): print("%s\t%s\t%s" % (n, s, msg))
-def emit(n, ok, msg): out(n, "PASS" if ok else "FAIL", msg)
 def num(x):
     if isinstance(x, bool): return None
     try: return float(x)
     except (TypeError, ValueError): return None
-mc = str(mesh.get("gate_meshcheck", "")).upper()
-mi = str(mesh.get("gate_meshindep", "")).upper()
-yp = str(mesh.get("gate_yplus", "")).upper()
-src = str(mesh.get("source", "")).strip()
+def is_placeholder(q):   # template text such as "<physical QoI>"; "<Cf>" (a time average) is a name
+    q = q.strip() if isinstance(q, str) else ""
+    return q.startswith("<") and q.endswith(">") and re.search(r"[\s,]", q[1:-1]) is not None
 # --- what every level must track, by the name the levels use: the architect's mesh_plan.tracked_quantities (known at
 #     plan time, before the study) and the contract's objective.quantity (the optimized scalar, after the consult).
 #     plan.campaign.objective.quantities keys are reference COMPONENTS (e.g. Cf), not the optimized scalar.
-def _d(x): return x if isinstance(x, dict) else {}
 _plan = _d(m.get("plan"))
 _mp = _d(_d(_plan.get("numerics_strategy")).get("mesh_plan"))
 _tq = _mp.get("tracked_quantities")
 _tq = [_tq] if isinstance(_tq, str) else (_tq if isinstance(_tq, list) else [])
-placeholders = [q for q in _tq if isinstance(q, str) and q.strip().startswith("<")]
-required = [str(q) for q in _tq if isinstance(q, str) and q.strip() and not q.strip().startswith("<")]
+placeholders = [q for q in _tq if is_placeholder(q)]
+plan_names = [str(q) for q in _tq if isinstance(q, str) and q.strip() and not is_placeholder(q)]
 try: _ct = json.load(open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "contracts", "design.contract.json")))
 except Exception: _ct = {}
 _cq = _d(_d(_ct).get("objective")).get("quantity")
 opt_q = str(_cq) if _cq else None
-if opt_q and opt_q not in required: required.append(opt_q)
 optimizing = bool(opt_q) or _plan.get("mode") == "E" or bool(_plan.get("campaign"))
-objq = required
-# --- the refinement study recorded in mesh.levels, coarse -> fine by cell count
-raw = mesh.get("levels") or []
-bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and (num(l.get("cells")) or 0) > 0 and isinstance(l.get("qoi"), dict))]
-lv = sorted([l for i, l in enumerate(raw) if i not in bad], key=lambda l: num(l["cells"]))
-names = [str(l["name"]) for l in lv]
-common = sorted(set.intersection(*[{q for q, v in l["qoi"].items() if num(v) is not None} for l in lv])) if lv else []
-tol = num(mesh.get("tolerance_pct"))
-tol_use = tol if (tol is not None and 0 < tol <= 2) else 2.0
-def change(a, b, q):
-    va, vb = num(a["qoi"][q]), num(b["qoi"][q])
-    return abs(vb - va) / abs(vb) * 100 if vb else (0.0 if va == vb else float("inf"))
-ch = [{q: change(lv[i], lv[i + 1], q) for q in common} for i in range(len(lv) - 1)]
-ok_pair = [bool(c) and all(v < tol_use for v in c.values()) for c in ch]
-valid = [i for i in range(len(lv) - 1) if all(ok_pair[i:])]
-prod = mesh.get("production")
-prod = str(prod) if prod not in (None, "") else None
-study_ok = bool(valid)   # the study passed; whether the right mesh was chosen is MESHPROD's question
-fmt = lambda c: ", ".join("%s %.2f%%" % (q, v) for q, v in c.items())
-if kind in ("built", "unknown"):
-    tag = "" if kind == "built" else " (mesh.provenance unset -> treated as self-built, fail-safe: declare it)"
-    ok = mc == "PASS" and (mi == "PASS" or study_ok)
-    emit("MESHDEPTH", ok,
-         ("self-built mesh: mesh-independence study PASSED + quality PASSED%s" % tag) if ok else
-         ("self-built mesh REQUIRES a PASSED independence study AND quality: meshindep=%s meshcheck=%s%s — run the study (mesh.levels) + gate.sh meshcheck and record mesh.gate_meshindep/gate_meshcheck" % (mi or ("PASS" if study_ok else "MISSING"), mc or "MISSING", tag)))
-else:
-    miss = []
-    if not src: miss.append("no mesh.source citation (the citation IS the proof the study was already done — 'trusted' is not a free skip)")
-    if mc != "PASS": miss.append("gate_meshcheck=%s" % (mc or "MISSING"))
-    if yp != "PASS": miss.append("gate_yplus=%s" % (yp or "MISSING"))
-    emit("MESHDEPTH", not miss,
-         ("%s mesh: cited source + quality + y+ all PASS (grid independence inherited from the cited study)" % kind) if not miss
-         else ("%s mesh needs a CITED source + quality + y+ PASS: %s" % (kind, "; ".join(miss))))
-    if len(lv) >= 2: out("MESHSPOT", "PASS", "finer spot-check recorded: %s" % names)
-    elif optimizing:
-        w = str(mesh.get("spot_check_waived") or "").strip()
-        if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
-        else: out("MESHSPOT", "FAIL", "%s mesh in a study that optimizes %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, opt_q or "a quantity"))
-    else: out("MESHSPOT", "N/A", "%s mesh, no optimized quantity: cited source + quality + y+ suffice" % kind)
-if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells (> 0) + qoi{quantity: value}" % bad)
-if len(lv) < 2:
+_mesh_raw = m.get("mesh")
+if _mesh_raw is not None and not isinstance(_mesh_raw, dict):
+    print("MESHDEPTH\tFAIL\tmanifest mesh is %s, not an object" % type(_mesh_raw).__name__); sys.exit(0)
+MESH = _d(_mesh_raw)
+
+def check(mesh, sfx, required, opt_name):
+    def out(n, s, msg): print("%s%s\t%s\t%s" % (n, sfx, s, msg))
+    def emit(n, ok, msg): out(n, "PASS" if ok else "FAIL", msg)
+    if not isinstance(mesh, dict):
+        out("MESHDEPTH", "FAIL", "mesh block is %s, not an object" % type(mesh).__name__); return
+    kind = norm(str(mesh.get("provenance", "")).strip().lower())
+    mc = str(mesh.get("gate_meshcheck", "")).upper()
+    mi = str(mesh.get("gate_meshindep", "")).upper()
+    yp = str(mesh.get("gate_yplus", "")).upper()
+    src = str(mesh.get("source", "")).strip()
+    raw = mesh.get("levels") if isinstance(mesh.get("levels"), list) else []
+    bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and (num(l.get("cells")) or 0) > 0 and isinstance(l.get("qoi"), dict))]
+    lv = sorted([l for i, l in enumerate(raw) if i not in bad], key=lambda l: num(l["cells"]))
+    names = [str(l["name"]) for l in lv]
+    common = sorted(set.intersection(*[{q for q, v in l["qoi"].items() if num(v) is not None} for l in lv])) if lv else []
+    tol = num(mesh.get("tolerance_pct"))
+    tol_use = tol if (tol is not None and 0 < tol <= 2) else 2.0
+    def change(a, b, q):
+        va, vb = num(a["qoi"][q]), num(b["qoi"][q])
+        return abs(vb - va) / abs(vb) * 100 if vb else (0.0 if va == vb else float("inf"))
+    ch = [{q: change(lv[i], lv[i + 1], q) for q in common} for i in range(len(lv) - 1)]
+    ok_pair = [bool(c) and all(v < tol_use for v in c.values()) for c in ch]
+    valid = [i for i in range(len(lv) - 1) if all(ok_pair[i:])]
+    prod = mesh.get("production")
+    prod = str(prod) if prod not in (None, "") else None
+    fmt = lambda c: ", ".join("%s %.2f%%" % (q, v) for q, v in c.items())
     if kind in ("built", "unknown"):
-        out("MESHPROD", "FAIL", "self-built mesh: record the refinement study in mesh.levels (>= 2 meshes, each {name, cells, qoi}) and name mesh.production, the mesh every later run uses")
-    else: out("MESHPROD", "N/A", "single %s mesh: it is the production mesh" % kind)
-else:
+        tag = "" if kind == "built" else " (mesh.provenance unset -> treated as self-built, fail-safe: declare it)"
+        ok = mc == "PASS" and (mi == "PASS" or bool(valid))
+        emit("MESHDEPTH", ok,
+             ("self-built mesh: mesh-independence study PASSED + quality PASSED%s" % tag) if ok else
+             ("self-built mesh REQUIRES a PASSED independence study AND quality: meshindep=%s meshcheck=%s%s — run the study (mesh.levels) + gate.sh meshcheck and record mesh.gate_meshindep/gate_meshcheck" % (mi or ("PASS" if valid else "MISSING"), mc or "MISSING", tag)))
+    else:
+        miss = []
+        if not src: miss.append("no mesh.source citation (the citation IS the proof the study was already done — 'trusted' is not a free skip)")
+        if mc != "PASS": miss.append("gate_meshcheck=%s" % (mc or "MISSING"))
+        if yp != "PASS": miss.append("gate_yplus=%s" % (yp or "MISSING"))
+        emit("MESHDEPTH", not miss,
+             ("%s mesh: cited source + quality + y+ all PASS (grid independence inherited from the cited study)" % kind) if not miss
+             else ("%s mesh needs a CITED source + quality + y+ PASS: %s" % (kind, "; ".join(miss))))
+        if len(lv) >= 2: out("MESHSPOT", "PASS", "finer spot-check recorded: %s" % names)
+        elif optimizing:
+            w = str(mesh.get("spot_check_waived") or "").strip()
+            if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
+            else: out("MESHSPOT", "FAIL", "%s mesh in a study that optimizes %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, opt_name or opt_q or "a quantity"))
+        else: out("MESHSPOT", "N/A", "%s mesh, no optimized quantity: cited source + quality + y+ suffice" % kind)
+    if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells (> 0) + qoi{quantity: value}" % bad)
+    if len(lv) < 2:
+        if kind in ("built", "unknown"):
+            out("MESHPROD", "FAIL", "self-built mesh: record the refinement study in mesh.levels (>= 2 meshes, each {name, cells, qoi}) and name mesh.production, the mesh every later run uses")
+        elif optimizing and not prod:
+            out("MESHPROD", "FAIL", "name mesh.production: this %s mesh's name, the fidelity name the contract and results_db use (MESHFID and the final check read it)" % kind)
+        else: out("MESHPROD", "N/A" if not prod else "PASS", ("single %s mesh %s is the production mesh" % (kind, prod)) if prod else ("single %s mesh: it is the production mesh" % kind))
+        return
     dim = num(mesh.get("dim"))
     if dim not in (1.0, 2.0, 3.0):
         out("MESHRATIO", "FAIL", "declare mesh.dim (the number of refined directions: 2 for a 2-D case, 3 for 3-D) so the per-direction refinement ratio can be computed")
@@ -2635,36 +2657,45 @@ else:
     if tol is None: out("MESHTOL", "FAIL", "declare mesh.tolerance_pct = min(2, the improvement to be claimed / 10), set before the study")
     else: emit("MESHTOL", 0 < tol <= 2, ("tolerance %.3g%% (<= 2%%)" % tol) if 0 < tol <= 2 else
                ("tolerance %.3g%% — the rule caps it at 2%% and at a tenth of the improvement to be claimed; a looser tolerance lets the mesh decide the result" % tol))
-    miss = [q for q in objq if q not in common]
+    miss = [q for q in required if q not in common]
     if not common: out("MESHQTY", "FAIL", "no quantity has a numeric value on every level (mesh.levels[].qoi) — nothing to compare")
-    elif optimizing and not opt_q and (not required or placeholders):
-        out("MESHQTY", "FAIL", "this study optimizes a quantity but its name is not declared: fill plan.numerics_strategy.mesh_plan.tracked_quantities with the optimized quantity's name (and the physical QoI), the names the levels' qoi keys use%s" % (" (placeholders left: %s)" % placeholders if placeholders else ""))
+    elif optimizing and not opt_name and not required:
+        out("MESHQTY", "FAIL", "this study optimizes a quantity but no tracked quantity is declared: fill plan.numerics_strategy.mesh_plan.tracked_quantities with the optimized quantity's name (and the physical QoI), the names the levels' qoi keys use%s" % (" (only placeholders: %s)" % placeholders if placeholders else ""))
     elif miss: out("MESHQTY", "FAIL", "%s not tracked on every level (tracked: %s) — independence must hold for the quantity being optimized (key the level qoi by the contract's objective.quantity) and for the plan's tracked quantities" % (miss, common))
-    elif opt_q and set(common) <= {opt_q}: out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
+    elif opt_name and set(common) <= {opt_name}: out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
+    elif placeholders: out("MESHQTY", "WARN", "tracked on every level: %s; template placeholders still in mesh_plan.tracked_quantities: %s" % (common, placeholders))
     else: out("MESHQTY", "PASS", "tracked on every level: %s" % common)
     pairs = "; ".join("%s->%s: %s" % (names[i], names[i + 1], fmt(c)) for i, c in enumerate(ch))
-    if not common: pass
-    elif not valid: out("MESHPROD", "FAIL", "no pair of meshes agrees within %.3g%% (%s) — the result is mesh-DEPENDENT: refine again" % (tol_use, pairs))
-    elif prod is None: out("MESHPROD", "FAIL", "name mesh.production: the coarser mesh of the passing pair (%s here); every later run uses it and the others are retired" % names[valid[0]])
-    elif prod not in names: out("MESHPROD", "FAIL", "mesh.production %r is not a recorded level %s" % (prod, names))
-    elif names.index(prod) not in valid:
+    if not common: return
+    if not valid: out("MESHPROD", "FAIL", "no pair of meshes agrees within %.3g%% (%s) — the result is mesh-DEPENDENT: refine again" % (tol_use, pairs)); return
+    if prod is None: out("MESHPROD", "FAIL", "name mesh.production: the coarser mesh of the passing pair (%s here); every later run uses it and the others are retired" % names[valid[0]]); return
+    if prod not in names: out("MESHPROD", "FAIL", "mesh.production %r is not a recorded level %s" % (prod, names)); return
+    if names.index(prod) not in valid:
         out("MESHPROD", "FAIL", "production %r is not the coarser mesh of a passing pair (valid: %s) — %s (%s)" % (prod, [names[i] for i in valid],
-            "the finest mesh has nothing finer to confirm it" if names.index(prod) == len(lv) - 1 else "a finer pair still disagrees", pairs))
-    else:
-        i = names.index(prod); c = ch[i]
-        msg = "production mesh %s (%d cells): %s->%s %s < %.3g%%" % (prod, num(lv[i]["cells"]), prod, names[i + 1], fmt(c), tol_use)
-        grow = [(q, names[j + 1], names[j + 2]) for j in range(i, len(ch) - 1) for q in ch[j]
-                if ch[j + 1][q] > ch[j][q] and ch[j + 1][q] >= 0.5 * tol_use]
-        if grow:
-            out("MESHPROD", "FAIL", msg + "; but the change GROWS with refinement %s — not converging: refine further or report the result as mesh-dependent" % grow[:3])
-            grow = True
-        if i != valid[0]: msg += "; %s would also pass and is cheaper" % names[valid[0]]
-        bq = [q for q in c if c[q] >= 0.75 * tol_use]
-        if grow is True: pass
-        elif bq:
-            if i + 1 < len(ch) and all(ch[i + 1][q] < c[q] for q in bq): out("MESHPROD", "PASS", msg + "; borderline %s, confirmed shrinking by %s" % (bq, names[i + 2]))
-            else: out("MESHPROD", "FAIL", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh and show the change shrinking before this mesh is used")
-        else: out("MESHPROD", "PASS", msg)
+            "the finest mesh has nothing finer to confirm it" if names.index(prod) == len(lv) - 1 else "a finer pair still disagrees", pairs)); return
+    i = names.index(prod); c = ch[i]
+    msg = "production mesh %s (%d cells): %s->%s %s < %.3g%%" % (prod, num(lv[i]["cells"]), prod, names[i + 1], fmt(c), tol_use)
+    grow = [(q, names[j + 1], names[j + 2]) for j in range(i, len(ch) - 1) for q in ch[j]
+            if ch[j + 1][q] > ch[j][q] > 0 and ch[j + 1][q] >= 0.5 * tol_use]
+    grow0 = [(q, names[j + 1], names[j + 2]) for j in range(i, len(ch) - 1) for q in ch[j]
+             if ch[j][q] == 0 and ch[j + 1][q] >= 0.5 * tol_use]
+    if grow:
+        out("MESHPROD", "FAIL", msg + "; but the change GROWS with refinement %s — not converging: refine further or report the result as mesh-dependent" % grow[:3]); return
+    if i != valid[0]: msg += "; %s would also pass and is cheaper" % names[valid[0]]
+    bq = [q for q in c if c[q] >= 0.75 * tol_use]
+    if bq and not (i + 1 < len(ch) and all(ch[i + 1][q] < c[q] for q in bq)):
+        out("MESHPROD", "FAIL", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh and show the change shrinking before this mesh is used"); return
+    if bq: msg += "; borderline %s, confirmed shrinking by %s" % (bq, names[i + 2])
+    if grow0: out("MESHPROD", "WARN", msg + "; the change rises from exactly 0%% %s — a quantized quantity (e.g. a crossing that moves by whole cells)? say so, or refine further" % grow0[:3])
+    else: out("MESHPROD", "PASS", msg)
+
+CASES = MESH.get("cases") if isinstance(MESH.get("cases"), dict) and MESH.get("cases") else None
+if CASES:   # a suite: one block per case; the suite's aggregate objective is not a per-case quantity
+    for cid, blk in CASES.items():
+        check(blk, "[%s]" % cid, plan_names, None)
+else:
+    req = list(plan_names) + ([opt_q] if opt_q and opt_q not in plan_names else [])
+    check(MESH, "", req, opt_q)
 PY
 )
   while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
