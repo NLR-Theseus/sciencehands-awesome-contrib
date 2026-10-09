@@ -221,6 +221,15 @@ class ContractCheckRouting(unittest.TestCase):
         self.assertIn("CONTRACTFORM PASS", rows)
         self.assertNotIn("CONTRACTKIND", rows)
 
+    def test_study_tools_copy_takes_precedence(self):
+        # On a cluster the right library is the study's own tools/ copy, never another study's or a stale one.
+        study = self.td / "study"; (study / "contracts").mkdir(parents=True); (study / "tools").mkdir()
+        (study / "contracts" / "design.contract.json").write_text((self.td / "design.json").read_text())
+        (study / "tools" / "tuning_lib.py").write_text('import sys\nprint("STUB tools copy used")\nsys.exit(3)\n')
+        rc, rows, out = self._gate(study / "contracts" / "design.contract.json")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("STUB tools copy used", rows)
+
     def test_broken_model_contract_fails_via_ml_lib(self):
         rc, rows, out = self._gate(self.td / "model_bad.json")
         self.assertEqual(rc, 1, out)

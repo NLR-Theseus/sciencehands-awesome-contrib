@@ -84,10 +84,13 @@ py() {
   return "$rc"
 }
 
-_find_lib() { # _find_lib <name.py>: beside this gate (a study's tools/), in a skill dir beside it, or in the installed skills
-  local n="$1" d c; d="$(dirname "$0")"
-  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../_common/*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
-  find "$d/.." -maxdepth 3 -name "$n" 2>/dev/null | head -1 | grep . && return 0
+_find_lib() { # _find_lib <name.py> [file_in_study]: the study's own tools/ first (next to the file being checked), then
+  # beside this gate, a skill dir beside it, the source tree, the installed skills. Never a broad search of the parent
+  # directory: on a cluster that finds another study's tools/ and validates against stale code.
+  local n="$1" f="${2:-}" d c s; d="$(dirname "$0")"
+  if [ -n "$f" ]; then s="$(cd "$(dirname "$f")" 2>/dev/null && pwd)"
+    for c in "$s/tools/$n" "$s/../tools/$n" "$s/../../tools/$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done; fi
+  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../_common/*/"$n" "$d"/../*/cfd-*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
   find /workspace/sciencehands_overlay/skills /workspace/skills /tmp/sciencehands -name "$n" 2>/dev/null | head -1
 }
 
@@ -932,7 +935,7 @@ PY
 )
   if [ "$kind" = design ] || [ "$kind" = model ]; then
     local name lib res rc; [ "$kind" = design ] && name=tuning_lib.py || name=ml_lib.py
-    lib="$(_find_lib "$name")"
+    lib="$(_find_lib "$name" "$C")"
     if [ -z "$lib" ]; then
       row CONTRACTKIND FAIL "$kind contract: $name not found next to the gate, in tools/ or the skills tree; validate it with: python3 $name contract-check $C"
       return 0
@@ -948,7 +951,11 @@ try:
     print("; ".join(map(str, r)) if isinstance(r, list) else str(r))
 except Exception:
     L = [l for l in t.splitlines() if l.strip()]; print(L[-1] if L else "")' 2>/dev/null | cut -c1-220)"
-      row CONTRACTKIND FAIL "$kind contract fails $name contract-check (exit $rc): $why"
+      if printf '%s' "$res" | grep -q "ModuleNotFoundError"; then
+        row CONTRACTKIND FAIL "could not run $name ($why): the contract was NOT checked; run python3 $name deps, then re-run"
+      else
+        row CONTRACTKIND FAIL "$kind contract fails $name contract-check (exit $rc): $why"
+      fi
     fi
     return 0
   fi
