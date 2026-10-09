@@ -181,7 +181,9 @@ to GitHub.
    row → `tuning_lib.cmaes_tell` → `tuning_lib.stop_check` against the contract's `stop_rules` (each `target_met`
    rule at ITS `fidelity` and `basis`) → `tuning_lib.bound_report`. You do not hand-roll the optimizer, the stop
    logic, or the bound report; a stop you declare must be one the judge can re-derive from the DB.
-6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return** — `schema: 1, phase,
+6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return** — `campaign_lib.py record-phase
+   <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra <json>]` writes it
+   from the DB rows with the bounds decision; add anchor, next_inputs and cost through --extra — `schema: 1, phase,
    producer: "cfd_worker", produced_at, job_ids, n_cases, n_converged, n_failed, fidelity, db_range {min,
    min_eval_id, max}, anchor {expected, got, rel_error, pass}, bound_report, bounds_decision, next_inputs {x0,
    fixed, free}, cost {core_s, lead_turns}`. For a build / validate phase also record the case dir, the gate

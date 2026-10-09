@@ -141,7 +141,7 @@ and WHAT IS PROVIDED — a path you can verify, a citation you can read — neve
   extractors or a coupling driver for the CFD side — the cfd_worker runs MODEL_TRAIN and APOSTERIORI through
   `ml_lib` against your contract. (iii) **Run `python3 ml_lib.py contract-check <contract>` yourself** (your own gate.sh
   has no contract mode; this is the check), then write
-  `handoffs/h-NNN.response.json` `{"status": "answered", "contract": "<path>", "pr": "<your PR>"}` and commit
+  `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response` (it stamps the time) `{"status": "answered", "contract": "<path>", "pr": "<your PR>"}` and commit
   both on your branch. The lead consumes only a contract that passes it; prose in a comment is not
   a deliverable.
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (drafts, nodes,

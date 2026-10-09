@@ -86,7 +86,8 @@ shape: spec §9). Sub-agents do not transition STATE; they write the files the l
 
 **`STATE.json`** — `schema: 1, study_id, issue, shape, state, generation, entered_at, entered_by, open
 {handoffs, verdicts_pending, must_ask}, artifacts {manifest, results_db, tools, last_commit}, next, history
-[{state, entered_at, by, cost_usd}]`. Created by cfd_architect if absent; transitions written by the lead.
+[{state, entered_at, by, cost_usd}]`. Created by cfd_architect if absent; transitions written by the lead with
+`campaign_lib.py advance-state <study> <STATE> --by <you>`, which stamps `entered_at` from the clock. Never type a timestamp.
 
 **`verdicts/<role>_verdict.json`**, `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`} —
 `schema: 1, role, producer (the sub-agent type), producer_kind ∈ {subagent, cosolver, human}, produced_at,
@@ -109,7 +110,9 @@ from, from_issue, to_identity_class, tracking_issue, question, inputs {manifest,
 fidelity, solve_s per fidelity, cores_per_case}, parameters [], frozen {}, target {}, constraints []},
 deliverable, requested_at`. Measured `inputs` are MANDATORY for a design consult; a request before
 `phases/baseline_result.json` exists is gate failure `HANDOFFSEQ`. **`handoffs/h-NNN.response.json`**
-(responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`.
+(responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`. Write them with
+`campaign_lib.py handoff-request` / `handoff-response` (and `handoff-consumed` once the contract passes): the times
+come from the clock, and a design consult is refused before `phases/baseline_result.json` exists.
 
 **`contracts/design.contract.json`** (parameter_tuning_agent, written by `tuning_lib.write_contract`) —
 `schema: 1, producer, identity_class, for_handoff, produced_at, parameters {name: {nominal, bounds, source,
@@ -123,7 +126,9 @@ the gate recomputes `basis` from the request's baseline (1 % tolerance). **`cont
 train_test_split` (held-out cases BY ID; the lib refuses a held-out case in any training row), `model_form,
 training, deployment, aposteriori, library_calls` into `ml_lib`.
 
-**`phases/<phase>[_<gen|case>]_result.json`** (the executor, at the end of each phase) — `schema: 1, phase,
+**`phases/<phase>[_<gen|case>]_result.json`** (the executor, at the end of each phase; `campaign_lib.py record-phase
+<study> <phase> --producer <you> [--generation N] [--contract <design contract>] [--extra <json>]` writes it from the
+DB rows, `bounds_decision` included) — `schema: 1, phase,
 producer, produced_at, job_ids [], n_cases, n_converged, n_failed, fidelity, db_range {min, min_eval_id, max},
 anchor {expected, got, rel_error, pass}, bound_report [{eval_id, objective, near []}], bounds_decision,
 next_inputs {x0, fixed, free}, cost {core_s, lead_turns}`. Names: `build_<case>`, `validate_<case>`, `baseline`,

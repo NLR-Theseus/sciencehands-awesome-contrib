@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 278),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 297),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 76),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 85),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],

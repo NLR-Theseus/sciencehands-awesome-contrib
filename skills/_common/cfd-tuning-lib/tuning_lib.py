@@ -544,8 +544,11 @@ def cmaes_init(contract, x0_params, bounds, popsize, seed, *, sigma0=DEFAULT_SIG
 
     contract : the design contract (parameters give the full name set and nominal fallbacks; may be None)
     x0_params: FULL parameter dict to start from -- `campaign_lib.incumbent(db, screen_fidelity).params`
-    bounds   : {name: [lo, hi]} for the FREE parameters only; every other contract parameter is FIXED
-               at x0_params[name] (or its nominal). `fixed` overrides fixed values explicitly.
+    bounds   : {name: [lo, hi]} for the FREE parameters only; every other contract parameter is FIXED at its
+               contract NOMINAL (x0_params[name] only when the contract gives no nominal). `fixed` overrides
+               explicitly, e.g. to hold parameters at values an earlier stage optimized. A non-free parameter is
+               non-identifiable or excluded by design, so the defensible value is the nominal, never whatever an
+               incumbent screen draw happened to carry.
     popsize  : from batch_size(); seed: int. Deterministic: same inputs -> same ask sequence.
     """
     deps = ensure_deps()
@@ -565,18 +568,19 @@ def cmaes_init(contract, x0_params, bounds, popsize, seed, *, sigma0=DEFAULT_SIG
     for n in free:
         if n not in all_names:
             all_names.append(n)
-    fixed_vals = {}
+    fixed_vals, fixed_source = {}, {}
     for n in all_names:
         if n in bounds:
             continue
-        if n in x0_params:
-            fixed_vals[n] = float(x0_params[n])
-        elif n in cparams and cparams[n].get("nominal") is not None:
-            fixed_vals[n] = float(cparams[n]["nominal"])
+        if n in cparams and cparams[n].get("nominal") is not None:
+            fixed_vals[n], fixed_source[n] = float(cparams[n]["nominal"]), "contract nominal"
+        elif n in x0_params:
+            fixed_vals[n], fixed_source[n] = float(x0_params[n]), "x0 (no nominal in contract)"
         else:
-            raise TuningError(f"no value for fixed parameter {n!r} (not in x0_params, no nominal in contract)")
+            raise TuningError(f"no value for fixed parameter {n!r} (no nominal in contract, not in x0_params)")
     if fixed:
         fixed_vals.update({k: float(v) for k, v in fixed.items()})
+        fixed_source.update({k: "explicit" for k in fixed})
     try:
         x0 = [float(x0_params[n]) for n in free]
     except KeyError as e:
@@ -588,7 +592,8 @@ def cmaes_init(contract, x0_params, bounds, popsize, seed, *, sigma0=DEFAULT_SIG
     es = _make_es(x0n, sigma0, popsize, seed)
     opt = (contract or {}).get("optimizer") or {}
     return {"schema": SCHEMA_VERSION, "library_version": __version__, "cma_version": cma.__version__,
-            "es": es, "param_order": all_names, "free": free, "fixed": fixed_vals, "lb": lb, "ub": ub,
+            "es": es, "param_order": all_names, "free": free, "fixed": fixed_vals, "fixed_source": fixed_source,
+            "lb": lb, "ub": ub,
             "x0": dict(zip(free, x0)), "sigma0": float(sigma0), "popsize": int(popsize), "seed": int(seed),
             "fidelity": fidelity or opt.get("screen_fidelity"), "eval_id_prefix": "optimize",
             "generation": 0, "pending": {}, "pending_candidates": [],
@@ -841,8 +846,10 @@ def _stop_check_impl(contract, rows, meta, baseline):
                            "restarts_used": restarts_used, "max_restarts": max_restarts, "rel_improvement": None})
             if len(since) >= W:
                 window = since[-W:]
+                # first window after a start/restart: measure from the end of its first generation (as campaign_lib)
+                cut = window[0] + 1 if (window[0] == since[0] and W >= 2) else window[0]
                 before = [r for r in latest if r.get("phase") != "optimize"
-                          or (r.get("generation") is not None and int(r["generation"]) < window[0])]
+                          or (r.get("generation") is not None and int(r["generation"]) < cut)]
                 inc_b, inc_n = incumbent(before, screen_fid), incumbent(latest, screen_fid)
                 if inc_b is not None and inc_n is not None:
                     ob, on = float(inc_b["objective"]), float(inc_n["objective"])
@@ -979,6 +986,49 @@ def validate_contract(contract, baseline=None):
     if not isinstance(doc["library_calls"], list) or not doc["library_calls"]:
         raise TuningError("library_calls must be a non-empty list")
     return doc
+
+
+def confirmation_due(contract, rows, *, cadence=None):
+    """Is a periodic confirmation at the target fidelity due now? Returns {due, reason, generations_done,
+    cadence, incumbent}.
+
+    Due when the number of optimizer generations is a positive multiple of `cadence` (argument, else
+    contract.optimizer.periodic_fine_confirmation.cadence_generations) AND the screen-fidelity incumbent differs
+    from the point last confirmed at the target fidelity. Re-running an unchanged incumbent repeats a known
+    number and spends a target-fidelity solve for nothing."""
+    if isinstance(rows, (str, Path)):
+        rows = db_rows(rows)
+    opt = (contract or {}).get("optimizer") or {}
+    if cadence is None:
+        cadence = (opt.get("periodic_fine_confirmation") or {}).get("cadence_generations")
+    latest = list(_latest_rows(rows).values())
+    gens = sorted({int(r["generation"]) for r in latest if r.get("phase") == "optimize" and r.get("generation") is not None})
+    inc = incumbent(latest, opt.get("screen_fidelity"))
+    out = {"due": False, "reason": None, "generations_done": len(gens), "cadence": cadence, "incumbent": _row_summary(inc)}
+    if not cadence:
+        out["reason"] = "no periodic confirmation cadence in the contract"
+        return out
+    if not gens or len(gens) % int(cadence):
+        out["reason"] = f"{len(gens)} generation(s) done; next confirmation at a multiple of {cadence}"
+        return out
+    if inc is None:
+        out["reason"] = "no feasible incumbent at the screen fidelity"
+        return out
+    tf = opt.get("target_fidelity") or ((contract or {}).get("confirmation") or {}).get("fidelity")
+    conf = [r for r in latest if r.get("fidelity") == tf and str(r.get("phase", "")).startswith("confirm")]
+    ip = inc.get("params") or {}
+
+    def _same(r):
+        rp = r.get("params") or {}
+        return set(rp) == set(ip) and all(abs(float(rp[k]) - float(ip[k])) <= 1e-9 * max(1.0, abs(float(ip[k]))) for k in ip)
+    prev = [r for r in conf if _same(r)]
+    if prev:
+        out["reason"] = (f"incumbent {inc.get('eval_id')} unchanged since its confirmation "
+                         f"{prev[-1].get('eval_id')} at {tf}: skip, the number is already known")
+        return out
+    out.update({"due": True, "reason": f"generation {len(gens)} is a multiple of {cadence} and incumbent "
+                                     f"{inc.get('eval_id')} has not been confirmed at {tf}"})
+    return out
 
 
 def write_contract(path, *, producer, for_handoff, parameters, frozen, objective, screen, optimizer, stop_rules,
@@ -1158,6 +1208,9 @@ def main(argv=None):
     p.add_argument("--baseline"); p.add_argument("--out"); p.set_defaults(fn=_cli_stop)
     p = sub.add_parser("bounds", help="near-bound report over feasible rows")
     p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--out"); p.set_defaults(fn=_cli_bounds)
+    p = sub.add_parser("confirm-due", help="is a periodic target-fidelity confirmation due (skips an unchanged incumbent)")
+    p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--cadence", type=int)
+    p.set_defaults(fn=lambda a: _emit(confirmation_due(validate_contract(a.contract), db_rows(a.db), cadence=a.cadence)))
     p = sub.add_parser("contract-check", help="validate a design.contract.json")
     p.add_argument("contract"); p.add_argument("--baseline"); p.set_defaults(fn=_cli_contract_check)
     a = ap.parse_args(argv)
@@ -1490,6 +1543,8 @@ def _selftest():
         ask_out = json.loads(buf.getvalue())
         check(rc == 0 and ask_out["n"] == 8 and sorted(ask_out["fixed"]) == ["Cs", "Cw3"] and ask_out["x0_eval_id"] != "nominal",
               f"CLI ask: init from the DB incumbent, fixes the verdict's parameters, popsize 8 for 5 free at width 4 (got n={ask_out['n']})")
+        check(all(abs(ask_out["fixed"][n] - nominal[n]) < 1e-12 for n in ("Cs", "Cw3")),
+              "CLI ask: the non-identifiable parameters are fixed at the contract NOMINAL, not the incumbent screen draw")
         for c in ask_out["candidates"]:
             db_append(cli_db, {**c, "objective": planted_screen_objective(c["params"]), "feasible": True, "status": "converged"})
         bpath = td / "baseline.json"; bpath.write_text(json.dumps({"inputs": {"baseline": baseline}}))
@@ -1510,6 +1565,39 @@ def _selftest():
         with contextlib.redirect_stderr(io.StringIO()):
             rc = main(["identify", "--contract", str(cpath), "--db", str(td / "nonexistent.jsonl")])
         check(rc == 2, "CLI returns 2 on a TuningError")
+
+    # ---- non-free parameters at the contract nominal; periodic confirmation; the first stall window ----
+    pn = {n: {"nominal": nominal[n], "bounds": bounds[n]} for n in names}
+    two = {"Cb1": bounds["Cb1"], "Cw2": bounds["Cw2"]}
+    st_n = cmaes_init({"parameters": pn}, {**nominal, "Cs": bounds["Cs"][0], "Cw3": bounds["Cw3"][1]}, two, 8, 1)
+    check(st_n["fixed"]["Cs"] == nominal["Cs"] and st_n["fixed"]["Cw3"] == nominal["Cw3"]
+          and st_n["fixed_source"]["Cs"] == "contract nominal",
+          "cmaes_init fixes a non-free parameter at the contract nominal even when x0 carries another value")
+    st_e = cmaes_init({"parameters": pn}, nominal, two, 8, 1, fixed={"Cs": 0.4})
+    check(st_e["fixed"]["Cs"] == 0.4 and st_e["fixed_source"]["Cs"] == "explicit", "an explicit `fixed` still overrides the nominal")
+
+    def r_(eid, ph, g, obj, prm, fid="coarse"):
+        return {"eval_id": eid, "phase": ph, "generation": g, "fidelity": fid, "params": prm, "objective": obj,
+                "feasible": True, "status": "converged"}
+    cc = {"optimizer": {"screen_fidelity": "coarse", "target_fidelity": "fine",
+                        "periodic_fine_confirmation": {"cadence_generations": 3}}}
+    base = [r_("s", "screen", None, 1.0, {"a": 0.5})]
+    g3 = base + [r_(f"o{g}", "optimize", g, 0.9 - 0.01 * g, {"a": 0.5 + 0.01 * g}) for g in (1, 2, 3)]
+    d1 = confirmation_due(cc, g3)
+    check(d1["due"] and d1["generations_done"] == 3, "confirmation due at generation 3 (cadence 3) for a never-confirmed incumbent")
+    check(not confirmation_due(cc, g3[:-1])["due"], "not due between cadence points")
+    g3c = g3 + [r_("c3", "confirm_periodic", None, 0.95, {"a": 0.53}, fid="fine")]
+    d2 = confirmation_due(cc, g3c + [r_(f"o{g}", "optimize", g, 0.95, {"a": 0.6}) for g in (4, 5, 6)])
+    check(not d2["due"] and "unchanged" in d2["reason"], "an unchanged incumbent is not re-confirmed at the next cadence point")
+    d3 = confirmation_due(cc, g3c + [r_(f"o{g}", "optimize", g, 0.80 if g == 5 else 0.95, {"a": 0.7}) for g in (4, 5, 6)])
+    check(d3["due"], "a new incumbent is confirmed at the next cadence point")
+    check(not confirmation_due({"optimizer": {"screen_fidelity": "coarse"}}, g3)["due"], "no cadence in the contract -> never due")
+
+    sc_ = {"optimizer": {"screen_fidelity": "coarse"},
+           "stop_rules": [{"id": "STOP-C", "type": "stall", "window": 3, "min_rel_improvement": 0.01, "max_restarts": 2}]}
+    srows = base + [r_(f"o{g}", "optimize", g, v, {"a": 0.5}) for g, v in ((0, 0.90), (1, 0.899), (2, 0.899))]
+    check(_stop_check_impl(sc_, srows, {}, None)["action"] == "restart",
+          "fallback stop_check: the first stall window ignores the jump away from the screen (restart)")
 
     print(f"PASS selftest: tuning_lib {n_ok} known-answer cases")
     return 0

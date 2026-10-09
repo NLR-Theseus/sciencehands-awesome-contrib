@@ -21,7 +21,8 @@ LITERATURE RULE: Only begin work if a literature review for this particular task
 2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db)
 3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
 4. write phase/verdict/handoff files the transition produces
-5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
+5. update STATE.json (`campaign_lib.py advance-state`, which stamps the time; state, open, next, history with this
+   turn's cost) and AGENTS.md; commit the repo copy
 6. end the turn
 ```
 The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest (match = done; mismatch = stale = re-run). On #208 a judge PASS that lived only in a chat reply was forgotten after a condensation and two more passes were run. ONE transition per turn; ONE phase or ONE generation per `delegate` (a turn spanning whole phases inside blocking delegates was cut by the ceiling three times). Read STATE.json and the verdict files first, never memory.

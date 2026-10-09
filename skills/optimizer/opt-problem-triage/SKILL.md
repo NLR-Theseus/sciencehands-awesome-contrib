@@ -170,7 +170,8 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   CFD side — the cfd_worker executes your contract through `tuning_lib` ask/tell and `campaign_lib`, and the
   incumbent it optimizes from is `campaign_lib.incumbent` over the whole results DB. (iii) **Run `python3
   tuning_lib.py contract-check <contract> --baseline <request>` yourself** (your own gate.sh has no contract mode;
-  this is the check), then write `handoffs/h-NNN.response.json` `{"status": "answered",
+  this is the check), then write `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response <study>
+  h-NNN --by <you> --contract <path> --pr <url>` (it stamps the time) `{"status": "answered",
   "contract": "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract
   that passes it; prose in a comment, however complete, is not a deliverable.
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per

@@ -9,13 +9,13 @@ The spec, `STUDY_RECORD_SPEC.md`, is in this directory; the section is given for
 
 | File | Written by | How | Spec |
 |---|---|---|---|
-| `STATE.json` | lead | `campaign_lib.write_state` / `read_state` | §2 |
+| `STATE.json` | lead | `campaign_lib.advance_state` (CLI `advance-state`); low level `write_state` / `read_state` | §2 |
 | `skills_read.json` | every reader | `campaign_lib.py record_skill_read ... --role <you>` | §3.2 |
 | `results_db.jsonl` | worker (through the generation driver) | `campaign_lib.db_append`, `read_db`, `validate_db_row` | §4 |
-| `handoffs/h-NNN.request.json / .response.json` | lead / specialist | no library writer yet: write per §5 and take every timestamp from `date -u +%Y-%m-%dT%H:%M:%SZ`, never type one | §5 |
+| `handoffs/h-NNN.request.json / .response.json` | lead / specialist | `campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`) | §5 |
 | `contracts/design.contract.json` | parameter_tuning_agent | `tuning_lib.write_contract`; check `tuning_lib.py contract-check` | §6 |
 | `contracts/model.contract.json` | machine_learning_agent | `ml_lib.write_model_contract`; check `ml_lib.py contract-check` | §6 |
-| `phases/<phase>_result.json` | the producing sub-agent | `campaign_lib.write_phase_result`; consumer: `require_phase` | §7 |
+| `phases/<phase>_result.json` | the producing sub-agent | `campaign_lib.record_phase_from_db` (CLI `record-phase`); consumer: `require_phase` | §7 |
 | `lockbox.json` | lead | `campaign_lib.lockbox_init` once, `lockbox-record` before each contact | §3.1 |
 | `verdicts/judge_checks.json` | judge (runner) | `campaign_lib.py judge-checks <study_root>` | §3.1 |
 | `verdicts/*_verdict.json` | analyst / judge / plan verifier | written per the §3 schema; checked by `verdict_evidence_problems` | §3 |

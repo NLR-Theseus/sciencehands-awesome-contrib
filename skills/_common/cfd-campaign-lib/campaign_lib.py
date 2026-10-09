@@ -1112,8 +1112,14 @@ def stop_check(contract, db_rows, state=None, baseline=None):
                 detail["generations_since_restart"] = len(since)
                 if len(since) >= w:
                     window = since[-w:]
+                    # The FIRST window after a start or restart measures from the end of its first generation:
+                    # otherwise the optimizer's opening jump away from the screen counts as progress and a plateau
+                    # is detected a generation late. Later windows compare with everything before them, as before.
+                    cut = window[0] + 1 if (window[0] == since[0] and w >= 2) else window[0]
+                    if cut != window[0]:
+                        detail["window_baseline"] = f"incumbent after generation {window[0]} (first window)"
                     before = [r for r in db_rows if r.get("phase") != "optimize"
-                              or (isinstance(r.get("generation"), int) and r["generation"] < window[0])]
+                              or (isinstance(r.get("generation"), int) and r["generation"] < cut)]
                     inc_b, inc_n = incumbent(before, screen_fid), incumbent(db_rows, screen_fid)
                     if inc_b is not None and inc_n is not None:
                         ob, on = inc_b["objective"], inc_n["objective"]
@@ -1277,6 +1283,51 @@ def require_phase(study_root, phase):
     return d
 
 
+def record_phase_from_db(study_root, phase, *, producer, db_path=None, generation=None, contract=None, extra=None):
+    """Write phases/<phase>_result.json summarising that phase's results-DB rows (count, feasible, fidelity, best).
+
+    Every phase that put rows in the DB needs this file (judge_checks phases_present, gate row CAMPPHASES); call it
+    after each batch instead of hand-writing the file. For phase 'optimize' pass `generation` (file optimize_genNN).
+    With the design `contract`, a bounds_decision is recorded from its bounds_protocol: rows at or better than the
+    incumbent that sit near a bound are reported, not widened (judge_checks bounds_report); widening a bound is a
+    separate, explicit decision."""
+    rows = read_db(db_path or Path(study_root) / "results_db.jsonl")
+    if phase == "optimize":
+        if generation is None:
+            raise CampaignError("phase 'optimize' needs the generation")
+        sel = [r for r in rows if r.get("phase") == "optimize" and r.get("generation") == int(generation)]
+        name = f"optimize_gen{int(generation):02d}"
+    else:
+        sel = [r for r in rows if r.get("phase") == phase]
+        name = phase
+    if not sel:
+        raise CampaignError(f"no results_db rows for phase {name!r}: run it before recording it")
+    feas = [r for r in sel if r.get("feasible") is True and _is_finite(r.get("objective"))]
+    best = min(feas, key=lambda r: float(r["objective"])) if feas else None
+    objs = [float(r["objective"]) for r in feas]
+    payload = {"producer": str(producer), "source": "results_db", "n_cases": len(sel), "n_rows": len(sel),
+               "n_converged": sum(1 for r in sel if r.get("status") == "converged"),
+               "n_failed": sum(1 for r in sel if r.get("status") in ("failed", "error")), "n_feasible": len(feas),
+               "fidelity": sorted({str(r.get("fidelity")) for r in sel}),
+               "job_ids": sorted({str(r["job_id"]).split("_")[0] for r in sel if r.get("job_id")}),
+               "db_range": {"min": min(objs), "min_eval_id": best.get("eval_id"), "max": max(objs)} if best else None,
+               "eval_ids": [r.get("eval_id") for r in sel],
+               "best": {"eval_id": best.get("eval_id"), "objective": float(best["objective"])} if best else None}
+    if generation is not None:
+        payload["generation"] = int(generation)
+    if isinstance(contract, dict) and contract.get("parameters"):
+        bp = contract.get("bounds_protocol") or {}
+        fids = {r.get("fidelity") for r in sel}
+        inc = incumbent(rows, next(iter(fids)) if len(fids) == 1 else None)
+        near = [b for b in bound_report(sel, contract["parameters"], bp.get("near_bound_frac", 0.05))
+                if inc is None or float(b["objective"]) <= float(inc["objective"])]
+        payload["bounds_decision"] = {"decision": "reported_not_widened" if near else "none_needed",
+                                      "basis": bp.get("action") or "contract bounds_protocol", "near_bound_rows": near[:5]}
+    if extra:
+        payload.update(extra)
+    return write_phase_result(study_root, name, payload)
+
+
 # ----------------------------------------------------------------------------- §2 STATE.json
 def _validate_state(d):
     if not isinstance(d, dict):
@@ -1317,6 +1368,110 @@ def write_state(study_root, state):
     """Validate and write STATE.json (atomic replace). The turn ends here."""
     _validate_state(state)
     return _write_json_atomic(Path(study_root) / "STATE.json", state)
+
+
+def advance_state(study_root, new_state, *, by, study_id=None, generation=None, next_step=None, note=None):
+    """Move STATE.json to `new_state`: stamp entered_at from the clock, record who, append the history entry.
+
+    Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
+    hand-'corrected' to pass a gate. Creates STATE.json when it is absent (then `study_id` is required)."""
+    if new_state not in STATES:
+        raise CampaignError(f"state {new_state!r} is not one of {STATES}")
+    if not str(by or "").strip():
+        raise CampaignError("advance_state needs `by` (the identity making the transition)")
+    cur = read_state(study_root)
+    if cur is None:
+        if not str(study_id or "").strip():
+            raise CampaignError("STATE.json is absent: pass study_id to create it")
+        cur = {"schema": SCHEMA_VERSION, "study_id": str(study_id), "state": new_state, "generation": None,
+               "open": {}, "history": []}
+    now = _utcnow()
+    cur["state"], cur["entered_at"], cur["entered_by"] = new_state, now, str(by)
+    if generation is not None:
+        cur["generation"] = int(generation)
+    if next_step is not None:
+        cur["next"] = str(next_step)
+    h = {"state": new_state, "entered_at": now, "by": str(by)}
+    if generation is not None:
+        h["generation"] = int(generation)
+    if note:
+        h["note"] = str(note)
+    cur.setdefault("history", []).append(h)
+    write_state(study_root, cur)
+    return cur
+
+
+# ----------------------------------------------------------------------------- §5 handoffs
+_HANDOFF_ID = re.compile(r"h-\d{3,}")
+
+
+def handoff_path(study_root, hid, kind):
+    """handoffs/<hid>.<kind>.json, kind in {'request', 'response'}."""
+    if not isinstance(hid, str) or not _HANDOFF_ID.fullmatch(hid):
+        raise CampaignError(f"handoff id must look like 'h-001' (got {hid!r})")
+    if kind not in ("request", "response"):
+        raise CampaignError("handoff kind must be 'request' or 'response'")
+    return Path(study_root) / "handoffs" / f"{hid}.{kind}.json"
+
+
+def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, inputs, deliverable,
+                          from_issue=None, tracking_issue=None):
+    """Write handoffs/<hid>.request.json (§5) with requested_at from the clock.
+
+    A design consult (to parameter_tuning_agent) must carry the MEASURED baseline in inputs.baseline and is refused
+    before phases/baseline_result.json exists (HANDOFFSEQ): the order is enforced here, not by a typed time.
+    An existing request is never overwritten; use a new id."""
+    p = handoff_path(study_root, hid, "request")
+    if p.exists():
+        raise CampaignError(f"{p} already exists — a handoff is a record; use a new id instead of rewriting it")
+    for k, v in (("frm", frm), ("to_identity_class", to_identity_class), ("question", question), ("deliverable", deliverable)):
+        if not str(v or "").strip():
+            raise CampaignError(f"handoff request needs {k}")
+    if not isinstance(inputs, dict) or not inputs:
+        raise CampaignError("handoff request needs a non-empty inputs mapping (the measured facts the helper designs against)")
+    if to_identity_class == "parameter_tuning_agent":
+        if not isinstance(inputs.get("baseline"), dict) or not inputs["baseline"]:
+            raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5)")
+        if not phase_result_path(study_root, "baseline").is_file():
+            raise CampaignError("design consult requested before the baseline is measured: phases/baseline_result.json "
+                                "is missing (§5, gate row HANDOFFSEQ) — measure the baseline first")
+    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": "requested", "from": str(frm), "from_issue": from_issue,
+           "to_identity_class": str(to_identity_class), "tracking_issue": tracking_issue, "question": str(question),
+           "inputs": inputs, "deliverable": str(deliverable), "requested_at": _utcnow()}
+    return _write_json_atomic(p, doc)
+
+
+def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None):
+    """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` needs the contract path;
+    `NEEDS_INFO` (a request without the measured facts, or sent before the baseline) needs the `missing` list."""
+    req = handoff_path(study_root, hid, "request")
+    if not req.is_file():
+        raise CampaignError(f"no request {req} to answer")
+    if status not in ("answered", "NEEDS_INFO", "declined", "blocked"):
+        raise CampaignError("response status must be answered, NEEDS_INFO, declined or blocked")
+    if status == "NEEDS_INFO" and not missing:
+        raise CampaignError("a NEEDS_INFO response must list what is missing")
+    if status == "answered" and not str(contract or "").strip():
+        raise CampaignError("an answered handoff must name the contract it delivers")
+    if not str(by or "").strip():
+        raise CampaignError("handoff response needs `by`")
+    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "contract": contract, "pr": pr,
+           "answered_at": _utcnow()}
+    if note:
+        doc["note"] = str(note)
+    if missing:
+        doc["missing"] = list(missing) if isinstance(missing, (list, tuple)) else [str(missing)]
+    return _write_json_atomic(handoff_path(study_root, hid, "response"), doc)
+
+
+def mark_handoff_consumed(study_root, hid, *, by):
+    """Set the request's status to consumed (after its contract passes its check), stamped from the clock."""
+    req = handoff_path(study_root, hid, "request")
+    if not req.is_file():
+        raise CampaignError(f"no request {req}")
+    d = json.loads(req.read_text())
+    d["status"], d["consumed_at"], d["consumed_by"] = "consumed", _utcnow(), str(by)
+    return _write_json_atomic(req, d)
 
 
 # ----------------------------------------------------------------------------- §3 verdict files
@@ -3401,6 +3556,80 @@ def _selftest():
         check("trace row without fidelity refused",
               raises(lambda: migrate_legacy_db(nofid_tr, None, root / "fresh2.jsonl", screen_fidelity="coarse")))
 
+    # ---- record writers stamped from the clock; phase records from the DB; the first stall window ----------
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+
+        def _row(eid, phase, gen, obj, params, fid="coarse"):
+            return {"eval_id": eid, "phase": phase, "generation": gen, "fidelity": fid, "params": params,
+                    "objective": obj, "feasible": True, "status": "converged", "job_id": None, "wall_s": 1.0,
+                    "case_dir": eid, "ts": "2026-01-01T00:00:00Z"}
+        check("advance_state refuses to create STATE without a study_id", raises(lambda: advance_state(root, "PLAN", by="lead")))
+        advance_state(root, "INTAKE", by="lead", study_id="s1")
+        st = advance_state(root, "PLAN", by="lead", note="plan delegated")
+        check("advance_state stamps entered_at from the clock and appends history",
+              st["state"] == "PLAN" and len(st["history"]) == 2 and st["entered_at"] == st["history"][-1]["entered_at"]
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None, st)
+        check("advance_state refuses an unknown state", raises(lambda: advance_state(root, "NOPE", by="lead")))
+        inputs = {"baseline": {"objective_coarse": 1.0}}
+
+        def _req(hid="h-001", inp=None):
+            return write_handoff_request(root, hid, frm="lead", to_identity_class="parameter_tuning_agent", question="design",
+                                         inputs=inputs if inp is None else inp, deliverable="contracts/design.contract.json")
+        check("design consult refused before phases/baseline_result.json exists (HANDOFFSEQ)", raises(lambda: _req()))
+        write_phase_result(root, "baseline", {"producer": "cfd_worker", "objective_coarse": 1.0})
+        check("design consult refused without a measured baseline in inputs", raises(lambda: _req(inp={"x": 1})))
+        hp = _req()
+        hreq = json.loads(Path(hp).read_text())
+        base_at = json.loads(phase_result_path(root, "baseline").read_text())["produced_at"]
+        check("request stamped from the clock, not before the baseline",
+              hreq["status"] == "requested" and hreq["requested_at"] >= base_at, hreq)
+        check("an existing request is never overwritten", raises(lambda: _req()))
+        check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
+        check("a NEEDS_INFO response must list what is missing",
+              raises(lambda: write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO")))
+        ni = json.loads(Path(write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO",
+                                                    missing=["solve time"])).read_text())
+        check("NEEDS_INFO response records what is missing", ni["status"] == "NEEDS_INFO" and ni["missing"] == ["solve time"], ni)
+        rp = write_handoff_response(root, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
+        check("response stamped answered_at", json.loads(Path(rp).read_text())["answered_at"] >= hreq["requested_at"])
+        mark_handoff_consumed(root, "h-001", by="lead")
+        check("request marked consumed", json.loads(Path(hp).read_text())["status"] == "consumed")
+        check("malformed handoff id refused", raises(lambda: handoff_path(root, "h1", "request")))
+
+        db = root / "results_db.jsonl"
+        contract_c = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
+                      "bounds_protocol": {"near_bound_frac": 0.05, "action": "report; widen only with a recorded decision"}}
+        db_append(db, _row("s0", "screen", None, 1.0, {"a": 0.5, "b": 0.5}))
+        db_append(db, _row("g1", "optimize", 1, 0.8, {"a": 0.99, "b": 0.5}))     # the best row sits on a's upper bound
+        db_append(db, _row("g2", "optimize", 1, 0.9, {"a": 0.5, "b": 0.5}))
+        check("record_phase_from_db refuses a phase with no rows",
+              raises(lambda: record_phase_from_db(root, "confirm", producer="w", db_path=db)))
+        pr_ = json.loads(Path(record_phase_from_db(root, "optimize", producer="cfd_worker", db_path=db, generation=1,
+                                                   contract=contract_c)).read_text())
+        check("optimize phase record: optimize_gen01 with the spec's counts and db_range from the DB",
+              pr_["phase"] == "optimize_gen01" and pr_["n_cases"] == 2 and pr_["n_converged"] == 2 and pr_["n_failed"] == 0
+              and pr_["best"]["eval_id"] == "g1" and pr_["db_range"] == {"min": 0.8, "min_eval_id": "g1", "max": 0.9}, pr_)
+        check("bounds_decision recorded from the contract when the best row sits on a bound",
+              pr_["bounds_decision"]["decision"] == "reported_not_widened"
+              and pr_["bounds_decision"]["near_bound_rows"][0]["eval_id"] == "g1", pr_)
+        ps_ = json.loads(Path(record_phase_from_db(root, "screen", producer="cfd_worker", db_path=db,
+                                                   contract=contract_c)).read_text())
+        check("no near-bound row at or better than the incumbent -> none_needed",
+              ps_["bounds_decision"]["decision"] == "none_needed", ps_)
+
+        sc = {"optimizer": {"screen_fidelity": "coarse"},
+              "stop_rules": [{"id": "STOP-C", "type": "stall", "window": 3, "min_rel_improvement": 0.01, "max_restarts": 2}]}
+        srows = [_row("s", "screen", None, 1.0, {"a": .5})] + \
+                [_row(f"o{g}", "optimize", g, v, {"a": .5}) for g, v in ((0, 0.90), (1, 0.899), (2, 0.899))]
+        stall = [c for c in stop_check(sc, srows, state={})["checked"] if c.get("id") == "STOP-C"][0]
+        check("first stall window ignores the jump away from the screen (0.11% < 1% -> stalled)",
+              stall.get("stalled") is True and abs(stall["rel_improvement_over_window"] - (0.90 - 0.899) / 0.90) < 1e-12, stall)
+        srows2 = srows + [_row("o3", "optimize", 3, 0.899, {"a": .5})]
+        stall2 = [c for c in stop_check(sc, srows2, state={})["checked"] if c.get("id") == "STOP-C"][0]
+        check("later windows unchanged: compare with everything before the window",
+              "window_baseline" not in stall2 and stall2.get("window_generations") == [1, 2, 3], stall2)
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -3466,6 +3695,47 @@ if __name__ == "__main__":
         print(f"lockbox: {len(doc['contacts'])} of {doc['max_contacts']} contacts used"); sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
+    _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase")
+    if len(sys.argv) > 3 and sys.argv[1] in _RECORD_CMDS:
+        # Record writers stamped from the clock (USAGE.md lists the arguments). Errors print one line, exit 2.
+        _a = sys.argv[4:]
+
+        def _o(k):
+            return _a[_a.index(k) + 1] if k in _a and _a.index(k) + 1 < len(_a) else None
+
+        def _int(k):
+            v = _o(k)
+            return int(v) if v is not None else None
+        try:
+            cmd, root, arg = sys.argv[1], sys.argv[2], sys.argv[3]
+            if cmd == "advance-state":
+                d = advance_state(root, arg, by=_o("--by"), study_id=_o("--study-id"), generation=_int("--generation"),
+                                  next_step=_o("--next"), note=_o("--note"))
+                print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}")
+            elif cmd == "handoff-request":
+                if not _o("--inputs"):
+                    raise CampaignError("--inputs <inputs.json> is required (the measured facts)")
+                out = write_handoff_request(root, arg, frm=_o("--from"), to_identity_class=_o("--to"), question=_o("--question"),
+                                            inputs=json.loads(Path(_o("--inputs")).read_text()), deliverable=_o("--deliverable"),
+                                            from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"))
+                print(f"wrote {out}")
+            elif cmd == "handoff-response":
+                out = write_handoff_response(root, arg, by=_o("--by"), status=_o("--status") or "answered",
+                                             contract=_o("--contract"), pr=_o("--pr"), note=_o("--note"),
+                                             missing=(_o("--missing") or "").split(",") if _o("--missing") else None)
+                print(f"wrote {out}")
+            elif cmd == "handoff-consumed":
+                print(f"wrote {mark_handoff_consumed(root, arg, by=_o('--by'))}")
+            elif cmd == "record-phase":
+                c = json.loads(Path(_o("--contract")).read_text()) if _o("--contract") else None
+                ex = json.loads(Path(_o("--extra")).read_text()) if _o("--extra") else None
+                out = record_phase_from_db(root, arg, producer=_o("--producer"), db_path=_o("--db"),
+                                           generation=_int("--generation"), contract=c, extra=ex)
+                print(f"wrote {out}")
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] == "read_db":
         for _r in read_db(sys.argv[2]):
             print(json.dumps(_r))

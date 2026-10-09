@@ -47,14 +47,27 @@ LIBS = [
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
             ("lockbox-status <study_root>", "print lockbox.json"),
+            ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--study-id <id>]",
+             "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
+            ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> [--from-issue <n>] [--tracking-issue <n>]",
+             "write the consult request; requested_at from the clock; a design consult is refused before the baseline phase exists"),
+            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked] [--contract <path>] [--pr <url>] [--missing <a,b>] [--note <text>]",
+             "write the response; answered_at from the clock"),
+            ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check"),
+            ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra <json>]",
+             "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
         ],
         recipes="""- **Record the skills you opened** (once per phase):
   `python3 campaign_lib.py record_skill_read <study_dir> <path/SKILL.md> <path/SKILL.md> --role cfd_worker`
 - **Read the results DB / find the best row:** `read_db(db_path)` returns the rows; `incumbent(db_rows, fidelity)`
   returns the best feasible row at that fidelity. (`db_rows` is a parameter name here, not a function.)
 - **Append a result row:** `db_append(db_path, row)` (validated by `validate_db_row(row)`).
-- **State and phase records:** `write_state(study_root, state)`, `read_state(study_root)`,
-  `write_phase_result(study_root, phase, payload)`, `require_phase(study_root, phase)`.
+- **Never type a timestamp into the record.** State transitions: `advance_state(study_root, new_state, by=...)`
+  (CLI `advance-state`). Phase files from the DB rows: `record_phase_from_db(study_root, phase, producer=...)`
+  (CLI `record-phase`; pass the design contract to record the bounds decision). Consults:
+  `write_handoff_request(...)`, `write_handoff_response(...)`, `mark_handoff_consumed(...)` (CLI `handoff-*`).
+- **Lower level:** `read_state(study_root)`, `write_state(study_root, state)`, `write_phase_result(study_root, phase, payload)`,
+  `require_phase(study_root, phase)`.
 - **Run one generation on the cluster as code:** `run_generation(...)` stages, submits one job array, waits and
   harvests into the DB; the pieces are `stage_generation`, `write_array_script`, `submit_array`, `wait_array`,
   `harvest_generation`.
@@ -64,8 +77,9 @@ LIBS = [
             ("Skill reads", ["record_skill_read", "record_skill_reads", "read_skills_read", "skills_read_problems"]),
             ("Results database (results_db.jsonl)", ["read_db", "db_append", "validate_db_row", "incumbent", "db_range",
                                                      "x0_from_db", "eval_basis", "migrate_legacy_db"]),
-            ("State and phase records", ["read_state", "write_state", "write_phase_result", "phase_result_path",
-                                         "require_phase", "record"]),
+            ("State and phase records", ["advance_state", "record_phase_from_db", "read_state", "write_state",
+                                         "write_phase_result", "phase_result_path", "require_phase", "record"]),
+            ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path"]),
             ("Running a generation on the cluster", ["run_generation", "stage_generation", "warm_start_case",
                                                      "set_controldict", "write_run_script", "write_array_script",
                                                      "sbatch_directives", "site_env_lines", "launcher_cmd", "submit_array",
@@ -99,6 +113,8 @@ LIBS = [
             ("stop --contract <contract.json> --db <results_db.jsonl> [--state <state.pkl>] [--baseline <b.json>] [--out <o.json>]",
              "evaluate the stop rules against the DB"),
             ("bounds --contract <contract.json> --db <results_db.jsonl> [--out <o.json>]", "near-bound report over feasible rows"),
+            ("confirm-due --contract <contract.json> --db <results_db.jsonl> [--cadence <n>]",
+             "is a periodic target-fidelity confirmation due; an unchanged incumbent is not re-confirmed"),
         ],
         recipes="""- **Write and check the design contract:** build the fields, call `write_contract(path, ...)` (it validates
   first), then `python3 tuning_lib.py contract-check contracts/design.contract.json --baseline handoffs/h-001.request.json`.
@@ -107,7 +123,9 @@ LIBS = [
 - **Screen:** `python3 tuning_lib.py screen --contract <c> --out phaseA_screen/design.json`, run the points, then
   `python3 tuning_lib.py identify --contract <c> --db results_db.jsonl --out identifiability_verdict.json`.
 - **Optimize:** `ask` -> run the batch -> `tell` (which also checks the stop rules) -> repeat; `bounds` reports
-  coefficients sitting on a bound.
+  coefficients sitting on a bound; `confirm-due` says when a periodic confirmation at the target fidelity is due.
+- **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
+  `cmaes_init`; pass `fixed=` only to hold them elsewhere on purpose.
 - **Reading rows here:** `db_rows(db_path)` reads the DB in this library (in campaign_lib the reader is `read_db`).""",
         groups=[
             ("Dependencies", ["ensure_deps", "dep_versions"]),
@@ -115,7 +133,7 @@ LIBS = [
             ("Screening and identifiability", ["screen_design", "identifiability"]),
             ("CMA-ES (ask / tell)", ["cmaes_init", "cmaes_ask", "cmaes_tell", "cmaes_restart", "batch_size", "save_state",
                                      "load_state", "state_summary"]),
-            ("Results and stopping", ["db_rows", "db_append", "incumbent", "stop_check", "bound_report"]),
+            ("Results and stopping", ["db_rows", "db_append", "incumbent", "stop_check", "bound_report", "confirmation_due"]),
         ],
         skip={"main"},
     ),
@@ -194,14 +212,14 @@ LIBS = [
 
 # Record files: who writes each one and with which call (checked: every function named must exist).
 RECORD_FILES = [
-    ("STATE.json", "lead", "`campaign_lib.write_state` / `read_state`", "§2"),
+    ("STATE.json", "lead", "`campaign_lib.advance_state` (CLI `advance-state`); low level `write_state` / `read_state`", "§2"),
     ("skills_read.json", "every reader", "`campaign_lib.py record_skill_read ... --role <you>`", "§3.2"),
     ("results_db.jsonl", "worker (through the generation driver)", "`campaign_lib.db_append`, `read_db`, `validate_db_row`", "§4"),
     ("handoffs/h-NNN.request.json / .response.json", "lead / specialist",
-     "no library writer yet: write per §5 and take every timestamp from `date -u +%Y-%m-%dT%H:%M:%SZ`, never type one", "§5"),
+     "`campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`)", "§5"),
     ("contracts/design.contract.json", "parameter_tuning_agent", "`tuning_lib.write_contract`; check `tuning_lib.py contract-check`", "§6"),
     ("contracts/model.contract.json", "machine_learning_agent", "`ml_lib.write_model_contract`; check `ml_lib.py contract-check`", "§6"),
-    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.write_phase_result`; consumer: `require_phase`", "§7"),
+    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.record_phase_from_db` (CLI `record-phase`); consumer: `require_phase`", "§7"),
     ("lockbox.json", "lead", "`campaign_lib.lockbox_init` once, `lockbox-record` before each contact", "§3.1"),
     ("verdicts/judge_checks.json", "judge (runner)", "`campaign_lib.py judge-checks <study_root>`", "§3.1"),
     ("verdicts/*_verdict.json", "analyst / judge / plan verifier", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
