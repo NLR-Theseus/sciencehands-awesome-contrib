@@ -1605,32 +1605,63 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
             "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
 
 
-def mesh_fidelity_problem(contract, request):
-    """plancheck MESHFID, applied where the contract is written: with the requester's settled mesh (inputs.mesh), the
-    target fidelity is the production mesh and the search runs on it too, unless optimizer.fidelity_reason says why a
-    cheaper fidelity is needed. None when the request carries no mesh study."""
+def _request_mesh(request):
+    """(inputs.mesh as a dict or None, problem or None) from a handoff request; a malformed one is a problem, not a crash."""
     if not isinstance(request, dict):
-        return None
-    prod = ((request.get("inputs") or {}).get("mesh") or {}).get("production")
+        return None, None
+    inputs = request.get("inputs")
+    if inputs is None:
+        return None, None
+    if not isinstance(inputs, dict):
+        return None, f"the request's inputs is a {type(inputs).__name__}, not an object"
+    mesh = inputs.get("mesh")
+    if mesh is None:
+        return None, None
+    if not isinstance(mesh, dict):
+        return None, (f"the request's inputs.mesh is {mesh!r}, not an object: it carries the mesh study's result "
+                      "(production, finer, change_pct, tolerance_pct; for a suite also cases)")
+    return mesh, None
+
+
+def mesh_fidelity_problem(contract, request):
+    """MESHFID where the contract is written, as far as the request can show it: the target fidelity is the
+    requester's production mesh (for a suite, "production"); the finer mesh is for the final check only (it agrees
+    with production by the mesh study's definition, so searching on it buys nothing); any other search fidelity
+    states why in optimizer.fidelity_reason — a coarser mesh with its measured difference from production, a short
+    run or an offline model with why it ranks candidates like production. plancheck MESHFID then checks a coarser
+    mesh's difference against the levels. None when the request carries no mesh study."""
+    mesh, prob = _request_mesh(request)
+    if prob:
+        return prob
+    prod = (mesh or {}).get("production")
     if not prod:
         return None
     opt = (contract or {}).get("optimizer") or {}
     if str(opt.get("target_fidelity")) != str(prod):
         return f"optimizer.target_fidelity {opt.get('target_fidelity')!r} is not the requester's production mesh {prod!r}: the claim is made on it"
+    finer = mesh.get("finer")
     search = {str(x) for x in (((contract or {}).get("screen") or {}).get("fidelity"), opt.get("screen_fidelity")) if x}
+    if finer and str(finer) in search:
+        return (f"the search runs on the finer mesh {finer!r}: it agrees with the production mesh {prod!r} within the "
+                "tolerance and costs more — search on the production mesh; the finer mesh is for the final check only")
     other = sorted(search - {str(prod)})
     if other and not str(opt.get("fidelity_reason") or "").strip():
-        return (f"search fidelity {other} differs from the production mesh {prod!r} with no optimizer.fidelity_reason: the "
-                "requester's meshes agree within its tolerance, so they are one fidelity — search on the production mesh")
+        return (f"search fidelity {other} is not the production mesh {prod!r} and the contract gives no "
+                "optimizer.fidelity_reason: a coarser mesh is used only when it disagrees with production (state the "
+                "measured difference); a short run or an offline model only with why it ranks candidates like production")
     return None
 
 
 def mesh_name_problem(contract, request):
     """The optimized quantity must be one the mesh study tracked, by the same name: the requester's
-    inputs.mesh.change_pct keys (cfd-mesh-independence). None when the request carries no mesh study."""
-    if not isinstance(request, dict):
+    inputs.mesh.change_pct keys (cfd-mesh-independence). None when the request carries no mesh study, and for a
+    suite (inputs.mesh.cases): its objective aggregates the cases, whose tracked quantities meshdepth checks per case."""
+    mesh, prob = _request_mesh(request)
+    if prob:
+        return prob
+    if not mesh or (isinstance(mesh.get("cases"), dict) and mesh.get("cases")):
         return None
-    cp = ((request.get("inputs") or {}).get("mesh") or {}).get("change_pct")
+    cp = mesh.get("change_pct")
     if not isinstance(cp, dict) or not cp:
         return None
     q = ((contract or {}).get("objective") or {}).get("quantity")
@@ -1673,28 +1704,42 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
         raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first (the anchor is the "
                           "evaluator-build anchor check), then this phase")
     import hashlib
+    import time as _t
     by_id = {x["eval_id"]: x for x in cases}
     hooks = {"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn, "interval_s": interval_s}
     job = None
-    n_skipped = len(cases) - len(todo)
+    n_skipped = len(cases) - len(todo)    # points already in the DB when this call started
+    t0 = _t.monotonic()
     for _ in range(2):                    # at most: finish this design's own interrupted batch, then the rest
         if not todo:
             break
         ck = (cl.checkpoint_read(root) or {}) if hasattr(cl, "checkpoint_read") else {}
         ck_key, ck_ids = ck.get("key", ck.get("generation")), list(ck.get("eval_ids") or [])
-        if (ck.get("status") == "submitted" and str(ck_key).startswith(f"{phase}@design#") and ck_ids
-                and set(ck_ids) <= set(by_id)):
-            # this design's own batch, interrupted (perhaps part-way through its harvest): resume it, never resubmit
+        ck_par = ck.get("params") if isinstance(ck.get("params"), list) else []
+        own = (ck.get("status") == "submitted" and str(ck_key).startswith(f"{phase}@design#") and ck_ids
+               and set(ck_ids) <= set(by_id) and len(ck_par) == len(ck_ids)
+               and all(_params_equal(by_id[e].get("params"), p) and _params_equal(p, by_id[e].get("params"))
+                       for e, p in zip(ck_ids, ck_par)))
+        if own and ck.get("fidelity") not in (None, fid):
+            raise TuningError(f"this design's batch (job {ck.get('job_id')}) was staged at fidelity {ck['fidelity']!r}, not "
+                              f"{fid!r}: call again with --fidelity {ck['fidelity']}, so its rows name the mesh they ran on")
+        if own:
+            # this design's own batch (same points, same parameter values), interrupted, perhaps part-way through its
+            # harvest: resume it, never resubmit. Ids alone are not enough: screen ids repeat between designs.
             key, batch = ck_key, [by_id[e] for e in ck_ids]
         else:
             if ck.get("status") == "submitted":
-                raise TuningError(f"another batch is in flight in this study (job {ck.get('job_id')}, {ck_key!r}): finish it "
-                                  "first (the drive or confirm call that started it), so its job is not orphaned")
+                why = (" with other parameter values (an earlier version of this design)"
+                       if str(ck_key).startswith(f"{phase}@design#") and set(ck_ids) <= set(by_id) else "")
+                raise TuningError(f"another batch is in flight in this study{why} (job {ck.get('job_id')}, {ck_key!r}): "
+                                  "finish it first with the same call that started it (drive, confirm or run-points with "
+                                  "the same design), or cancel the job and say so — never start a second batch over it")
             key = f"{phase}@design#" + hashlib.sha256(json.dumps(sorted(x["eval_id"] for x in todo)).encode()).hexdigest()[:12]
             batch = todo
+        left = None if deadline_s is None else max(0.0, deadline_s - (_t.monotonic() - t0))   # one deadline per call
         res = _run_batch(cl, root, ev, generation=None, candidates=[(x["eval_id"], dict(x["params"])) for x in batch],
                          fidelity=fid, phase=phase, key=key, job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_{phase}",
-                         deadline_s=deadline_s, hooks=hooks)
+                         deadline_s=left, hooks=hooks)
         if res["status"] == "pending":
             return {"status": "pending", "job_id": res["job_id"], "phase": phase, "n_todo": len(todo)}
         job = res["job_id"]
@@ -1918,9 +1963,13 @@ def _cli_contract_check(a):
         prob = mesh_name_problem(doc, req) or mesh_fidelity_problem(doc, req)
         if prob:
             raise TuningError(prob)
-        has_mesh = isinstance(req, dict) and bool(((req.get("inputs") or {}).get("mesh") or {}).get("change_pct"))
-        mesh_checked = (True if has_mesh else "the request carries no inputs.mesh.change_pct: objective name not checked "
-                        "against a mesh study")
+        mesh = _request_mesh(req)[0] or {}
+        if isinstance(mesh.get("cases"), dict) and mesh.get("cases"):
+            mesh_checked = "a suite: target 'production' checked; per-case quantities are meshdepth's (MESHQTY[case])"
+        elif mesh.get("change_pct"):
+            mesh_checked = True
+        else:
+            mesh_checked = "the request carries no inputs.mesh.change_pct: objective name not checked against a mesh study"
     _emit({"ok": True, "contract": str(a.contract), "parameters": list(doc["parameters"]),
            "stop_rules": [r["id"] for r in doc["stop_rules"]], "basis_checked": a.baseline is not None,
            "mesh_name_checked": mesh_checked})
@@ -2014,6 +2063,11 @@ def main(argv=None):
     try:
         return a.fn(a) or 0
     except TuningError as e:
+        sys.stderr.write(f"tuning_lib: {e}\n")
+        return 2
+    except RuntimeError as e:
+        if type(e).__name__ != "CampaignError":   # campaign_lib's refusals are refusals here too, not tracebacks
+            raise
         sys.stderr.write(f"tuning_lib: {e}\n")
         return 2
 
@@ -2620,6 +2674,36 @@ def _selftest():
                         submit_fn=f_submit, poll_fn=f_poll, sleep_fn=lambda s: None)
         check(pr["status"] == "done" and pr["n_rows"] == 3 and jobs["submits"] == n_sub,
               "a design interrupted part-way through its harvest resumes its OWN batch (no refusal, no resubmission)")
+        # ---- fifth review: ids alone do not make a batch "own" (screen ids repeat); the batch keeps its mesh; one deadline per call
+        ds_v = new_study("drive_v")
+        va = [{"eval_id": f"v_{i}", "phase": "screen", "params": dict(x0, Cb1=0.10 + 0.01 * i)} for i in range(2)]
+        vb = [{"eval_id": f"v_{i}", "phase": "screen", "params": dict(x0, Cb1=0.15 + 0.01 * i)} for i in range(3)]
+        run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        raises(lambda: run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": vb}, phase="screen", **hooks),
+               "a revised design reusing the ids with new values is refused while the old batch runs, never adopted")
+        _vrows = lambda: [r for r in (db_rows(ds_v / "results_db.jsonl") if (ds_v / "results_db.jsonl").is_file() else [])
+                          if str(r.get("eval_id")).startswith("v_")]
+        check(not _vrows(), "... and none of the old batch is recorded under the revised design")
+        raises(lambda: run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen", fidelity="fine", **hooks),
+               "resuming a batch at another fidelity is refused (its rows would name a mesh they did not run on)")
+        seen_dl, _orig_rb = [], _run_batch
+
+        def _rb_spy(*a_, **k_):
+            seen_dl.append(k_.get("deadline_s"))
+            return _orig_rb(*a_, **k_)
+        globals()["_run_batch"] = _rb_spy
+        try:
+            vc = va + [{"eval_id": "v_9", "phase": "screen", "params": dict(x0, Cb1=0.19)}]
+            vd = run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": vc}, phase="screen", deadline_s=100,
+                            submit_fn=f_submit, poll_fn=f_poll, sleep_fn=lambda s: None)
+        finally:
+            globals()["_run_batch"] = _orig_rb
+        check(vd["status"] == "done" and len(_vrows()) == 3 and all(r["fidelity"] == "coarse" for r in _vrows())
+              and [r["params"]["Cb1"] for r in sorted(_vrows(), key=lambda r: r["eval_id"])][:2] == [0.10, 0.11],
+              "the same design (grown by one point) finishes its own batch at its own mesh, then runs the new point")
+        check(len(seen_dl) == 2 and seen_dl[0] <= 100 and seen_dl[1] < seen_dl[0],
+              "the second batch of a call waits only for the time left, not a fresh deadline")
         # the lock: a finished job, our own requeued job, a dead login-node process are stale; a live one is not
         lp2 = td / "lk2" / "drive.lock"; lp2.parent.mkdir()
         lp2.write_text(json.dumps({"token": "x", "job_id": "4242", "expires_at": __import__("time").time() + 3600}))
@@ -2689,6 +2773,22 @@ def _selftest():
         check(mesh_fidelity_problem(c_sr, req_m) is not None, "a cheaper search fidelity needs optimizer.fidelity_reason")
         c_sr["optimizer"]["fidelity_reason"] = "500 iterations rank candidates like the converged run (measured)"
         check(mesh_fidelity_problem(c_sr, req_m) is None, "... and passes with it")
+        req_f = {"inputs": {"mesh": {"production": "coarse", "finer": "fine", "change_pct": {"Cf_RMSE": 1.2}}}}
+        c_fs = json.loads(json.dumps(c_sr)); c_fs["optimizer"]["screen_fidelity"] = "fine"
+        check(mesh_fidelity_problem(c_fs, req_f) is not None and "final check" in mesh_fidelity_problem(c_fs, req_f),
+              "searching on the finer mesh is refused even with a reason (it agrees with production and costs more)")
+        bad = {"inputs": {"mesh": "coarse"}}
+        check(isinstance(mesh_fidelity_problem(c_ok, bad), str) and isinstance(mesh_name_problem(c_ok, bad), str)
+              and isinstance(mesh_fidelity_problem(c_ok, {"inputs": [1]}), str),
+              "a malformed inputs.mesh is a stated problem, not a crash")
+        req_s = {"inputs": {"mesh": {"production": "production", "finer": "finer", "tolerance_pct": 2,
+                                     "cases": {"a": {"production": "c", "finer": "f", "change_pct": {"J": 0.5}}}}}}
+        c_s = json.loads(json.dumps(c_ok)); c_s["optimizer"].update(target_fidelity="production", screen_fidelity="production")
+        c_s.setdefault("screen", {})["fidelity"] = "production"
+        check(mesh_fidelity_problem(c_s, req_s) is None and mesh_name_problem(c_s, req_s) is None,
+              "a suite contract searching and claiming at 'production' passes")
+        c_s["optimizer"]["target_fidelity"] = "fine"
+        check(mesh_fidelity_problem(c_s, req_s) is not None, "... and one claiming on another fidelity is refused")
         (ds_u / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {}, "b": {}}}}))
         check(_finer_mesh(ds_u, "production") == "finer", "a suite's final check runs at the suite fidelity 'finer'")
 

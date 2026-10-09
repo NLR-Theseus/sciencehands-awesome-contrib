@@ -398,9 +398,12 @@ for an active session on `tracking_issue`; if none exists within one turn, it as
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
 the finer mesh, the change per tracked quantity keyed by the names in `mesh_plan.tracked_quantities`, the
-tolerance). `campaign_lib.py handoff-request` refuses a design consult without `inputs.mesh.production` when the
-manifest's mesh is settled (gate row HANDOFFSEQ checks the same), and `tuning_lib.py contract-check --baseline
-<request>` refuses an `objective.quantity` the mesh study did not track. Baseline keys are `objective_<fidelity name>`
+tolerance). For a suite (`mesh.cases`), `inputs.mesh` is `{"production": "production", "finer": "finer",
+"tolerance_pct": t, "cases": {<case id>: {"production": <mesh>, "finer": <mesh>, "change_pct": {...}}}}` with every
+case. `campaign_lib.py handoff-request` refuses a design consult without that block when the manifest's mesh is
+settled (gate row HANDOFFSEQ checks the same). `tuning_lib.py contract-check --baseline <request>` refuses an
+`objective.quantity` the mesh study did not track (single mesh), a target fidelity other than the production mesh,
+a search on the finer mesh, and any other search fidelity without `optimizer.fidelity_reason`. Baseline keys are `objective_<fidelity name>`
 and `solve_s_<fidelity name>`, the fidelity names being the mesh level names. A consult requested before BASELINE_DONE is a gate
 failure (`HANDOFFSEQ`).
 

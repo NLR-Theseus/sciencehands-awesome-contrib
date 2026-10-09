@@ -146,7 +146,10 @@ LIBS = [
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run.
 - **The screen:** `screen` writes the design; `run-points --design <it> --phase screen` runs it as one array (repeat
-  with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted).
+  with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
+  until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
+  predates the review passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
+  while the previous version's batch is still running.
 - **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity, and
   `confirm --phase final_check --fidelity <finer mesh>` once whenever a mesh finer than production exists (both with
   `--deadline-min 4`, repeated until `done`); then `campaign-result` writes the manifest's `campaign_result`.

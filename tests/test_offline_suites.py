@@ -386,6 +386,13 @@ class MeshRule(unittest.TestCase):
         self.assertEqual(row[0], "PASS", out)
         row, out = self._fid(suite, "c", "c")
         self.assertEqual(row[0], "FAIL", out)                               # a suite searches at 'production'
+        camp = dict(self.CAMP, optimizer={"screen_fidelity": "finer", "target_fidelity": "production", "fidelity_reason": "x"})
+        rows = self._gate("plancheck", {"plan": {"mode": "E", "campaign": camp}, "mesh": suite}, name="sf")[1]
+        self.assertEqual(rows["MESHFID"][0], "FAIL")                        # 'finer' is the final check, reason or not
+        row, out = self._fid(suite, "production", None)
+        self.assertEqual(row[0], "WARN", out)                               # no target declared, as for one mesh
+        rc, rows, out = self._depth({"cases": {"hill": dict(good, tracked_quantities=[]), "duct": dict(good, tracked_quantities=["<physical QoI>"])}})
+        self.assertEqual((rows["MESHQTY[hill]"][0], rows["MESHQTY[duct]"][0]), ("PASS", "PASS"), out)   # empty/placeholder: the plan's list
         p = {"a": 1.1, "b": 0.9}
         db = [{"eval_id": "anchor", "phase": "anchor", "generation": None, "fidelity": "production", "params": {"a": 1.0, "b": 1.0},
                "objective": 1.0, "feasible": True},

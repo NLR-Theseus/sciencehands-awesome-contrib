@@ -588,7 +588,10 @@ if _fsrc is not None:
         _ssc=_fsrc.get("screen") if isinstance(_fsrc.get("screen"),dict) else {}
         _bad=[f"{k}={v!r}" for k,v in (("target_fidelity",_sop.get("target_fidelity")),("screen_fidelity",_sop.get("screen_fidelity")),("screen.fidelity",_ssc.get("fidelity"))) if v and v!="production"]
         _why_s=str(_sop.get("fidelity_reason") or "").strip()
-        if _bad and not (_why_s and _sop.get("target_fidelity")=="production"): emit("MESHFID", False, f"a suite searches and claims at the suite fidelity 'production' (every case on its production mesh): {_bad}")
+        _fin=[b_ for b_ in _bad if b_.endswith("='finer'") and not b_.startswith("target")]
+        if _fin: emit("MESHFID", False, f"a suite searches on 'finer' ({_fin}): the finer meshes are for the final check only — search on 'production'")
+        elif _bad and not (_why_s and _sop.get("target_fidelity")=="production"): emit("MESHFID", False, f"a suite searches and claims at the suite fidelity 'production' (every case on its production mesh): {_bad}")
+        elif not _sop.get("target_fidelity"): warn("MESHFID", "suite: no optimizer.target_fidelity declared (it is 'production')")
         else: emit("MESHFID", True, "suite: search and claim at 'production'" + (f"; other search fidelity justified: {_why_s[:80]}" if _bad else ""))
     elif not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
     else:
@@ -2728,8 +2731,9 @@ if CASES:   # a suite: one block per case; the suite's aggregate objective is no
         print("MESHDEPTH\tFAIL\ta suite records its meshes ONLY under mesh.cases, with two or more cases (one case: use the top-level block) — mixing the two leaves the checks ambiguous")
     for cid, blk in CASES.items():
         own = _d(blk).get("tracked_quantities")
-        own = [own] if isinstance(own, str) else (own if isinstance(own, list) else None)
-        req_c = [str(q) for q in own if isinstance(q, str) and q.strip() and not is_placeholder(q)] if own is not None else plan_names
+        own = [own] if isinstance(own, str) else (own if isinstance(own, list) else [])
+        own = [str(q) for q in own if isinstance(q, str) and q.strip() and not is_placeholder(q)]
+        req_c = own or plan_names   # the case's own names when it gives any, else the plan's
         check(blk, "[%s]" % re.sub(r"\s+", "_", str(cid)), req_c, None)
 else:
     req = list(plan_names) + ([opt_q] if opt_q and opt_q not in plan_names else [])

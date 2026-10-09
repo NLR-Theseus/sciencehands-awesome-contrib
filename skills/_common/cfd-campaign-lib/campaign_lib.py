@@ -1448,10 +1448,15 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
         mesh_ = (man.get("mesh") or {}) if isinstance(man, dict) and isinstance(man.get("mesh"), dict) else {}
         prod = mesh_.get("production")
         im = inputs.get("mesh") if isinstance(inputs.get("mesh"), dict) else {}
-        if isinstance(mesh_.get("cases"), dict) and mesh_.get("cases") and not im:
-            raise CampaignError("a design consult on a suite with settled meshes needs inputs.mesh (the suite fidelities "
-                                "'production'/'finer' and each case's change per tracked quantity)")
-        if prod and str(im.get("production")) != str(prod):
+        if isinstance(mesh_.get("cases"), dict) and mesh_.get("cases"):
+            ic = im.get("cases") if isinstance(im.get("cases"), dict) else {}
+            if (im.get("production"), im.get("finer")) != ("production", "finer") or set(ic) != set(mesh_["cases"]) \
+                    or not all(isinstance(v, dict) and isinstance(v.get("change_pct"), dict) and v["change_pct"] for v in ic.values()):
+                raise CampaignError("a design consult on a suite with settled meshes needs inputs.mesh = {\"production\": "
+                                    "\"production\", \"finer\": \"finer\", \"tolerance_pct\": <t>, \"cases\": {<case id>: "
+                                    "{\"production\": <mesh>, \"finer\": <mesh>, \"change_pct\": {<quantity>: <%>}}}} with "
+                                    f"every case of the manifest ({sorted(mesh_['cases'])}) — got {im or None}")
+        elif prod and str(im.get("production")) != str(prod):
             raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
     doc = {"schema": SCHEMA_VERSION, "id": hid, "status": "requested", "from": str(frm), "from_issue": from_issue,
@@ -2253,6 +2258,9 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     if same and ck.get("status") == "harvested":
         return {"status": "harvested", "rows": ck.get("rows", []), "states": ck.get("states", {}), "job_id": ck.get("job_id")}
     if same and ck.get("status") == "submitted":
+        if ck.get("fidelity") not in (None, fidelity):
+            raise CampaignError(f"the in-flight batch {key!r} (job {ck.get('job_id')}) was staged at fidelity {ck['fidelity']!r}, "
+                                f"not {fidelity!r}: call again with {ck['fidelity']!r}, so its rows are labelled with the mesh they ran on")
         eval_ids, case_dirs, job_id = ck["eval_ids"], ck["case_dirs"], ck["job_id"]
         params_by_id = {e: p for e, p in zip(eval_ids, ck["params"])}
     else:
@@ -2265,7 +2273,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         with _sigterm_deferred():      # a wall-time SIGTERM between sbatch and this record would orphan the job
             job_id = submit_array(script, submit_fn)
             checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
-                                    "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script})
+                                    "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script,
+                                    "fidelity": fidelity})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
@@ -2308,7 +2317,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     if require_sensitivity:
         check_sensitivity(rows, require_sensitivity, fidelity=fidelity)
     checkpoint_write(root, {"key": key, "generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
-                            "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"]})
+                            "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"],
+                            "fidelity": fidelity})
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
 
 
@@ -3974,6 +3984,16 @@ def _selftest():
         check("... and accepted with the production mesh named", (root / "handoffs" / "h-003.request.json").is_file())
         (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c"}}}}))
         check("a suite's design consult is refused without inputs.mesh", raises(lambda: _req("h-004")))
+        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c"}, "b": {"production": "c"}}}}))
+        _sm = {"production": "production", "finer": "finer", "tolerance_pct": 2,
+               "cases": {"a": {"production": "c", "finer": "f", "change_pct": {"J": 0.5}}}}
+        check("a suite's design consult is refused when a case is missing from inputs.mesh.cases",
+              raises(lambda: _req("h-005", inp={**inputs, "mesh": _sm})))
+        check("a suite's design consult is refused with the single-mesh shape",
+              raises(lambda: _req("h-005", inp={**inputs, "mesh": {"production": "c", "finer": "f", "change_pct": {"J": 1}}})))
+        _sm["cases"]["b"] = {"production": "c", "finer": "f", "change_pct": {"J": 0.8}}
+        _req("h-005", inp={**inputs, "mesh": _sm})
+        check("... and accepted in the suite shape", (root / "handoffs" / "h-005.request.json").is_file())
         (root / "run_manifest.json").unlink()
         check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
         check("a NEEDS_INFO response must list what is missing",

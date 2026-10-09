@@ -101,6 +101,8 @@ array and wait for it in the delegation (bounded wait). If production is not the
 each with its own mesh) records one block per flow: `"mesh": {"cases": {"<case id>": {<a block as above>}, ...}}`;
 `gate.sh meshdepth` checks each case on its own. The suite's two fidelities are named `production` (every case on
 its production mesh) and `finer` (every case on its finer mesh: the final check), in the contract and results_db.
+A suite's design consult carries `inputs.mesh` = `{"production": "production", "finer": "finer", "tolerance_pct": t,
+"cases": {<case id>: {"production": <mesh>, "finer": <mesh>, "change_pct": {<quantity>: <%>}}}}`, every case listed.
 
 Gate rows: `gate.sh meshdepth` → MESHDEPTH (depth matches provenance), MESHRATIO, MESHTOL, MESHQTY, MESHPROD,
 MESHSPOT (trusted mesh); `gate.sh plancheck` → MESHFID (the campaign searches and claims on the production mesh);
