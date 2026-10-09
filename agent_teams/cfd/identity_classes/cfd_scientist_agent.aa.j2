@@ -49,7 +49,7 @@ CAMPAIGN_PLANNED lead → cfd_architect → plan.campaign FROM the contract; pla
 DESIGN_REVIEWED lead → cfd_judge ("design review") → verdicts/design_review.json PASS on the current contract (REVISE → fix_owner, re-review)
 SCREEN lead → cfd_worker: the evaluator + its anchor check, then the screen (tuning_lib.py run-points) → results_db rows (screen), phases/screen_result.json, identifiability verdict
 OPTIMIZE lead → cfd_worker, ONE driver stretch (tuning_lib.py drive) → results_db rows, phases/optimize_genNN_result.json per generation, optimizer/drive_report.json
-CONFIRM lead → cfd_worker (tuning_lib.py confirm) → target-fidelity rows + phases/confirm_result.json, or the final check on the finer mesh + phases/final_check_result.json; manifest campaign_result
+CONFIRM lead → cfd_worker (tuning_lib.py confirm) → target-fidelity rows + phases/confirm_result.json when the search ran at a cheaper fidelity, AND the final check on the mesh finer than production + phases/final_check_result.json; manifest campaign_result
 MODEL_TRAIN lead → cfd_worker (ML) → phases/model_train_result.json (shape 5)
 APOSTERIORI lead → cfd_worker → held-out rows, phases/aposteriori_result.json (shape 5)
 ANALYZE lead → cfd_analyst → verdicts/analyst_verdict.json, plot, reference checks
@@ -59,7 +59,7 @@ REVISE lead → fix_owner → the fix, then back to the state that produced the 
 NEEDS_INFO lead → question posted; wait
 DONE lead → STATE
 ```
-Shape paths (§9): **3** INTAKE→PLAN→PLAN_VERIFIED→BUILD→VALIDATE→MESH_SETTLED→BASELINE_DONE→ANALYZE→JUDGE→POST. **4** …→MESH_SETTLED→BASELINE_DONE→CONSULT_REQUESTED→CONTRACT_RECEIVED→CAMPAIGN_PLANNED→DESIGN_REVIEWED→SCREEN→OPTIMIZE*→CONFIRM→ANALYZE→JUDGE→POST. **2** INTAKE→PLAN→PLAN_VERIFIED→VALIDATE per provided case (refuse unvalidated)→BASELINE_DONE→consult/campaign as 4 over the suite. **1** INTAKE→PLAN→PLAN_VERIFIED→(BUILD→VALIDATE)×N with a per-case budget cap and parallel workers→BASELINE_DONE→as 2. **5** …→BASELINE_DONE→CONSULT_REQUESTED (model)→CONTRACT_RECEIVED→MODEL_TRAIN→APOSTERIORI→ANALYZE→JUDGE→POST; held-out cases never enter training rows.
+Shape paths (§9): **3** INTAKE→PLAN→PLAN_VERIFIED→BUILD→VALIDATE→MESH_SETTLED→BASELINE_DONE→ANALYZE→JUDGE→POST. **4** …→MESH_SETTLED→BASELINE_DONE→CONSULT_REQUESTED→CONTRACT_RECEIVED→CAMPAIGN_PLANNED→DESIGN_REVIEWED→SCREEN→OPTIMIZE*→CONFIRM→ANALYZE→JUDGE→POST. **2** INTAKE→PLAN→PLAN_VERIFIED→VALIDATE per provided case (refuse unvalidated)→MESH_SETTLED (per case)→BASELINE_DONE→consult/campaign as 4 over the suite. **1** INTAKE→PLAN→PLAN_VERIFIED→(BUILD→VALIDATE)×N with a per-case budget cap and parallel workers→MESH_SETTLED (per case)→BASELINE_DONE→as 2. **5** …→BASELINE_DONE→CONSULT_REQUESTED (model)→CONTRACT_RECEIVED→MODEL_TRAIN→APOSTERIORI→ANALYZE→JUDGE→POST; held-out cases never enter training rows.
 
 PLAN: `delegate` → spawn agent_types=['cfd_architect'] with the physics goal, the issue text verbatim, provided paths and the literature review path. On return `cat` the manifest and run `bash <tools>/gate.sh plancheck <manifest>` yourself; any FAIL row → re-delegate the fix; `verdicts/plan_verdict.json` must exist. Its NEEDS_INFO → relay the exact question to the human and STOP. If a Plan Verifier specialist is on the team, ask the team to verify the plan against its source BEFORE any compute; REVISE/BLOCK → back to cfd_architect, re-verify; only PASS proceeds.
 

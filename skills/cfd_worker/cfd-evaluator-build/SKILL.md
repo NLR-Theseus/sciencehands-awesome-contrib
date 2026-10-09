@@ -119,7 +119,8 @@ are retried deliberately.
 
 ## Step 4b — if the plan carries a SUITE, use the suite API
 **With the driver:** make ONE evaluation directory per parameter set that holds the N sub-cases: `evaluator.stage()`
-stages each flow's case (on that flow's production mesh, or its finer mesh when `fidelity` names the finer set) under
+stages each flow's case (on that flow's production mesh when `fidelity` is `production`, on its finer mesh when it is
+`finer`: the suite's two fidelity names) under
 it, `RUN_CMD` runs them (a loop, or one task per flow inside the job), and `POST_CMD` scores them with
 `aggregate_suite` into the ONE `score.json` the driver reads. The contract's `anchor` is the aggregate at the nominal
 parameters; anchor every flow separately here with `validate_anchor` before any generation.

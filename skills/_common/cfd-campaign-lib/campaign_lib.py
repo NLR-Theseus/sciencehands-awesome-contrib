@@ -1445,8 +1445,12 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
                                 "is missing (§5, gate row HANDOFFSEQ) — measure the baseline first")
         # a settled mesh is part of the measured facts: the design searches on the production mesh (cfd-mesh-independence)
         man = _json_or_none(Path(study_root) / "run_manifest.json")
-        prod = ((man.get("mesh") or {}).get("production") if isinstance(man, dict) else None)
+        mesh_ = (man.get("mesh") or {}) if isinstance(man, dict) and isinstance(man.get("mesh"), dict) else {}
+        prod = mesh_.get("production")
         im = inputs.get("mesh") if isinstance(inputs.get("mesh"), dict) else {}
+        if isinstance(mesh_.get("cases"), dict) and mesh_.get("cases") and not im:
+            raise CampaignError("a design consult on a suite with settled meshes needs inputs.mesh (the suite fidelities "
+                                "'production'/'finer' and each case's change per tracked quantity)")
         if prod and str(im.get("production")) != str(prod):
             raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
@@ -3968,6 +3972,8 @@ def _selftest():
         check("a design consult on a study with a settled mesh is refused without inputs.mesh", raises(lambda: _req("h-002")))
         _req("h-003", inp={**inputs, "mesh": {"production": "coarse", "finer": "fine", "change_pct": {"J": 1.2}, "tolerance_pct": 2}})
         check("... and accepted with the production mesh named", (root / "handoffs" / "h-003.request.json").is_file())
+        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c"}}}}))
+        check("a suite's design consult is refused without inputs.mesh", raises(lambda: _req("h-004")))
         (root / "run_manifest.json").unlink()
         check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
         check("a NEEDS_INFO response must list what is missing",

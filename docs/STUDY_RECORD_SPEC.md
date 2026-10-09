@@ -272,7 +272,7 @@ report. It writes a **claim table** and **questions** into the verdict:
 reported metric, a plot against its CSV); (d) a task-adherence contradiction citing the task sentence and the
 artefact; (e) a reference-comparability mismatch with cited provenance. A material limitation that does not
 contradict the claim as stated (an active bound, a missed target, a worse held-out quantity, a single run called the
-optimum, a mesh effect above a tenth of the claim) makes the verdict PASS_WITH_LIMITATIONS and is disclosed by id.
+optimum, a mesh effect above min(tolerance, claim / 10)) makes the verdict PASS_WITH_LIMITATIONS and is disclosed by id.
 Everything else is a question or a caveat.
 
 **`objective.recipe` (manifest) and the runner's `metric_recompute` check.** The analyst records how the task's
@@ -462,6 +462,12 @@ an `assumed` bound on the final incumbent is a judge caveat.
 
 `phases/<phase>[_<gen|case>]_result.json`, written by the executor at the end of each phase. The next phase
 refuses to start without the previous phase's file (`campaign_lib.require_phase`).
+
+Phase names, one meaning each: `screen` (the space-filling design, `run-points`); `optimize_genNN` (generation NN,
+`drive`); `confirm_periodic` (a scheduled check of a new incumbent at the target fidelity, `drive`); `confirm` (the
+incumbent at the target fidelity after a stop decided at a cheaper one, `confirm`); `final_check` (the result ONCE on
+the mesh finer than production, `confirm`); `final` (the held-out cases, once, after θ* is frozen — a lockbox phase);
+`aposteriori` (a model's held-out test). The judge's "final review" (`stage: "final"`) is a verdict, not a phase.
 `campaign_lib.py record-phase` writes it from the phase's results-DB rows (counts, `db_range`, best and, given the
 design contract, the `bounds_decision`); add the fields only the executor knows through `--extra`.
 
@@ -487,7 +493,7 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 |---|---|---|
 | plancheck | `TOOLS` | `plan.environment.tools` missing, or any listed file absent from `tools/` |
 | plancheck | `CAMPCONTRACT` | `plan.campaign` differs from `contracts/design.contract.json` on parameters, bounds, stop rules, anchor, fidelities |
-| plancheck | `MESHFID` | `mesh.production` is recorded and the target fidelity is not the production mesh, or a screen fidelity agrees with the production mesh within `mesh.tolerance_pct` (two meshes that agree are one fidelity) |
+| plancheck | `MESHFID` | `mesh.production` is recorded and the target fidelity is not the production mesh, a search fidelity that is a mesh level agrees with the production mesh within `mesh.tolerance_pct` (two meshes that agree are one fidelity), or a search fidelity that is not a mesh level has no `optimizer.fidelity_reason` |
 | plancheck | `CAMPSTOPFID` | a `target_met` stop rule lacks `fidelity`, or its `threshold` differs from its `basis` by more than 1 % |
 | plancheck | `HANDOFFSEQ` | a design handoff was requested before `phases/baseline_result.json` existed |
 | campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |

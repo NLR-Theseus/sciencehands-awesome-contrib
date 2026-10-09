@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 335),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 336),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 149),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 158),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -368,6 +368,50 @@ class MeshRule(unittest.TestCase):
             rc, rows, out = self._gate("meshdepth", {"plan": {}, "mesh": bad}, name="odd2")
             self.assertNotIn("GATECRASH", out); self.assertEqual(rows["MESHDEPTH"][0], "FAIL", out)
 
+    def test_suite_shape_fidelity_and_final_check(self):
+        good = {"provenance": "provided", "source": "the challenge's case", "gate_meshcheck": "PASS", "gate_yplus": "PASS",
+                "dim": 2, "tolerance_pct": 2, "production": "c", "levels": [{"name": "c", "cells": 9800, "qoi": {"J": 1.0, "x_r": 4.7}},
+                                                                             {"name": "f", "cells": 20000, "qoi": {"J": 1.01, "x_r": 4.7}}]}
+        rc, rows, out = self._depth({"cases": {"hill": good}})
+        self.assertEqual(rows["MESHDEPTH"][0], "FAIL", out)                 # a one-case suite: use the top-level block
+        rc, rows, out = self._depth({"cases": {"hill": good, "duct": good}, "production": "c"})
+        self.assertEqual(rows["MESHDEPTH"][0], "FAIL", out)                 # suite AND top-level block: ambiguous
+        own = dict(good, tracked_quantities=["U_b"], levels=[{"name": "c", "cells": 9800, "qoi": {"U_b": 1.0}},
+                                                             {"name": "f", "cells": 20000, "qoi": {"U_b": 1.001}}])
+        rc, rows, out = self._depth({"cases": {"hill": good, "duct\tx": own}})
+        self.assertEqual(rows["MESHQTY[duct_x]"][0], "PASS", out)          # the case's own list; a tab in the id is not a column
+        self.assertEqual(rows["MESHQTY[hill]"][0], "PASS", out)
+        suite = {"cases": {"hill": good, "duct": good}}
+        row, out = self._fid(suite, "production", "production")
+        self.assertEqual(row[0], "PASS", out)
+        row, out = self._fid(suite, "c", "c")
+        self.assertEqual(row[0], "FAIL", out)                               # a suite searches at 'production'
+        p = {"a": 1.1, "b": 0.9}
+        db = [{"eval_id": "anchor", "phase": "anchor", "generation": None, "fidelity": "production", "params": {"a": 1.0, "b": 1.0},
+               "objective": 1.0, "feasible": True},
+              {"eval_id": "gen00_01", "phase": "optimize", "generation": 0, "fidelity": "production", "params": p, "objective": 0.8, "feasible": True}]
+        man = {"plan": {"campaign": dict(self.CAMP, optimizer={"screen_fidelity": "production", "target_fidelity": "production"})},
+               "mesh": suite, "campaign_result": {"best": {"fidelity": "production", "objective": 0.8, "parameters": p}, "results_db": "results_db.jsonl"}}
+        rows = self._gate("campaigncheck", man, db=db, name="sfin")[1]
+        self.assertEqual(rows["MESHFINAL"][0], "FAIL")                      # never run at 'finer'
+        db.append({"eval_id": "final_check_01", "phase": "final_check", "generation": None, "fidelity": "finer", "params": p,
+                   "objective": 0.801, "feasible": True})
+        rows = self._gate("campaigncheck", man, db=db, name="sfin")[1]
+        self.assertEqual(rows["MESHFINAL"][0], "PASS")                      # 0.12% < min(2%, 20%/10)
+
+    def test_handoffseq_unknown_answered_request_and_odd_contract(self):
+        d = self.td / "hu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
+        (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))
+        (d / "handoffs" / "h-001.request.json").write_text(json.dumps(
+            {"id": "h-001", "to_identity_class": "parameter_tuning_agent", "requested_at": "2026-10-02T00:00:00Z",
+             "inputs": {"baseline": {"objective_coarse": 1.0}, "mesh": {"production": "coarse"}}}))
+        (d / "contracts" / "design.contract.json").write_text(json.dumps({"for_handoff": "h-009"}))
+        rc, rows, out = self._gate("plancheck", {"plan": {"mode": "E"}, "mesh": self.HILL}, name="hu")
+        self.assertEqual(rows["HANDOFFSEQ"][0], "WARN", out); self.assertIn("names no request file", rows["HANDOFFSEQ"][1])
+        (d / "contracts" / "design.contract.json").write_text("[1, 2]")
+        rc, rows, out = self._gate("plancheck", {"plan": {"mode": "E"}, "mesh": self.HILL}, name="hu")
+        self.assertNotIn("GATECRASH", out)
+
     def test_trusted_mesh_spot_check(self):
         trusted = {"provenance": "trusted-acquired", "source": "cited database", "gate_meshcheck": "PASS", "gate_yplus": "PASS"}
         rc, rows, out = self._depth(trusted)
@@ -549,6 +593,27 @@ class JudgeVerdictRows(unittest.TestCase):
             self._write("judge", verdict="PASS_WITH_LIMITATIONS", limitations=bad, axes=self.AX)
             t.write_text("## Limitations\n- L1 / 1\n")
             self.assertEqual(self._rows(t)[0]["VERDICTS"][0], "FAIL", bad)  # duplicate id, no effect_on_claim, id not L<n>
+
+    def test_limitations_heading_forms(self):
+        self._write("judge", verdict="PASS_WITH_LIMITATIONS", limitations=self.LIM, axes=self.AX)
+        t = self.td / "h.md"
+        for ok_text in ("> **Limitations**\n> - L1 bound\n", "1. **Limitations:** L1 on a bound\n", "| Limitations | L1 |\n",
+                        "- **Known limitations (see judge)**\n  - L1\n"):
+            t.write_text("Result.\n\n" + ok_text)
+            self.assertEqual(self._rows(t)[0]["VERDICTS"][0], "PASS", ok_text)
+        for bad_text in ("```\n## Limitations\n```\nL1\n",                       # inside a code fence
+                         "## Summary: no limitations\nL1\n",                       # the word is not the heading
+                         "Limitations of the method are discussed later in the appendix of this report.\nL1\n"):   # a prose sentence
+            t.write_text("Result.\n\n" + bad_text)
+            self.assertEqual(self._rows(t)[0]["VERDICTS"][0], "FAIL", bad_text)
+        t.write_text("Result.\n" + "x" * 200000 + "\n## Limitations\nL1\n")       # long text stays linear
+        self.assertEqual(self._rows(t)[0]["VERDICTS"][0], "PASS")
+
+    def test_non_object_judge_checks_fails(self):
+        (self.td / "verdicts" / "judge_checks.json").write_text("[]")
+        self._write("judge", verdict="PASS", axes={"integrity": "PASS", "scientific_validity": "PASS"})
+        rows, out = self._rows()
+        self.assertEqual(rows["JUDGECHECKS"][0], "FAIL", out); self.assertNotIn("GATECRASH", out)
 
     def test_new_runner_needs_axes_in_the_verdict(self):
         self._write("judge", verdict="PASS")

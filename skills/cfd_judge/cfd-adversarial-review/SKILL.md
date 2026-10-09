@@ -22,8 +22,9 @@ runner cures the first; the evidence rule cures the second.
 
 ## Step 1 — the deterministic runner (spec §3.1)
 `python3 <tools>/campaign_lib.py judge-checks <STUDY_ROOT> --report report.md` → `verdicts/judge_checks.json`:
-db_min, screen_rows, stop_rederived, bounds_report, phases_present, ident_claims, lockbox, provenance,
-metric_recompute (when the manifest names `objective.recipe`), prev_verdict; plus `inputs_sha256` and a `verdict_floor`.
+db_min, screen_rows, stop_rederived, bounds_report, bound_active, phases_present, ident_claims, lockbox, design_review,
+issue_record, provenance, metric_recompute (when the manifest names `objective.recipe`), prev_verdict; each tagged
+integrity or science; plus `axes`, `limitations_detected`, `inputs_sha256`, `science_inputs_sha256`, `verdict_floor`.
 Read that file instead of the raw logs; copy `inputs_sha256` into your verdict. `prev_verdict.same_inputs` true → the
 previous verdict stands unless you record a `change_reason`. Not staged? Upload it from
 the `cfd-campaign-lib` skill directory (the listing gives its path) and say so.
@@ -94,7 +95,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 | Item | Evidence | Outcome when it fails |
 |---|---|---|
 | Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
-| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent; LIMITATION when the mesh effect at the result exceeds a tenth of the claim |
+| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent; LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
 | Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
 | Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |
 | Identifiability | runner `ident_claims`, the identifiability verdict | FAIL when the report over-claims; LIMITATION for parameters fixed or poorly determined |

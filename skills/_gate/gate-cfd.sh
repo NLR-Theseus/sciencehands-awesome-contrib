@@ -539,6 +539,7 @@ else:
 # --- the design contract (if any) is read once for CAMPCONTRACT and CAMPSTOPFID
 _cpath=os.path.join(_base,"contracts","design.contract.json")
 _ct=_load(_cpath) if os.path.isfile(_cpath) else None
+if _ct is not None and not isinstance(_ct,dict): _ct=None   # not an object: treated as unreadable (CAMPCONTRACT says so)
 # --- CAMPCONTRACT: plan.campaign is a COPY of the contract, not a re-interpretation of it
 if isinstance(camp,dict):
     if _ct is None:
@@ -582,7 +583,13 @@ _mesh=d.get("mesh") if isinstance(d.get("mesh"),dict) else {}
 _mprod=_mesh.get("production")
 _fsrc=_ct if isinstance(_ct,dict) and _ct else (camp if isinstance(camp,dict) and camp else None)
 if _fsrc is not None:
-    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"): print("MESHFID|N/A|a suite (mesh.cases): each case searches on its own production mesh; the contract's fidelity names the set")
+    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"):
+        _sop=_fsrc.get("optimizer") if isinstance(_fsrc.get("optimizer"),dict) else {}
+        _ssc=_fsrc.get("screen") if isinstance(_fsrc.get("screen"),dict) else {}
+        _bad=[f"{k}={v!r}" for k,v in (("target_fidelity",_sop.get("target_fidelity")),("screen_fidelity",_sop.get("screen_fidelity")),("screen.fidelity",_ssc.get("fidelity"))) if v and v!="production"]
+        _why_s=str(_sop.get("fidelity_reason") or "").strip()
+        if _bad and not (_why_s and _sop.get("target_fidelity")=="production"): emit("MESHFID", False, f"a suite searches and claims at the suite fidelity 'production' (every case on its production mesh): {_bad}")
+        else: emit("MESHFID", True, "suite: search and claim at 'production'" + (f"; other search fidelity justified: {_why_s[:80]}" if _bad else ""))
     elif not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
     else:
         _mprod=str(_mprod)
@@ -684,6 +691,7 @@ if _reqs:
     _answered=str((_ct or {}).get("for_handoff") or "") if isinstance(_ct,dict) else ""
     _design_reqs=[hp for hp in _reqs if isinstance(_load(hp),dict) and str((_load(hp) or {}).get("to_identity_class") or "")=="parameter_tuning_agent"]
     _mesh_req=next((hp for hp in _design_reqs if os.path.basename(hp).startswith(_answered+".") ), None) if _answered else None
+    _note_h=(f"contract.for_handoff {_answered!r} names no request file; checked the latest instead" if (_answered and not _mesh_req and _design_reqs) else "")
     _mesh_req=_mesh_req or (_design_reqs[-1] if _design_reqs else None)   # the request the contract answers, else the latest
     for hp in _reqs:
         hd=_load(hp)
@@ -701,6 +709,7 @@ if _reqs:
         _im=(hd.get("inputs") or {}).get("mesh") if isinstance((hd.get("inputs") or {}).get("mesh"),dict) else {}
         if cls=="parameter_tuning_agent" and hp==_mesh_req and _mprod_h and str(_im.get("production"))!=str(_mprod_h): _prob.append(f"{hid}: the study's mesh is settled (production {_mprod_h!r}) but inputs.mesh does not name it — the design would search on the wrong mesh")
     if _nd==0: emit("HANDOFFSEQ", True, f"{len(_reqs)} handoff request(s), none a design consult")
+    elif _note_h and not _prob: warn("HANDOFFSEQ", f"{_nd} design consult(s) in order with measured inputs; but {_note_h}")
     else: emit("HANDOFFSEQ", not _prob, f"{_nd} design consult(s) requested after phases/baseline_result.json ({(_bres or {}).get('produced_at')}) with measured baseline inputs" if not _prob else f"{_prob[:3]} — BASELINE_DONE precedes CONSULT_REQUESTED (§2.1); the tuning agent designs against MEASURED objective/solve-time/core facts, never against a plan")
 PY
 )
@@ -778,7 +787,7 @@ if os.path.isfile(_dbp):
         except Exception as e: _dberr=f"results_db.jsonl next to the manifest is not valid JSONL: {e}"
 if _rows is None and _db:
     _alt=str(_db) if os.path.isabs(str(_db)) else os.path.join(_base,str(_db))
-    for cand in (str(_db),_alt):
+    for cand in (_alt,str(_db)):
         if os.path.isfile(cand) and os.path.getsize(cand)>0:
             try:
                 _r=_read_db(cand)
@@ -901,9 +910,10 @@ else:
         except (TypeError,ValueError): return None
     _lv=sorted([l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
     _ln=[str(l["name"]) for l in _lv]
-    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"):
-        print("MESHFINAL|N/A|a suite (mesh.cases): the final check runs every case on its finer mesh in one evaluation (cfd-evaluator-build step 4b); not checked here")
-    elif not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1:
+    _suite=isinstance(_mesh.get("cases"),dict) and bool(_mesh.get("cases"))
+    if _suite:
+        _mprod="production"; _ln=["production","finer"]   # a suite's two fidelities (cfd-evaluator-build 4b)
+    if not _suite and (not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1):
         print("MESHFINAL|N/A|no mesh finer than mesh.production recorded — nothing to run the final result on")
     else:
         _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
@@ -1676,6 +1686,30 @@ except Exception as e:
     print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
 _posted_arg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
 _posted = _posted_arg if (_posted_arg and os.path.isfile(_posted_arg)) else None
+def _lim_heading(text):
+    # Offset of the first Limitations heading line, outside code fences, or None. A heading line is one whose text,
+    # once markup is stripped (#, list and number markers, quotes, table pipes, **/__, HTML tags), starts with
+    # "Limitations" or "Known limitations" and is short ("## 6. Limitations and caveats", "**Limitations:** L1",
+    # "<h2>Limitations</h2>"); "## Summary: no limitations" or a prose sentence is not. Linear in the text.
+    off, fence = 0, False
+    for ln in text.splitlines(True):
+        st = ln.strip()
+        if st.startswith("```") or st.startswith("~~~"):
+            fence = not fence; off += len(ln); continue
+        if not fence:
+            t = re.sub(r"<[^<>]{0,200}>", " ", st)
+            t = re.sub(r"^[>|\s]+", "", t)
+            t = re.sub(r"^#{1,6}\s*", "", t)
+            t = re.sub(r"^(?:[-+]|\*(?=\s))\s+", "", t)
+            t = t.strip("*_ \t")
+            t = re.sub(r"^\d+[.)]\s*", "", t).strip("*_ \t")
+            mm = re.match(r"(?i)(?:known\s+)?limitations?(?![a-z])(.*)$", t)
+            if mm:
+                rest = mm.group(1).strip().lstrip("*_").strip()
+                if not rest or rest[0] in ":(|" or len(rest.split()) <= 5:
+                    return off
+        off += len(ln)
+    return None
 rows = []
 # ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
 # A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
@@ -1800,11 +1834,9 @@ def _verdict_rows(is_campaign):
                 probs.append("%s: limitation ids must look like L1, L2 (letters then digits) so the report can cite them unambiguously: %s" % (role, _ids))
             elif _posted:
                 _pt = open(_posted, errors="replace").read()
-                _head = re.search(r"(?im)^[ \t]*#{1,6}[ \t].*(?<![A-Za-z])limitations?(?![A-Za-z])"                     # ## 6. Limitations and caveats
-                                  r"|^[ \t]*(?:\*\*|__)(?:(?!\*\*|__).)*(?<![A-Za-z])limitations?(?![A-Za-z]).*?(?:\*\*|__)"   # **5. Limitations**
-                                  r"|<h[1-6][^>]*>[^<]*(?<![A-Za-z])limitations?(?![A-Za-z])"                            # <h2 id="lim">Limitations
-                                  r"|^[ \t]*(?:\d+[.)][ \t]*)?(?:known[ \t]+)?limitations?[ \t]*:", _pt)   # Limitations: L1 ...
-                _after = _pt[_head.start():] if _head else ""
+                _hoff = _lim_heading(_pt)
+                _head = _hoff is not None
+                _after = _pt[_hoff:] if _head else ""
                 _undis = [i for i in _ids if not re.search(r"(?<![A-Za-z0-9.])" + re.escape(i) + r"(?![A-Za-z0-9]|\.\d)", _after)]
                 if not _head: probs.append("%s: the posted text has no Limitations heading (e.g. `## Limitations`, `**Limitations**`, `Limitations:`) — a PASS_WITH_LIMITATIONS posts its limitations, by id, under one" % role)
                 elif _undis: probs.append("%s: limitation(s) %s not under the Limitations heading of the posted text" % (role, _undis))
@@ -1835,6 +1867,7 @@ def _verdict_rows(is_campaign):
             if os.path.isfile(cpath):
                 try: cdoc = json.load(open(cpath))
                 except Exception as e: jprobs.append("judge_checks.json not valid JSON: %s" % e)
+                if cdoc is not None and not isinstance(cdoc, dict): jprobs.append("judge_checks.json is not a JSON object"); cdoc = None
             if cdoc is not None and isinstance(cdoc, dict):
                 vs = (judge.get("subject") or {}).get("inputs_sha256"); cs = cdoc.get("inputs_sha256")
                 if vs and cs and vs != cs: jprobs.append("stale checks: subject.inputs_sha256 %s != judge_checks %s — re-run campaign_lib.py judge-checks" % (str(vs)[:12], str(cs)[:12]))
@@ -2691,8 +2724,13 @@ def check(mesh, sfx, required, opt_name):
 
 CASES = MESH.get("cases") if isinstance(MESH.get("cases"), dict) and MESH.get("cases") else None
 if CASES:   # a suite: one block per case; the suite's aggregate objective is not a per-case quantity
+    if len(CASES) < 2 or any(MESH.get(k) not in (None, "", []) for k in ("levels", "production", "provenance")):
+        print("MESHDEPTH\tFAIL\ta suite records its meshes ONLY under mesh.cases, with two or more cases (one case: use the top-level block) — mixing the two leaves the checks ambiguous")
     for cid, blk in CASES.items():
-        check(blk, "[%s]" % cid, plan_names, None)
+        own = _d(blk).get("tracked_quantities")
+        own = [own] if isinstance(own, str) else (own if isinstance(own, list) else None)
+        req_c = [str(q) for q in own if isinstance(q, str) and q.strip() and not is_placeholder(q)] if own is not None else plan_names
+        check(blk, "[%s]" % re.sub(r"\s+", "_", str(cid)), req_c, None)
 else:
     req = list(plan_names) + ([opt_q] if opt_q and opt_q not in plan_names else [])
     check(MESH, "", req, opt_q)

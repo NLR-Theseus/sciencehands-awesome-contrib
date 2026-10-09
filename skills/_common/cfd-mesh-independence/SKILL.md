@@ -48,8 +48,8 @@ only a physical QoI can miss that the quantity being OPTIMIZED moves more than t
    **A trusted mesh skips the loop.** If the study optimizes a quantity the source did not validate, run ONE
    finer spot-check at the same ratio and treat the pair as a study. If the source validated that quantity,
    write why in `mesh.spot_check_waived`. If the spot-check DISAGREES, the trusted mesh is not fine enough for THIS
-   quantity: keep its geometry and topology (it stays locked; `cfd-initial-mesh`) and refine it further; the finer
-   level of the passing pair becomes production. Never swap the source for a self-built mesh.
+   quantity: keep its geometry and topology (it stays locked; `cfd-initial-mesh`) and refine it further; the COARSER
+   mesh of the new passing pair becomes production (step 4). Never swap the source for a self-built mesh.
 4. **Production mesh = the COARSER mesh of the passing pair.** Record it as `mesh.production` and use ONLY it for
    every later run: baseline, screen, optimizer, sweep. The other meshes are retired. A campaign is then
    single-fidelity: the contract's `screen_fidelity` and `target_fidelity` are both the production mesh's name.
@@ -99,7 +99,8 @@ The whole study is ONE delegation, state MESH_SETTLED, before the baseline is de
 array and wait for it in the delegation (bounded wait). If production is not the mesh VALIDATE used, point
 `models.<m>.case_dir` at the production case and re-run `gate.sh case` / `qoicheck` there. **A suite** (several flows,
 each with its own mesh) records one block per flow: `"mesh": {"cases": {"<case id>": {<a block as above>}, ...}}`;
-`gate.sh meshdepth` checks each case on its own.
+`gate.sh meshdepth` checks each case on its own. The suite's two fidelities are named `production` (every case on
+its production mesh) and `finer` (every case on its finer mesh: the final check), in the contract and results_db.
 
 Gate rows: `gate.sh meshdepth` → MESHDEPTH (depth matches provenance), MESHRATIO, MESHTOL, MESHQTY, MESHPROD,
 MESHSPOT (trusted mesh); `gate.sh plancheck` → MESHFID (the campaign searches and claims on the production mesh);

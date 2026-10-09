@@ -165,22 +165,11 @@ judge checks prose identifiability claims against.
 
 ## 6. Gate rows that enforce this record
 
-| Gate | Row | FAIL when |
-|---|---|---|
-| plancheck | `TOOLS` | `plan.environment.tools` missing, or any listed file absent from `tools/` |
-| plancheck | `CAMPCONTRACT` | `plan.campaign` differs from `contracts/design.contract.json` on parameters, bounds, stop rules, anchor, fidelities |
-| plancheck | `MESHFID` | the target fidelity is not `mesh.production`, or a search fidelity that is a mesh level agrees with it within `mesh.tolerance_pct` |
-| plancheck | `CAMPSTOPFID` | a `target_met` stop rule lacks `fidelity`, or its `threshold` differs from its `basis` by more than 1 % |
-| plancheck | `HANDOFFSEQ` | a design handoff was requested before `phases/baseline_result.json` existed |
-| campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |
-| campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
-| campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
-| campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` exists and no DB row runs `campaign_result.best` on it (WARN when the mesh effect there is at or above min(tolerance, claim / 10)) |
-| meshdepth | `MESHRATIO` `MESHTOL` `MESHQTY` `MESHPROD` `MESHSPOT` | the mesh study in `mesh.levels` (ratio >= 1.3, tolerance <= 2 %, the tracked and optimized quantities on every level, production = the coarser mesh of a passing pair, a trusted mesh's spot-check or waiver) — `cfd-mesh-independence` |
-| deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, `subject.manifest_sha256` is stale; a PASS_WITH_LIMITATIONS without its limitations or, given the posted text, with a limitation id not under its Limitations heading |
-| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; with `judge_checks.json`: stale inputs, a PASS over a FAILed check, a FAIL without evidence, a verdict without or not following its `axes` |
-| deliverable | `DESIGNREVIEW` | (campaign) `verdicts/design_review.json` is REVISE, not a sub-agent's, or tied to another contract; WARN when absent |
-| reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
+The rows and exactly when each FAILs are in `STUDY_RECORD_SPEC.md` §8 (the one place they are defined), and every
+gate mode with the rows it emits is in `USAGE.md` here. By gate: plancheck — TOOLS, CAMPCONTRACT, MESHFID,
+CAMPSTOPFID, HANDOFFSEQ; meshdepth — MESHDEPTH, MESHRATIO, MESHTOL, MESHQTY, MESHPROD, MESHSPOT; campaigncheck —
+CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX; deliverable — VERDICTS, JUDGECHECKS, DESIGNREVIEW, POSTED;
+reportcheck — IDENTCLAIM.
 
 A gate that cannot find `STATE.json` says so and continues; STATE is for agents, gates read the artifacts directly.
 
