@@ -2008,12 +2008,23 @@ def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, part
     return str(p)
 
 
+def _submit_env(environ=None):
+    """The environment for sbatch. Inside a batch job (a campaign driver job submitting its generations) the parent
+    job's SLURM_* variables leak into the child and can conflict with its directives (memory, task counts); drop
+    them, keeping SLURM_CONF. Outside a job the environment is passed unchanged."""
+    env = dict(os.environ if environ is None else environ)
+    if "SLURM_JOB_ID" not in env:
+        return env
+    return {k: v for k, v in env.items() if not k.startswith("SLURM_") or k == "SLURM_CONF"}
+
+
 def submit_array(script, submit_fn=None):
     """sbatch --parsable <script> -> job id (string). `submit_fn(script)` injects a fake for tests."""
     if submit_fn is not None:
         return str(submit_fn(script))
     import subprocess
-    out = subprocess.run(["sbatch", "--parsable", str(script)], capture_output=True, text=True, timeout=120)
+    out = subprocess.run(["sbatch", "--parsable", str(script)], capture_output=True, text=True, timeout=120,
+                         env=_submit_env())
     if out.returncode != 0:
         raise CampaignError(f"sbatch failed: {out.stderr.strip()[-300:]}")
     return out.stdout.strip().split(";")[0]
@@ -2124,23 +2135,27 @@ def checkpoint_write(study_root, doc):
 
 def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, run_cmd, job_name, score_fn=None,
                    post_cmd=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, deadline_s=None,
-                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None):
+                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None, checkpoint_key=None):
     """Run ONE generation end to end, resumably.
 
     candidates  -- list of (eval_id, params); eval_prefix (default f"gen{generation:02d}_") names them when eval_id is None
     stage_fn    -- stage_fn(study_root, eval_id, params) -> case_dir (e.g. warm_start_case + apply parameters)
     run_cmd     -- shell command run inside each case dir by the array task (e.g. "simpleFoam > log.simpleFoam 2>&1")
     post_cmd    -- shell command writing <case>/score.json (the scorer); or score_fn(case_dir) -> dict instead
-    Checkpoint protocol: {"generation", "job_id", "eval_ids", "case_dirs", "status": staged|submitted|harvested}. Call
-    again after an interruption: a "submitted" checkpoint waits on the SAME job id instead of re-staging; a
+    Checkpoint protocol: {"key", "generation", "job_id", "eval_ids", "case_dirs", "status": staged|submitted|harvested}.
+    Call again after an interruption: a "submitted" checkpoint waits on the SAME job id instead of re-staging; a
     "harvested" one returns immediately. Returns {"status", "rows", "states", "job_id"}; rows are appended to the DB.
+    `checkpoint_key` (default: the generation) names the batch in the checkpoint; give a distinct key to a batch that is
+    not an optimizer generation (a confirmation, generation None) so it never resumes another batch's job.
     """
     root = Path(study_root)
-    prefix = eval_prefix or f"gen{generation:02d}_"
+    prefix = eval_prefix or (f"gen{generation:02d}_" if isinstance(generation, int) else f"{phase}_")
+    key = generation if checkpoint_key is None else checkpoint_key
     ck = checkpoint_read(root)
-    if ck and ck.get("generation") == generation and ck.get("status") == "harvested":
+    same = bool(ck) and ck.get("key", ck.get("generation")) == key
+    if same and ck.get("status") == "harvested":
         return {"status": "harvested", "rows": ck.get("rows", []), "states": ck.get("states", {}), "job_id": ck.get("job_id")}
-    if ck and ck.get("generation") == generation and ck.get("status") == "submitted":
+    if same and ck.get("status") == "submitted":
         eval_ids, case_dirs, job_id = ck["eval_ids"], ck["case_dirs"], ck["job_id"]
         params_by_id = {e: p for e, p in zip(eval_ids, ck["params"])}
     else:
@@ -2151,7 +2166,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         script = write_array_script(root / "optimizer" / f"{job_name}.sh", case_dirs, run_cmd, job_name=job_name,
                                     post_cmd=post_cmd, **(array_kwargs or {}))
         job_id = submit_array(script, submit_fn)
-        checkpoint_write(root, {"generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
+        checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
                                 "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
@@ -2181,7 +2196,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     # no extra turn and cannot be forgotten.
     if require_sensitivity:
         check_sensitivity(rows, require_sensitivity, fidelity=fidelity)
-    checkpoint_write(root, {"generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
+    checkpoint_write(root, {"key": key, "generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
                             "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"]})
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
 
@@ -3485,6 +3500,20 @@ def _selftest():
         r3 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="x", job_name="gen00", score_fn=fake_score,
                             submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("must not resubmit")), poll_fn=fake_poll)
         check("a harvested generation is idempotent (no re-run, no duplicate rows)", r3["status"] == "harvested" and len(read_db(gr / "results_db.jsonl")) == 3)
+        r4 = run_generation(gr, None, [(None, {"c": 0.15})], fidelity="fine", stage_fn=stage, run_cmd="x", job_name="conf_a",
+                            score_fn=fake_score, submit_fn=lambda s: "5001", poll_fn=lambda j: {0: "COMPLETED"}, sleep_fn=lambda s: None,
+                            phase="confirm_periodic", eval_prefix="confirm_a_", checkpoint_key="confirm_after_gen03")
+        r5 = run_generation(gr, None, [(None, {"c": 0.25})], fidelity="fine", stage_fn=stage, run_cmd="x", job_name="conf_b",
+                            score_fn=fake_score, submit_fn=lambda s: "5002", poll_fn=lambda j: {0: "COMPLETED"}, sleep_fn=lambda s: None,
+                            phase="confirm_periodic", eval_prefix="confirm_b_", checkpoint_key="confirm_after_gen06")
+        check("two batches with generation None but distinct checkpoint keys each run their own job (no false resume)",
+              r4["job_id"] == "5001" and r5["job_id"] == "5002" and r5["rows"][0]["eval_id"] == "confirm_b_00"
+              and r5["rows"][0]["generation"] is None and len(read_db(gr / "results_db.jsonl")) == 5, (r4, r5))
+        _env = _submit_env({"PATH": "/bin", "SLURM_JOB_ID": "77", "SLURM_MEM_PER_CPU": "2G", "SLURM_CONF": "/etc/slurm.conf"})
+        check("sbatch from inside a job drops the parent's SLURM_* variables, keeps SLURM_CONF and the rest",
+              _env == {"PATH": "/bin", "SLURM_CONF": "/etc/slurm.conf"}, _env)
+        check("sbatch outside a job gets the environment unchanged",
+              _submit_env({"PATH": "/bin", "SLURM_MEM_PER_CPU": "2G"}) == {"PATH": "/bin", "SLURM_MEM_PER_CPU": "2G"})
         # --- harvest_scores: THREE outcomes. "the scorer produced nothing" is INFRASTRUCTURE, not a data point.
         hs = harvest_scores([d0])
         check("harvest_scores: a MISSING score.json is an `error` (infrastructure), not a failed evaluation",

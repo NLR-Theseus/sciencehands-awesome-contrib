@@ -115,6 +115,16 @@ LIBS = [
             ("bounds --contract <contract.json> --db <results_db.jsonl> [--out <o.json>]", "near-bound report over feasible rows"),
             ("confirm-due --contract <contract.json> --db <results_db.jsonl> [--cadence <n>]",
              "is a periodic target-fidelity confirmation due; an unchanged incumbent is not re-confirmed"),
+            ("drive <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> [--verdict <v.json>] [--baseline <b.json>] "
+             "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>]",
+             "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
+             "optimizer/drive_report.json"),
+            ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
+             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
+             "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
+            ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
+             "--contract <c> --evaluator <e> [--python <py>] [--env-line <line>]... [drive options]",
+             "write the one-task batch script that runs `drive`; its deadline is the wall time minus 10 minutes"),
         ],
         recipes="""- **Write and check the design contract:** build the fields, call `write_contract(path, ...)` (it validates
   first), then `python3 tuning_lib.py contract-check contracts/design.contract.json --baseline handoffs/h-001.request.json`.
@@ -122,8 +132,17 @@ LIBS = [
   (in the cfd-study-record skill directory).
 - **Screen:** `python3 tuning_lib.py screen --contract <c> --out phaseA_screen/design.json`, run the points, then
   `python3 tuning_lib.py identify --contract <c> --db results_db.jsonl --out identifiability_verdict.json`.
-- **Optimize:** `ask` -> run the batch -> `tell` (which also checks the stop rules) -> repeat; `bounds` reports
-  coefficients sitting on a bound; `confirm-due` says when a periodic confirmation at the target fidelity is due.
+- **Optimize (the normal path): ONE driver job per stretch.** The evaluator module (`tools/evaluator.py`:
+  `evaluator.stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `evaluator.score(case_dir)`,
+  optional `evaluator.array_kwargs(fidelity)`) is written once in the evaluator-build phase. Then `drive-script` writes the batch script,
+  submit it, wait for it, and read `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
+  `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
+  the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
+  generations. Call it again to continue: an asked generation and a submitted array resume, never re-run.
+- **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity;
+  `confirm --phase final_check --fidelity <finer mesh>` once after a single-fidelity (production mesh) campaign.
+- **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
+  `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
   `cmaes_init`; pass `fixed=` only to hold them elsewhere on purpose.
 - **Reading rows here:** `db_rows(db_path)` reads the DB in this library (in campaign_lib the reader is `read_db`).""",
@@ -131,8 +150,9 @@ LIBS = [
             ("Dependencies", ["ensure_deps", "dep_versions"]),
             ("Design contract", ["write_contract", "validate_contract"]),
             ("Screening and identifiability", ["screen_design", "identifiability"]),
-            ("CMA-ES (ask / tell)", ["cmaes_init", "cmaes_ask", "cmaes_tell", "cmaes_restart", "batch_size", "save_state",
-                                     "load_state", "state_summary"]),
+            ("CMA-ES (ask / tell)", ["init_state", "cmaes_init", "cmaes_ask", "cmaes_tell", "tell_and_stop", "cmaes_restart",
+                                     "batch_size", "save_state", "load_state", "state_summary"]),
+            ("The campaign driver", ["drive", "confirm", "drive_script", "load_evaluator"]),
             ("Results and stopping", ["db_rows", "db_append", "incumbent", "stop_check", "bound_report", "confirmation_due"]),
         ],
         skip={"main"},
@@ -379,7 +399,7 @@ def build():
         body = cfg["recipes"] if cfg else "\n".join(h for _, _, h, _ in RECORD_FILES)
         own = cfg["mod"] if cfg else None
         for mod, fn in re.findall(r"`(?:(\w+)\.)?(\w+)\(", body):
-            target = mod if mod in modules else own
+            target = mod if mod in modules else (None if mod else own)   # `evaluator.stage(` names another module
             if target and fn not in modules.get(target, set()):
                 problems.append(f"{path.relative_to(REPO)}: recipe names {target}.{fn}(), which does not exist")
         for mod, fn in re.findall(r"`(\w+_lib)\.(\w+)`", body):

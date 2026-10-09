@@ -1,7 +1,7 @@
 ---
 name: cfd-campaign-lib
 description: >
-  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design (grid/explicit, stable order), stage_generation (a VALIDATED base case per parameter set, runtime-read OpenFOAM coeff dict, ONE sbatch array from a CALLER-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), x0_from_db, stop_check (thresholds recomputed from their basis), bound_report, write_phase_result/require_phase, STATE.json, verdict_valid, migrate_legacy_db. One agent turn PER GENERATION, never per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
+  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design (grid/explicit, stable order), stage_generation (a VALIDATED base case per parameter set, runtime-read OpenFOAM coeff dict, ONE sbatch array from a CALLER-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), x0_from_db, stop_check (thresholds recomputed from their basis), bound_report, write_phase_result/require_phase, STATE.json, verdict_valid, migrate_legacy_db. Generations run as code (tuning_lib drive), never a turn per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
 triggers: ["/cfd-campaign-lib", "campaign_lib", "results_db", "incumbent", "stop_check", "bound_report", "phase_result", "STATE.json"]
 version: 1.1.0
 ---
@@ -14,8 +14,8 @@ When a task needs **more than a handful of cases of the SAME validated setup**, 
 run one hard case. One from-scratch case cost **159 LLM turns** in one run. A thousand evaluations at that rate
 is tens of thousands of dollars of reasoning to do arithmetic a loop does for free.
 
-So: **the agent's turns are spent ONCE on design and validation, and then ONE turn PER GENERATION — never per
-case.** `campaign_lib.py` is the deterministic part. Import it or run it; do not write your own staging,
+So: **the agent's turns are spent ONCE on design and validation; the generations then run as code, one
+driver job per stretch (`tuning_lib.py drive`) — never a turn per case, and not a turn per generation.** `campaign_lib.py` is the deterministic part. Import it or run it; do not write your own staging,
 array-script, harvest or objective code. Two campaigns that re-derived their own loops are not comparable.
 
 ## When this skill applies — and when it does NOT

@@ -1069,6 +1069,322 @@ def _screen_traj_count(contract):
     return n_cases // (k + 1)
 
 
+# ============================================================================ the campaign driver
+# The loop is code. One call runs a STRETCH of generations on the cluster: [a scheduled confirmation when one is due]
+# -> ask -> campaign_lib.run_generation (stage, ONE job array, wait, harvest, db_append) -> tell -> stop rules ->
+# phases/optimize_genNN_result.json, until a stop rule fires, `max_generations` ran, or the deadline passes. Every
+# step is resumable from files: the ask/tell state (an asked generation is re-asked identically) and run_generation's
+# checkpoint (a submitted array is waited on, never re-submitted). A model turn per generation did the same work for
+# ~$4-6 a generation on #228.
+DRIVE_STATE = "optimizer/cmaes_state.pkl"
+DRIVE_REPORT = "optimizer/drive_report.json"
+
+
+def load_evaluator(evaluator):
+    """The study's evaluator: the path of a module (tools/evaluator.py) or an object with the same attributes.
+
+    stage(study_root, eval_id, params, fidelity) -> case dir    stage ONE evaluation's case (required)
+    RUN_CMD                                                     shell command each array task runs in its case dir (required)
+    POST_CMD  or  score(case_dir) -> {objective, feasible, status}
+                                                                the scorer: a shell command writing score.json, or an
+                                                                in-process function (one of the two is required)
+    array_kwargs(fidelity) -> dict  or  ARRAY_KWARGS            campaign_lib.write_array_script options per fidelity
+                                                                (account, partition, time_limit, cpus_per_task, env_lines)
+    JOB_PREFIX                                                  job-name prefix (default "opt")
+    """
+    ev = evaluator
+    if isinstance(evaluator, (str, Path)):
+        p = Path(evaluator)
+        if not p.is_file():
+            raise TuningError(f"evaluator module not found: {p}")
+        spec = importlib.util.spec_from_file_location(f"study_evaluator_{abs(hash(str(p.resolve())))}", p)
+        ev = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ev)
+    problems = []
+    if not callable(getattr(ev, "stage", None)):
+        problems.append("stage(study_root, eval_id, params, fidelity) -> case_dir")
+    if not str(getattr(ev, "RUN_CMD", "") or "").strip():
+        problems.append("RUN_CMD (the shell command run in each case dir)")
+    if not (str(getattr(ev, "POST_CMD", "") or "").strip() or callable(getattr(ev, "score", None))):
+        problems.append("POST_CMD (a shell scorer writing score.json) or score(case_dir)")
+    if problems:
+        raise TuningError(f"evaluator lacks {problems}")
+    return ev
+
+
+def _params_equal(a, b):
+    """True when every parameter of `a` is in `b` with the same value (b may carry extra keys)."""
+    a, b = a or {}, b or {}
+    try:
+        return bool(a) and all(k in b and abs(float(b[k]) - float(a[k])) <= 1e-9 * max(1.0, abs(float(a[k]))) for k in a)
+    except (TypeError, ValueError):
+        return False
+
+
+def init_state(contract, rows, *, verdict=None, array_width=None, x0="db_best"):
+    """A fresh ask/tell state from the contract and the DB. Free parameters = the contract's minus optimizer.fixed and
+    the identifiability verdict's fixed_not_identifiable; x0 = the DB incumbent at the screen fidelity (the nominal
+    only with x0="nominal"); popsize = optimizer.popsize or batch_size; seed = optimizer.seed or screen.seed."""
+    c = contract
+    opt, params = c["optimizer"], c["parameters"]
+    fixed_names = set(opt.get("fixed") or [])
+    if verdict:
+        v = _load_json(verdict) if isinstance(verdict, (str, Path)) else verdict
+        fixed_names |= set((v or {}).get("fixed_not_identifiable") or [])
+    free = [n for n in params if n not in fixed_names]
+    if not free:
+        raise TuningError("no free parameters left after fixing the non-identifiable ones")
+    screen_fid = opt.get("screen_fidelity")
+    inc = incumbent(rows, screen_fid)
+    if inc is None:
+        if x0 != "nominal":
+            raise TuningError(f"results_db has no feasible row at fidelity {screen_fid!r}; run the screen "
+                              f"first (x0 = db_best) or pass --x0 nominal explicitly")
+        start = {n: params[n]["nominal"] for n in params}
+    else:
+        start = {n: float((inc.get("params") or {}).get(n, params[n]["nominal"])) for n in params}
+    popsize = int(opt.get("popsize") or batch_size(len(free), array_width))
+    seed = int(opt.get("seed", c["screen"]["seed"]))
+    state = cmaes_init(c, start, {n: params[n]["bounds"] for n in free}, popsize, seed,
+                       sigma0=float(opt.get("sigma0", DEFAULT_SIGMA0)), fidelity=screen_fid)
+    state["x0_eval_id"] = inc["eval_id"] if inc else "nominal"
+    return state
+
+
+def tell_and_stop(state, rows, contract=None, baseline=None, array_width=None):
+    """cmaes_tell, then the contract's stop rules: a stall restarts the strategy, a stop is written into the state.
+    Returns the stop_check result, or None without a contract."""
+    cmaes_tell(state, rows)
+    if contract is None:
+        return None
+    sc = stop_check(contract, rows, state=state, baseline=baseline)
+    if sc["action"] == "restart":
+        cmaes_restart(state, array_width)
+        sc["restart_applied"] = state["restarts"][-1]
+    elif sc["stop"]:
+        state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+    return sc
+
+
+def _run_batch(cl, root, ev, *, generation, candidates, fidelity, phase, key, job_name, deadline_s, hooks):
+    post = str(getattr(ev, "POST_CMD", "") or "").strip() or None
+    fn = getattr(ev, "array_kwargs", None)
+    kw = fn(fidelity) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
+    return cl.run_generation(root, generation, candidates, fidelity=fidelity,
+                             stage_fn=lambda r, e, p: ev.stage(r, e, p, fidelity), run_cmd=ev.RUN_CMD, post_cmd=post,
+                             score_fn=None if post else getattr(ev, "score", None), job_name=job_name,
+                             array_kwargs=dict(kw or {}), phase=phase, checkpoint_key=key, deadline_s=deadline_s, **hooks)
+
+
+def _next_step(contract, status):
+    opt = contract.get("optimizer") or {}
+    sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
+    cf = (contract.get("confirmation") or {}).get("fidelity")
+    if status != "stopped":
+        return "drive again: the state and the checkpoint resume where this call stopped"
+    if sf and tf and sf != tf:
+        return f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})"
+    if cf and cf != tf:
+        return f"final check: tuning_lib.py confirm --phase final_check --fidelity {cf} (once, on the finer mesh)"
+    return "CONFIRM as the contract's confirmation block says"
+
+
+def _cl_required(what):
+    cl = _campaign_lib()
+    if cl is None or not hasattr(cl, "run_generation") or not hasattr(cl, "record_phase_from_db"):
+        raise TuningError(f"{what} needs campaign_lib (run_generation, record_phase_from_db) next to tuning_lib")
+    return cl
+
+
+def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, verdict=None, array_width=None,
+          max_generations=None, deadline_s=None, producer="cfd_worker", submit_fn=None, poll_fn=None, sleep_fn=None,
+          interval_s=60, clock=None):
+    """Run optimizer generations as code until a stop rule fires, `max_generations` ran in this call, or `deadline_s`
+    passes. Writes optimizer/drive_report.json and returns it: status stopped | stretch_done | deadline | pending,
+    the generations run, the confirmations, the stop, the incumbents and the next step. Call it again to continue.
+    `submit_fn`, `poll_fn`, `sleep_fn` and `clock` are injected by tests; on a cluster they are sbatch, sacct, sleep."""
+    import time as _time
+    clock = clock or _time.time
+    t0 = clock()
+    cl = _cl_required("drive")
+    root = Path(study_root)
+    c = validate_contract(contract)
+    ev = load_evaluator(evaluator)
+    db = root / "results_db.jsonl"
+    sp = Path(state_path) if state_path else root / DRIVE_STATE
+    hooks = {"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn, "interval_s": interval_s}
+    read = lambda: db_rows(db) if db.is_file() else []  # noqa: E731
+    opt = c["optimizer"]
+    sf = opt.get("screen_fidelity")
+    tf = opt.get("target_fidelity") or (c.get("confirmation") or {}).get("fidelity")
+    if sp.exists():
+        state = load_state(sp)
+    else:
+        state = init_state(c, read(), verdict=verdict, array_width=array_width)
+        sc0 = stop_check(c, read(), state=state, baseline=baseline)      # the screen alone may already meet a rule
+        if sc0["stop"]:
+            state["stop_reason"] = f"{sc0['rule_id']}: {sc0['reason']}"
+        save_state(state, sp)
+    prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
+    report = {"schema": SCHEMA_VERSION, "producer": "tuning_lib.drive", "library_version": __version__,
+              "started_at": _now(), "study_root": str(root), "state": str(sp), "db": str(db),
+              "generations": [], "confirmations": [], "pending_job": None, "stop": None}
+    remaining = lambda: None if deadline_s is None else deadline_s - (clock() - t0)  # noqa: E731
+    for h in state["history"]:            # a crash between tell and the phase file: write the missing file now
+        if not cl.phase_result_path(root, f"optimize_gen{int(h['generation']):02d}").is_file():
+            cl.record_phase_from_db(root, "optimize", generation=h["generation"], producer=producer, contract=c)
+    status, ran, last = None, 0, None
+    while True:
+        if state.get("stop_reason"):
+            status = "stopped"
+            break
+        rem = remaining()
+        if rem is not None and rem <= 0:
+            status = "deadline"
+            break
+        if not state["pending"]:          # a scheduled confirmation runs between generations, never inside one,
+            #                               and before a stretch ends at a cadence point
+            rows = read()
+            due = confirmation_due(c, rows)
+            if due["due"]:
+                n = int(due["generations_done"])
+                inc = incumbent(rows, sf)
+                res = _run_batch(cl, root, ev, generation=None, candidates=[(f"confirm_g{n:02d}_00", dict(inc["params"]))],
+                                 fidelity=tf, phase="confirm_periodic", key=f"confirm_after_gen{n:02d}",
+                                 job_name=f"{prefix}_conf{n:02d}", deadline_s=remaining(), hooks=hooks)
+                if res["status"] == "pending":
+                    status, report["pending_job"] = "pending", res["job_id"]
+                    break
+                cl.record_phase_from_db(root, "confirm_periodic", producer=producer, contract=c)
+                report["confirmations"].append({"after_generation": n, "fidelity": tf, "job_id": res["job_id"],
+                                                "of": inc.get("eval_id"), "rows": [_row_summary(r) for r in res["rows"]]})
+                sc = stop_check(c, read(), state=state, baseline=baseline)   # a rule at the target fidelity may now hold
+                if sc["stop"]:
+                    state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+                    save_state(state, sp)
+                    last = sc
+                continue
+        if max_generations is not None and ran >= int(max_generations):
+            status = "stretch_done"
+            break
+        cands = cmaes_ask(state)
+        save_state(state, sp)
+        g = int(cands[0]["generation"])
+        res = _run_batch(cl, root, ev, generation=g, candidates=[(x["eval_id"], x["params"]) for x in cands],
+                         fidelity=state["fidelity"], phase="optimize", key=g, job_name=f"{prefix}_g{g:02d}",
+                         deadline_s=remaining(), hooks=hooks)
+        if res["status"] == "pending":
+            status, report["pending_job"] = "pending", res["job_id"]
+            break
+        last = tell_and_stop(state, read(), c, baseline=baseline, array_width=array_width)
+        save_state(state, sp)
+        cl.record_phase_from_db(root, "optimize", generation=g, producer=producer, contract=c)
+        h = state["history"][-1]
+        report["generations"].append({"generation": g, "job_id": res["job_id"], "n": h["n"], "n_feasible": h["n_feasible"],
+                                      "gen_best": h["gen_best_obj"], "gen_best_eval_id": h["gen_best_eval_id"],
+                                      "improved": h["improved"], "stop_action": last["action"],
+                                      "stop_rule": last.get("rule_id")})
+        ran += 1
+    rows = read()
+    if state.get("stop_reason"):
+        report["stop"] = ({k: last.get(k) for k in ("rule_id", "reason", "provisional", "action")}
+                          if last and last.get("stop") else {"reason": state["stop_reason"]})
+    report.update({"status": status, "ended_at": _now(), "generations_run": ran,
+                   "generations_total": int(state["generation"]),
+                   "incumbent": {str(sf): _row_summary(incumbent(rows, sf)),
+                                 **({str(tf): _row_summary(incumbent(rows, tf))} if tf and tf != sf else {})},
+                   "next": _next_step(c, status)})
+    out = root / DRIVE_REPORT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(report, indent=2) + "\n")
+    os.replace(tmp, out)
+    return report
+
+
+def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_fidelity=None, producer="cfd_worker",
+            deadline_s=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60):
+    """Run the incumbent at `from_fidelity` (default the screen fidelity), and up to top_k - 1 runners-up with
+    different parameters, ONCE at `fidelity` as phase `phase`: `confirm` at the target fidelity after a provisional
+    stop, `final_check` on the finer mesh after a single-fidelity campaign. A point already evaluated at `fidelity` is
+    not run again. Writes the rows and phases/<phase>_result.json; returns what was run and the incumbent there."""
+    cl = _cl_required("confirm")
+    root = Path(study_root)
+    c = validate_contract(contract)
+    ev = load_evaluator(evaluator)
+    db = root / "results_db.jsonl"
+    rows = db_rows(db) if db.is_file() else []
+    src = from_fidelity or c["optimizer"].get("screen_fidelity")
+    ranked = sorted((r for r in _latest_rows(rows).values() if _is_feasible(r) and r.get("fidelity") == src),
+                    key=lambda r: float(r["objective"]))
+    picks = []
+    for r in ranked:
+        if not any(_params_equal(p, r.get("params")) for p in picks):
+            picks.append(dict(r["params"]))
+        if len(picks) >= int(top_k):
+            break
+    if not picks:
+        raise TuningError(f"no feasible results_db row at fidelity {src!r} to confirm")
+    done = lambda p: any(r.get("fidelity") == fidelity and _params_equal(p, r.get("params")) for r in rows)  # noqa: E731
+    todo = [p for p in picks if not done(p)]
+    job = None
+    if todo:
+        n0 = sum(1 for r in rows if r.get("phase") == phase)
+        res = _run_batch(cl, root, ev, generation=None,
+                         candidates=[(f"{phase}_{n0 + i:02d}", p) for i, p in enumerate(todo)], fidelity=fidelity,
+                         phase=phase, key=f"{phase}@{fidelity}#{n0}",
+                         job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_{phase}", deadline_s=deadline_s,
+                         hooks={"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn, "interval_s": interval_s})
+        if res["status"] == "pending":
+            return {"status": "pending", "job_id": res["job_id"], "phase": phase, "fidelity": fidelity}
+        job = res["job_id"]
+    cl.record_phase_from_db(root, phase, producer=producer, contract=c)
+    rows = db_rows(db)
+    return {"status": "done", "phase": phase, "fidelity": fidelity, "from_fidelity": src, "job_id": job,
+            "already_done": len(picks) - len(todo),
+            "points": [{"params": p, "rows": [_row_summary(r) for r in rows
+                                              if r.get("fidelity") == fidelity and _params_equal(p, r.get("params"))]}
+                       for p in picks],
+            "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
+
+
+def _minutes(time_limit):
+    m = re.fullmatch(r"\s*(?:(\d+)-)?(\d+):(\d{2})(?::(\d{2}))?\s*", str(time_limit))
+    if m:
+        d, a, b, s = m.groups()
+        # HH:MM:SS, D-HH:MM(:SS); a bare MM:SS has no hours, which no stretch uses
+        return int(d or 0) * 1440 + int(a) * 60 + int(b) + (int(s) // 60 if s else 0)
+    if re.fullmatch(r"\s*\d+\s*", str(time_limit)):
+        return int(time_limit)
+    raise TuningError(f"time limit {time_limit!r} is not HH:MM:SS, D-HH:MM:SS or minutes")
+
+
+def drive_script(path, study_root, *, site, time_limit, drive_args=(), python="python3", env_lines=(),
+                 job_name="sh_drive", lib=None):
+    """Write the ONE batch script that runs `tuning_lib.py drive` for a stretch. One task and no MPI: the driver only
+    stages, submits each generation's array, waits and does the arithmetic. Its deadline is the wall time minus 10
+    minutes, so optimizer/drive_report.json is written before the scheduler stops the job."""
+    import shlex
+    cl = _campaign_lib()
+    if cl is None:
+        raise TuningError("drive_script needs campaign_lib next to tuning_lib")
+    if isinstance(site, dict) and isinstance(site.get("plan"), dict):
+        site = site["plan"].get("environment") or {}
+    deadline = max(5, _minutes(time_limit) - 10)
+    root = Path(study_root).resolve()
+    lines = ["#!/usr/bin/env bash"]
+    lines += cl.sbatch_directives(site, job_name=job_name, ntasks=1, time_limit=time_limit,
+                                  output=str(root / "optimizer" / "drive_%j.out"))
+    lines += ["set -uo pipefail", *cl.site_env_lines(site), *[str(x) for x in env_lines], f'cd "{root}" || exit 2',
+              f'{python} "{Path(lib or __file__).resolve()}" drive "{root}" --deadline-min {deadline} '
+              + " ".join(shlex.quote(str(a)) for a in drive_args)]
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(lines) + "\n")
+    os.chmod(p, 0o755)
+    return {"script": str(p), "deadline_min": deadline, "time_limit": str(time_limit)}
+
+
 # ============================================================================ CLI
 def _load_json(path):
     return json.loads(Path(path).read_text())
@@ -1122,27 +1438,7 @@ def _cli_ask(a):
     if Path(a.state).exists():
         state = load_state(a.state)
     else:
-        opt, params = c["optimizer"], c["parameters"]
-        fixed_names = set(opt.get("fixed") or [])
-        if a.verdict:
-            fixed_names |= set(_load_json(a.verdict).get("fixed_not_identifiable") or [])
-        free = [n for n in params if n not in fixed_names]
-        if not free:
-            raise TuningError("no free parameters left after fixing the non-identifiable ones")
-        screen_fid = opt.get("screen_fidelity")
-        inc = incumbent(rows, screen_fid)
-        if inc is None:
-            if a.x0 != "nominal":
-                raise TuningError(f"results_db has no feasible row at fidelity {screen_fid!r}; run the screen "
-                                  f"first (x0 = db_best) or pass --x0 nominal explicitly")
-            x0 = {n: params[n]["nominal"] for n in params}
-        else:
-            x0 = {n: float((inc.get("params") or {}).get(n, params[n]["nominal"])) for n in params}
-        popsize = int(opt.get("popsize") or batch_size(len(free), a.array_width))
-        seed = int(opt.get("seed", c["screen"]["seed"]))
-        state = cmaes_init(c, x0, {n: params[n]["bounds"] for n in free}, popsize, seed,
-                           sigma0=float(opt.get("sigma0", DEFAULT_SIGMA0)), fidelity=screen_fid)
-        state["x0_eval_id"] = inc["eval_id"] if inc else "nominal"
+        state = init_state(c, rows, verdict=a.verdict, array_width=a.array_width, x0=a.x0)
     cands = cmaes_ask(state)
     saved = save_state(state, a.state)
     _emit({"generation": cands[0]["generation"], "n": len(cands), "popsize": state["popsize"],
@@ -1154,19 +1450,12 @@ def _cli_tell(a):
     state = load_state(a.state)
     rows = db_rows(a.db)
     c = validate_contract(a.contract) if a.contract else None
-    baseline = _load_baseline(a.baseline)
     g = state["generation"]
-    cmaes_tell(state, rows)
+    sc = tell_and_stop(state, rows, c, baseline=_load_baseline(a.baseline), array_width=a.array_width)
     res = {"generation_told": g, "next_generation": state["generation"], **state["history"][-1],
            "optimizer_incumbent": {"eval_id": state["incumbent_eval_id"], "objective": state["incumbent_obj"]},
            "db_incumbent": _row_summary(incumbent(rows, state["fidelity"]))}
-    if c is not None:
-        sc = stop_check(c, rows, state=state, baseline=baseline)
-        if sc["action"] == "restart":
-            cmaes_restart(state, a.array_width)
-            sc["restart_applied"] = state["restarts"][-1]
-        elif sc["stop"]:
-            state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+    if sc is not None:
         res["stop"] = sc
     saved = save_state(state, a.state)
     res.update(saved)
@@ -1220,6 +1509,45 @@ def main(argv=None):
     p = sub.add_parser("confirm-due", help="is a periodic target-fidelity confirmation due (skips an unchanged incumbent)")
     p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--cadence", type=int)
     p.set_defaults(fn=lambda a: _emit(confirmation_due(validate_contract(a.contract), db_rows(a.db), cadence=a.cadence)))
+    p = sub.add_parser("drive", help="run optimizer generations as code (ask, array, harvest, tell, stop, phase files) for a stretch")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True)
+    p.add_argument("--evaluator", required=True, help="tools/evaluator.py: stage(), RUN_CMD, POST_CMD or score()")
+    p.add_argument("--state", help=f"ask/tell state (default STUDY_ROOT/{DRIVE_STATE})"); p.add_argument("--baseline")
+    p.add_argument("--verdict", help="identifiability_verdict.json, used when the state is created")
+    p.add_argument("--array-width", type=int); p.add_argument("--max-generations", type=int)
+    p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
+    p.add_argument("--producer", default="cfd_worker")
+    p.set_defaults(fn=lambda a: _emit(drive(a.study_root, a.contract, a.evaluator, state_path=a.state,
+                                            baseline=_load_baseline(a.baseline), verdict=a.verdict, array_width=a.array_width,
+                                            max_generations=a.max_generations, producer=a.producer, interval_s=a.poll_s,
+                                            deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+    p = sub.add_parser("confirm", help="run the incumbent (+ runners-up) once at a fidelity: confirm or final_check")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--phase", required=True, help="confirm | final_check"); p.add_argument("--fidelity", required=True)
+    p.add_argument("--top-k", type=int, default=1); p.add_argument("--from-fidelity")
+    p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
+    p.add_argument("--producer", default="cfd_worker")
+    p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, a.contract, a.evaluator, phase=a.phase, fidelity=a.fidelity,
+                                              top_k=a.top_k, from_fidelity=a.from_fidelity, producer=a.producer,
+                                              interval_s=a.poll_s,
+                                              deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+    p = sub.add_parser("drive-script", help="write the one-task batch script that runs `drive` for a stretch")
+    p.add_argument("study_root"); p.add_argument("--site", required=True, help="site facts JSON, or the run manifest (plan.environment)")
+    p.add_argument("--time", required=True, help="wall time HH:MM:SS; the driver stops 10 minutes before it")
+    p.add_argument("--out", required=True); p.add_argument("--python", default="python3")
+    p.add_argument("--env-line", action="append", default=[], help="a line run before the driver (e.g. activate the venv)")
+    p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--state"); p.add_argument("--baseline"); p.add_argument("--verdict")
+    p.add_argument("--array-width", type=int); p.add_argument("--max-generations", type=int)
+    def _cli_drive_script(a):
+        args = ["--contract", a.contract, "--evaluator", a.evaluator]
+        for flag, val in (("--state", a.state), ("--baseline", a.baseline), ("--verdict", a.verdict),
+                          ("--array-width", a.array_width), ("--max-generations", a.max_generations)):
+            if val is not None:
+                args += [flag, str(val)]
+        _emit(drive_script(a.out, a.study_root, site=_load_json(a.site), time_limit=a.time, drive_args=args,
+                           python=a.python, env_lines=a.env_line))
+    p.set_defaults(fn=_cli_drive_script)
     p = sub.add_parser("contract-check", help="validate a design.contract.json")
     p.add_argument("contract"); p.add_argument("--baseline"); p.set_defaults(fn=_cli_contract_check)
     a = ap.parse_args(argv)
@@ -1530,6 +1858,146 @@ def _selftest():
         check(nextA == nextB and nextA[0]["generation"] == 1, "after tell, save/load reproduces the NEXT ask")
         check(cmaes_ask(sA) == nextA, "re-asking a pending generation returns the same candidates (idempotent resume)")
         check(nextA[0]["eval_id"] == "optimize_gen01_00", "eval_ids are optimize_genGG_II")
+
+        # ---- the campaign driver: the same campaign as the hand loop, run as code ---------------
+        class _Ev:                                          # a fake evaluator: params.json in, the planted objective out
+            RUN_CMD, JOB_PREFIX = "true", "t"
+
+            def __init__(self, fn, fine_factor=1.01):
+                self.fn, self.ff = fn, fine_factor
+
+            def stage(self, root, eid, prm, fidelity):
+                d = Path(root) / "runs" / eid
+                d.mkdir(parents=True, exist_ok=True)
+                (d / "in.json").write_text(json.dumps({"params": prm, "fidelity": fidelity}))
+                return str(d)
+
+            def score(self, case_dir):
+                d = json.loads((Path(case_dir) / "in.json").read_text())
+                return {"objective": self.fn(d["params"]) * (self.ff if d["fidelity"] == "fine" else 1.0),
+                        "feasible": True, "status": "ok"}
+
+        jobs = {"next": 7000, "n": {}, "submits": 0}
+
+        def f_submit(script):
+            jobs["next"] += 1; jobs["submits"] += 1
+            jobs["n"][str(jobs["next"])] = int(re.search(r"--array=0-(\d+)", Path(script).read_text()).group(1)) + 1
+            return str(jobs["next"])
+
+        def f_poll(jid):
+            return {i: "COMPLETED" for i in range(jobs["n"][str(jid)])}
+
+        hooks = dict(submit_fn=f_submit, poll_fn=f_poll, sleep_fn=lambda s: None)
+        verdict = {"fixed_not_identifiable": [n for n in names if n not in free]}
+
+        def new_study(tag):
+            r = td / tag
+            (r / "optimizer").mkdir(parents=True)
+            db_append(r / "results_db.jsonl", {"eval_id": "anchor_nominal", "phase": "anchor", "generation": None,
+                                               "fidelity": "coarse", "params": x0, "objective": planted_quadratic(x0),
+                                               "feasible": True, "status": "converged"})
+            return r
+
+        _, ref_trace, ref_db, _ = run_campaign(cq, "drive_ref", planted_quadratic)
+        ref = {r["eval_id"]: r for r in db_rows(ref_db) if r["phase"] == "optimize"}
+        ds = new_study("drive_a")
+        rep = drive(ds, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, **hooks)
+        got = {r["eval_id"]: r for r in db_rows(ds / "results_db.jsonl") if r["phase"] == "optimize"}
+        check(rep["status"] == "stopped" and rep["stop"]["rule_id"] == "STOP-A" and rep["generations_run"] == len(ref_trace),
+              f"drive runs the campaign to the same stop as the hand loop (STOP-A after {len(ref_trace)} generations)")
+        check(set(got) == set(ref) and all(_params_equal(ref[e]["params"], got[e]["params"])
+                                           and abs(ref[e]["objective"] - got[e]["objective"]) < 1e-15 for e in ref),
+              "drive writes exactly the hand loop's results_db: same eval_ids, parameters and objectives (same seed)")
+        check(all(cl_phase.is_file() for cl_phase in (ds / "phases" / f"optimize_gen{g:02d}_result.json" for g in range(len(ref_trace)))),
+              "drive writes phases/optimize_genNN_result.json for every generation")
+        check(jobs["submits"] == len(ref_trace) and rep["incumbent"]["coarse"]["eval_id"] == ref_trace[-1]["db_inc"]["eval_id"],
+              "one array per generation; the report's incumbent is the DB incumbent")
+        check("CONFIRM" in rep["next"] and "--fidelity fine" in rep["next"],
+              "a stop decided at the screen fidelity points the lead at CONFIRM at the target fidelity")
+        check(json.loads((ds / DRIVE_REPORT).read_text())["status"] == "stopped", "optimizer/drive_report.json is on disk")
+        n_sub = jobs["submits"]
+        rep2 = drive(ds, cq, _Ev(planted_quadratic), baseline=base_q, **hooks)
+        check(rep2["status"] == "stopped" and rep2["generations_run"] == 0 and jobs["submits"] == n_sub,
+              "drive on a stopped study does nothing and says so")
+
+        # stretches, a deadline mid-generation, and a resume that waits on the SAME job
+        ds_b = new_study("drive_b")
+        r1 = drive(ds_b, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12,
+                   max_generations=2, **hooks)
+        check(r1["status"] == "stretch_done" and r1["generations_run"] == 2 and r1["next"].startswith("drive again"),
+              "max_generations ends a stretch after 2 generations")
+        tick = {"t": 0.0}
+
+        def f_clock():
+            tick["t"] += 0.75
+            return tick["t"]
+        r2 = drive(ds_b, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, deadline_s=1.0, clock=f_clock,
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None)
+        check(r2["status"] == "pending" and r2["pending_job"] == str(jobs["next"]) and r2["generations_run"] == 0,
+              "a deadline while the array runs ends the call 'pending' with the job id")
+        r3 = drive(ds_b, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12,
+                   submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("resubmitted")) if "g02" in Path(s).name else f_submit(s),
+                   poll_fn=f_poll, sleep_fn=lambda s: None)
+        got_b = {r["eval_id"]: r for r in db_rows(ds_b / "results_db.jsonl") if r["phase"] == "optimize"}
+        check(r3["status"] == "stopped" and set(got_b) == set(ref)
+              and all(abs(ref[e]["objective"] - got_b[e]["objective"]) < 1e-15 for e in ref),
+              "stretch + deadline + resume reach the same DB as one uninterrupted run, with no resubmission")
+
+        # a scheduled confirmation runs between generations, once per new incumbent
+        c_pc = json.loads(json.dumps(cq)); c_pc["optimizer"]["periodic_fine_confirmation"] = {"cadence_generations": 2}
+        ds_c = new_study("drive_c")
+        rc_ = drive(ds_c, c_pc, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12,
+                    max_generations=4, **hooks)
+        conf = [r for r in db_rows(ds_c / "results_db.jsonl") if r["phase"] == "confirm_periodic"]
+        check(len(rc_["confirmations"]) == 2 and [x["after_generation"] for x in rc_["confirmations"]] == [2, 4][:len(rc_["confirmations"])]
+              and len(conf) == len(rc_["confirmations"]) and all(r["fidelity"] == "fine" and r["generation"] is None for r in conf)
+              and (ds_c / "phases" / "confirm_periodic_result.json").is_file(),
+              "periodic confirmations run at the target fidelity after generations 2 and 4, with their phase file")
+        inc2 = rc_["confirmations"][0]["of"]
+        check(any(r["eval_id"] == inc2 for r in db_rows(ds_c / "results_db.jsonl")) and rc_["generations_run"] == 4,
+              "the confirmation is of the DB incumbent at that point; the stretch still ran its 4 generations")
+
+        # single fidelity (the production mesh): no periodic confirmation, the next step is the final check
+        c_sf = json.loads(json.dumps(c_pc)); c_sf["optimizer"]["target_fidelity"] = "coarse"
+        ds_d = new_study("drive_d")
+        rd = drive(ds_d, c_sf, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, **hooks)
+        check(rd["status"] == "stopped" and not rd["confirmations"]
+              and not any(r["fidelity"] == "fine" for r in db_rows(ds_d / "results_db.jsonl"))
+              and "final check" in rd["next"] and "--fidelity fine" in rd["next"],
+              "single-fidelity: no periodic confirmation; the next step is the final check once on the finer mesh")
+        fc = confirm(ds_d, c_sf, _Ev(planted_quadratic), phase="final_check", fidelity="fine", **hooks)
+        fr = [r for r in db_rows(ds_d / "results_db.jsonl") if r["phase"] == "final_check"]
+        check(fc["status"] == "done" and len(fr) == 1 and fr[0]["eval_id"] == "final_check_00" and fr[0]["fidelity"] == "fine"
+              and _params_equal(incumbent(db_rows(ds_d / "results_db.jsonl"), "coarse")["params"], fr[0]["params"])
+              and (ds_d / "phases" / "final_check_result.json").is_file(),
+              "confirm runs the incumbent once on the finer mesh as phase final_check, with its phase file")
+        n_sub = jobs["submits"]
+        fc2 = confirm(ds_d, c_sf, _Ev(planted_quadratic), phase="final_check", fidelity="fine", **hooks)
+        check(fc2["already_done"] == 1 and jobs["submits"] == n_sub
+              and len([r for r in db_rows(ds_d / "results_db.jsonl") if r["phase"] == "final_check"]) == 1,
+              "confirm is idempotent: a point already run at that fidelity is not run again")
+        fc3 = confirm(ds, cq, _Ev(planted_quadratic), phase="confirm", fidelity="fine", top_k=2, **hooks)
+        check(fc3["status"] == "done" and len(fc3["points"]) == 2 and not _params_equal(fc3["points"][0]["params"], fc3["points"][1]["params"]),
+              "confirm --top-k 2 runs the incumbent and the best runner-up with different parameters")
+
+        # the evaluator contract, the module form, and the driver's batch script
+        class _NoRun:
+            def stage(self, *a):
+                return ""
+        raises(lambda: load_evaluator(_NoRun()), "an evaluator without RUN_CMD and a scorer is refused")
+        evp = td / "evaluator.py"
+        evp.write_text("RUN_CMD = 'simpleFoam > log.simpleFoam 2>&1'\nPOST_CMD = 'python3 score.py'\n"
+                       "def stage(study_root, eval_id, params, fidelity):\n    return str(study_root)\n")
+        check(load_evaluator(evp).POST_CMD == "python3 score.py", "load_evaluator imports tools/evaluator.py")
+        ds_s = drive_script(td / "optimizer" / "drive.sh", td, site={"account": "acct1", "partition": "shared"},
+                            time_limit="02:00:00", drive_args=["--contract", "c.json", "--evaluator", "tools/evaluator.py"],
+                            env_lines=["source venv/bin/activate"])
+        txt = Path(ds_s["script"]).read_text()
+        check(ds_s["deadline_min"] == 110 and "#SBATCH --ntasks=1" in txt and "#SBATCH --account=acct1" in txt
+              and "--deadline-min 110 --contract c.json --evaluator tools/evaluator.py" in txt
+              and "source venv/bin/activate" in txt and "#SBATCH --time=02:00:00" in txt,
+              "drive_script: one task, the site's account/partition, deadline = wall time - 10 min, the env line")
+        check(_minutes("1-00:30:00") == 1470 and _minutes("90") == 90, "wall times parse (D-HH:MM:SS, minutes)")
 
         # ---- CLI round trip -----------------------------------------------------------------------
         import io, contextlib

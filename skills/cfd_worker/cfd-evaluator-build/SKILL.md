@@ -6,8 +6,8 @@ description: >
   compiled solver serves every evaluation; write `extract_fn` on top of cfd-postprocess-lib, never fresh numerics;
   declare the objective per the plan's campaign block; wire it to cfd-campaign-lib) and the ONE non-negotiable gate:
   the ANCHOR CHECK — at parameters whose answer is already known, does the evaluator return that answer? Until it
-  does, you have a fast way to generate wrong numbers. Then runs the campaign ONE TURN PER GENERATION (never per
-  case): stage, submit the array, poll, harvest, aggregate, record, repeat. Use when the architect's plan is MODE E
+  does, you have a fast way to generate wrong numbers. Then runs the campaign as ONE driver job per stretch
+  (tuning_lib drive), never a turn per case or per generation. Use when the architect's plan is MODE E
   (CAMPAIGN) — a parametric sweep, a calibration, or a closure-coefficient search over a base case that is already
   validated. Do NOT use it to build a case from scratch.
 triggers: ["/cfd-evaluator-build", "evaluator", "build evaluator", "campaign", "calibration", "coefficient search", "iterative search", "mode e", "anchor check", "generation loop", "many evaluations"]
@@ -24,7 +24,8 @@ evaluator(parameters: dict) -> {objective: float, per_case: [...], status, prove
 
 Deterministic. Same parameters in, same number out. **No LLM inside it** — that is the whole point: one
 from-scratch case cost 159 LLM turns, so a 1000-evaluation campaign that reasons per case cannot be afforded.
-Your turns go into building and proving this once, then **one turn per generation**.
+Your turns go into building and proving this once; then the generations run as code, **one driver job per
+stretch**.
 
 ## Precondition — refuse if it is not met
 **The base case must already be validated**, with a known answer for at least one quantity you will measure. If the
@@ -78,7 +79,22 @@ If it fails, the fault is in your evaluator, not the physics — wrong sample fi
 normalization, wrong `sep_hint`, stale results harvested from the template. Fix it and re-check. **Do not proceed
 on a failed anchor and do not widen `tol_frac` to make it pass** — that is how a broken ruler gets blessed.
 
-## Step 4 — the generation loop, ONE TURN PER GENERATION
+## Step 4 — package the evaluator; the driver runs the generations
+Write the evaluator ONCE as `tools/evaluator.py`; `tuning_lib.py drive` imports it and loops on the cluster:
+```python
+# tools/evaluator.py -- the only study-specific part of the campaign loop
+RUN_CMD = "./Allrun"                                  # run inside each case dir by its array task
+POST_CMD = "python3 score.py > /dev/null"             # writes score.json {"objective": float|null, "feasible": bool}
+def stage(study_root, eval_id, params, fidelity):     # one evaluation's case dir, on the mesh named by `fidelity`
+    ...                                               # e.g. campaign_lib.warm_start_case + the runtime coeff dict
+    return case_dir
+def array_kwargs(fidelity):                           # optional: account, partition, time_limit, cpus_per_task, env_lines
+    return {...}
+```
+Then `tuning_lib.py drive-script` → submit → wait → read `optimizer/drive_report.json` (worker prompt, rule 5;
+`USAGE.md` in the cfd-tuning-lib directory). The driver does what the steps below describe, for every generation.
+
+### What one generation is (the driver does this; by hand only to debug)
 ```python
 sets = cl.expand_design(plan["campaign"]["design"])          # or the optimizer's proposal
 man  = cl.stage_generation(base_case, sets, root, generation=g,

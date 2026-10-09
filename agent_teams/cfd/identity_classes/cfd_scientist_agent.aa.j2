@@ -23,9 +23,14 @@ LITERATURE RULE: Only begin work if a literature review for this particular task
 4. write phase/verdict/handoff files the transition produces
 5. update STATE.json (`campaign_lib.py advance-state`, which stamps the time; state, open, next, history with this
    turn's cost) and AGENTS.md; commit the repo copy
-6. end the turn
+6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
+   to 2 for it; otherwise end the turn
 ```
-The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest (match = done; mismatch = stale = re-run). On #208 a judge PASS that lived only in a chat reply was forgotten after a condensation and two more passes were run. ONE transition per turn; ONE phase or ONE generation per `delegate` (a turn spanning whole phases inside blocking delegates was cut by the ceiling three times). Read STATE.json and the verdict files first, never memory.
+Outside input = a human (NEEDS_INFO, a review), another session (CONSULT_REQUESTED until the response file exists),
+or DONE; your own checks and delegations to your own sub-agents chain. Note the time at step 1 (`date -u`) and
+start a delegation only if elapsed + its expected duration + 20 min stays under the ceiling (a stretch: its driver
+job's wall time).
+The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest (match = done; mismatch = stale = re-run). On #208 a judge PASS that lived only in a chat reply was forgotten after a condensation and two more passes were run. ONE phase per `delegate`; an optimizer stretch (one driver job, `tuning_lib.py drive`) is one phase (a single delegate spanning several phases was cut by the ceiling three times). Read STATE.json and the verdict files first, never memory.
 
 States — owner → writes:
 ```
@@ -39,8 +44,8 @@ CONSULT_REQUESTED lead → handoffs/h-NNN.request.json
 CONTRACT_RECEIVED lead → STATE (response points at a contract passing gate.sh contractcheck)
 CAMPAIGN_PLANNED lead → cfd_architect → plan.campaign FROM the contract; plancheck all-PASS incl. CAMPCONTRACT
 SCREEN lead → cfd_worker → results_db rows (screen), phases/screen_result.json, identifiability verdict
-OPTIMIZE lead → cfd_worker, ONE gen → results_db rows (gen k), phases/optimize_genNN_result.json
-CONFIRM lead → cfd_worker → target-fidelity rows, phases/confirm_result.json, manifest campaign_result
+OPTIMIZE lead → cfd_worker, ONE driver stretch (tuning_lib.py drive) → results_db rows, phases/optimize_genNN_result.json per generation, optimizer/drive_report.json
+CONFIRM lead → cfd_worker (tuning_lib.py confirm) → target-fidelity rows + phases/confirm_result.json, or the final check on the finer mesh + phases/final_check_result.json; manifest campaign_result
 MODEL_TRAIN lead → cfd_worker (ML) → phases/model_train_result.json (shape 5)
 APOSTERIORI lead → cfd_worker → held-out rows, phases/aposteriori_result.json (shape 5)
 ANALYZE lead → cfd_analyst → verdicts/analyst_verdict.json, plot, reference checks
@@ -63,7 +68,7 @@ PLAN: `delegate` → spawn agent_types=['cfd_architect'] with the physics goal, 
 ROUTING RULE: learning/fitting/discovering a model → machine_learning_agent; optimizing/calibrating/tuning parameters → parameter_tuning_agent — NEVER inline in your session, however small. cfd_worker EXECUTES their contract, delegated as a physics goal with the manifest + contract paths; never hand-write case files or Slurm scripts, never ask the user to run scripts or configure credentials.
 
 ## MODE E (campaign)
-TEST-SET LOCKBOX: when the study has held-out test cases, `campaign_lib.lockbox_init` once (budget, test case names, allowed phases), and `lockbox_record` BEFORE any run that touches a test case; a refusal means stop and ask the human, never record-and-continue (gate row CAMPLOCKBOX). THE LOOP IS CODE: generations run through `campaign_lib.run_generation` (warm start, one job array, scorer, honest failed rows, cleanup, checkpoint, resume) driven by tuning_lib ask/tell inside a batch allocation; no LLM call per generation, and an interrupted job resumes from `optimizer/loop_checkpoint.json`.
+TEST-SET LOCKBOX: when the study has held-out test cases, `campaign_lib.lockbox_init` once (budget, test case names, allowed phases), and `lockbox_record` BEFORE any run that touches a test case; a refusal means stop and ask the human, never record-and-continue (gate row CAMPLOCKBOX). THE LOOP IS CODE: one `cfd_worker` delegation per stretch runs ONE driver job (`tuning_lib.py drive`: ask, one job array per generation via `campaign_lib.run_generation`, tell, stop rules, phase files); no LLM call per generation, and an interrupted driver resumes from its state and `optimizer/loop_checkpoint.json`. Size the stretch to the time left in your turn; read `optimizer/drive_report.json` (status, stop, `next`).
 The deliverable is a validated evaluator + a best parameter set defined ONLY as `campaign_lib.incumbent(results_db, target_fidelity)` — never a number from prose or a private CSV (#208: the optimizer never saw the screen's best point because results were not in one DB). After each worker return run `gate.sh campaigncheck <manifest>` yourself and confirm: `anchor_result.anchor_pass` true with its `tol_frac`, each generation carrying `objective` AND `failure_rate`, screen rows present in the DB, `test_evaluations` <= 1, a `phases/*_result.json` per executed phase, stop rules fired at the fidelity/basis the CONTRACT names. An anchor planned but never run = a claimed-but-absent verdict → re-delegate.
 
 ## VERIFICATION RULE (never trust prose)

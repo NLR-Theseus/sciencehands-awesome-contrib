@@ -27,7 +27,7 @@ cases and the results DB; `tuning_lib` owns the search decisions that turn DB ro
 |---|---|---|
 | **parameter_tuning specialist** (`SACoefficientCalibrationAgent` etc.) | `write_contract`, `validate_contract`; may run `screen` and `identify` itself | `contracts/design.contract.json` (STUDY_RECORD_SPEC §6), optionally `identifiability_verdict.json` |
 | **cfd_architect** | `validate_contract` while planning the campaign (plancheck `CAMPCONTRACT`) | manifest `plan.campaign` |
-| **cfd_worker** (one generation per delegation) | `screen` once; then `ask` → stage + submit the array with `campaign_lib` → `campaign_lib.db_append` each row → `tell` (which runs `stop_check`) | results_db rows, `phases/optimize_genNN_result.json`, the CMA-ES state + sidecar |
+| **cfd_worker** (one driver stretch per delegation) | `screen` once; then `drive-script` + submit (the driver job loops `ask` → one array via `campaign_lib.run_generation` → `tell`, which runs `stop_check`) | results_db rows, `phases/optimize_genNN_result.json`, the CMA-ES state + sidecar |
 | **cfd_analyst / cfd_judge** | `stop` (re-derive the stop rule from the DB), `bounds`, read the verdict's `jointly_modelled_count` | verdict caveats (`IDENTCLAIM`, `CAMPBOUNDS`, `stop_rederived`) |
 
 **The incumbent rule.** "Best" is ALWAYS `campaign_lib.incumbent` over the WHOLE results_db at the stated
@@ -49,6 +49,11 @@ python3 $T tell     --contract $C --db $DB --state $S --baseline handoffs/h-001.
 #   -> prints feasibility_rate, penalty, gen_best, db_incumbent and stop: {action: continue|restart|stop, rule_id}
 python3 $T stop     --contract $C --db $DB --state $S --baseline handoffs/h-001.request.json   # judge: re-derive
 python3 $T bounds   --contract $C --db $DB                                                      # near-bound rows
+# the normal path for the generations: ONE driver job per stretch (ask/run/tell/stop/phase files as code)
+python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimizer/drive.sh \
+        --contract $C --evaluator tools/evaluator.py --verdict identifiability_verdict.json --baseline handoffs/h-001.request.json
+#   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, next)
+python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>
 ```
 `ask` is idempotent while a generation is pending: a worker that crashed after submitting gets the SAME
 candidates back on resume. `tell` refuses a generation with a missing candidate row; record failures as

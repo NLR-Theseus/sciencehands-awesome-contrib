@@ -142,7 +142,8 @@ judge checks prose identifiability claims against.
   Write the file, then point at it.
 - Read before you act: STATE.json, then the verdict / phase / handoff files the current state depends on.
   A sub-agent reads the previous verdict file before claiming to be the "first" pass.
-- One phase or one generation per delegation; the result file is written BEFORE the sub-agent returns.
+- One phase per delegation (an optimizer stretch, one driver job, is one phase); the result file is written
+  BEFORE the sub-agent returns.
 - Every evaluation of every phase is a DB row; private CSVs and per-generation manifests are not the record.
 - Consult transport: a helper identity needs ITS OWN tracking issue (the engine routes one cosolver per issue).
   The requester asks the coadvisor to open it and set `tracking_issue`; the coadvisor relays the request file's

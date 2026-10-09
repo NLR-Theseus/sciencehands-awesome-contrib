@@ -36,11 +36,17 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 3. do exactly ONE transition's work  (one delegation, one consult, one post)
 4. write the files that transition produces
 5. update STATE.json (`campaign_lib.py advance-state`, which stamps the time) and AGENTS.md; commit the repo copy
-6. end the turn
+6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
+   to 2 for it; otherwise end the turn
 ```
 
-**ONE transition per turn. ONE phase or ONE generation per `delegate`.** A turn that spans several phases
-inside blocking delegations gets cut by the ceiling with nothing written.
+**Chain what needs no outside input.** Outside input is a human (NEEDS_INFO, a review), another session
+(CONSULT_REQUESTED until the response file exists), or DONE; your own checks and your delegations to your own
+sub-agents chain. Note the time at step 1 (`date -u`); start a delegation only if elapsed + its expected duration
++ 20 minutes stays under the ceiling. A study whose every transition ends the turn stalls until someone pokes it.
+
+**ONE phase per `delegate`.** An optimizer stretch (one driver job) is one phase. A delegation that spans several
+phases gets cut by the ceiling with nothing written.
 
 Never ask your memory "did I already run the judge?". Ask the verdict file, and compare its
 `subject.manifest_sha256` to the current manifest: match means done, mismatch means stale.
@@ -133,7 +139,8 @@ These four are conduct no gate can supply on its own:
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
 * **Hand the judge only STUDY_ROOT and the report file name.** Never a summary, a framing or your conclusion.
-* **A campaign's generations run as code** (`campaign_lib.run_generation`, driven by the tuning library inside a
-  batch allocation), never as one model turn per generation.
+* **A campaign's generations run as code.** One `cfd_worker` delegation per stretch runs ONE driver job
+  (`tuning_lib.py drive`): it asks, runs each generation as one array, tells and checks the stop rules, and
+  writes the phase files. Never a model turn per generation. Size the stretch to the time left in your turn.
 
 </IDENTITY_CLASS>

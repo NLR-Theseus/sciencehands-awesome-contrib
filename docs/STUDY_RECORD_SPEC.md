@@ -103,8 +103,8 @@ from the clock and appends the history entry; the example times below are illust
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
 | `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
-| `OPTIMIZE` | lead → cfd_worker, **one generation per delegation** | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` |
-| `CONFIRM` | lead → cfd_worker | a stop rule fired | results_db rows (fidelity=target), `phases/confirm_result.json`, manifest `campaign_result` |
+| `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
+| `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity (`phases/confirm_result.json`), or for a single-fidelity campaign the final check on the finer mesh (`phases/final_check_result.json`); manifest `campaign_result` |
 | `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
 | `ANALYZE` | lead → cfd_analyst | results complete | `verdicts/analyst_verdict.json`, plot, reference checks |
@@ -122,8 +122,17 @@ from the clock and appends the history entry; the example times below are illust
 3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
 4. write phase/verdict/handoff files the transition produces
 5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
-6. end the turn
+6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
+   to 2 for it; otherwise end the turn
 ```
+
+**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for
+another session (CONSULT_REQUESTED until the response file exists), or when the study is DONE. Everything else
+chains: the lead's own checks and its delegations to its own sub-agents. Note the time at step 1 (`date -u`) and
+start a delegation only if the elapsed time + its expected duration + 20 minutes stays under the turn ceiling;
+an optimizer stretch's expected duration is its driver job's wall time. Each transition writes its files and
+advances STATE before the next one starts, so a cut turn loses at most the transition in progress. Before this
+step existed, every transition ended the turn and nothing restarted a session, so studies stalled overnight.
 
 The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and
 compares `subject.manifest_sha256` to the current manifest.
@@ -250,7 +259,13 @@ candidates (`warm_start_case` copies the validated case and its converged soluti
 processor directories against the file-count quota), `submit_array`, `wait_array`, `harvest_scores`, one §4 row per
 candidate (a missing or invalid score is an honest failed row), checkpoint in `optimizer/loop_checkpoint.json` after
 submit and after harvest. A call after an interruption waits on the SAME job instead of re-staging; a harvested
-generation returns at once. The optimizer's ask/tell (tuning_lib) is the caller; stop rules are `stop_check`.
+generation returns at once. The caller is `tuning_lib.drive` (CLI `tuning_lib.py drive`, run as one batch job per
+stretch, written by `drive-script`): a due periodic confirmation, then ask, `run_generation`, tell, the stop rules
+and `phases/optimize_genNN_result.json`, repeated until a stop rule fires, the stretch limit or the deadline; it
+writes `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` | `pending`, and `next`).
+The study's evaluator module (`tools/evaluator.py`: `stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`,
+`POST_CMD` or `score(case_dir)`) is the only study-specific part. `tuning_lib.py confirm` runs the incumbent once at
+another fidelity (`confirm`, `final_check`).
 
 **`verdicts/run_card.json`.** The judge's cross-run learning capture (what worked, the failure-to-fix trail, confirmed
 anchors with definitions, guidance received, caveats, a curation stub, nominated scripts). It is a separate file: the

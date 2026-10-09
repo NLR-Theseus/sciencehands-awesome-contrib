@@ -97,8 +97,9 @@ requirements ledger (step 0 below) and every gate apply to ALL modes; only the M
   on top of `cfd-postprocess-lib`, never fresh numerics; (3) **pass the ANCHOR CHECK BEFORE any generation** —
   at parameters whose answer the plan already states, `cfd-campaign-lib`'s `validate_anchor` must reproduce it.
   A campaign whose ruler was never checked is not a result, and widening `tol_frac` to make the anchor pass is
-  how a broken ruler gets blessed. (4) Then run **ONE TURN PER GENERATION** via `cfd-campaign-lib`: stage ->
-  `hpc_slurm_submit` the array -> poll -> harvest -> aggregate -> record. `hpc_slurm_status` reports only the PARENT
+  how a broken ruler gets blessed. (4) Then run the generations as code: **ONE driver job per stretch** (`tuning_lib.py
+  drive`, evaluator module `tools/evaluator.py`; `cfd-evaluator-build` step 4), which stages, submits one array per
+  generation, harvests and records. `hpc_slurm_status` reports only the PARENT
   allocation, so confirm every task from the artifacts ON DISK — a COMPLETED array whose tasks silently failed
   looks identical to a successful one from `squeue`.
   Report the anchor block, and per generation the `failure_rate` ALONGSIDE the objective: **a rising failure
