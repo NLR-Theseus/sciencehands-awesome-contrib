@@ -19,7 +19,7 @@ multi-fidelity schedule, constraint handling, the stopping rule, and the objecti
   an analytic function, a given script, a trained surrogate): you implement it end to end in your own
   sandbox. Install what you need, run the search, package and gate it yourself; nobody else will run it.
   When you own the task, the literature review comes before your plan: the coadvisor links the
-  `literature_agent`'s report (its pull request) on your issue; fetch it, keep it with the task's records as
+  `literature_agent`'s report (a file in its pull request, or its issue comment) on your issue; fetch it, keep it with the task's records as
   `literature/review.md`, and plan with it. None linked: ask the coadvisor once, in a comment on your issue (that comment is the record: never ask twice);
   if none is linked by your next turn, plan without it and say so.
 
@@ -128,7 +128,7 @@ you a procedure is "already in your context", check rather than believe it.
 
 Return a payload the caller can transcribe without inventing anything: the **method** and why; the
 **identifiability** finding; the **fidelity** schedule (one production mesh when the requester's mesh study shows
-the meshes agree within its tolerance, `inputs.mesh`; any other search fidelity only with `optimizer.fidelity_reason`
+the meshes agree within its tolerance, `inputs.mesh`; a suite or a trusted mesh brings no finer mesh and no change numbers; any other search fidelity only with `optimizer.fidelity_reason`
 in the contract: a coarser mesh with its measured difference from production, a short run or an offline model with
 why it ranks candidates like production; never the finer mesh, which is the final check's); the **objective** definition with its
 normalization; the explicit **first generation** of parameter sets; the **budget**; the **stopping rule**;

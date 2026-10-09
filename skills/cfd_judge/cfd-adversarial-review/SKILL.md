@@ -95,7 +95,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 | Item | Evidence | Outcome when it fails |
 |---|---|---|
 | Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
-| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent; LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
+| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent for a self-built mesh (a trusted mesh inherits its source's study: cited source + quality + y+); LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
 | Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
 | Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |
 | Identifiability | runner `ident_claims`, the identifiability verdict | FAIL when the report over-claims; LIMITATION for parameters fixed or poorly determined |

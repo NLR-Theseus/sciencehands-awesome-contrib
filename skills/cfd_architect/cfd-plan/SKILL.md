@@ -64,7 +64,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    the refinement study for anything not trusted (ratio ≥ 1.3 per direction, starting resolutions); the
    tolerance = min(2%, the improvement to be claimed / 10); the quantities tracked on every mesh (the optimized
    quantity, when there is one, AND a physical QoI); and the rule that the coarser mesh of the passing pair
-   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh.
+   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh (a trusted mesh or suite has no finer mesh, so no final check).
    → `plan.numerics_strategy`.
 8. **Measurement + like-with-like protocol.** Per QoI: patch/line, method, normalization, matched to the
    reference's DEFINITION and Re/Ma. → the per-entry fields of `plan.acceptance_criteria`.
@@ -128,7 +128,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
                    "refinement_study": true, "ratio_per_direction": 1.4, "tolerance_pct": 2.0,
                    "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],   // binding NAMES: the mesh
                    // levels' qoi keys and, for the optimized one, the contract's objective.quantity and its definition
-                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh"},
+                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh (none for a trusted mesh)"},
      "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
      {"risk":"multi-block Plot3D wall merged to internal","trigger":"backstep .nmf one-to-one at y=0",

@@ -41,7 +41,7 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 ```
 
 **Chain what needs no outside input.** Outside input is a human (NEEDS_INFO, a review), another session
-(CONSULT_REQUESTED until the response file exists), or DONE; your own checks and your delegations to your own
+(CONSULT_REQUESTED until the response file exists; the one literature ask at INTAKE), or DONE; your own checks and your delegations to your own
 sub-agents chain. Your turn's ceiling is ~150 minutes. Note the time at step 1 (`date -u`); start a delegation only
 if elapsed + its expected duration + 20 minutes stays under it — a driver stretch or a mesh study: its job's wall
 time; a case BUILD (open-ended): only within the first hour of a turn. At most ONE chained REVISE cycle per turn. A
@@ -63,8 +63,9 @@ The state machine, its states and the shape paths are in the spec, not here — 
 in your session, however small it looks.
 
 **The literature review comes before the plan.** The `literature_agent` reviews prior work first and the coadvisor
-links its report (its pull request) on your issue. Before PLAN, fetch it, copy it into the study as
-`literature/review.md`, and give that path to the architect and the judge. None linked: ask the coadvisor once, in a comment on your issue (that comment is the record: never ask
+links its report (a file in its pull request, or its comment on its issue). Before PLAN, fetch it, copy it into the study as
+`literature/review.md` (the architect and the judge read it there). A review that arrives after PLAN is read
+before the judge's design review. None linked: ask the coadvisor once, in a comment on your issue (that comment is the record: never ask
 twice), and end the turn; if none is linked by your next turn, plan without it and say so in the plan.
 
 **A consult is requested only after a measured baseline exists.** A design built before there is anything to
@@ -77,7 +78,9 @@ helper identity; the engine routes one session per issue, so a consult posted on
 by nobody. Within the same turn, confirm from the roster that a session exists. Never wait on a session you
 have not seen.
 
-**Consume only a contract that passes its gate**, then relay it VERBATIM. A specialist's design transcribed
+**The specialist's files arrive in its pull request** (it has no cluster access): fetch the contract and
+`handoffs/h-NNN.response.json` from that PR's branch and upload them unchanged into STUDY_ROOT. **Consume only a
+contract that passes its gate**, then relay it VERBATIM. A specialist's design transcribed
 in your own words is your design, and you do not own it.
 
 **Forward a human directive verbatim**, in a fenced block, with a one-line routing note and the source

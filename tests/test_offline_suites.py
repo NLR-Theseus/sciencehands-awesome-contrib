@@ -427,6 +427,16 @@ class MeshRule(unittest.TestCase):
         rows = self._gate("campaigncheck", man, db=db, name="trs")[1]
         self.assertEqual(rows["MESHFINAL"][0], "N/A")                       # no finer mesh exists: nothing to run
 
+    def test_malformed_levels_do_not_crash_the_campaign_rows(self):
+        man = {"plan": {"campaign": dict(self.CAMP, optimizer={"screen_fidelity": "c", "target_fidelity": "c"})},
+               "campaign_result": {"best": {"fidelity": "c", "objective": 1.0, "parameters": {"a": 1}}, "results_db": "results_db.jsonl"}}
+        for mesh in ({"production": "c", "levels": 3}, {"cases": {"a": {"production": "c", "levels": 3}, "b": {"production": "c"}}}):
+            with self.subTest(mesh=mesh):
+                db = [{"eval_id": "e1", "phase": "optimize", "generation": 0, "fidelity": "c", "params": {"a": 1},
+                       "objective": 1.0, "feasible": True}]
+                rc, rows, out = self._gate("campaigncheck", dict(man, mesh=mesh), db=db, name="badlv")
+                self.assertNotIn("Traceback", out); self.assertIn("MESHFINAL", rows, out)
+
     def test_handoffseq_checks_a_suite_consult(self):
         d = self.td / "hsu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
         (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))
@@ -463,7 +473,8 @@ class MeshRule(unittest.TestCase):
         rc, rows, out = self._depth(dict(trusted, spot_check_waived="the source validated this quantity on this mesh", production="coarse"))
         self.assertEqual((rc, rows["MESHSPOT"][0], rows["MESHPROD"][0]), (0, "PASS", "PASS"), out)
         rc, rows, out = self._depth(trusted, campaign=False)
-        self.assertEqual((rc, rows["MESHSPOT"][0]), (0, "N/A"), out)
+        self.assertEqual((rc, rows["MESHSPOT"][0]), (0, "WARN"), out)     # a simulation passes; a later calibration is warned now
+        self.assertIn("CALIBRATE", rows["MESHSPOT"][1])
         rc, rows, out = self._depth(self._mesh(provenance="provided", source="supplied with the task"))
         self.assertEqual((rc, rows["MESHSPOT"][0], rows["MESHPROD"][0]), (0, "PASS", "PASS"), out)
 

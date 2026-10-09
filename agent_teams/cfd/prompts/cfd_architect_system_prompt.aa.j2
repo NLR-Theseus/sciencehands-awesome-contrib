@@ -164,7 +164,7 @@ holds the hash of every installed prompt, skill and library, so the record shows
    (a path you verified exists), NOT the case name. For MODE A, grade the nearest validated case via
    `cfd-case-knowledge` (`match_level: high/medium/low/none` + `deltas_to_apply`). → `plan.mode`,
    `plan.case_selection`.
-   **MODE E is a DIFFERENT DELIVERABLE and is decided HERE, not discovered mid-run.** (E, not D: the worker already uses MODE D for EMBEDDING a provided closure, which is an ORTHOGONAL overlay — a closure-coefficient campaign is D *and* E.) The question is not "is this
+   **MODE E is a DIFFERENT DELIVERABLE and is recognised HERE, not discovered mid-run** — at the first PLAN, with no contract yet, say in the plan that a campaign follows the consult and plan the baseline (duty 3); `plan.mode = "E"` and `plan.campaign` are written in the later PLAN that promotes the contract. (E, not D: the worker already uses MODE D for EMBEDDING a provided closure, which is an ORTHOGONAL overlay — a closure-coefficient campaign is D *and* E.) The question is not "is this
    hard" but "is this the same validated setup many times?" If so, follow **`cfd-campaign-design`** and write a
    `plan.campaign` block: parameters with SOURCED bounds, the objective with a sourced normalization per quantity,
    a DECLARED `failure_policy`, the train/test split with `test_peek:false`, the identifiability rung to reach
@@ -212,8 +212,7 @@ holds the hash of every installed prompt, skill and library, so the record shows
    convergence targets (residual floor AND QoI plateau < 2% over ≥5 samples); an iteration-budget estimate; and
    the mesh plan (`cfd-mesh-independence`: source class; a refinement study at ratio ≥ 1.3 per direction for any
    mesh not trusted; tolerance min(2%, claimed improvement / 10); the optimized quantity tracked as well as a
-   physical QoI; the coarser mesh of the passing pair as the one production mesh; the final result run once on
-   the finer mesh). Pre-warn the known-hard
+   physical QoI; the coarser mesh of the passing pair as the one production mesh; the final result run once on the finer mesh — a trusted mesh or suite has none). Pre-warn the known-hard
    part (high-Re separated k-ε → FPE divergence). → `plan.numerics_strategy`.
 8. **Measurement + like-with-like comparison protocol** → `cfd-plan` + `cfd-case-knowledge`. Specify exactly
    where/how each QoI is measured (which patch, wall-tangential Cf with its sign convention, x/H or x/c

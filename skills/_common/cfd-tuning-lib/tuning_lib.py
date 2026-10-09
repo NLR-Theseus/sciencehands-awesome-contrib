@@ -323,7 +323,7 @@ def screen_design(parameters, n_morris_traj, n_lhs, seed, levels=4, id_prefix=""
         raise TuningError("levels must be >= 2")
     lb_a, ub_a = np.array(lb), np.array(ub)
 
-    out = [{"eval_id": "anchor_nominal", "phase": "anchor", "source": "nominal",
+    out = [{"eval_id": f"{_id_prefix(id_prefix)}anchor_nominal", "phase": "anchor", "source": "nominal",
             "params": {n: float(v) for n, v in zip(names, nominal)}}]
     if n_morris_traj:
         problem = {"num_vars": k, "names": names, "bounds": [[l, u] for l, u in zip(lb, ub)]}
@@ -351,15 +351,15 @@ def _id_prefix(p):
     return f"{p}_" if p else ""
 
 
-_PREFIXED_SCREEN = re.compile(r"^[A-Za-z][A-Za-z0-9]*_screen_(morris|lhs)_\d+$")
+_PREFIXED_SCREEN = re.compile(r"^[A-Za-z][A-Za-z0-9]*_(screen_(morris|lhs)_\d+|anchor_nominal)$")
 
 
 def screen_rows(rows, id_prefix=""):
-    """The rows of ONE screen for identifiability: with a prefix, that re-screen's points (plus the anchor); without
-    one, every row except the prefixed re-screens', so two screens of one study never mix in the Morris count."""
+    """The rows of ONE screen for identifiability: with a prefix, that re-screen's points (its own anchor included);
+    without one, every row except the prefixed re-screens', so two screens of one study never mix in the Morris count."""
     pre = _id_prefix(id_prefix)
     if pre:
-        return [r for r in rows if str(r.get("eval_id", "")).startswith(pre) or r.get("phase") == "anchor"]
+        return [r for r in rows if str(r.get("eval_id", "")).startswith(pre)]
     return [r for r in rows if not _PREFIXED_SCREEN.match(str(r.get("eval_id", "")))]
 
 
@@ -1150,8 +1150,11 @@ def _params_equal(a, b):
         return False
 
     def same(x, y):
-        if isinstance(x, (int, float)) and isinstance(y, (int, float)) and not isinstance(x, bool) and not isinstance(y, bool):
-            return math.isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-300)
+        if not isinstance(x, bool) and not isinstance(y, bool):
+            try:
+                return math.isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-300)
+            except (TypeError, ValueError):
+                pass
         return x == y
     return all(k in b and same(a[k], b[k]) for k in a)
 
@@ -1217,15 +1220,30 @@ def _run_batch(cl, root, ev, *, generation, candidates, fidelity, phase, key, jo
                              array_kwargs=dict(kw or {}), phase=phase, checkpoint_key=key, deadline_s=deadline_s, **hooks)
 
 
+def _manifest_mesh(root):
+    try:
+        mesh = json.loads((Path(root) / "run_manifest.json").read_text()).get("mesh")
+    except Exception:                     # noqa: BLE001
+        return None
+    return mesh if isinstance(mesh, dict) and mesh else None
+
+
 def _finer_mesh(root, production):
     """The mesh level just finer than `production` in the manifest's mesh.levels (cfd-mesh-independence), or None."""
     try:
         mesh = (json.loads((Path(root) / "run_manifest.json").read_text()).get("mesh") or {})
     except Exception:                     # noqa: BLE001
         return None
+    def cells(x):
+        try:
+            return None if isinstance(x, bool) else float(x)
+        except (TypeError, ValueError):
+            return None
+
     def finer_of(blk, prod):
-        lv = sorted((l for l in (blk.get("levels") or []) if isinstance(l, dict) and l.get("name")
-                     and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
+        raw = blk.get("levels") if isinstance(blk.get("levels"), list) else []
+        lv = sorted((l for l in raw if isinstance(l, dict) and l.get("name") and (cells(l.get("cells")) or 0) > 0),
+                    key=lambda l: cells(l["cells"]))
         names = [str(l["name"]) for l in lv]
         return names[names.index(prod) + 1] if prod in names and names.index(prod) < len(names) - 1 else None
     if isinstance(mesh.get("cases"), dict) and mesh.get("cases"):
@@ -1242,7 +1260,10 @@ def _next_step(contract, status, root=None):
     cf = (contract.get("confirmation") or {}).get("fidelity")
     if status != "stopped":
         return "drive again: the state and the checkpoint resume where this call stopped"
-    finer = (_finer_mesh(root, tf) if root is not None else None) or (cf if cf and cf != tf else None)
+    if root is not None and _manifest_mesh(root):
+        finer = _finer_mesh(root, tf)     # the mesh study decides: no finer mesh (e.g. trusted meshes) = no final check
+    else:
+        finer = cf if cf and cf != tf else None
     steps = []
     if sf and tf and sf != tf:
         steps.append(f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})")
@@ -1738,6 +1759,8 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
     have = set(by_db)
     todo = [x for x in cases if x.get("eval_id") not in have]
     other = sorted({x.get("phase") for x in todo if x.get("phase") and x.get("phase") != phase})
+    if other == ["anchor"] and any(r.get("phase") == "anchor" for r in by_db.values()):
+        other = []                        # a re-screen's own anchor: the evaluator already passed its anchor check
     if other:
         raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first (the anchor is the "
                           "evaluator-build anchor check), then this phase")
@@ -1810,11 +1833,20 @@ def abandon_batch(study_root, *, reason, alive_fn=None):
     job = ck.get("job_id")
     if (alive_fn or _job_alive)(str(job) if job else None):
         raise TuningError(f"job {job} is still queued or running (or Slurm cannot say): `scancel {job}` first, then abandon")
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    moved = []
+    for d in ck.get("case_dirs") or []:   # aside, never deleted: the re-run stages fresh, and no stale score is harvested
+        pd = Path(d) if Path(d).is_absolute() else root / d
+        if pd.exists():
+            dest = pd.with_name(f"{pd.name}.abandoned-{stamp}")
+            pd.rename(dest)
+            moved.append(str(dest))
     doc = dict(ck, status="abandoned", abandoned_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               abandon_reason=str(reason).strip())
+               abandon_reason=str(reason).strip(), case_dirs_moved_aside=moved)
     cl.checkpoint_write(root, doc)
     return {"abandoned": True, "job_id": job, "key": ck.get("key", ck.get("generation")), "eval_ids": ck.get("eval_ids"),
-            "reason": doc["abandon_reason"], "next": "run the design (or drive / confirm) again: its points are re-run"}
+            "reason": doc["abandon_reason"], "case_dirs_moved_aside": moved,
+            "next": "run the design (or drive / confirm) again: its points are re-run"}
 
 
 def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
@@ -1964,12 +1996,16 @@ def _cli_screen(a):
 def _cli_identify(a):
     c = validate_contract(a.contract)
     phases = set(p.strip() for p in a.phases.split(",") if p.strip())
-    rows = screen_rows([r for r in db_rows(a.db) if r.get("phase") in phases], a.id_prefix)
+    in_phase = [r for r in db_rows(a.db) if r.get("phase") in phases]
+    rows = screen_rows(in_phase, a.id_prefix)
+    kept = {id(r) for r in rows}
+    left_out = [str(r.get("eval_id")) for r in in_phase if id(r) not in kept]
     ident = c["screen"].get("identifiability") or {}
     v = identifiability(rows, c["parameters"], active_frac=float(ident.get("active_frac", 0.10)),
                         min_points_per_param=int(ident.get("min_points_per_param", 5)),
                         levels=int(c["screen"].get("levels", 4)), noise_floor=ident.get("noise_floor"))
-    v["source"] = {"db": str(a.db), "phases": sorted(phases), "contract": str(a.contract), "id_prefix": a.id_prefix or None}
+    v["source"] = {"db": str(a.db), "phases": sorted(phases), "contract": str(a.contract), "id_prefix": a.id_prefix or None,
+                   "rows_left_out": len(left_out), "rows_left_out_sample": left_out[:5]}
     _emit(v, a.out)
 
 
@@ -2777,12 +2813,12 @@ def _selftest():
         raises(lambda: run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": vb}, phase="screen", **hooks),
                "a revised design whose ids already have rows with other values is refused, not reported done")
         d_s2 = screen_design(params, 2, 4, 20261002, id_prefix="s2")
-        check(d_s2[0]["eval_id"] == "anchor_nominal" and all(x["eval_id"].startswith("s2_screen_") for x in d_s2[1:]),
-              "screen --id-prefix names a re-screen's points (the anchor keeps its name)")
+        check(d_s2[0]["eval_id"] == "s2_anchor_nominal" and all(x["eval_id"].startswith("s2_screen_") for x in d_s2[1:]),
+              "screen --id-prefix names a re-screen's points, its anchor included (the nominal may have changed)")
         _rs = [{"eval_id": "anchor_nominal", "phase": "anchor"}, {"eval_id": "screen_morris_00", "phase": "screen"},
-               {"eval_id": "s2_screen_morris_00", "phase": "screen"}]
+               {"eval_id": "s2_anchor_nominal", "phase": "anchor"}, {"eval_id": "s2_screen_morris_00", "phase": "screen"}]
         check([r["eval_id"] for r in screen_rows(_rs)] == ["anchor_nominal", "screen_morris_00"]
-              and [r["eval_id"] for r in screen_rows(_rs, "s2")] == ["anchor_nominal", "s2_screen_morris_00"],
+              and [r["eval_id"] for r in screen_rows(_rs, "s2")] == ["s2_anchor_nominal", "s2_screen_morris_00"],
               "identify reads one screen: the prefixed re-screen, or everything but the re-screens")
         raises(lambda: screen_design(params, 2, 4, 1, id_prefix="s 2"), "a prefix with spaces is refused")
         ds_x = new_study("drive_x")
@@ -2808,7 +2844,51 @@ def _selftest():
             guarded = type(e).__name__ == "CampaignError" and "in flight" in str(e)
         check(guarded, "confirm / drive cannot overwrite another batch in flight (run_generation refuses)")
         check(_params_equal({"m": "sst", "a": 1.0}, {"m": "sst", "a": 1.0 + 1e-12}) and not _params_equal({"a": 1e-12}, {"a": 2e-12})
-              and not _params_equal({"m": "sst"}, {"m": "sa"}), "parameters compare text by value and small numbers relatively")
+              and not _params_equal({"m": "sst"}, {"m": "sa"}) and _params_equal({"a": "0.5"}, {"a": 0.5}),
+              "parameters compare numbers (also written as text) relatively, other text by value")
+        # ---- seventh review
+        ds_z = new_study("drive_z")
+        run_design(ds_z, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        old_job = json.loads((ds_z / "optimizer" / "loop_checkpoint.json").read_text())["job_id"]
+        rz = cl_mod.run_generation(ds_z, None, [("z_0", dict(x0))], fidelity="coarse",
+                                   stage_fn=lambda r, e, p: _Ev(planted_quadratic).stage(r, e, p, "coarse"),
+                                   run_cmd="true", job_name="z", checkpoint_key="confirm@coarse", submit_fn=f_submit,
+                                   poll_fn=f_poll, sleep_fn=lambda s: None, score_fn=_Ev(planted_quadratic).score)
+        ckz = json.loads((ds_z / "optimizer" / "loop_checkpoint.json").read_text())
+        check(rz["status"] == "harvested" and ckz["key"] == "confirm@coarse",
+              "a batch whose job FINISHED but whose harvest was interrupted no longer wedges confirm / drive")
+        check((ckz.get("superseded") or {}).get("job_id") == old_job, "... and the superseded batch is named in the record")
+        ds_w = new_study("drive_w")
+
+        class _StrictEv(_Ev):
+            def stage(self, root, eid, params, fid):
+                d = Path(root) / "runs" / eid
+                if d.exists():
+                    raise RuntimeError(f"{d} exists - stage into a fresh directory")
+                return super().stage(root, eid, params, fid)
+        run_design(ds_w, cq, _StrictEv(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        abw = abandon_batch(ds_w, reason="cancelled", alive_fn=lambda j: False)
+        rw = run_design(ds_w, cq, _StrictEv(planted_quadratic), design={"cases": va}, phase="screen", **hooks)
+        check(abw["case_dirs_moved_aside"] and all(".abandoned-" in d and Path(d).exists() for d in abw["case_dirs_moved_aside"])
+              and rw["status"] == "done", "abandon-batch moves the cancelled case dirs aside (kept), so the re-run stages fresh")
+        nominal2 = {k: (v * 1.05 if isinstance(v, (int, float)) else v) for k, v in x0.items()}
+        d_new = [dict(x, params=dict(x["params"])) for x in screen_design(params, 2, 4, 7, id_prefix="s3")]
+        d_new[0]["params"] = nominal2
+        rn = run_design(ds_w, cq, _Ev(planted_quadratic), design={"cases": d_new}, phase="screen", **hooks)
+        check(rn["status"] == "done" and any(r["eval_id"] == "s3_anchor_nominal" for r in db_rows(ds_w / "results_db.jsonl")),
+              "a prefixed re-screen around a new nominal runs, its own anchor in the batch")
+        lv_s = [{"name": "c", "cells": "9800", "qoi": {"J": 1.0}}, {"name": "f", "cells": "20000", "qoi": {"J": 1.0}}]
+        (ds_w / "run_manifest.json").write_text(json.dumps({"mesh": {"production": "c", "levels": lv_s}}))
+        check(_finer_mesh(ds_w, "c") == "f", "cell counts written as text still find the finer mesh")
+        (ds_w / "run_manifest.json").write_text(json.dumps({"mesh": {"production": "c", "levels": 3}}))
+        check(_finer_mesh(ds_w, "c") is None, "a malformed levels value is no finer mesh, not a crash")
+        (ds_w / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "m"}, "b": {"production": "m"}}}}))
+        c_fc = dict(cq, confirmation=dict(cq.get("confirmation") or {}, fidelity="finer"),
+                    optimizer=dict(cq["optimizer"], screen_fidelity="production", target_fidelity="production"))
+        check("final_check" not in _next_step(c_fc, "stopped", ds_w),
+              "a trusted suite gets no final-check suggestion, whatever the contract's confirmation block says")
         # the lock: a finished job, our own requeued job, a dead login-node process are stale; a live one is not
         lp2 = td / "lk2" / "drive.lock"; lp2.parent.mkdir()
         lp2.write_text(json.dumps({"token": "x", "job_id": "4242", "expires_at": __import__("time").time() + 3600}))

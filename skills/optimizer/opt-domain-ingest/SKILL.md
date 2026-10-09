@@ -95,7 +95,7 @@ citation/licence. A resource you could not acquire is a `GAP` with a reason, nev
 ## 5 — Grounding sources, in priority order
 1. **A matching `opt-domain-<x>` pack** — a pre-filled contract + worked example. A convenience, never
    authoritative over the task.
-2. **`literature.json`** — the PRIMARY source for bounds, priors, initial points, and known-good sets.
+2. **The literature review** (`literature/review.md`, the literature agent's report; or `literature.json`) — the PRIMARY source for bounds, priors, initial points, and known-good sets.
 3. **The task/issue text** — the parametrization, objective, and data paths given directly.
 4. **The objective code itself** — read it. It tells you the true variable count, the real constraints, the
    failure modes, and the units. A measured property of the code wins over a claim about it.

@@ -146,7 +146,7 @@ LIBS = [
   submit it, wait for it, and read `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
   `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
-  generations. Call it again to continue: an asked generation and a submitted array resume, never re-run.
+  generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.
 - **The screen:** `screen` writes the design; `run-points --design <it> --phase screen` runs it as one array (repeat
   with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that

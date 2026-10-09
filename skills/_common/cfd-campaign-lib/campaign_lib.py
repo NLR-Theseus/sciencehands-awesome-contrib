@@ -1451,9 +1451,16 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
         if isinstance(mesh_.get("cases"), dict) and mesh_.get("cases"):
             ic = im.get("cases") if isinstance(im.get("cases"), dict) else {}
 
+            def _cells(x):
+                try:
+                    return None if isinstance(x, bool) else float(x)
+                except (TypeError, ValueError):
+                    return None
+
             def _studied(blk):            # the case's own study recorded a mesh finer than its production mesh
-                lv = sorted((l for l in (blk.get("levels") or []) if isinstance(l, dict) and l.get("name")
-                             and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
+                raw = blk.get("levels") if isinstance(blk.get("levels"), list) else []
+                lv = sorted((l for l in raw if isinstance(l, dict) and l.get("name") and (_cells(l.get("cells")) or 0) > 0),
+                            key=lambda l: _cells(l["cells"]))
                 nm = [str(l["name"]) for l in lv]
                 return str(blk.get("production")) in nm and nm.index(str(blk.get("production"))) < len(nm) - 1
             studied = {c for c, b in mesh_["cases"].items() if isinstance(b, dict) and _studied(b)}
@@ -2267,11 +2274,22 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     key = generation if checkpoint_key is None else checkpoint_key
     ck = checkpoint_read(root)
     same = bool(ck) and ck.get("key", ck.get("generation")) == key
+    superseded = None
     if ck and ck.get("status") == "submitted" and not same:
-        # one batch at a time: overwriting the checkpoint would orphan the running job and lose its results
-        raise CampaignError(f"another batch is in flight (job {ck.get('job_id')}, {ck.get('key', ck.get('generation'))!r}): "
-                            "finish it with the call that started it, or `scancel` it and run `tuning_lib.py abandon-batch "
-                            "<study_root> --reason ...`")
+        # one batch at a time: overwriting the checkpoint of a job that may still run would orphan it. A job the
+        # scheduler reports FINISHED whose harvest was interrupted (rows appended, status never reached "harvested")
+        # is no longer in flight: its recorded rows stay, its other points are asked or run again — never a wedge.
+        try:
+            old_st = array_states(ck.get("job_id"), poll_fn)
+        except Exception:                 # noqa: BLE001 - no accounting here: cannot tell, so assume it runs
+            old_st = {}
+        n_old = len(ck.get("eval_ids") or [])
+        if not (old_st and len(old_st) >= n_old and all(v in _TERMINAL for v in old_st.values())):
+            raise CampaignError(f"another batch is in flight (job {ck.get('job_id')}, {ck.get('key', ck.get('generation'))!r}): "
+                                "finish it with the call that started it, or `scancel` it and run `tuning_lib.py "
+                                "abandon-batch <study_root> --reason ...`")
+        superseded = {"key": ck.get("key", ck.get("generation")), "job_id": ck.get("job_id"),
+                      "note": "finished, harvest interrupted; superseded by this batch"}
     if same and ck.get("status") == "harvested":
         return {"status": "harvested", "rows": ck.get("rows", []), "states": ck.get("states", {}), "job_id": ck.get("job_id")}
     if same and ck.get("status") == "submitted":
@@ -2291,7 +2309,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             job_id = submit_array(script, submit_fn)
             checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
                                     "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script,
-                                    "fidelity": fidelity})
+                                    "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
@@ -2335,7 +2353,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         check_sensitivity(rows, require_sensitivity, fidelity=fidelity)
     checkpoint_write(root, {"key": key, "generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
                             "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"],
-                            "fidelity": fidelity})
+                            "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
 
 

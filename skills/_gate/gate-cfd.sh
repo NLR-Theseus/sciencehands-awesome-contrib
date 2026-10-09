@@ -915,12 +915,12 @@ else:
     def _fnum(x):
         try: return None if isinstance(x,bool) else float(x)
         except (TypeError,ValueError): return None
-    _lv=sorted([l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
+    _lv=sorted([l for l in (_mesh.get("levels") if isinstance(_mesh.get("levels"),list) else []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
     _ln=[str(l["name"]) for l in _lv]
     _suite=isinstance(_mesh.get("cases"),dict) and bool(_mesh.get("cases"))
     def _has_finer(blk):   # a case whose own study recorded a mesh finer than its production mesh
         if not isinstance(blk,dict): return False
-        lv_=sorted([l for l in (blk.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
+        lv_=sorted([l for l in (blk.get("levels") if isinstance(blk.get("levels"),list) else []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
         nm_=[str(l["name"]) for l in lv_]; pr_=str(blk.get("production") or "")
         return pr_ in nm_ and nm_.index(pr_)<len(nm_)-1
     _sfin=[c for c,b in _mesh.get("cases").items() if _has_finer(b)] if _suite else []
@@ -2685,7 +2685,8 @@ def check(mesh, sfx, required, opt_name):
             w = str(mesh.get("spot_check_waived") or "").strip()
             if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
             else: out("MESHSPOT", "FAIL", "%s mesh in a study that optimizes %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, opt_name or opt_q or "a quantity"))
-        else: out("MESHSPOT", "N/A", "%s mesh, no optimized quantity: cited source + quality + y+ suffice" % kind)
+        elif str(mesh.get("spot_check_waived") or "").strip(): out("MESHSPOT", "N/A", "%s mesh, no optimized quantity yet; spot-check waived: %s" % (kind, str(mesh.get("spot_check_waived"))[:120]))
+        else: out("MESHSPOT", "WARN", "%s mesh, no optimized quantity yet: cited source + quality + y+ suffice for a simulation; if this study will CALIBRATE, record ONE finer spot-check (mesh.levels) or mesh.spot_check_waived now — the campaign's gate requires it" % kind)
     if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells (> 0) + qoi{quantity: value}" % bad)
     if len(lv) < 2:
         if kind in ("built", "unknown"):

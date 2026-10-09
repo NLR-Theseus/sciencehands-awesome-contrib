@@ -142,7 +142,7 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
     campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
     answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
   * `multi_fidelity` — single-fidelity on the production mesh when the requester's mesh study passed (screen and
-    target fidelity both its name, final result once on the finer mesh); a coarse-screen/full-target schedule
+    target fidelity both its name, final result once on the finer mesh when one exists — a trusted mesh or suite has none); a coarse-screen/full-target schedule
     only when the fidelities disagree beyond the tolerance. A search fidelity that is not a mesh level (a short
     run, an offline model) needs `optimizer.fidelity_reason` in the contract (plancheck MESHFID).
   * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
@@ -162,8 +162,7 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   to you, never its content: read the file (`STUDY_ROOT` and the repo path are in it; never search for it).
   (i) **Measured inputs are mandatory.** `inputs.baseline` (objective per fidelity, solve time per fidelity,
   `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path, and for a CFD study
-  `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance). Name and define
-  `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct`; `contract-check
+  `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance; a mesh or suite from a trusted source has no finer mesh and no change numbers — a suite's shape is in `cfd-mesh-independence`). Name and define `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct` when there is one; `contract-check
   --baseline <request>` refuses another name). A request missing any
   of them, or sent before `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json`
   `{"status": "NEEDS_INFO", "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field —

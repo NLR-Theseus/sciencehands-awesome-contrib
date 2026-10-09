@@ -132,8 +132,7 @@ from the clock and appends the history entry; the example times below are illust
    to 2 for it; otherwise end the turn
 ```
 
-**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for
-another session (CONSULT_REQUESTED until the response file exists), or when the study is DONE. Everything else
+**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another session (CONSULT_REQUESTED until the response file exists; the one literature ask at INTAKE), or when the study is DONE. Everything else
 chains: the lead's own checks and its delegations to its own sub-agents. The turn ceiling is ~9000 s (150 min).
 Note the time at step 1 (`date -u`) and start a delegation only if the elapsed time + its expected duration + 20
 minutes stays under it: an optimizer stretch or a mesh study takes its job's wall time; an open-ended case BUILD
@@ -388,9 +387,7 @@ Rules, enforced by `campaign_lib`:
 ```
 
 Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor to open one
-and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder
-writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets
-`status: consumed` after `gate.sh contractcheck` passes. Write all three with `campaign_lib.py handoff-request`,
+and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A specialist has no cluster access, so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. Write all three with `campaign_lib.py handoff-request`,
 `handoff-response` and `handoff-consumed`: they stamp the times from the clock (never type one; the example times
 above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the lead checks the roster
 for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
@@ -444,10 +441,7 @@ CAMPCONTRACT` against `plan.campaign`.
 
 Fidelity rule (`cfd-mesh-independence`): the campaign searches and claims on the production mesh. When the mesh
 study passed, the contract is single-fidelity: `screen.fidelity`, `optimizer.screen_fidelity`,
-`optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names
-the finer mesh, where the final result is run once (`phase: "final_check"`). A cheaper screen fidelity is allowed
-only when it differs from the production mesh beyond the tolerance, or, for a fidelity that is not a mesh level (a
-short run), with `optimizer.fidelity_reason` recorded (`plancheck MESHFID`). The example above is single-fidelity on
+`optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names the finer mesh, where the final result is run once (`phase: "final_check"`); with no finer mesh (a mesh or suite from a trusted source) it names the production mesh and there is no final check. Any other search fidelity needs `optimizer.fidelity_reason` (a coarser mesh: its measured difference from production; a short run: why it ranks like production), never the finer mesh (`contract-check`, `plancheck MESHFID`). The example above is single-fidelity on
 `coarse`, the production mesh of a study whose two meshes agreed within 1.2%.
 
 Rules: every `stop_rules[].threshold` of type `target_met` carries `fidelity` and `basis`; the gate recomputes

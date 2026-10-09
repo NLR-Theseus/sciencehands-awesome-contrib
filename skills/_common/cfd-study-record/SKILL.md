@@ -61,9 +61,9 @@ such call cost a 15-minute timeout. A tool that is not staged is a plancheck `TO
 lead for cfd_architect to fix. If no manifest exists yet (INTAKE), STUDY_ROOT is `cases/<study_id>/` in the repo
 and `<scratch>/<study_id>/` on the site, where `<scratch>` comes from the HPC `user_info` tool, never a guess.
 
-Tool names differ by reader: a sub-agent with ONE MCP server (cfd_architect, cfd_analyst, cfd_judge) sees the
+Tool names differ by reader: a sub-agent with ONE MCP server (cfd_architect, cfd_analyst) sees the
 bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `hpc_upload_file`,
-`hpc_download_file`, `hpc_user_info`; the cfd_worker (two servers) and the cosolver lead see them prefixed
+`hpc_download_file`, `hpc_user_info`; the cfd_worker and cfd_judge (two servers each) and the cosolver lead see them prefixed
 (`hpc_slurm_command`, `hpc_hpc_write_file`, ...). Either spelling in a shared skill means the one you have.
 
 ## 3. The turn rule (lead identity, spec §2.2)

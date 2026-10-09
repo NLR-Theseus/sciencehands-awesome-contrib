@@ -87,7 +87,7 @@ Then run `ml-data-discipline` before you look at any of it as train/test.
 ## 5 — Grounding sources, in priority order
 1. **A matching `ml-domain-<x>` pack** (e.g. `ml-domain-cfd`) — a pre-filled contract + worked example.
    A CONVENIENCE, never a requirement, and never authoritative over the task.
-2. **`literature.json`** — the PRIMARY source, surveyed per THIS task. Works for any domain.
+2. **The literature review** (`literature/review.md`, the literature agent's report; or `literature.json`) — the PRIMARY source, surveyed per THIS task. Works for any domain.
 3. **The task/issue text** — equations, constraints, target, data paths given directly.
 4. **The data itself** — shapes, ranges, units, missingness. Read it to CHECK 1–3, never to replace them.
 Conflict rule: the **TASK wins** over a pack; the **literature wins** over your prior; a measured property of

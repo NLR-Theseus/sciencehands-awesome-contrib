@@ -148,7 +148,7 @@ is going down. See `opt-search-loop` for the two alarms.
 ```
 bash $G campaigncheck <manifest>
 ```
-Write a `campaign_result` block into the manifest — `anchor_result` (the EXECUTED check with its rows and
+Have `tuning_lib.py campaign-result` write the manifest's `campaign_result` block (never type it), then add — `anchor_result` (the EXECUTED check with its rows and
 `tol_frac`), `generations` (each with `objective` AND `failure_rate`), `results_db`, and `test_evaluations` —
 then run the gate and fix every FAIL before you report. The gate exists because *"I checked the anchor"* in
 prose is not a record: an anchor declared in the plan but never run FAILs `CAMPANCHORRUN`, and a test set
