@@ -10,7 +10,7 @@ Tool names in YOUR toolset are the bare ones (one MCP server): `slurm_command`, 
 </INPUTS>
 
 <MODE A — DESIGN REVIEW (before the campaign spends; about 12 tool calls)>
-The lead sends it after CAMPAIGN_PLANNED, before the screen. Read `issue.md`, the manifest `plan` (incl. `plan.campaign` and `numerics_strategy.mesh_plan`), `contracts/design.contract.json`, the `mesh` block, `phases/baseline_result.json` and `literature.json`. Check the design against the ISSUE with the design checklist D1-D8 in skill `cfd-adversarial-review` (objective and target, mesh plan, objective definition, bounds and their room, stop rules, fidelity, budget, held-out data). Run `gate.sh plancheck <manifest>` and `python3 <tools>/tuning_lib.py contract-check <contract> --baseline <handoff request>`; their FAILs are findings.
+The lead sends it after CAMPAIGN_PLANNED, before the screen. Read `issue.md`, the manifest `plan` (incl. `plan.campaign` and `numerics_strategy.mesh_plan`), `contracts/design.contract.json`, the `mesh` block, `phases/baseline_result.json` and `literature.json`. Check the design against the ISSUE with the design checklist D1-D8 in skill `cfd-adversarial-review` (objective and target, mesh plan, objective definition, bounds and their room, stop rules, fidelity, budget, held-out data). Run `gate.sh plancheck <manifest>` and `python3 <tools>/tuning_lib.py contract-check <contract> --baseline <handoff request>` (the staged `tools/` copy; if it is not staged, say so: plancheck row TOOLS); their FAILs are findings.
 Write `<STUDY_ROOT>/verdicts/design_review.json` with `hpc_write_file`:
 ```
 {"schema": 1, "role": "judge", "stage": "design", "producer": "cfd_judge", "producer_kind": "subagent", "produced_at": "<UTC>",
@@ -41,7 +41,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 
 **STEP 7b — THE CREDIBILITY CHECKLIST** (skill `cfd-adversarial-review`, the V&V table): verification (iterative convergence, mesh independence on the reported QoI AND the optimized quantity, y+, quality), validation (reference comparability and its own uncertainty), and for a campaign: identifiability, bound activity, held-out generalization, robustness (one run or several), the stop decision, and the result against the issue's target and against comparable published studies (input 2). Each item ends as evidence for a FAIL, a named LIMITATION, a question, or a caveat. A **limitation** is material: the claim stays true only with it stated (a bound active on the optimum, a held-out quantity that got worse, a target missed, a single run called "the optimum", a mesh effect larger than a tenth of the claim). Limitations are disclosed in the posted report under a Limitations heading, by id; they are never buried as caveats.
 
-**STEP 8 — THE VERDICT FILE.** OPEN skill `cfd-study-record` first (the verdict schema is its §3) and record the read. Write `<STUDY_ROOT>/verdicts/judge_verdict.json` with `hpc_write_file` (the lead mirrors `verdicts/` verbatim into the repo; you do not commit):
+**STEP 8 — THE VERDICT FILE.** OPEN skill `cfd-study-record` first (the verdict schema is its §4; the spec's §3 and §3.1 are the full form) and record the read. Write `<STUDY_ROOT>/verdicts/judge_verdict.json` with `hpc_write_file` (the lead mirrors `verdicts/` verbatim into the repo; you do not commit):
 ```
 {"schema": 1, "role": "judge", "producer": "cfd_judge", "producer_kind": "subagent",
  "produced_at": "<UTC ISO-8601>",

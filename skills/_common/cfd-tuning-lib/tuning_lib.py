@@ -1176,17 +1176,32 @@ def _run_batch(cl, root, ev, *, generation, candidates, fidelity, phase, key, jo
                              array_kwargs=dict(kw or {}), phase=phase, checkpoint_key=key, deadline_s=deadline_s, **hooks)
 
 
-def _next_step(contract, status):
+def _finer_mesh(root, production):
+    """The mesh level just finer than `production` in the manifest's mesh.levels (cfd-mesh-independence), or None."""
+    try:
+        mesh = (json.loads((Path(root) / "run_manifest.json").read_text()).get("mesh") or {})
+    except Exception:                     # noqa: BLE001
+        return None
+    lv = sorted((l for l in (mesh.get("levels") or []) if isinstance(l, dict) and l.get("name")
+                 and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
+    names = [str(l["name"]) for l in lv]
+    prod = str(mesh.get("production") or production or "")
+    return names[names.index(prod) + 1] if prod in names and names.index(prod) < len(names) - 1 else None
+
+
+def _next_step(contract, status, root=None):
     opt = contract.get("optimizer") or {}
     sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
     cf = (contract.get("confirmation") or {}).get("fidelity")
     if status != "stopped":
         return "drive again: the state and the checkpoint resume where this call stopped"
+    finer = (_finer_mesh(root, tf) if root is not None else None) or (cf if cf and cf != tf else None)
+    steps = []
     if sf and tf and sf != tf:
-        return f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})"
-    if cf and cf != tf:
-        return f"final check: tuning_lib.py confirm --phase final_check --fidelity {cf} (once, on the finer mesh)"
-    return "CONFIRM as the contract's confirmation block says"
+        steps.append(f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})")
+    if finer:
+        steps.append(f"final check: tuning_lib.py confirm --phase final_check --fidelity {finer} (once, on the mesh finer than production)")
+    return "; then ".join(steps) if steps else "CONFIRM as the contract's confirmation block says"
 
 
 def _cl_required(what):
@@ -1217,23 +1232,100 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
     opt = c["optimizer"]
     sf = opt.get("screen_fidelity")
     tf = opt.get("target_fidelity") or (c.get("confirmation") or {}).get("fidelity")
+    # the design that runs must be the reviewed one (spec §3.1 design review): a stale or unclosed review stops here
+    dr_status, dr_detail = (cl.design_review_problems(root) if hasattr(cl, "design_review_problems") else ("WARN", "not checked"))
+    if dr_status == "FAIL":
+        raise TuningError(f"design review: {dr_detail} — re-run the judge's design review on the current contract first")
+    out = root / DRIVE_REPORT
+    lock = _take_lock(root / DRIVE_LOCK, deadline_s)   # one driver per study; refused BEFORE touching its report
+    report = {"schema": SCHEMA_VERSION, "producer": "tuning_lib.drive", "library_version": __version__,
+              "started_at": _now(), "status": "running", "study_root": str(root), "state": str(sp), "db": str(db),
+              "design_review": {"status": dr_status, "detail": dr_detail},
+              "generations": [], "confirmations": [], "pending_job": None, "stop": None}
+    _write_report(out, report)            # a crash below can never leave the PREVIOUS call's report looking current
+    import signal as _signal
+    try:                                  # the scheduler's SIGTERM at the wall time becomes a recorded error
+        _prev_term = _signal.signal(_signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM (wall time or scancel)")))
+    except ValueError:                    # not the main thread
+        _prev_term = None
+    try:
+        return _drive_loop(root, c, ev, cl, sp, db, read, report, out, baseline=baseline, verdict=verdict,
+                           array_width=array_width, max_generations=max_generations, deadline_s=deadline_s,
+                           producer=producer, hooks=hooks, clock=clock, t0=t0, sf=sf, tf=tf)
+    except BaseException as e:            # noqa: BLE001 - recorded, then re-raised unchanged
+        report.update({"status": "error", "ended_at": _now(), "error": f"{type(e).__name__}: {e}"[:2000],
+                       "next": "read the error; fix it; drive again (the state and the checkpoint resume)"})
+        try:
+            _write_report(out, report)
+        except Exception:                 # noqa: BLE001 - the original error matters more
+            pass
+        raise
+    finally:
+        if _prev_term is not None:
+            _signal.signal(_signal.SIGTERM, _prev_term)
+        try:
+            lock.unlink()
+        except FileNotFoundError:
+            pass
+
+
+DRIVE_LOCK = "optimizer/drive.lock"
+
+
+def _take_lock(path, deadline_s):
+    """optimizer/drive.lock: one driver per study. A lock is honoured until its expires_at (the holder's deadline plus
+    15 minutes, or 12 hours without a deadline), so a driver killed without cleanup blocks the study only that long."""
+    import socket
+    import time as _t
+    now = _t.time()
+    if path.is_file():
+        try:
+            held = json.loads(path.read_text())
+        except Exception:                 # noqa: BLE001 - an unreadable lock is a stale lock
+            held = {}
+        if float(held.get("expires_at") or 0) > now:
+            raise TuningError(f"another driver holds this study (job {held.get('job_id')}, host {held.get('host')}, started "
+                              f"{held.get('started_at')}) until {_dt.datetime.fromtimestamp(float(held['expires_at']), _dt.timezone.utc):%Y-%m-%dT%H:%MZ}; "
+                              "wait for it to finish (its report is optimizer/drive_report.json). If it is certainly dead, delete "
+                              f"{path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"job_id": os.environ.get("SLURM_JOB_ID"), "host": socket.gethostname(), "pid": os.getpid(),
+                                "started_at": _now(),
+                                "expires_at": now + (float(deadline_s) + 900 if deadline_s is not None else 12 * 3600)}))
+    return path
+
+
+def _write_report(path, doc):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict, array_width, max_generations,
+                deadline_s, producer, hooks, clock, t0, sf, tf):
     if sp.exists():
         state = load_state(sp)
     else:
         state = init_state(c, read(), verdict=verdict, array_width=array_width)
-        sc0 = stop_check(c, read(), state=state, baseline=baseline)      # the screen alone may already meet a rule
-        if sc0["stop"]:
-            state["stop_reason"] = f"{sc0['rule_id']}: {sc0['reason']}"
         save_state(state, sp)
-    prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
-    report = {"schema": SCHEMA_VERSION, "producer": "tuning_lib.drive", "library_version": __version__,
-              "started_at": _now(), "study_root": str(root), "state": str(sp), "db": str(db),
-              "generations": [], "confirmations": [], "pending_job": None, "stop": None}
-    remaining = lambda: None if deadline_s is None else deadline_s - (clock() - t0)  # noqa: E731
-    for h in state["history"]:            # a crash between tell and the phase file: write the missing file now
+    # Catch up what an interrupted call may have left undone: the phase file of every generation told and of a
+    # harvested confirmation, and a stop rule that holds already (the screen alone, or a confirmation's rows).
+    for h in state["history"]:
         if not cl.phase_result_path(root, f"optimize_gen{int(h['generation']):02d}").is_file():
             cl.record_phase_from_db(root, "optimize", generation=h["generation"], producer=producer, contract=c)
-    status, ran, last = None, 0, None
+    if any(r.get("phase") == "confirm_periodic" for r in read()) and not cl.phase_result_path(root, "confirm_periodic").is_file():
+        cl.record_phase_from_db(root, "confirm_periodic", producer=producer, contract=c)
+    last = None
+    if not state.get("stop_reason") and not state["pending"]:
+        sc0 = stop_check(c, read(), state=state, baseline=baseline)
+        if sc0["stop"]:
+            state["stop_reason"] = f"{sc0['rule_id']}: {sc0['reason']}"
+            save_state(state, sp)
+            last = sc0
+    prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
+    remaining = lambda: None if deadline_s is None else deadline_s - (clock() - t0)  # noqa: E731
+    status, ran = None, 0
     while True:
         if state.get("stop_reason"):
             status = "stopped"
@@ -1293,12 +1385,8 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
                    "generations_total": int(state["generation"]),
                    "incumbent": {str(sf): _row_summary(incumbent(rows, sf)),
                                  **({str(tf): _row_summary(incumbent(rows, tf))} if tf and tf != sf else {})},
-                   "next": _next_step(c, status)})
-    out = root / DRIVE_REPORT
-    out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_name(out.name + ".tmp")
-    tmp.write_text(json.dumps(report, indent=2) + "\n")
-    os.replace(tmp, out)
+                   "next": _next_step(c, status, root)})
+    _write_report(out, report)
     return report
 
 
@@ -1328,6 +1416,16 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
     done = lambda p: any(r.get("fidelity") == fidelity and _params_equal(p, r.get("params")) for r in rows)  # noqa: E731
     todo = [p for p in picks if not done(p)]
     job = None
+    if not todo and not any(r.get("phase") == phase for r in rows):
+        # every point is already evaluated at this fidelity under another phase (e.g. a periodic confirmation of the
+        # same incumbent): the number is known, so nothing is run and no empty phase file is written
+        return {"status": "done", "phase": phase, "fidelity": fidelity, "from_fidelity": src, "job_id": None,
+                "already_done": len(picks), "reused_from": sorted({r.get("phase") for r in rows if r.get("fidelity") == fidelity
+                                                                    and any(_params_equal(p, r.get("params")) for p in picks)}),
+                "points": [{"params": p, "rows": [_row_summary(r) for r in rows
+                                                  if r.get("fidelity") == fidelity and _params_equal(p, r.get("params"))]}
+                           for p in picks],
+                "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
     if todo:
         n0 = sum(1 for r in rows if r.get("phase") == phase)
         res = _run_batch(cl, root, ev, generation=None,
@@ -1349,14 +1447,21 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
 
 
 def _minutes(time_limit):
-    m = re.fullmatch(r"\s*(?:(\d+)-)?(\d+):(\d{2})(?::(\d{2}))?\s*", str(time_limit))
+    """Whole minutes in a Slurm time limit, by Slurm's own grammar: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S."""
+    t = str(time_limit).strip()
+    m = re.fullmatch(r"(\d+)-(\d+)(?::(\d+))?(?::(\d+))?", t)
     if m:
-        d, a, b, s = m.groups()
-        # HH:MM:SS, D-HH:MM(:SS); a bare MM:SS has no hours, which no stretch uses
-        return int(d or 0) * 1440 + int(a) * 60 + int(b) + (int(s) // 60 if s else 0)
-    if re.fullmatch(r"\s*\d+\s*", str(time_limit)):
-        return int(time_limit)
-    raise TuningError(f"time limit {time_limit!r} is not HH:MM:SS, D-HH:MM:SS or minutes")
+        d, h, mi, se = (int(x) if x else 0 for x in m.groups())
+        return d * 1440 + h * 60 + mi + se // 60
+    parts = t.split(":")
+    if 1 <= len(parts) <= 3 and all(re.fullmatch(r"\d+", x) for x in parts):
+        v = [int(x) for x in parts]
+        if len(v) == 1:
+            return v[0]                                   # minutes
+        if len(v) == 2:
+            return v[0] + v[1] // 60                      # minutes:seconds
+        return v[0] * 60 + v[1] + v[2] // 60              # hours:minutes:seconds
+    raise TuningError(f"time limit {time_limit!r} is not a Slurm time (M, M:S, H:M:S, D-H, D-H:M, D-H:M:S)")
 
 
 def drive_script(path, study_root, *, site, time_limit, drive_args=(), python="python3", env_lines=(),
@@ -1375,8 +1480,8 @@ def drive_script(path, study_root, *, site, time_limit, drive_args=(), python="p
     lines = ["#!/usr/bin/env bash"]
     lines += cl.sbatch_directives(site, job_name=job_name, ntasks=1, time_limit=time_limit,
                                   output=str(root / "optimizer" / "drive_%j.out"))
-    lines += ["set -uo pipefail", *cl.site_env_lines(site), *[str(x) for x in env_lines], f'cd "{root}" || exit 2',
-              f'{python} "{Path(lib or __file__).resolve()}" drive "{root}" --deadline-min {deadline} '
+    lines += ["set -uo pipefail", *cl.site_env_lines(site), *[str(x) for x in env_lines], f"cd {shlex.quote(str(root))} || exit 2",
+              f"{python} {shlex.quote(str(Path(lib or __file__).resolve()))} drive {shlex.quote(str(root))} --deadline-min {deadline} "
               + " ".join(shlex.quote(str(a)) for a in drive_args)]
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -1399,6 +1504,13 @@ def _load_baseline(path):
     if isinstance(d, dict) and isinstance(d.get("baseline"), dict):
         return d["baseline"]
     return d
+
+
+def _rel(a, path):
+    """drive / confirm / drive-script: a relative path is relative to the study root, whatever the current directory."""
+    if path is None:
+        return None
+    return str(path) if Path(path).is_absolute() else str(Path(a.study_root) / path)
 
 
 def _emit(obj, out=None):
@@ -1511,14 +1623,14 @@ def main(argv=None):
     p.set_defaults(fn=lambda a: _emit(confirmation_due(validate_contract(a.contract), db_rows(a.db), cadence=a.cadence)))
     p = sub.add_parser("drive", help="run optimizer generations as code (ask, array, harvest, tell, stop, phase files) for a stretch")
     p.add_argument("study_root"); p.add_argument("--contract", required=True)
-    p.add_argument("--evaluator", required=True, help="tools/evaluator.py: stage(), RUN_CMD, POST_CMD or score()")
+    p.add_argument("--evaluator", required=True, help="tools/evaluator.py: stage(), RUN_CMD, POST_CMD or score(); relative paths are from study_root")
     p.add_argument("--state", help=f"ask/tell state (default STUDY_ROOT/{DRIVE_STATE})"); p.add_argument("--baseline")
     p.add_argument("--verdict", help="identifiability_verdict.json, used when the state is created")
     p.add_argument("--array-width", type=int); p.add_argument("--max-generations", type=int)
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
     p.add_argument("--producer", default="cfd_worker")
-    p.set_defaults(fn=lambda a: _emit(drive(a.study_root, a.contract, a.evaluator, state_path=a.state,
-                                            baseline=_load_baseline(a.baseline), verdict=a.verdict, array_width=a.array_width,
+    p.set_defaults(fn=lambda a: _emit(drive(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), state_path=_rel(a, a.state),
+                                            baseline=_load_baseline(_rel(a, a.baseline)), verdict=_rel(a, a.verdict), array_width=a.array_width,
                                             max_generations=a.max_generations, producer=a.producer, interval_s=a.poll_s,
                                             deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("confirm", help="run the incumbent (+ runners-up) once at a fidelity: confirm or final_check")
@@ -1527,12 +1639,12 @@ def main(argv=None):
     p.add_argument("--top-k", type=int, default=1); p.add_argument("--from-fidelity")
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
     p.add_argument("--producer", default="cfd_worker")
-    p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, a.contract, a.evaluator, phase=a.phase, fidelity=a.fidelity,
+    p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), phase=a.phase, fidelity=a.fidelity,
                                               top_k=a.top_k, from_fidelity=a.from_fidelity, producer=a.producer,
                                               interval_s=a.poll_s,
                                               deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("drive-script", help="write the one-task batch script that runs `drive` for a stretch")
-    p.add_argument("study_root"); p.add_argument("--site", required=True, help="site facts JSON, or the run manifest (plan.environment)")
+    p.add_argument("study_root"); p.add_argument("--site", required=True, help="site facts JSON, or the run manifest (plan.environment); relative paths are relative to study_root")
     p.add_argument("--time", required=True, help="wall time HH:MM:SS; the driver stops 10 minutes before it")
     p.add_argument("--out", required=True); p.add_argument("--python", default="python3")
     p.add_argument("--env-line", action="append", default=[], help="a line run before the driver (e.g. activate the venv)")
@@ -1545,7 +1657,7 @@ def main(argv=None):
                           ("--array-width", a.array_width), ("--max-generations", a.max_generations)):
             if val is not None:
                 args += [flag, str(val)]
-        _emit(drive_script(a.out, a.study_root, site=_load_json(a.site), time_limit=a.time, drive_args=args,
+        _emit(drive_script(_rel(a, a.out), a.study_root, site=_load_json(_rel(a, a.site)), time_limit=a.time, drive_args=args,
                            python=a.python, env_lines=a.env_line))
     p.set_defaults(fn=_cli_drive_script)
     p = sub.add_parser("contract-check", help="validate a design.contract.json")
@@ -1979,6 +2091,81 @@ def _selftest():
         fc3 = confirm(ds, cq, _Ev(planted_quadratic), phase="confirm", fidelity="fine", top_k=2, **hooks)
         check(fc3["status"] == "done" and len(fc3["points"]) == 2 and not _params_equal(fc3["points"][0]["params"], fc3["points"][1]["params"]),
               "confirm --top-k 2 runs the incumbent and the best runner-up with different parameters")
+
+        # ---- review fixes: a crash leaves an error report, never the previous one; interrupted work is caught up
+        ds_e = new_study("drive_e")
+        drive(ds_e, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=1, **hooks)
+
+        class _Boom(_Ev):
+            def stage(self, root, eid, prm, fidelity):
+                raise RuntimeError("stage failed on purpose")
+        try:
+            drive(ds_e, cq, _Boom(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks)
+            crashed = False
+        except RuntimeError:
+            crashed = True
+        rep_e = json.loads((ds_e / DRIVE_REPORT).read_text())
+        check(crashed and rep_e["status"] == "error" and "stage failed on purpose" in rep_e["error"],
+              "a crashed drive call leaves status 'error' with the message, never the previous call's report")
+        # a periodic confirmation harvested but its phase file never written: the next call writes it
+        ds_f = new_study("drive_f")
+        drive(ds_f, c_pc, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=2, **hooks)
+        cpf = ds_f / "phases" / "confirm_periodic_result.json"
+        check(cpf.is_file(), "the periodic confirmation after generation 2 wrote its phase file")
+        cpf.unlink()
+        drive(ds_f, c_pc, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=0, **hooks)
+        check(cpf.is_file(), "a missing confirm_periodic phase file is written by the next drive call")
+        # a stop rule that holds at the start of a call (e.g. after a confirmation's rows) is applied before any ask
+        c_fine = json.loads(json.dumps(c_pc))
+        c_fine["stop_rules"].append({"id": "STOP-F", "type": "target_met", "fidelity": "fine",
+                                     "basis": "10 * baseline.objective_coarse", "threshold": 10 * f_x0})
+        n_sub = jobs["submits"]
+        rf = drive(ds_f, c_fine, _Ev(planted_quadratic), baseline=base_q, array_width=12, **hooks)
+        check(rf["status"] == "stopped" and rf["stop"]["rule_id"] == "STOP-F" and jobs["submits"] == n_sub,
+              "a stop rule already met by the DB stops the call before it asks or submits anything")
+        # confirm after a periodic confirmation of the same incumbent: reuse, no crash, no empty phase file
+        fc_r = confirm(ds_f, c_fine, _Ev(planted_quadratic), phase="confirm", fidelity="fine", **hooks)
+        check(fc_r["status"] == "done" and fc_r["already_done"] == 1 and fc_r["reused_from"] == ["confirm_periodic"]
+              and not (ds_f / "phases" / "confirm_result.json").exists() and jobs["submits"] == n_sub,
+              "confirm of an incumbent already confirmed at that fidelity reuses the row (no run, no empty phase file)")
+        check([_minutes(x) for x in ("30", "30:00", "02:00:00", "1-12", "1-12:30", "1-00:30:00")] == [30, 30, 120, 2160, 2190, 1470],
+              "Slurm wall times parse by Slurm's grammar (M, M:S, H:M:S, D-H, D-H:M, D-H:M:S)")
+        raises(lambda: _minutes("2h"), "a non-Slurm time limit is refused")
+        qd = drive_script(td / "optimizer" / "drive_q.sh", td / "dir with $pace", site={}, time_limit="30",
+                          drive_args=["--contract", "c.json"])
+        check("'" in Path(qd["script"]).read_text().splitlines()[-1] and qd["deadline_min"] == 20,
+              "drive_script quotes paths (a study root with spaces or $ stays one literal argument)")
+
+        # one driver per study: a fresh lock is refused without touching the holder's report; an expired one is taken
+        ds_l = new_study("drive_l")
+        (ds_l / DRIVE_LOCK).write_text(json.dumps({"job_id": "777", "host": "h", "expires_at": __import__("time").time() + 3600}))
+        (ds_l / DRIVE_REPORT).write_text(json.dumps({"status": "running", "started_at": "holder"}))
+        raises(lambda: drive(ds_l, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, **hooks),
+               "a second driver on a study whose lock is fresh is refused")
+        check(json.loads((ds_l / DRIVE_REPORT).read_text())["started_at"] == "holder",
+              "the refused driver does not overwrite the running driver's report")
+        (ds_l / DRIVE_LOCK).write_text(json.dumps({"job_id": "777", "expires_at": 0}))
+        rl = drive(ds_l, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=1, **hooks)
+        check(rl["status"] == "stretch_done" and not (ds_l / DRIVE_LOCK).exists(),
+              "an expired lock (a driver killed without cleanup) is taken over, and released at the end")
+        # the reviewed design is the one that runs: a stale design review stops the driver
+        (ds_l / "verdicts").mkdir(exist_ok=True); (ds_l / "contracts").mkdir(exist_ok=True)
+        (ds_l / "contracts" / "design.contract.json").write_text(json.dumps(cq))
+        (ds_l / "verdicts" / "design_review.json").write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
+                                                                         "subject": {"contract_sha256": "0" * 64}}))
+        raises(lambda: drive(ds_l, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks),
+               "drive refuses a design review of another contract (the campaign would run an unreviewed design)")
+        # the next step names the final check on the mesh finer than production (from the manifest's mesh levels)
+        (ds_l / "run_manifest.json").write_text(json.dumps({"mesh": {"production": "fine", "levels": [
+            {"name": "coarse", "cells": 9800}, {"name": "fine", "cells": 20000}, {"name": "finer", "cells": 40000}]}}))
+        nxt = _next_step(cq, "stopped", ds_l)
+        check("--phase confirm --fidelity fine" in nxt and "--phase final_check --fidelity finer" in nxt,
+              f"multi-fidelity: CONFIRM at the target, then the final check on the mesh finer than production ({nxt})")
+        import io, contextlib
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["drive-script", str(ds_l), "--site", "run_manifest.json", "--time", "01:00:00", "--out", "optimizer/drive.sh",
+                  "--contract", "contracts/design.contract.json", "--evaluator", "tools/evaluator.py"])
+        check((ds_l / "optimizer" / "drive.sh").is_file(), "drive-script resolves --site and --out from the study root, whatever the cwd")
 
         # the evaluator contract, the module form, and the driver's batch script
         class _NoRun:

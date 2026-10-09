@@ -111,5 +111,7 @@ p        = log((f_medium - f_coarse) / (f_fine - f_medium)) / log(r)
 f_exact  = f_fine + (f_fine - f_medium) / (r**p - 1)
 GCI_fine = 1.25 * abs((f_fine - f_medium) / f_fine) / (r**p - 1)   # safety factor 1.25 for 3 levels
 ```
-Accept the level where `GCI_fine < 5%` (validation) or `< 10%` (exploratory). If GCI stays above 10%, do not pick a
-mesh silently: report that the study did not converge and that the cause is likely physics or numerics, not cells.
+GCI is a diagnostic here, not a second acceptance rule: the pass criterion stays the tolerance above
+(min(2%, claimed improvement / 10)), and `GCI_fine` reported next to it is the error bar. If GCI stays above 10% after
+the planned levels, do not pick a mesh silently: report that the study did not converge and that the cause is likely
+physics or numerics, not cells.

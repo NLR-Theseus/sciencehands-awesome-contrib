@@ -27,7 +27,8 @@ gate.
   mesh** — a trusted acquired mesh is LOCKED; fix any compat issue (cyclic / OF-version / patch) IN PLACE
   per `../cfd-initial-mesh` §6b, NEVER rebuild it to dodge a fixable error (churned the
   cyclic, then built a flat box). For a downloaded mesh, the `../cfd-initial-mesh` checkMesh + GEOMETRY GATE
-  plus a y+ check on THIS setup (`gate.sh yplus`) are sufficient; run them and move on. (Downloaded-first is still the default; building is the
+  plus a y+ check on THIS setup (`gate.sh yplus`) are sufficient, with ONE finer spot-check when the study optimizes a
+  quantity the source did not validate (`cfd-mesh-independence`, gate row MESHSPOT); run them and move on. (Downloaded-first is still the default; building is the
   last resort, only on a genuine acquisition failure.)
 - **Guidance, not a blocking gate.** These are targets that get you NEAR mesh-independence. If you can't
   hit one exactly, get as close as practical and **FLAG it in the report** (e.g. "max y+≈4, slightly

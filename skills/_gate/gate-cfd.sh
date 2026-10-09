@@ -589,19 +589,29 @@ if _fsrc is not None:
         _search=sorted({str(x) for x in ((_fsrc.get("screen") or {}).get("fidelity"), _op.get("screen_fidelity")) if x})
         _tg=_op.get("target_fidelity")
         _lvl={str(l.get("name")):l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name")}
-        _mt=_mesh.get("tolerance_pct"); _mt=float(_mt) if _isnum(_mt) and 0<_mt<=2 else 2.0
-        _prob=[]; _multi=[]
-        if _tg and str(_tg)!=_mprod: _prob.append(f"target fidelity {_tg!r} is not the production mesh {_mprod!r} — the claim is made on the production mesh")
+        _mt=_mesh.get("tolerance_pct")
+        try: _mt=float(_mt)
+        except (TypeError,ValueError): _mt=None
+        _mt=_mt if (_mt is not None and 0<_mt<=2) else 2.0
+        def _f(x):
+            try: return None if isinstance(x,bool) else float(x)
+            except (TypeError,ValueError): return None
+        _prob=[]; _multi=[]; _note=[]
+        if not _tg: _note.append("no optimizer.target_fidelity declared")
+        elif str(_tg)!=_mprod: _prob.append(f"target fidelity {_tg!r} is not the production mesh {_mprod!r} — the claim is made on the production mesh")
         for s in _search:
             if s==_mprod: continue
+            if s not in _lvl:
+                _note.append(f"search fidelity {s!r} is not a mesh level (a short run or an offline model?): the mesh rule cannot judge it; record why it is needed")
+                continue
             qa=(_lvl.get(s) or {}).get("qoi") or {}; qb=(_lvl.get(_mprod) or {}).get("qoi") or {}
-            _chg=[abs(qb[q]-qa[q])/abs(qb[q])*100 for q in qa if q in qb and _isnum(qa[q]) and _isnum(qb[q]) and qb[q]]
-            if not _chg: _prob.append(f"search fidelity {s!r} is not a mesh level with quantities in common with {_mprod!r}, so nothing shows the two differ")
+            _chg=[abs(_f(qb[q])-_f(qa[q]))/abs(_f(qb[q]))*100 for q in qa if q in qb and _f(qa[q]) is not None and _f(qb[q])]
+            if not _chg: _prob.append(f"mesh level {s!r} has no quantity in common with {_mprod!r}, so nothing shows the two differ")
             elif max(_chg)<_mt: _prob.append(f"search fidelity {s!r} agrees with production {_mprod!r} within {_mt:g}% (max {max(_chg):.2f}%) — the meshes are one fidelity: search on the production mesh")
             else: _multi.append(f"{s} differs from {_mprod} by {max(_chg):.2f}%")
-        emit("MESHFID", not _prob,
-             (f"multi-fidelity justified ({'; '.join(_multi)}); claim on production mesh {_mprod}" if _multi else f"single fidelity: search and claim on production mesh {_mprod}") if not _prob
-             else f"{'; '.join(_prob[:2])} — use the production mesh for every campaign run and the finer mesh once, for the final check")
+        if _prob: emit("MESHFID", False, f"{'; '.join(_prob[:2])} — use the production mesh for every campaign run and the finer mesh once, for the final check")
+        elif _note: warn("MESHFID", "; ".join(_note[:2]))
+        else: emit("MESHFID", True, f"multi-fidelity justified ({'; '.join(_multi)}); claim on production mesh {_mprod}" if _multi else f"single fidelity: search and claim on production mesh {_mprod}")
 # --- CAMPSTOPFID: every target_met rule names its fidelity AND its threshold re-derives from its basis (#208)
 def _basis_eval(basis, bl):
     def _sub(m):
@@ -881,9 +891,10 @@ else:
         _fr=[r for r in _rows if r.get("fidelity")==_fine and _isnum(r.get("objective")) and _same_params(_bparams, r.get("params"))]
         _bo=_best.get("objective")
         if not _fr: emit("MESHFINAL", False, f"the final result was never run on the finer mesh {_fine!r}: evaluate the incumbent once there (results_db row with fidelity {_fine!r}, phase final_check)")
-        elif not _isnum(_bo) or not _bo: warn("MESHFINAL", f"final check on {_fine} found, but campaign_result.best.objective is not a number")
+        elif not _isnum(_bo): warn("MESHFINAL", f"final check on {_fine} found, but campaign_result.best.objective is not a number")
         else:
-            _eff=abs(_fr[-1]["objective"]-_bo)/abs(_fr[-1]["objective"])*100
+            _fo=_fr[-1]["objective"]
+            _eff=(abs(_fo-_bo)/abs(_fo)*100) if _fo else (0.0 if _bo==_fo else float("inf"))
             _b=next((r["objective"] for r in _rows if r.get("phase") in ("baseline","anchor") and r.get("fidelity")==_mprod and _isnum(r.get("objective"))), None)
             if _b is None:
                 _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
@@ -1642,7 +1653,8 @@ try:
     m = json.load(open(sys.argv[1]))
 except Exception as e:
     print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
-_posted = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] and os.path.isfile(sys.argv[2]) else None
+_posted_arg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+_posted = _posted_arg if (_posted_arg and os.path.isfile(_posted_arg)) else None
 rows = []
 # ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
 # A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
@@ -1742,6 +1754,7 @@ def _verdict_rows(is_campaign):
         if is_campaign: out.append(("JUDGECHECKS", "WARN", "no verdicts/judge_verdict.json — checks_run (db_min, stop_rederived) cannot be verified"))
         return out
     cur = _sha(sys.argv[1]); probs = []; judge = None
+    if _posted_arg and not _posted: probs.append("posted text %s not found — the posted write-up cannot be checked" % _posted_arg)
     for role in ("analyst", "judge"):
         p = os.path.join(vdir, "%s_verdict.json" % role)
         if not os.path.isfile(p): probs.append("%s_verdict.json missing" % role); continue
@@ -1757,12 +1770,16 @@ def _verdict_rows(is_campaign):
         if vv not in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE"): probs.append("%s: verdict %r invalid" % (role, vv))
         elif vv == "PASS_WITH_LIMITATIONS":
             lims = v.get("limitations")
-            if not isinstance(lims, list) or not lims or any((not isinstance(x, dict)) or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence")) for x in lims):
-                probs.append("%s: PASS_WITH_LIMITATIONS needs limitations[] each with id, limitation, evidence" % role)
+            _ids = [str(x.get("id")) for x in lims if isinstance(x, dict)] if isinstance(lims, list) else []
+            if not isinstance(lims, list) or not lims or any((not isinstance(x, dict)) or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence", "effect_on_claim")) for x in lims):
+                probs.append("%s: PASS_WITH_LIMITATIONS needs limitations[] each with id, limitation, evidence, effect_on_claim" % role)
+            elif len(set(_ids)) != len(_ids):
+                probs.append("%s: limitation ids are not unique %s (the report cites them)" % (role, _ids))
             elif _posted:
                 _pt = open(_posted, errors="replace").read()
-                _undis = [str(x["id"]) for x in lims if not re.search(r"(?<![A-Za-z0-9])" + re.escape(str(x["id"])) + r"(?![A-Za-z0-9])", _pt)]
-                if _undis or not re.search(r"limitation", _pt, re.I): probs.append("%s: limitation(s) %s not disclosed in the posted text — a PASS_WITH_LIMITATIONS posts its limitations, by id, under a Limitations heading" % (role, _undis or "(no Limitations section)"))
+                _undis = [i for i in _ids if not re.search(r"(?<![A-Za-z0-9])" + re.escape(i) + r"(?![A-Za-z0-9])", _pt)]
+                _head = re.search(r"(?im)^\s*(?:#{1,6}\s*|\*\*\s*)?limitations\b", _pt)
+                if _undis or not _head: probs.append("%s: limitation(s) %s not disclosed in the posted text — a PASS_WITH_LIMITATIONS posts its limitations, by id, under a Limitations heading" % (role, _undis or "(no line starting with a Limitations heading)"))
         elif vv == "FAIL":
             bl = v.get("blockers") or []
             if not bl: probs.append("%s: FAIL with no blockers" % role)
@@ -1771,11 +1788,12 @@ def _verdict_rows(is_campaign):
         elif vv == "REVISE": probs.append("%s verdict is REVISE — not postable" % role)
         sha = (v.get("subject") or {}).get("manifest_sha256")
         if sha != cur: probs.append("%s: STALE — subject.manifest_sha256 %s != current manifest %s; re-run the %s" % (role, str(sha)[:12], cur[:12], role))
-    out.append(("VERDICTS", "PASS" if not probs else "FAIL",
+    _pwl_unchecked = (not probs) and (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" and not _posted
+    out.append(("VERDICTS", ("WARN" if _pwl_unchecked else "PASS") if not probs else "FAIL",
                 "analyst + judge verdicts present, subagent-produced, %s, fresh (manifest sha %s)%s" % (
                     (judge or {}).get("verdict", "PASS"), cur[:12],
                     "; limitations disclosed in the posted text" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" and _posted else
-                    ("; run with the posted text to check the limitations are disclosed" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" else "")) if not probs
+                    ("; NOT YET CHECKED that the limitations are disclosed: run `gate.sh deliverable <manifest> <posted text>` before posting" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" else "")) if not probs
                 else "; ".join(probs[:4]) + (" ..." if len(probs) > 4 else "") + " — a verdict in a chat reply, a cosolver-written review, or a verdict on a previous manifest is not a verdict (§3)"))
     if is_campaign:
         if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
@@ -1805,6 +1823,7 @@ def _verdict_rows(is_campaign):
                 vv = judge.get("verdict")
                 if vv in ("PASS", "PASS_WITH_LIMITATIONS") and failed: jprobs.append("judge %s over FAILed deterministic check(s) %s — a judge may not pass what the runner failed" % (vv, failed))
                 _ax = judge.get("axes"); _cax = cdoc.get("axes") or {}
+                if _cax and not isinstance(_ax, dict): jprobs.append("verdict lacks axes {integrity, scientific_validity} — the runner reports axes, so the verdict must state both")
                 if isinstance(_ax, dict):
                     _i, _sv = _ax.get("integrity"), _ax.get("scientific_validity")
                     if _cax.get("integrity") and _i != _cax.get("integrity"): jprobs.append("axes.integrity %r != the runner's %r (integrity is the runner's to decide)" % (_i, _cax.get("integrity")))
@@ -1826,16 +1845,18 @@ def _verdict_rows(is_campaign):
         _drp = os.path.join(vdir, "design_review.json"); _cp = os.path.join(_base, "contracts", "design.contract.json")
         if not os.path.isfile(_drp):
             out.append(("DESIGNREVIEW", "WARN", "no verdicts/design_review.json — the campaign design was never reviewed against the issue before it ran"))
+        elif not os.path.isfile(_cp):
+            out.append(("DESIGNREVIEW", "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"))
         else:
             try: _dr = json.load(open(_drp))
             except Exception as e: _dr = None; out.append(("DESIGNREVIEW", "FAIL", "design_review.json not valid JSON: %s" % e))
             if isinstance(_dr, dict):
                 _dp = []
                 if _dr.get("stage") != "design": _dp.append("stage %r != 'design'" % _dr.get("stage"))
-                if _dr.get("producer_kind") == "cosolver": _dp.append("written by the lead (producer_kind=cosolver)")
+                if _dr.get("producer_kind") != "subagent": _dp.append("producer_kind %r — the judge sub-agent writes the design review" % _dr.get("producer_kind"))
                 if _dr.get("verdict") == "REVISE": _dp.append("REVISE with %d finding(s) never closed by a re-review" % len(_dr.get("findings") or []))
                 elif _dr.get("verdict") != "PASS": _dp.append("verdict %r" % _dr.get("verdict"))
-                if os.path.isfile(_cp) and (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale: reviewed a different contract than the one the campaign ran")
+                if (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale or untied: subject.contract_sha256 is not the contract the campaign ran")
                 out.append(("DESIGNREVIEW", "PASS" if not _dp else "FAIL", "design reviewed against the issue on the current contract" if not _dp else "; ".join(_dp)))
     return out
 # A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
@@ -2523,16 +2544,22 @@ mc = str(mesh.get("gate_meshcheck", "")).upper()
 mi = str(mesh.get("gate_meshindep", "")).upper()
 yp = str(mesh.get("gate_yplus", "")).upper()
 src = str(mesh.get("source", "")).strip()
-# --- the optimized quantity (if this study optimizes one): plan.campaign.objective, else the design contract
-qs = (((m.get("plan") or {}).get("campaign") or {}).get("objective") or {}).get("quantities") or {}
-objq = [str(q) for q in (qs.keys() if isinstance(qs, dict) else qs if isinstance(qs, list) else [])]
+# --- what every level must track, by the name the levels use: the architect's mesh_plan.tracked_quantities (known at
+#     plan time, before the study) and the contract's objective.quantity (the optimized scalar, after the consult).
+#     plan.campaign.objective.quantities keys are reference COMPONENTS (e.g. Cf), not the optimized scalar.
+_plan = m.get("plan") or {}
+_mp = ((_plan.get("numerics_strategy") or {}).get("mesh_plan") or {})
+required = [str(q) for q in (_mp.get("tracked_quantities") or []) if isinstance(q, str) and q.strip() and not q.strip().startswith("<")]
 try: _ct = json.load(open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "contracts", "design.contract.json")))
 except Exception: _ct = {}
 _cq = ((_ct or {}).get("objective") or {}).get("quantity") if isinstance(_ct, dict) else None
-if _cq and str(_cq) not in objq: objq.append(str(_cq))
+opt_q = str(_cq) if _cq else None
+if opt_q and opt_q not in required: required.append(opt_q)
+optimizing = bool(opt_q) or _plan.get("mode") == "E" or bool(_plan.get("campaign"))
+objq = required
 # --- the refinement study recorded in mesh.levels, coarse -> fine by cell count
 raw = mesh.get("levels") or []
-bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and num(l.get("cells")) and isinstance(l.get("qoi"), dict))]
+bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and (num(l.get("cells")) or 0) > 0 and isinstance(l.get("qoi"), dict))]
 lv = sorted([l for i, l in enumerate(raw) if i not in bad], key=lambda l: num(l["cells"]))
 names = [str(l["name"]) for l in lv]
 common = sorted(set.intersection(*[{q for q, v in l["qoi"].items() if num(v) is not None} for l in lv])) if lv else []
@@ -2563,12 +2590,12 @@ else:
          ("%s mesh: cited source + quality + y+ all PASS (grid independence inherited from the cited study)" % kind) if not miss
          else ("%s mesh needs a CITED source + quality + y+ PASS: %s" % (kind, "; ".join(miss))))
     if len(lv) >= 2: out("MESHSPOT", "PASS", "finer spot-check recorded: %s" % names)
-    elif objq:
+    elif optimizing:
         w = str(mesh.get("spot_check_waived") or "").strip()
         if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
-        else: out("MESHSPOT", "FAIL", "%s mesh with an optimized quantity %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, objq))
+        else: out("MESHSPOT", "FAIL", "%s mesh in a study that optimizes %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, opt_q or "a quantity"))
     else: out("MESHSPOT", "N/A", "%s mesh, no optimized quantity: cited source + quality + y+ suffice" % kind)
-if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells + qoi{quantity: value}" % bad)
+if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells (> 0) + qoi{quantity: value}" % bad)
 if len(lv) < 2:
     if kind in ("built", "unknown"):
         out("MESHPROD", "FAIL", "self-built mesh: record the refinement study in mesh.levels (>= 2 meshes, each {name, cells, qoi}) and name mesh.production, the mesh every later run uses")
@@ -2587,8 +2614,8 @@ else:
                ("tolerance %.3g%% — the rule caps it at 2%% and at a tenth of the improvement to be claimed; a looser tolerance lets the mesh decide the result" % tol))
     miss = [q for q in objq if q not in common]
     if not common: out("MESHQTY", "FAIL", "no quantity has a numeric value on every level (mesh.levels[].qoi) — nothing to compare")
-    elif miss: out("MESHQTY", "FAIL", "optimized quantity %s not tracked on every level (tracked: %s) — independence must hold for the quantity being optimized, not only a physical QoI" % (miss, common))
-    elif objq and set(common) <= set(objq): out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
+    elif miss: out("MESHQTY", "FAIL", "%s not tracked on every level (tracked: %s) — independence must hold for the quantity being optimized (key the level qoi by the contract's objective.quantity) and for the plan's tracked quantities" % (miss, common))
+    elif opt_q and set(common) <= {opt_q}: out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
     else: out("MESHQTY", "PASS", "tracked on every level: %s" % common)
     pairs = "; ".join("%s->%s: %s" % (names[i], names[i + 1], fmt(c)) for i, c in enumerate(ch))
     if not common: pass
@@ -2605,7 +2632,7 @@ else:
         bq = [q for q in c if c[q] >= 0.75 * tol_use]
         if bq:
             if i + 1 < len(ch) and all(ch[i + 1][q] < c[q] for q in bq): out("MESHPROD", "PASS", msg + "; borderline %s, confirmed shrinking by %s" % (bq, names[i + 2]))
-            else: out("MESHPROD", "WARN", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh to confirm the change is shrinking")
+            else: out("MESHPROD", "FAIL", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh and show the change shrinking before this mesh is used")
         else: out("MESHPROD", "PASS", msg)
 PY
 )

@@ -30,7 +30,9 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
 3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
 5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs
-   **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it.
+   **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it. (One
+   stated exception: the cfd_worker waits in its delegation for an optimizer driver job, with a bounded wait
+   command, because the driver's own deadline bounds it — worker prompt, study-record rule 5.)
 6. **Retrieve** — `hpc_download_file` the results/logs back to local (verify a checksum if one was given) — the
    deliverable is acquired LOCALLY for post-processing.
 

@@ -1492,13 +1492,13 @@ def sha256_file(path):
 
 
 def _limitation_problems(lims):
-    """A PASS_WITH_LIMITATIONS verdict names each limitation: {id, limitation, evidence[, effect_on_claim]}."""
+    """A PASS_WITH_LIMITATIONS verdict names each limitation: {id, limitation, evidence, effect_on_claim}."""
     if not isinstance(lims, list) or not lims:
         return ["verdict PASS_WITH_LIMITATIONS with no limitations[] — name each one (id, limitation, evidence), or PASS"]
     bad = [i for i, x in enumerate(lims) if not isinstance(x, dict)
-           or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence"))]
+           or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence", "effect_on_claim"))]
     ids = [str(x.get("id")) for x in lims if isinstance(x, dict)]
-    out = [f"limitations {bad} need id, limitation and evidence"] if bad else []
+    out = [f"limitations {bad} need id, limitation, evidence and effect_on_claim"] if bad else []
     if len(set(ids)) != len(ids):
         out.append("limitation ids must be unique (the report cites them)")
     return out
@@ -1522,18 +1522,20 @@ def design_review_problems(study_root, *, contract_path=None):
     probs = []
     if d.get("stage") != "design":
         probs.append(f"stage is {d.get('stage')!r}, expected 'design'")
-    if d.get("producer_kind") == "cosolver":
-        probs.append("producer_kind=cosolver — the lead may not review its own design")
+    if d.get("producer_kind") != "subagent":
+        probs.append(f"producer_kind {d.get('producer_kind')!r} — the judge sub-agent writes the design review")
     v = d.get("verdict")
     if v == "REVISE":
         probs.append(f"design review is REVISE with {len(d.get('findings') or [])} finding(s) never closed by a re-review")
     elif v != "PASS":
         probs.append(f"design review verdict {v!r} not in ('PASS', 'REVISE')")
     cp = Path(contract_path) if contract_path else root / "contracts" / "design.contract.json"
-    cur = sha256_file(cp) if cp.is_file() else None
+    if not cp.is_file():
+        return "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"
+    cur = sha256_file(cp)
     rev = (d.get("subject") or {}).get("contract_sha256")
-    if cur and rev != cur:
-        probs.append(f"stale: reviewed contract {str(rev)[:12]} != current contract {cur[:12]} — the campaign ran on a design nobody reviewed")
+    if rev != cur:
+        probs.append(f"stale or untied: reviewed contract {str(rev)[:12]} != current contract {cur[:12]} — the campaign ran on a design nobody reviewed")
     if probs:
         return "FAIL", "; ".join(probs)
     return "PASS", f"design reviewed against the issue on the current contract ({len(d.get('findings') or [])} finding(s), all closed)"
@@ -1600,6 +1602,7 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
             problems.append(f"{checks_path} is not valid JSON: {e}"); cdoc = None
         if cdoc is not None:
             problems.extend(verdict_evidence_problems(d, cdoc))
+    problems = list(dict.fromkeys(problems))         # the limitation rule is shared with verdict_evidence_problems
     return {"valid": not problems, "problems": problems, "verdict": d}
 
 
@@ -2239,7 +2242,20 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             f"evaluations, so no DB rows were written. Fix the scorer and call run_generation again (the fields were "
             f"kept). First: {_err[0].get('case_dir')}: {_err[0].get('detail')}")
     rows = []
+    # A call killed part-way through this loop leaves some rows in the DB and the checkpoint at `submitted`. On the
+    # resumed call those rows are taken back as they are (same eval_id, same parameters) instead of being appended
+    # again, which db_append refuses, wedging the generation forever. A same-id row with OTHER parameters is a
+    # collision, not a resume, and still raises.
+    _dbp = root / "results_db.jsonl"
+    _have = {r.get("eval_id"): r for r in (read_db(_dbp) if _dbp.is_file() else [])}
     for eid, c, sc in zip(eval_ids, case_dirs, scored):
+        if eid in _have:
+            prev = _have[eid]
+            if prev.get("params") != params_by_id[eid] or prev.get("phase") != phase or prev.get("fidelity") != fidelity:
+                raise CampaignError(f"eval_id {eid!r} is already in the results DB with different parameters, phase or "
+                                    "fidelity — an id collision, not a resumed harvest")
+            rows.append(prev)
+            continue
         row = {"eval_id": eid, "phase": phase, "generation": generation, "fidelity": fidelity, "params": params_by_id[eid],
                "objective": sc.get("objective"), "feasible": bool(sc.get("feasible")) and sc.get("objective") is not None,
                "status": sc.get("status", "ok" if sc.get("objective") is not None else "failed"),
@@ -2307,8 +2323,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     mpath = Path(manifest) if Path(manifest).is_absolute() else root / manifest
     checks = []
 
-    def add(name, status, found=None, claimed=None, detail=""):
-        axis = "integrity" if name in INTEGRITY_CHECKS else "science" if name in SCIENCE_CHECKS else "meta"
+    def add(name, status, found=None, claimed=None, detail="", axis=None):
+        axis = axis or ("integrity" if name in INTEGRITY_CHECKS else "science" if name in SCIENCE_CHECKS else "meta")
         checks.append({"name": name, "status": status, "axis": axis, "found": found, "claimed": claimed, "detail": detail})
 
     man = _json_or_none(mpath)
@@ -2397,7 +2413,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                 except CampaignError as e:
                     add("bounds_report", "FAIL", detail=str(e))
             else:
-                add("stop_rederived", "FAIL", detail="no contracts/design.contract.json — stop rules cannot be re-derived (CAMPCONTRACT)")
+                add("stop_rederived", "FAIL", axis="integrity",     # a missing file is a record problem, not a wrong stop
+                    detail="no contracts/design.contract.json — stop rules cannot be re-derived (CAMPCONTRACT)")
             # same rule as gate row CAMPPHASES (§7): optimize rows -> optimize_gen<NN>_result.json, anchor rows need
             # no file, other phases -> <phase>_result.json; a screen/confirm/aposteriori/optimize_genNN file with no
             # DB rows is an orphan.
@@ -2529,9 +2546,18 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     # scientific axis of the previous verdict carries over and only the integrity axis is re-checked (§3.1).
     cr_ = man.get("campaign_result") if isinstance(man.get("campaign_result"), dict) else {}
     claims_ = {k: man.get(k) for k in ("task_verbatim", "objective", "acceptance", "deliverable", "mesh")}
-    claims_["campaign_result"] = {k: cr_.get(k) for k in ("best", "stop_reason", "anchor_result")}
+    claims_["plan"] = {k: (man.get("plan") or {}).get(k) for k in ("mode", "campaign")}
+    # every campaign_result key is a claim except the record fields (a bounds decision, the DB path, the plot path)
+    claims_["campaign_result"] = {k: v for k, v in cr_.items() if k not in ("bounds_decision", "results_db", "plot")}
+    _hb = []                      # the baseline a stop threshold is re-derived from (stop_rederived reads it)
+    hdir_ = root / "handoffs"
+    for hp in (sorted(hdir_.glob("*.request.json")) if hdir_.is_dir() else []):
+        d_ = _json_or_none(hp)
+        if isinstance(d_, dict) and (d_.get("inputs") or {}).get("baseline"):
+            _hb.append([hp.name, d_["inputs"]["baseline"]])
     science = {"results_db": inputs["results_db"], "contract": inputs["contract"], "identifiability": inputs["identifiability"],
-               "report": inputs["report"],
+               "report": inputs["report"], "lockbox": _sha_or_none(root / LOCKBOX_FILE),
+               "handoff_baselines": hashlib.sha256(json.dumps(_hb, sort_keys=True, default=str).encode()).hexdigest(),
                "manifest_claims": hashlib.sha256(json.dumps(claims_, sort_keys=True, default=str).encode()).hexdigest()}
     science_sha = hashlib.sha256(json.dumps(science, sort_keys=True).encode()).hexdigest()
     prev = _json_or_none(root / "verdicts" / "judge_verdict.json")
@@ -2621,7 +2647,7 @@ def verdict_evidence_problems(verdict, checks):
             if sci == "FAIL" and not sci_failed and not contradicted:
                 problems.append("scientific_validity FAIL without evidence (no FAILed science check, no contradicted claim)")
             want = "FAIL" if "FAIL" in (integ, sci) else sci
-            if v != want:
+            if v in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL") and v != want:
                 problems.append(f"verdict {v} does not follow the axes (integrity {integ}, science {sci} -> {want})")
     prev = verdict.get("previous")
     if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs \
@@ -3410,6 +3436,9 @@ def _selftest():
         drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
                                    "subject": {"contract_sha256": csha}, "findings": []}))
         check("a design review PASS on the current contract counts", design_review_problems(jr)[0] == "PASS")
+        import subprocess as _sp
+        _rc = _sp.run([sys.executable, str(Path(__file__).resolve()), "design-review-check", str(jr)], capture_output=True, text=True)
+        check("CLI design-review-check exits 0 on a PASS and names it", _rc.returncode == 0 and "DESIGNREVIEW PASS" in _rc.stdout, _rc.stdout + _rc.stderr)
         drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": "0" * 64}}))
         check("a design review of another contract is stale (the campaign ran an unreviewed design)", design_review_problems(jr)[0] == "FAIL")
         drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE",
@@ -3467,6 +3496,27 @@ def _selftest():
                                                                          axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"})))
         vpl = verdict_valid(jr / "verdicts" / "judge_verdict.json", jman, "judge", require_checks=JUDGE_CAMPAIGN_CHECKS, checks_path=chk_path)
         check("verdict_valid counts a PASS_WITH_LIMITATIONS verdict", vpl["valid"], vpl)
+        # the science hash covers what the science rows read: the lockbox and the handoff baseline
+        sh0 = judge_checks(jr, report=None)["science_inputs_sha256"]
+        lockbox_init(jr, 1, test_cases=["held_out_case"], allowed_phases=["final"])
+        sh1 = judge_checks(jr, report=None)["science_inputs_sha256"]
+        (jr / "handoffs").mkdir(exist_ok=True)
+        (jr / "handoffs" / "h-001.request.json").write_text(json.dumps({"inputs": {"baseline": {"objective_coarse": 1.0}}}))
+        sh2 = judge_checks(jr, report=None)["science_inputs_sha256"]
+        check("science_inputs_sha256 changes with lockbox.json and with the handoff baseline", len({sh0, sh1, sh2}) == 3)
+        (jr / LOCKBOX_FILE).unlink(); (jr / "handoffs" / "h-001.request.json").unlink()
+        check("a REVISE verdict carrying axes is not forced to follow them",
+              not any("follow the axes" in p for p in verdict_evidence_problems(
+                  jw(verdict="REVISE", axes={"integrity": "PASS", "scientific_validity": "PASS"}), jdb)))
+        dup = verdict_valid(jr / "verdicts" / "judge_verdict.json", jman, "judge", checks_path=chk_path)
+        check("verdict_valid lists each problem once", len(dup["problems"]) == len(set(dup["problems"])), dup["problems"])
+        nc = root / "jstudy_nocontract"; nc.mkdir()
+        (nc / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "x", "objective": 1.0}}}))
+        (nc / "results_db.jsonl").write_text(json.dumps({**jrows[0], "eval_id": "x", "objective": 1.0}) + "\n")
+        ncd = judge_checks(nc, report=None)
+        ncr = [c for c in ncd["checks"] if c["name"] == "stop_rederived"][0]
+        check("no contract file: stop_rederived FAILs on the INTEGRITY axis (a missing record, not a wrong stop)",
+              ncr["status"] == "FAIL" and ncr["axis"] == "integrity" and ncd["axes"]["science_floor"] == "PASS", (ncr, ncd["axes"]))
         import shutil as _sh
         jr2 = root / "jstudy_bound"; _sh.copytree(jr, jr2)
         db_append(jr2 / "results_db.jsonl", {"eval_id": "gen00_1", "phase": "optimize", "generation": 0, "fidelity": "coarse",
@@ -3708,6 +3758,31 @@ def _selftest():
         check("two batches with generation None but distinct checkpoint keys each run their own job (no false resume)",
               r4["job_id"] == "5001" and r5["job_id"] == "5002" and r5["rows"][0]["eval_id"] == "confirm_b_00"
               and r5["rows"][0]["generation"] is None and len(read_db(gr / "results_db.jsonl")) == 5, (r4, r5))
+        # a kill part-way through the harvest: some rows in the DB, checkpoint still `submitted` -> the resume finishes it
+        pr = root / "pstudy"; (pr / "optimizer").mkdir(parents=True)
+        pc = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
+        _real_append = db_append
+        _n_app = {"n": 0}
+        def _dying_append(path, row):
+            if _n_app["n"] == 2:
+                raise KeyboardInterrupt("killed mid-harvest")
+            _n_app["n"] += 1; return _real_append(path, row)
+        globals()["db_append"] = _dying_append
+        try:
+            run_generation(pr, 0, pc, fidelity="f", stage_fn=stage, run_cmd="x", job_name="p0", score_fn=fake_score,
+                           submit_fn=lambda s: "6001", poll_fn=lambda j: {0: "COMPLETED", 1: "COMPLETED", 2: "COMPLETED"},
+                           sleep_fn=lambda s: None)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            globals()["db_append"] = _real_append
+        check("a kill mid-harvest leaves 2 of 3 rows and a `submitted` checkpoint",
+              len(read_db(pr / "results_db.jsonl")) == 2 and checkpoint_read(pr)["status"] == "submitted")
+        pr2 = run_generation(pr, 0, pc, fidelity="f", stage_fn=stage, run_cmd="x", job_name="p0", score_fn=fake_score,
+                             submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("resubmitted")),
+                             poll_fn=lambda j: {0: "COMPLETED", 1: "COMPLETED", 2: "COMPLETED"}, sleep_fn=lambda s: None)
+        check("the resumed harvest takes back the rows already written and appends only the missing one (no wedge)",
+              pr2["status"] == "harvested" and len(pr2["rows"]) == 3 and len(read_db(pr / "results_db.jsonl")) == 3)
         _env = _submit_env({"PATH": "/bin", "SLURM_JOB_ID": "77", "SLURM_MEM_PER_CPU": "2G", "SLURM_CONF": "/etc/slurm.conf"})
         check("sbatch from inside a job drops the parent's SLURM_* variables, keeps SLURM_CONF and the rest",
               _env == {"PATH": "/bin", "SLURM_CONF": "/etc/slurm.conf"}, _env)
@@ -3885,6 +3960,11 @@ if __name__ == "__main__":
             print(f"  {_c['status']:4s} {_c['name']:16s} {_c['detail'][:110]}")
         print(f"judge_checks: {_doc['summary']}  floor={_doc['verdict_floor']}  inputs_sha256={_doc['inputs_sha256'][:12]}  -> {Path(args[0]) / 'verdicts' / JUDGE_CHECKS_FILE}")
         sys.exit(1 if _doc["verdict_floor"] == "FAIL" else 0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("design-review-check", "design_review_check"):
+        # python campaign_lib.py design-review-check <study_root>  -> PASS (exit 0) | WARN absent (exit 3) | FAIL (exit 1)
+        _st, _dt = design_review_problems(sys.argv[2])
+        print(f"DESIGNREVIEW {_st}: {_dt}")
+        sys.exit({"PASS": 0, "WARN": 3}.get(_st, 1))
     if len(sys.argv) > 3 and sys.argv[1] in ("resolve_env", "resolve-env"):
         # python campaign_lib.py resolve_env <study_root> <manifest.json>   (reads plan.environment)
         _m = json.loads(Path(sys.argv[3]).read_text())

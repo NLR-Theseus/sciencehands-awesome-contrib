@@ -214,7 +214,8 @@ def verdicts(defective, sha):
                  "caveats": [], "checks_run": ["refcheck", "plot_viewed"]}
     else:
         judge = {"schema": 1, "role": "judge", "producer": "cfd_judge", "producer_kind": "subagent", "produced_at": T["judge"],
-                 "subject": {"manifest_sha256": sha, "commit": "0b552fd"}, "verdict": "PASS", "blockers": [],
+                 "subject": {"manifest_sha256": sha, "commit": "0b552fd"}, "verdict": "PASS", "blockers": [], "stage": "final",
+                 "axes": {"integrity": "PASS", "scientific_validity": "PASS"},
                  "caveats": ["calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology",
                              "Cs bound grounding is 'assumed'; the incumbent Cs=0.49 is interior"],
                  "recomputed": {"cf_rmse_stock_fine": 0.0027692246, "cf_rmse_calibrated_fine": 0.0022810, "db_min_coarse": 0.0020950,

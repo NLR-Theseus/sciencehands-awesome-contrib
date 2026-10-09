@@ -109,7 +109,7 @@ from the clock and appends the history entry; the example times below are illust
 | `DESIGN_REVIEWED` | lead → cfd_judge (design review) | campaign planned | `verdicts/design_review.json` PASS on the current contract; REVISE → each finding to its `fix_owner`, then re-review |
 | `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
 | `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
-| `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity (`phases/confirm_result.json`), or for a single-fidelity campaign the final check on the finer mesh (`phases/final_check_result.json`); manifest `campaign_result` |
+| `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity when the search ran at a cheaper one (`phases/confirm_result.json`; an incumbent already confirmed there is reused, not re-run), AND the final check once on the mesh finer than production whenever `mesh.levels` has one (`phases/final_check_result.json`, gate row MESHFINAL); manifest `campaign_result` |
 | `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
 | `ANALYZE` | lead → cfd_analyst | results complete | `verdicts/analyst_verdict.json`, plot, reference checks |
@@ -374,8 +374,8 @@ Rules, enforced by `campaign_lib`:
     "mesh": {"production": "coarse", "finer": "fine", "change_pct": {"Cf_RMSE": 1.19, "x_reattach": 0.11}, "tolerance_pct": 2.0},
     "parameters": ["Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2", "Cw3", "Cs"],
     "frozen": {"kappa": 0.41, "Cw1": "derived"},
-    "target": {"relative_improvement": 0.10, "fidelity": "fine"},
-    "constraints": ["parallelize across cases as one array per generation", "coarse screen, fine confirm"]
+    "target": {"relative_improvement": 0.10, "fidelity": "coarse"},
+    "constraints": ["parallelize across cases as one array per generation", "search on the production mesh; final check once on the finer mesh"]
   },
   "deliverable": "contracts/design.contract.json",
   "requested_at": "2026-10-03T00:30:00Z"

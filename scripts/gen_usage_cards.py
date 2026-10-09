@@ -43,6 +43,8 @@ LIBS = [
             ("read_db <results_db.jsonl>", "print every results-DB row as one JSON line"),
             ("judge-checks <study_root> [--manifest run_manifest.json] [--report report.md]",
              "deterministic judge runner -> verdicts/judge_checks.json (exit 1 if its floor is FAIL)"),
+            ("design-review-check <study_root>",
+             "is verdicts/design_review.json a sub-agent's PASS on the current contract? exit 0 PASS, 3 absent, 1 FAIL"),
             ("resolve_env <study_root> <run_manifest.json>", "provision / resolve plan.environment; exit 1 if anything is unavailable"),
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),

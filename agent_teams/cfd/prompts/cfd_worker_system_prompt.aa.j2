@@ -182,17 +182,22 @@ to GitHub.
 5. **Optimizer generations run as ONE driver job per stretch, driven by the CONTRACT**
    (`contracts/design.contract.json`, promoted into `plan.campaign`). Write the evaluator module once
    (`tools/evaluator.py`: `stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `score(case_dir)`;
-   skill `cfd-evaluator-build`). Then `python3 <tools>/tuning_lib.py drive-script <STUDY_ROOT> --site
-   run_manifest.json --time <wall> --out optimizer/drive.sh --contract <contract> --evaluator tools/evaluator.py
-   [--verdict identifiability_verdict.json] [--max-generations N]`, submit it (`hpc_slurm_submit`), wait without a
-   tight poll (`hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done';
-   date -u; ls -t <STUDY_ROOT>/phases | head -1"`, repeated: the tool stops a command at 300 s),
-   and read `optimizer/drive_report.json`. The driver does ask → ONE array → harvest into results_db → tell → the
+   skill `cfd-evaluator-build`). Before the screen and before the first stretch, `python3 <tools>/campaign_lib.py
+   design-review-check <STUDY_ROOT>` must print PASS; otherwise STOP and report NOT_STARTED naming it (the driver
+   itself refuses a stale or REVISE review). Then `cd <STUDY_ROOT> && python3 tools/tuning_lib.py drive-script .
+   --site run_manifest.json --time <wall> --out optimizer/drive.sh --contract contracts/design.contract.json
+   --evaluator tools/evaluator.py [--verdict identifiability_verdict.json] [--max-generations N]` (relative paths
+   are taken from the study root), submit it (`hpc_slurm_submit`), and wait without a tight poll:
+   `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?;
+   date -u; grep -m1 status <STUDY_ROOT>/optimizer/drive_report.json"`, repeated (the tool stops a command at
+   300 s; `wait_rc=124` = still running, 0 = the job left the queue). Then read `optimizer/drive_report.json`:
+   `running` after the job left the queue means it died without a report (read `optimizer/drive_<id>.out`); `error`
+   carries the message; never start a second driver while one runs (the driver holds `optimizer/drive.lock`). The driver does ask → ONE array → harvest into results_db → tell → the
    stop rules (each `target_met` at ITS `fidelity` and `basis`) → `phases/optimize_genNN_result.json`, and runs a due
    periodic confirmation. `stretch_done` or `stopped` → report; `pending` or `deadline` → submit the same script
-   again if the delegation has time (it resumes; nothing re-runs), else report. After a stop, `tuning_lib.py
-   confirm` runs the confirmation (`--phase confirm` at the target fidelity, or `--phase final_check` on the finer
-   mesh). You do not hand-roll the optimizer, the stop logic or the bound report; `ask`/`tell`/`stop`/`bounds` by
+   again if the delegation has time (it resumes; nothing re-runs), else report. After a stop, the report's `next`
+   names the confirmation: `tuning_lib.py confirm --phase confirm` at the target fidelity when the search ran at a
+   cheaper one, and `--phase final_check` once on the mesh finer than production whenever one exists. You do not hand-roll the optimizer, the stop logic or the bound report; `ask`/`tell`/`stop`/`bounds` by
    hand are for debugging a failed driver run.
 6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return** — `campaign_lib.py record-phase
    <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra <json>]` writes it

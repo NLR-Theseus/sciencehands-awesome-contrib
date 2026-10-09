@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 319),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 326),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 107),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 121),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -273,7 +273,9 @@ class MeshRule(unittest.TestCase):
         m = json.loads(json.dumps(self.HILL)); m.update(kw); return m
 
     def _depth(self, mesh, campaign=True):
-        return self._gate("meshdepth", {"plan": {"campaign": self.CAMP} if campaign else {}, "mesh": mesh})
+        # the quantities every level must track come from the architect's mesh plan (and the contract, when it exists)
+        plan = {"campaign": self.CAMP, "numerics_strategy": {"mesh_plan": {"tracked_quantities": ["J", "<physical QoI>"]}}} if campaign else {}
+        return self._gate("meshdepth", {"plan": plan, "mesh": mesh})
 
     def test_hill_study_passes_and_names_the_coarse_mesh(self):
         rc, rows, out = self._depth(self.HILL)
@@ -303,11 +305,22 @@ class MeshRule(unittest.TestCase):
     def test_borderline_needs_a_third_mesh(self):
         two = [{"name": "m1", "cells": 9800, "qoi": {"J": 0.002712, "x_r": 4.7}}, {"name": "m2", "cells": 20000, "qoi": {"J": 0.002760, "x_r": 4.7}}]
         rc, rows, out = self._depth(self._mesh(levels=two, production="m1"))
-        self.assertEqual(rows["MESHPROD"][0], "WARN", out)
+        self.assertEqual((rc, rows["MESHPROD"][0]), (1, "FAIL"), out)
         three = two + [{"name": "m3", "cells": 40000, "qoi": {"J": 0.002770, "x_r": 4.7}}]
         rc, rows, out = self._depth(self._mesh(levels=three, production="m1"))
         self.assertEqual(rows["MESHPROD"][0], "PASS", out)
         self.assertIn("confirmed shrinking by m3", rows["MESHPROD"][1])
+
+    def test_plan_component_keys_are_not_the_optimized_quantity(self):
+        # the #208 shape: plan.campaign.objective.quantities is keyed by the reference component (Cf); the optimized
+        # scalar is the contract's objective.quantity (Cf_RMSE), which is what the levels track
+        man = {"plan": {"campaign": {"objective": {"quantities": {"Cf": {"weight": 1}}}}},
+               "mesh": self._mesh(levels=[{"name": "coarse", "cells": 9800, "qoi": {"Cf_RMSE": 0.002736, "xr": 4.71}},
+                                          {"name": "fine", "cells": 20000, "qoi": {"Cf_RMSE": 0.002769, "xr": 4.715}}])}
+        d = self.td / "cmp"; (d / "contracts").mkdir(parents=True)
+        (d / "contracts" / "design.contract.json").write_text(json.dumps({"objective": {"quantity": "Cf_RMSE"}}))
+        rc, rows, out = self._gate("meshdepth", man, name="cmp")
+        self.assertEqual(rows["MESHQTY"][0], "PASS", out)
 
     def test_trusted_mesh_spot_check(self):
         trusted = {"provenance": "trusted-acquired", "source": "cited database", "gate_meshcheck": "PASS", "gate_yplus": "PASS"}
@@ -337,6 +350,8 @@ class MeshRule(unittest.TestCase):
         self.assertEqual(row[0], "PASS", out); self.assertIn("multi-fidelity justified", row[1])
         row, out = self._fid(self._mesh(production=None), "coarse", "coarse")
         self.assertEqual(row[0], "N/A", out)
+        row, out = self._fid(self.HILL, "coarse_500iter", "coarse")      # a short-run fidelity is not a mesh level
+        self.assertEqual(row[0], "WARN", out)
 
     def _final(self, fine_obj, mesh=None, with_row=True):
         p = {"a": 1.1, "b": 0.9}
@@ -401,7 +416,8 @@ class JudgeVerdictRows(unittest.TestCase):
         out = subprocess.run(args, capture_output=True, text=True).stdout
         return {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(r"(?m)^  (\S+)\s+(PASS|FAIL|WARN|N/A|INFO)\s?(.*)$", out)}, out
 
-    LIM = [{"id": "L1", "limitation": "two coefficients end on their upper bounds", "evidence": "judge_checks bound_active"}]
+    LIM = [{"id": "L1", "limitation": "two coefficients end on their upper bounds", "evidence": "judge_checks bound_active",
+            "effect_on_claim": "best inside the box; the optimum may lie outside it"}]
     AX = {"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}
 
     def test_pass_with_limitations_posts_only_when_disclosed(self):
@@ -414,6 +430,21 @@ class JudgeVerdictRows(unittest.TestCase):
         self.assertEqual(rows["VERDICTS"][0], "PASS", out)
         self.assertEqual(rows["JUDGECHECKS"][0], "PASS", out)
 
+    def test_pass_with_limitations_unchecked_or_missing_text(self):
+        self._write("judge", verdict="PASS_WITH_LIMITATIONS", limitations=self.LIM, axes=self.AX)
+        rows, out = self._rows()
+        self.assertEqual(rows["VERDICTS"][0], "WARN", out)               # not yet checked against a posted text
+        rows, out = self._rows(self.td / "no_such_post.md")
+        self.assertEqual(rows["VERDICTS"][0], "FAIL", out); self.assertIn("not found", rows["VERDICTS"][1])
+        word_only = self.td / "word.md"; word_only.write_text("No limitation worth noting. L1 aside.\n")
+        rows, out = self._rows(word_only)
+        self.assertEqual(rows["VERDICTS"][0], "FAIL", out)              # the word anywhere is not a Limitations heading
+
+    def test_new_runner_needs_axes_in_the_verdict(self):
+        self._write("judge", verdict="PASS")
+        rows, out = self._rows()
+        self.assertEqual(rows["JUDGECHECKS"][0], "FAIL", out); self.assertIn("lacks axes", rows["JUDGECHECKS"][1])
+
     def test_pass_with_limitations_needs_named_limitations(self):
         self._write("judge", verdict="PASS_WITH_LIMITATIONS", axes=self.AX)
         rows, out = self._rows()
@@ -425,12 +456,14 @@ class JudgeVerdictRows(unittest.TestCase):
         self.assertEqual(rows["JUDGECHECKS"][0], "FAIL", out); self.assertIn("does not follow the axes", rows["JUDGECHECKS"][1])
 
     def test_design_review_must_cover_the_contract_that_ran(self):
-        self._write("judge", verdict="PASS")
+        self._write("judge", verdict="PASS", axes={"integrity": "PASS", "scientific_validity": "PASS"})
         rows, out = self._rows()
         self.assertEqual(rows["DESIGNREVIEW"][0], "WARN", out)
         dr = self.td / "verdicts" / "design_review.json"
         dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": self.csha}}))
         self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "PASS")
+        dr.write_text(json.dumps({"stage": "design", "verdict": "PASS"}))
+        self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "FAIL")    # no producer_kind, not tied to the contract
         dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": "0" * 64}}))
         self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "FAIL")
         dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE", "findings": [{"item": "bounds"}],

@@ -76,7 +76,7 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
                   "gate_complete": "PASS|FAIL"},
   "provenance": {"branch": "sciencehands/<run-branch>", "commit": "<sha or unset>",
                  "deliverable_files": ["figs/<plot>.png", "results/<qoi>.csv", "results/final_manifest.json"]},
-  "run_card": {"family": "", "conditions": "<Re/Ma/regime>", "verdict": "PASS|FAIL",
+  "run_card": {"family": "", "conditions": "<Re/Ma/regime>", "verdict": "PASS|PASS_WITH_LIMITATIONS|FAIL",
                "what_worked": "<the converged recipe: solver/model/wall-treatment/numerics + the key fixes>",
                "failures_to_fixes": [{"symptom": "", "root_cause": "", "fix": "", "source": ""}],
                "confirmed_anchors": [{"quantity": "", "value": null, "definition": "", "reference": ""}],

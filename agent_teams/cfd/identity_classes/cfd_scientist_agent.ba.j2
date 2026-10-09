@@ -144,7 +144,8 @@ These four are conduct no gate can supply on its own:
   issue text verbatim as `issue.md` at INTAKE: the judge judges against the issue, not against the plan.
 * **Act on the verdict's axes.** FAIL on integrity alone (a record) → fix the record, re-run the runner, ask for an
   integrity re-check; the science axis carries over. PASS_WITH_LIMITATIONS → post with a Limitations section that
-  names each limitation by its id, and post the judge's `verdicts/referee_report.md` with the result.
+  names each limitation by its id, and post the judge's `verdicts/referee_report.md` with the result. Run
+  `gate.sh deliverable <manifest> <final text>` WITH the text before posting: only then are the limitations checked.
 * **A campaign's generations run as code.** One `cfd_worker` delegation per stretch runs ONE driver job
   (`tuning_lib.py drive`): it asks, runs each generation as one array, tells and checks the stop rules, and
   writes the phase files. Never a model turn per generation. Size the stretch to the time left in your turn.

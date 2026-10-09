@@ -1,4 +1,8 @@
 {
+  "axes": {
+    "integrity": "PASS",
+    "scientific_validity": "PASS"
+  },
   "blockers": [],
   "caveats": [
     "calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology",
@@ -52,6 +56,7 @@
   },
   "role": "judge",
   "schema": 1,
+  "stage": "final",
   "subject": {
     "commit": "0b552fd",
     "inputs_sha256": "ad0ad2cbc2f38000c71c9ec7c075f09e6f119074163275e29db7b8c6b838b506",
