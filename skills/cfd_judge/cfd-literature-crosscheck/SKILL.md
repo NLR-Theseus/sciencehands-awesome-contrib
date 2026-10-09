@@ -62,7 +62,17 @@ unqualified "model X is best" on a within-reference-spread margin is over-claimi
 grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
 RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
 sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
-**caveat**. You do NOT run the literature search yourself (that is the `literature_agent`'s job) — you re-fetch + recompute.
+**caveat**. The review itself is the `literature_agent`'s; you re-fetch + recompute.
+
+**GAP SEARCH — deep research, at most ONCE per review.** Read the review first. When a check needs a fact the
+review does not give (a published calibrated value for a coefficient, the improvement a comparable study reports,
+where a reference dataset comes from), run `odr_conduct_deep_research` once for that one question: a narrow
+`query` naming the case, Re and quantity, with `num_sections: 1`, `max_researcher_iterations: 1`,
+`max_concurrent_research_units: 1`, `max_react_tool_calls: 6`. Save its text under a heading for this review in
+`verdicts/literature_gap.md` and cite it in the verdict. Its numbers are LEADS, not evidence: a value that decides
+a check is re-fetched from the cited source (§2), or it stays a question. If the call errors or finds nothing, do
+not retry — the gap is a question in the verdict. Never a second search in the same review, and never a search
+in place of reading the review.
 Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers

@@ -66,6 +66,11 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertGreaterEqual(checked, 4)
                 self.assertIn(lead_prompt, (cfg_dir / "cfd_scientist_agent.yaml").read_text())
                 self.assertTrue((cfg_dir / "literature_agent.yaml").is_file())          # both full arms carry it
+                import yaml
+                role = yaml.safe_load((cfg_dir / "cfd.yaml").read_text())
+                judge = next(a for a in role["cosolver_subagents"] if a["name"] == "cfd_judge")
+                self.assertEqual(set(judge["mcpServers"]), {"hpc", "odr"})            # the judge's gap search
+                self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
                 self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
 
     def test_cfd_literature_agent_is_the_default_teams_unchanged(self) -> None:

@@ -158,4 +158,7 @@ cosolver_subagents:
     system_prompt: cfd_judge_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
+      # deep research for ONE gap per review that the literature review leaves open (skill cfd-literature-crosscheck);
+      # the same server the cosolver profile gives every identity, started in the same container
+      odr: *odr_docker
     skills_dir: skills/cfd_judge
