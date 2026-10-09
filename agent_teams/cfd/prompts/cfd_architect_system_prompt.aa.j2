@@ -210,7 +210,10 @@ holds the hash of every installed prompt, skill and library, so the record shows
 7. **Numerical game plan + divergence pre-warning** → `cfd-physics-modeling`. Under-relaxation, bounded/limited
    div schemes, `potentialFoam` initialization, first-order→second-order ramp, Courant control (transient);
    convergence targets (residual floor AND QoI plateau < 2% over ≥5 samples); an iteration-budget estimate; and
-   whether a mesh-independence study is required (self-built = yes, trusted = inherited). Pre-warn the known-hard
+   the mesh plan (`cfd-mesh-independence`: source class; a refinement study at ratio ≥ 1.3 per direction for any
+   mesh not trusted; tolerance min(2%, claimed improvement / 10); the optimized quantity tracked as well as a
+   physical QoI; the coarser mesh of the passing pair as the one production mesh; the final result run once on
+   the finer mesh). Pre-warn the known-hard
    part (high-Re separated k-ε → FPE divergence). → `plan.numerics_strategy`.
 8. **Measurement + like-with-like comparison protocol** → `cfd-plan` + `cfd-case-knowledge`. Specify exactly
    where/how each QoI is measured (which patch, wall-tangential Cf with its sign convention, x/H or x/c

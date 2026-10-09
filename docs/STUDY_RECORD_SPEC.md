@@ -317,6 +317,7 @@ Rules, enforced by `campaign_lib`:
   "inputs": {
     "manifest": "cases/pehill_issue208_sa_calib/run_manifest.json",
     "baseline": {"objective_fine": 0.002769, "objective_coarse": 0.002736, "solve_s_fine": 142, "solve_s_coarse": 72, "cores_per_case": 4},
+    "mesh": {"production": "coarse", "finer": "fine", "change_pct": {"Cf_RMSE": 1.19, "x_reattach": 0.11}, "tolerance_pct": 2.0},
     "parameters": ["Cb1", "Cb2", "Cv1", "sigmaNut", "Cw2", "Cw3", "Cs"],
     "frozen": {"kappa": 0.41, "Cw1": "derived"},
     "target": {"relative_improvement": 0.10, "fidelity": "fine"},
@@ -336,7 +337,9 @@ above are illustrative) and refuse a design consult before `phases/baseline_resu
 for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
-count, confirmed parameter keys. A consult requested before BASELINE_DONE is a gate failure (`HANDOFFSEQ`).
+count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
+the finer mesh, the change per tracked quantity, the tolerance). A consult requested before BASELINE_DONE is a gate
+failure (`HANDOFFSEQ`).
 
 ---
 
@@ -372,6 +375,13 @@ CAMPCONTRACT` against `plan.campaign`.
   "library_calls": ["tuning_lib.screen_design", "tuning_lib.identifiability", "tuning_lib.cmaes_ask", "tuning_lib.cmaes_tell", "tuning_lib.stop_check", "tuning_lib.bound_report"]
 }
 ```
+
+Fidelity rule (`cfd-mesh-independence`): the campaign searches and claims on the production mesh. When the mesh
+study passed, the contract is single-fidelity: `screen.fidelity`, `optimizer.screen_fidelity`,
+`optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names
+the finer mesh, where the final result is run once (`phase: "final_check"`). A cheaper screen fidelity is allowed
+only when it differs from the production mesh beyond the tolerance (`plancheck MESHFID`). The example above is
+#208's design; its meshes agreed within 1.2%, so under this rule it would be single-fidelity on `coarse`.
 
 Rules: every `stop_rules[].threshold` of type `target_met` carries `fidelity` and `basis`; the gate recomputes
 `basis` from `baseline` in the handoff request and fails a mismatch above 1 %. `grounding` ∈ {`cited`, `assumed`};
@@ -413,11 +423,13 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 |---|---|---|
 | plancheck | `TOOLS` | `plan.environment.tools` missing, or any listed file absent from `tools/` |
 | plancheck | `CAMPCONTRACT` | `plan.campaign` differs from `contracts/design.contract.json` on parameters, bounds, stop rules, anchor, fidelities |
+| plancheck | `MESHFID` | `mesh.production` is recorded and the target fidelity is not the production mesh, or a screen fidelity agrees with the production mesh within `mesh.tolerance_pct` (two meshes that agree are one fidelity) |
 | plancheck | `CAMPSTOPFID` | a `target_met` stop rule lacks `fidelity`, or its `threshold` differs from its `basis` by more than 1 % |
 | plancheck | `HANDOFFSEQ` | a design handoff was requested before `phases/baseline_result.json` existed |
 | campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |
 | campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
+| campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` is recorded but no `results_db` row runs `campaign_result.best` on it (WARN when the change there is at or above min(tolerance, claimed improvement / 10)) |
 | campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale |
 | deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, or a flipped verdict on unchanged inputs without `change_reason` (§3.1); WARN when the runner file is absent |

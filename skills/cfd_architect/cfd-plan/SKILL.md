@@ -58,7 +58,13 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    NOT call the literature tool yourself; that is cfd_literature's job. → `plan.expected_behavior`.
 7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
    convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
-   mesh-independence required? Pre-warn the known-hard part. → `plan.numerics_strategy`.
+   pre-warn the known-hard part. **Mesh plan** (skill `cfd-mesh-independence`, the workflow every CFD task
+   follows): the source class (supplied / trusted / recreated from cited mesh statistics / built from scratch);
+   the refinement study for anything not trusted (ratio ≥ 1.3 per direction, starting resolutions); the
+   tolerance = min(2%, the improvement to be claimed / 10); the quantities tracked on every mesh (the optimized
+   quantity, when there is one, AND a physical QoI); and the rule that the coarser mesh of the passing pair
+   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh.
+   → `plan.numerics_strategy`.
 8. **Measurement + like-with-like protocol.** Per QoI: patch/line, method, normalization, matched to the
    reference's DEFINITION and Re/Ma. → the per-entry fields of `plan.acceptance_criteria`.
 9. **Anticipated failure modes** (skill `cfd-case-knowledge`). This case's likely gotchas + the fix, cited. →
@@ -116,7 +122,11 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "init": "potentialFoam", "schemes": "bounded Gauss linearUpwind grad(U)", 
      "relaxation": {"U":0.5,"p":0.3,"turb":0.5}, "ramp": "first-order 500 it -> second-order",
      "convergence_target": "residuals >=3 orders AND QoI drift <2% over >=5 samples",
-     "iteration_budget": "~3000-5000", "mesh_independence_required": false,
+     "iteration_budget": "~3000-5000",
+     "mesh_plan": {"source_class": "supplied | trusted | recreated-from-literature | built",
+                   "refinement_study": true, "ratio_per_direction": 1.4, "tolerance_pct": 2.0,
+                   "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],
+                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh"},
      "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
      {"risk":"multi-block Plot3D wall merged to internal","trigger":"backstep .nmf one-to-one at y=0",

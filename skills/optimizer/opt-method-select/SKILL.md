@@ -34,7 +34,7 @@ One decision dominates everything else, and it is set by measured properties, no
 | mixed / categorical / conditional variables | any | any | **tree-structured or mixed-variable surrogates** (tree-Parzen, random-forest surrogates) — most continuous methods cannot represent these spaces at all |
 | hidden constraints (evaluations fail) | any | any | **direct-search / mesh-adaptive** methods, which tolerate failed points, plus `opt-constraints` |
 | stochastic objective | any | any | a **noise-aware** variant: replicate evaluations, or a surrogate that models observation noise. Never a method that assumes exact comparisons |
-| cheaper fidelities exist | any | any | **multi-fidelity**: screen many candidates cheaply, promote survivors (successive-halving / bracketed schedules), confirm the finalists at full fidelity |
+| cheaper fidelities exist that DISAGREE with full fidelity beyond the claim's tolerance | any | any | **multi-fidelity**: screen many candidates cheaply, promote survivors (successive-halving / bracketed schedules), confirm the finalists at full fidelity. A cheaper fidelity that a resolution study shows AGREES within that tolerance is not a second fidelity: it is the production level, so search single-fidelity on it and check the winner once at the finer level |
 | several objectives in tension | any | any | **multi-objective** (Pareto-front methods) — report a front and a chosen point, not a hidden weighted sum |
 | the model FORM is unknown, not its values | — | — | not an optimization task: route to `ml_scientist` (`opt-problem-triage` §A) |
 
@@ -65,8 +65,10 @@ current best-known parameters.
 - **Trust-region methods:** expand after consecutive successes, shrink after consecutive failures, and
   restart the region when it collapses. Record the radius over time; it is the clearest single diagnostic of
   whether the search is still making progress.
-- **Multi-fidelity:** state the promotion rule (how many survive each rung, at what fidelity) BEFORE running,
-  and confirm the winner at full fidelity — a low-fidelity ranking that is not confirmed is a guess.
+- **Multi-fidelity:** first check it is needed: if a resolution study showed the cheap level agrees with the
+  full one within the claim's tolerance, search on the cheap level alone. Otherwise state the promotion rule
+  (how many survive each rung, at what fidelity) BEFORE running, and confirm the winner at full fidelity — a
+  low-fidelity ranking that is not confirmed is a guess.
 
 ## 3b — VERIFY THE GRADIENT before you trust it (the adjoint's known-answer test)
 An objective gets a smoke test (`opt-search-loop` §2). A gradient usually gets nothing — and a wrong

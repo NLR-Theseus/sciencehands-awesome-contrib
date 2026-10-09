@@ -156,9 +156,12 @@ a benchmark geometry; and (b) **FoamAgent proposes, gate.sh disposes** — valid
 the gates (`gate.sh case`, dry-run, operatingpoint, qoicheck) and never ship its generated QoI FO unchecked
 (§2). Maximal use + mechanical validation, not avoidance.
 
-**On the MESH — the check depth is CONDITIONAL on the source (skill `cfd-mesh-independence`):** a TRUSTED
-downloaded mesh needs static quality + RANS y+ only (NO refinement study — grid-independence is inherited); a
-SELF-GENERATED mesh needs quality + y+ **AND** a 2-3-resolution refinement study. Decide the branch at step 1.
+**On the MESH — follow the workflow in skill `cfd-mesh-independence`:** every mesh gets quality + y+ on this
+setup; a TRUSTED mesh skips the refinement loop (one finer spot-check when the optimized quantity is not what its
+source validated); any other mesh gets the refinement study (ratio ≥ 1.3 per direction, tolerance min(2%, claimed
+improvement / 10), the optimized quantity tracked too). The coarser mesh of the passing pair becomes the ONE
+production mesh (`mesh.production`) that every later run uses; the final result runs once on the finer mesh.
+`gate.sh meshdepth` checks the recorded study. Decide the branch at step 1.
 
 There is an expert SKILL for each step — you MUST open and follow it, not your own default. A skill is in your context only if a trigger word appeared in your brief or you read the file, so OPEN the one that owns the step and record the read; never assume you already have it. Skipping step 1 or 2 is the exact bug that makes runs crash. For a benchmark / named geometry (periodic hill, channel, step, airfoil, NASA-TMR case, ...):
 
@@ -209,7 +212,7 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
    a COPY / no-op, not a solve). **NEVER copy a previously-converged case in place of solving, and NEVER report
    a diverged / collapsed / seconds-long run as done** (a copy presented as
    fresh, plus real fresh attempts that blew up to 5e109 or stalled to Cl≈0). Solve each case genuinely in its
-   OWN fresh dir; pass sacct `Elapsed` (converted to seconds) as `wall_time_s`. (i-c) `gate.sh ofcheck <case>` PASSES for every case — ran on **OpenFOAM 10** (solver-log Version 10) with no `module load openfoam` (wrong-OF net). **(i-d) `gate.sh meshdepth <manifest>` PASSES — the mesh check DEPTH matches its provenance: a SELF-BUILT mesh carries a PASSED independence study (`gate.sh meshindep`, 2–3 resolutions), a TRUSTED/PROVIDED mesh carries quality + y+ (`gate.sh meshcheck` + `gate.sh yplus`) + a cited `mesh.source` (the citation is the proof the study was already done). Record `mesh.provenance` + those gate results in the manifest; unknown provenance is treated as self-built (fail-safe).** (ii) `gate.sh converged <case>` PASSES for every case — a mechanical QoI-plateau check on the run's
+   OWN fresh dir; pass sacct `Elapsed` (converted to seconds) as `wall_time_s`. (i-c) `gate.sh ofcheck <case>` PASSES for every case — ran on **OpenFOAM 10** (solver-log Version 10) with no `module load openfoam` (wrong-OF net). **(i-d) `gate.sh meshdepth <manifest>` PASSES — the mesh check DEPTH matches its provenance: a SELF-BUILT mesh carries a PASSED independence study (`gate.sh meshindep`, 2–3 resolutions), a TRUSTED/PROVIDED mesh carries quality + y+ (`gate.sh meshcheck` + `gate.sh yplus`) + a cited `mesh.source` (the citation is the proof the study was already done). Record `mesh.provenance` + those gate results in the manifest, and the study itself as `mesh.levels` + `mesh.production` + `mesh.tolerance_pct` + `mesh.dim` (`cfd-mesh-independence`); unknown provenance is treated as self-built (fail-safe).** (ii) `gate.sh converged <case>` PASSES for every case — a mechanical QoI-plateau check on the run's
    own history (last-5 drift < 2%); reaching `endTime` with drift ≥ 2% is NOT converged (the kEpsilon
    bug), extend endTime / tighten residualControl, (ii-b) `gate.sh operatingpoint <case>` PASSES for every
    DRIVEN case — the achieved bulk velocity matches the intended `Ubar` (the under-driven-flow bug: a

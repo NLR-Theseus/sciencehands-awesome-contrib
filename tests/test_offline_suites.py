@@ -236,5 +236,133 @@ class ContractCheckRouting(unittest.TestCase):
         self.assertIn("CONTRACTKIND FAIL model contract fails ml_lib.py contract-check", rows)
         self.assertIn("missing", rows)
 
+
+class MeshRule(unittest.TestCase):
+    """The mesh workflow (cfd-mesh-independence): refine by >= 1.3 per direction, tolerance min(2%, claim/10), track
+    the optimized quantity, take the COARSER mesh of the passing pair as the one production mesh, search on it alone
+    unless the meshes disagree, and run the final result once on the finer mesh. The mesh numbers in `HILL` are the
+    ones #228 measured (9.8k/20k cells, Cf RMSE 1.19% apart): under this rule its campaign is single-fidelity."""
+
+    GATE = SK / "_gate" / "gate-cfd.sh"
+    HILL = {"provenance": "built", "gate_meshcheck": "PASS", "gate_yplus": "PASS", "dim": 2, "tolerance_pct": 2.0,
+            "levels": [{"name": "coarse", "cells": 9800, "qoi": {"J": 0.002736, "x_r": 4.71}},
+                       {"name": "fine", "cells": 20000, "qoi": {"J": 0.002769, "x_r": 4.715}}],
+            "production": "coarse"}
+    CAMP = {"objective": {"quantities": {"J": {"weight": 1.0}}}}
+
+    def setUp(self):
+        self.td = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def _gate(self, mode, manifest, *, db=None, name="m"):
+        d = self.td / name; d.mkdir(exist_ok=True)
+        (d / "run_manifest.json").write_text(json.dumps(manifest))
+        if db is not None:
+            (d / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db))
+        p = subprocess.run(["bash", str(self.GATE), mode, str(d / "run_manifest.json")], capture_output=True, text=True)
+        rows = {}
+        for l in p.stdout.splitlines():
+            m = re.match(r"^  (\S+)\s+(PASS|FAIL|WARN|N/A|INFO)\s?(.*)$", l)
+            if m: rows[m.group(1)] = (m.group(2), m.group(3))
+        return p.returncode, rows, p.stdout
+
+    def _mesh(self, **kw):
+        m = json.loads(json.dumps(self.HILL)); m.update(kw); return m
+
+    def _depth(self, mesh, campaign=True):
+        return self._gate("meshdepth", {"plan": {"campaign": self.CAMP} if campaign else {}, "mesh": mesh})
+
+    def test_hill_study_passes_and_names_the_coarse_mesh(self):
+        rc, rows, out = self._depth(self.HILL)
+        self.assertEqual(rc, 0, out)
+        for r in ("MESHDEPTH", "MESHRATIO", "MESHTOL", "MESHQTY", "MESHPROD"):
+            self.assertEqual(rows[r][0], "PASS", out)
+        self.assertIn("production mesh coarse", rows["MESHPROD"][1])
+
+    def test_each_rule_fails_on_its_own(self):
+        lv = lambda a, b: [{"name": "a", "cells": 9800, "qoi": {"J": a, "x_r": 1}}, {"name": "b", "cells": 14000, "qoi": {"J": b, "x_r": 1}}]
+        for label, mesh, row in (
+                ("ratio 1.2", self._mesh(levels=lv(1.0, 1.001), production="a"), "MESHRATIO"),
+                ("tolerance 3%", self._mesh(tolerance_pct=3), "MESHTOL"),
+                ("optimized quantity untracked", self._mesh(levels=[{"name": "coarse", "cells": 9800, "qoi": {"x_r": 4.71}},
+                                                                    {"name": "fine", "cells": 20000, "qoi": {"x_r": 4.715}}]), "MESHQTY"),
+                ("finest mesh as production", self._mesh(production="fine"), "MESHPROD"),
+                ("no production named", self._mesh(production=None), "MESHPROD"),
+                ("meshes disagree", self._mesh(levels=[{"name": "coarse", "cells": 9800, "qoi": {"J": 0.0027, "x_r": 4.7}},
+                                                       {"name": "fine", "cells": 20000, "qoi": {"J": 0.0029, "x_r": 4.7}}]), "MESHPROD"),
+                ("no dim", self._mesh(dim=None), "MESHRATIO"),
+                ("self-built, study not recorded", {"provenance": "built", "gate_meshcheck": "PASS", "gate_meshindep": "PASS"}, "MESHPROD")):
+            with self.subTest(label):
+                rc, rows, out = self._depth(mesh)
+                self.assertEqual(rc, 1, out)
+                self.assertEqual(rows[row][0], "FAIL", out)
+
+    def test_borderline_needs_a_third_mesh(self):
+        two = [{"name": "m1", "cells": 9800, "qoi": {"J": 0.002712, "x_r": 4.7}}, {"name": "m2", "cells": 20000, "qoi": {"J": 0.002760, "x_r": 4.7}}]
+        rc, rows, out = self._depth(self._mesh(levels=two, production="m1"))
+        self.assertEqual(rows["MESHPROD"][0], "WARN", out)
+        three = two + [{"name": "m3", "cells": 40000, "qoi": {"J": 0.002770, "x_r": 4.7}}]
+        rc, rows, out = self._depth(self._mesh(levels=three, production="m1"))
+        self.assertEqual(rows["MESHPROD"][0], "PASS", out)
+        self.assertIn("confirmed shrinking by m3", rows["MESHPROD"][1])
+
+    def test_trusted_mesh_spot_check(self):
+        trusted = {"provenance": "trusted-acquired", "source": "cited database", "gate_meshcheck": "PASS", "gate_yplus": "PASS"}
+        rc, rows, out = self._depth(trusted)
+        self.assertEqual((rc, rows["MESHSPOT"][0]), (1, "FAIL"), out)
+        rc, rows, out = self._depth(dict(trusted, spot_check_waived="the source validated this quantity on this mesh"))
+        self.assertEqual((rc, rows["MESHSPOT"][0]), (0, "PASS"), out)
+        rc, rows, out = self._depth(trusted, campaign=False)
+        self.assertEqual((rc, rows["MESHSPOT"][0]), (0, "N/A"), out)
+        rc, rows, out = self._depth(self._mesh(provenance="provided", source="supplied with the task"))
+        self.assertEqual((rc, rows["MESHSPOT"][0], rows["MESHPROD"][0]), (0, "PASS", "PASS"), out)
+
+    def _fid(self, mesh, screen, target):
+        camp = dict(self.CAMP, optimizer={"screen_fidelity": screen, "target_fidelity": target})
+        rc, rows, out = self._gate("plancheck", {"plan": {"mode": "E", "campaign": camp}, "mesh": mesh})
+        return rows.get("MESHFID"), out
+
+    def test_campaign_fidelity_follows_the_mesh_study(self):
+        row, out = self._fid(self.HILL, "coarse", "fine")      # #228's design on #228's meshes
+        self.assertEqual(row[0], "FAIL", out)
+        row, out = self._fid(self.HILL, "coarse", "coarse")
+        self.assertEqual(row[0], "PASS", out); self.assertIn("single fidelity", row[1])
+        apart = self._mesh(levels=[{"name": "coarse", "cells": 9800, "qoi": {"J": 0.0025}},
+                                   {"name": "fine", "cells": 20000, "qoi": {"J": 0.002769}},
+                                   {"name": "finer", "cells": 40000, "qoi": {"J": 0.002772}}], production="fine")
+        row, out = self._fid(apart, "coarse", "fine")
+        self.assertEqual(row[0], "PASS", out); self.assertIn("multi-fidelity justified", row[1])
+        row, out = self._fid(self._mesh(production=None), "coarse", "coarse")
+        self.assertEqual(row[0], "N/A", out)
+
+    def _final(self, fine_obj, mesh=None, with_row=True):
+        p = {"a": 1.1, "b": 0.9}
+        db = [{"eval_id": "anchor", "phase": "anchor", "generation": None, "fidelity": "coarse", "params": {"a": 1.0, "b": 1.0},
+               "objective": 0.002736, "feasible": True},
+              {"eval_id": "gen00_01", "phase": "optimize", "generation": 0, "fidelity": "coarse", "params": p,
+               "objective": 0.0023, "feasible": True}]
+        if with_row:
+            db.append({"eval_id": "final_check_01", "phase": "final_check", "generation": None, "fidelity": "fine", "params": p,
+                       "objective": fine_obj, "feasible": True})
+        man = {"plan": {"campaign": dict(self.CAMP, optimizer={"screen_fidelity": "coarse", "target_fidelity": "coarse"})},
+               "mesh": mesh or self.HILL,
+               "campaign_result": {"best": {"fidelity": "coarse", "objective": 0.0023, "parameters": p}, "results_db": "results_db.jsonl"}}
+        rc, rows, out = self._gate("campaigncheck", man, db=db)
+        return rows.get("MESHFINAL"), out
+
+    def test_final_check_on_the_finer_mesh(self):
+        row, out = self._final(0.00232)    # 0.86% < min(2%, 15.9% / 10)
+        self.assertEqual(row[0], "PASS", out)
+        row, out = self._final(0.00236)    # 2.5%: report the claim with the mesh effect as its error bar
+        self.assertEqual(row[0], "WARN", out)
+        row, out = self._final(0.00232, with_row=False)
+        self.assertEqual(row[0], "FAIL", out)
+        row, out = self._final(0.00232, mesh=self._mesh(production="fine"))
+        self.assertEqual(row[0], "N/A", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -120,8 +120,11 @@ subset frequently shows a minority of the parameters carry the signal. Plan it a
 `n_generations × population × cost` is a real number you can defend to an allocation. This is `hpc-run`'s rule
 applied to a campaign: a budget derived from a guess is how a campaign gets killed at 60% with nothing to show.
 
-Consider a **multi-fidelity** schedule where the physics allows it: coarse mesh / short runs for screening, full
-fidelity only for finalists. Record it in `design` if you use it — it is often another order of magnitude.
+**Fidelity follows the mesh study** (`cfd-mesh-independence`): every campaign run uses the ONE production mesh
+(the coarser mesh of the pair that agreed within the tolerance), so the campaign is single-fidelity and the final
+result is run once on the finer mesh. A cheaper fidelity (a coarser mesh, a short run) is worth a multi-fidelity
+schedule only when it DISAGREES with the production mesh beyond the tolerance; then screen on it and make the
+claim on the production mesh. Record the choice in `design`; `plancheck` row MESHFID checks it.
 
 ### 7. The anchor the evaluator must reproduce
 Give the worker a **known answer** for at least one quantity, with its source, and the `tol_frac` you consider

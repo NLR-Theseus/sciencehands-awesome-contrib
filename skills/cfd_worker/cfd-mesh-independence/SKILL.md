@@ -1,111 +1,115 @@
 ---
 name: cfd-mesh-independence
 description: >
-  Establish that the reported QoI is a property of the PHYSICS, not of the mesh — the spatial-V&V half
-  that iteration-convergence (cfd-convergence, temporal) and single-mesh quality (cfd-mesh-quality) do NOT
-  cover. Run the SAME case at 2-3 systematically-refined resolutions, extract the SAME QoI each time, and
-  confirm it has stopped changing with refinement (relative change between the two finest meshes below a
-  declared tolerance). A single mesh gives ONE number with no error bar; reattachment/Cf can drift by tens
-  of percent between a coarse and a fine mesh, so a lone value is not yet a result. Reports the QoI-vs-
-  resolution trend + a mesh-independence verdict; if still drifting at the finest mesh, says so (the value
-  is mesh-DEPENDENT) instead of crowning it converged.
-triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough"]
-version: 1.0.0
+  Use when a CFD study must settle its mesh before results or a campaign. Sets the depth by mesh source, runs
+  the refinement study (ratio >= 1.3 per direction, tolerance min(2%, claimed improvement / 10), the optimized
+  quantity tracked as well as a physical QoI), picks ONE production mesh (the coarser mesh of the passing pair)
+  that every later run uses, and runs the final result once on the finer mesh. Trusted meshes (supplied with
+  the task, NASA TMR, ERCOFTAC, meshes used in JFM or AIAA papers, curated databases) skip the loop but still
+  get quality + y+, plus one finer spot-check when the optimized quantity is not what the source validated.
+  Reports the QoI-vs-resolution trend and a verdict; a value still drifting with refinement is reported as
+  mesh-dependent, never as converged.
+triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough", "production mesh", "refinement ratio"]
+version: 2.0.0
 ---
-# cfd-mesh-independence — the QoI must be the physics, not the mesh
+# cfd-mesh-independence — one production mesh, chosen by evidence
 
-## Why this exists (the gap it fills)
-Three DIFFERENT questions get conflated as "converged":
-- **Temporal** — did the iteration settle? → `cfd-convergence` (QoI-plateau AND residual-floor).
-- **Single-mesh quality** — is THIS mesh well-formed (non-orthogonality, y+, geometry)? → `cfd-mesh-quality`.
-- **Spatial (this skill)** — is the QoI independent of the mesh RESOLUTION? Only answerable by running MORE
-  than one mesh.
+## Why this exists
+Three different questions get called "converged":
+- **Temporal**: did the iteration settle? → `cfd-convergence`.
+- **Single-mesh quality**: is THIS mesh well formed (non-orthogonality, skewness, y+)? → `cfd-mesh-quality`.
+- **Spatial (this skill)**: does the answer still change with resolution? Only more than one mesh can say.
 
-A run can pass both of the first two and still report a mesh-DEPENDENT number: reattachment length and
-peak Cf on separated flows commonly shift 10-40% between a coarse and a fine mesh. One mesh gives a value
-with **no error bar**. This skill supplies the error bar.
+A run can pass the first two and still report a mesh-dependent number: separated-flow quantities such as
+reattachment length and peak Cf commonly shift 10-40% between a coarse and a fine mesh. And a study that checks
+only a physical QoI can miss that the quantity being OPTIMIZED moves more than the improvement being claimed.
 
-## When to run it — CONDITIONAL ON THE MESH SOURCE (an expert does not refine a trusted mesh)
-The refinement study is EXPENSIVE (2-3x the sims). Whether it is REQUIRED depends on where the mesh came from:
+## The workflow (every CFD task; the architect plans it, the worker runs it, the gates check it)
+1. **Mesh source, in this order:** the mesh supplied with the task → a trusted source → recreated from the
+   literature's mesh statistics (cell or node counts, first-cell height, stretching, block layout) → built from
+   scratch only as a last resort, never blindly (`cfd-initial-mesh` does the acquisition).
+   **Trusted sources:** a mesh supplied with the task (still check its statistics), NASA TMR, ERCOFTAC, the
+   meshes used in JFM papers, the meshes used in AIAA papers, curated databases (e.g. the para-database, the
+   closure-challenge sets).
+2. **Every mesh, trusted or not:** quality (`gate.sh meshcheck <case>`) and y+ (`gate.sh yplus <case>
+   <wall_treatment>`) on OUR setup: this study's solver, boundary conditions and wall treatment, not the source's.
+3. **A mesh that is not trusted → the refinement loop:**
+   - Refine by a ratio **r >= 1.3 per direction** (about 1.7x the cells in 2-D, 2.2x in 3-D). "Slightly finer"
+     shows nothing; the gate FAILs a smaller ratio.
+   - Refine in a way that respects the wall treatment. Wall-resolved: keep the first cell at y+ ~1 while the rest
+     refines. Wall functions: refine tangentially and away from the wall so y+ stays in 30-300.
+   - Track the **quantity being optimized** (when the study optimizes one) **and a physical QoI**, extracted the
+     same way, by the same routine, on every mesh.
+   - **Tolerance = min(2%, a tenth of the improvement to be claimed)**, fixed before the study. A study that aims
+     to cut an error by 30% gets 2%; one that will claim 10% gets 1%.
+   - **Pass** when every tracked quantity changes by less than the tolerance between two consecutive meshes.
+     **Borderline** (a change of 3/4 of the tolerance or more): add a third, finer mesh and confirm the change
+     is shrinking. Otherwise refine again.
+   **A trusted mesh skips the loop.** If the study optimizes a quantity the source did not validate, run ONE
+   finer spot-check at the same ratio and treat the pair as a study. If the source validated that quantity,
+   write why in `mesh.spot_check_waived`.
+4. **Production mesh = the COARSER mesh of the passing pair.** Record it as `mesh.production` and use ONLY it for
+   every later run: baseline, screen, optimizer, sweep. The other meshes are retired. A campaign is then
+   single-fidelity: the contract's `screen_fidelity` and `target_fidelity` are both the production mesh's name.
+   A second, cheaper fidelity is justified only when it DISAGREES with the production mesh beyond the tolerance;
+   the claim is still made on the production mesh. Two meshes that agree are one fidelity, not two.
+5. **Final check:** run the final result (e.g. the calibrated parameters) ONCE on the finer mesh of the pair, as a
+   results_db row with `phase: "final_check"` and `fidelity` = that mesh's name. The change there must be below
+   min(tolerance, claimed improvement / 10). If it is not, report the claim with that change as its error bar.
 
-- **TRUSTED source (downloaded, published/database, already demonstrated grid-converged — e.g. an ERCOFTAC /
-  NASA-TMR / para-database periodic-hill mesh):** a fresh refinement study is **NOT required**. The mesh is
-  pre-validated; re-establishing grid-independence would waste the budget. Do the **static quality check**
-  (`cfd-mesh-quality`/`checkMesh`) + the **RANS mesh-features check** (y+ appropriate for the wall treatment —
-  below), and if both are good, **PROCEED**. State that mesh-independence is inherited from the trusted source.
-- **SELF-GENERATED mesh (you built the blockMeshDict / snappyHexMesh — no external validation):** the FULL
-  battery is REQUIRED — static quality + RANS features (y+) **AND this refinement study** (2-3 resolutions,
-  QoI-stability). A self-made mesh has no grid-independence guarantee, so you must establish it.
+**Who decides, who runs.** The architect writes the mesh plan into `plan.numerics_strategy.mesh_plan` (source
+class, tolerance, tracked quantities, starting resolutions); the worker executes it and records the result; it
+does not re-litigate whether a study is needed. If no plan pinned the depth, treat unknown provenance as
+self-built (fail-safe).
 
-So: **trusted → quality + y+ (no refinement); self-made → quality + y+ + refinement.** Run the study **once
-for the study** (one representative model/mesh family, then the other models at the independent resolution),
-budget it, and never skip it SILENTLY on a self-made mesh — say what you did and why.
+## y+ is part of the check for every mesh
+Near-wall resolution must match the wall treatment: wall-RESOLVED (`nutLowReWallFunction`,
+`nutUSpaldingWallFunction`) needs **y+ ~1**; wall-FUNCTION (`nutkWallFunction`) needs **y+ ~30-300**. y+ comes from
+the solution (`yPlus` function object or `wallShearStress`), so check it after a short solve. A y+ wrong for the
+wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cfd-postprocess` for extraction).
 
-**Who decides the depth vs. who executes it (the decider/executor split, mirroring `cfd-physics-modeling`):**
-the **architect DECIDES** this depth in `plan.numerics_strategy` (self-built ⇒ refinement study required;
-trusted/provided ⇒ inherited, with the source cited) and encodes it in the acceptance criteria; **you (worker)
-EXECUTE** that decision — run the study or the inherited-quality check as the plan specifies, and do NOT
-re-litigate whether a study is needed. If no plan pinned the depth, treat unknown provenance as self-built
-(fail-safe). `gate.sh meshdepth` then enforces the executed depth matched the provenance.
+## Running each level
+1. Same geometry, boundary conditions and physics on every level; only the resolution changes. Prefer meshes from
+   one generator family. Never swap the physics between levels (`cfd-error-triage`).
+2. Run each level to iteration convergence (`gate.sh converged`) at a valid operating point
+   (`gate.sh operatingpoint`). An unconverged level makes the comparison meaningless.
+3. Extract every tracked quantity with the same library routine (`cfd-postprocess-lib`), never by hand per mesh.
+4. Per quantity: `gate.sh meshindep <tol%> <q_level1> <q_level2> [<q_level3>]`.
+5. Report the trend, not only the final number: a table of cells, each quantity, and % change from the previous
+   level; with three levels at a constant ratio, the Richardson-extrapolated value as the best estimate.
 
-## RANS mesh-features (y+) — part of the check for BOTH mesh sources
-Mesh-adequacy for RANS is not just geometry — the **near-wall resolution must match the model's wall
-treatment**: wall-RESOLVED (integrate to the wall, `nutLowReWallFunction`/`nutUSpaldingWallFunction`) needs
-**y+ ~1** (first cell in the viscous sublayer); wall-FUNCTION (`nutkWallFunction`) needs **y+ ~30-300** (first
-cell in the log layer). y+ is computed from the solution (`yPlus` FO / `wallShearStress`), so check it after a
-short solve. A y+ that is wrong for the chosen wall treatment corrupts Cf/reattachment even on a "good-quality"
-mesh — this is a REQUIRED gate for both trusted and self-made meshes (see `cfd-postprocess` for extracting y+).
+## Record it in the run manifest (`gate.sh meshdepth` reads this block)
+```
+"mesh": {"provenance": "built | trusted-acquired | provided", "source": "<citation; required when trusted/provided>",
+         "wall_treatment": "wall-resolved | wall-function",
+         "gate_meshcheck": "PASS", "gate_yplus": "PASS", "gate_meshindep": "PASS",
+         "dim": 2,                                   // refined directions: 2 for a 2-D case, 3 for 3-D
+         "tolerance_pct": 2.0,                       // min(2, claimed improvement / 10)
+         "levels": [{"name": "m1", "cells": 12000, "qoi": {"<optimized quantity>": 0.0, "<physical QoI>": 0.0}},
+                    {"name": "m2", "cells": 24000, "qoi": {"<optimized quantity>": 0.0, "<physical QoI>": 0.0}}],
+         "production": "m1",
+         "spot_check_waived": "<trusted mesh only: why the source already validated the optimized quantity>"}
+```
+(The names, cell counts and zeros are placeholders.) Level names are the fidelity names the contract and
+results_db use; the `qoi` key for the optimized quantity is the objective's quantity name.
 
-## The procedure
-1. **Pick 2-3 systematically-refined meshes** of the SAME geometry, coarsest→finest, with a roughly
-   constant refinement ratio `r = (N_fine/N_coarse)^(1/d)` (`d`=2 or 3). ~1.5-2x cells per level in each
-   direction is typical. Prefer meshes from the same generator/family (e.g. the para-database resolutions)
-   so only resolution changes — NEVER change the geometry, BCs, or physics between levels (that confounds
-   the study; see cfd-error-triage "never swap the physics").
-2. **Run each to iteration-convergence** (`gate.sh converged` PASS per mesh) AND a valid operating point
-   (`gate.sh operatingpoint`). A mesh-independence claim on an unconverged or under-driven mesh is
-   meaningless — settle each mesh first.
-3. **Extract the SAME QoI the SAME way** on every mesh (`postprocess_lib` extract_cf / main_reattachment —
-   identical routine, per cfd-postprocess-lib; a per-mesh hand-extraction reintroduces the class).
-4. **Check stability across resolution:** `gate.sh meshindep <tol%> <coarse_qoi> <medium_qoi> <fine_qoi>`.
-   Mesh-independent iff the relative change between the two FINEST meshes is below `tol` (default 3%),
-   AND the change is SHRINKING with refinement (monotone asymptotic approach, not oscillating).
-5. **Report the trend, not just the final number:** a QoI-vs-resolution table (N_cells, QoI, %Δ from
-   previous), the verdict, and — if you have 3 meshes with constant `r` — the Richardson-extrapolated
-   asymptotic value as the best estimate.
+Gate rows: `gate.sh meshdepth` → MESHDEPTH (depth matches provenance), MESHRATIO, MESHTOL, MESHQTY, MESHPROD,
+MESHSPOT (trusted mesh); `gate.sh plancheck` → MESHFID (the campaign searches and claims on the production mesh);
+`gate.sh campaigncheck` → MESHFINAL (the final check, read from results_db).
 
-## The verdict (honesty is the whole point)
-- **Mesh-independent** (|finest change| < tol, shrinking): report the finest-mesh QoI (or the Richardson
-  value) as the result, and STATE the achieved mesh-independence (e.g. "reattachment 4.5 → 4.5, Δ0.9% at
-  finest; mesh-independent to <3%").
-- **Still drifting** (change ≥ tol, or not shrinking): the value is **mesh-DEPENDENT** — say so explicitly,
-  report it as provisional at the finest resolution reached with the observed drift as its error bar, and
-  recommend a finer mesh. Do NOT present a drifting value as a converged result (that is the spatial twin
-  of the "endTime ≠ converged" error). "Converged in iterations" never implies "independent of the mesh."
+## The verdict
+- **Independent** (every tracked quantity within the tolerance, not growing): name the production mesh and state
+  the achieved change, e.g. "objective 1.2%, reattachment 0.1% between m1 and m2; tolerance 2%; production m1".
+- **Still drifting** (a change at or above the tolerance, or growing with refinement): the value is
+  mesh-DEPENDENT. Say so, report it as provisional at the finest mesh reached with the observed drift as its
+  error bar, and refine. "Converged in iterations" never implies "independent of the mesh".
 
-## Manifest / reporting + the mesh-depth enforcement
-Record per level in the run manifest (`iterations`, `wall_time_s`, the QoI) and the cross-mesh verdict, so
-`gate.sh render`/`reportcheck` can surface the study FROM the manifest rather than from re-typed prose.
-
-**Record the `mesh` provenance block** so the depth is mechanically enforced (`gate.sh meshdepth`, the worker
-completion-gate clause i-d): set `mesh.provenance` (`built` | `trusted-acquired` | `provided`), `mesh.source`
-(the citation — REQUIRED for trusted/provided, since it is the proof the independence study was already done),
-`mesh.wall_treatment`, and the gate results `mesh.gate_meshcheck`, `mesh.gate_yplus` (run **`gate.sh yplus
-<case> <wall_treatment>`** — the y+-band check above), and — for a **self-built** mesh — `mesh.gate_meshindep`
-(the study's `gate.sh meshindep` verdict). Then `gate.sh meshdepth <manifest>` enforces the right depth per
-provenance: self-built ⇒ a PASSED independence study; trusted/provided ⇒ quality + y+ + a cited source. Unknown
-provenance is treated as self-built (fail-safe). This is what makes "trusted → quality only; self-made → full
-study" un-skippable rather than prose.
-
-## GCI escalation (ported from the retired cfd-mesh-independence; use when deltas exceed threshold)
-For a 3-level study with consistent refinement ratio, when a QoI is strongly not-converged
-(≥2× threshold or monotone-divergent), fit Richardson extrapolation and compute GCI:
+## GCI escalation (three levels, constant ratio, a strongly non-converged quantity)
 ```
 r        = (cells_fine / cells_coarse) ** (1 / N_dim)
 p        = log((f_medium - f_coarse) / (f_fine - f_medium)) / log(r)
 f_exact  = f_fine + (f_fine - f_medium) / (r**p - 1)
 GCI_fine = 1.25 * abs((f_fine - f_medium) / f_fine) / (r**p - 1)   # safety factor 1.25 for 3 levels
 ```
-Accept the level where `GCI_fine < 5%` (validation) / `< 10%` (exploratory). If GCI stays >10% after
-the delegated levels, do NOT silently pick a mesh — report that the study did not converge and that the
-issue is likely physics/numerics, not more cells.
+Accept the level where `GCI_fine < 5%` (validation) or `< 10%` (exploratory). If GCI stays above 10%, do not pick a
+mesh silently: report that the study did not converge and that the cause is likely physics or numerics, not cells.

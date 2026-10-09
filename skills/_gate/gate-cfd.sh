@@ -22,16 +22,16 @@
 #   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
 #   gate.sh residualfloor <case_dir> [floor] [window] # RESIDUAL dual-gate half: momentum/pressure Initial-residual decayed >=100x to < floor (plateau=WARN) (worker/judge)
 #   gate.sh yplus       <case_dir> <wall_treatment>   # y+ appropriateness: wall-resolved y+~1 / wall-function y+ in [30,300] (worker/judge)
-#   gate.sh meshdepth   <manifest.json>               # PROVENANCE-conditional mesh depth: self-built=>independence study; trusted/provided=>quality+y+ +cited source (worker/judge)
+#   gate.sh meshdepth   <manifest.json>               # PROVENANCE-conditional mesh depth: self-built=>independence study; trusted/provided=>quality+y+ +cited source; the study in mesh.levels: MESHRATIO/MESHTOL/MESHQTY/MESHPROD (+MESHSPOT trusted) (worker/judge)
 #   gate.sh operatingpoint <case_dir> [Ubar]          # PHYSICS: achieved |U| vs intended Ubar (the #87 under-driven-flow backstop) (worker)
 #   gate.sh qoicheck    <csv> [quantity]              # extracted-QoI integrity; quantity=cf|cp|reynolds|profile|force (worker/analyst)
 #   gate.sh refcheck    <ref_csv> <run_Re> [fresher_than]  # REFERENCE authenticity: file's own header Re/source vs the run (#94 wrong-Re/mislabel/stale net) + multi-ZONE/named-column net (#15/#16 pass-the-raw-Tecplot trap) (analyst/judge)
 #   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
-#   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ (architect)
-#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES against results_db.jsonl (worker/judge)
+#   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ (architect)
+#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl (worker/judge)
 #   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ (analyst self-runs; cosolver re-runs)
 #   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
-#   Study-record rows (TOOLS CAMPCONTRACT CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
+#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
 #   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
 #
@@ -576,6 +576,32 @@ if isinstance(camp,dict):
         emit("CAMPCONTRACT", not _diff,
              f"plan.campaign matches contracts/design.contract.json ({len(_cp)} parameters + bounds, {len(_cs)} stop rules, anchor, fidelities)" if not _diff
              else f"plan.campaign DIFFERS from the contract: {_diff[:4]}{' ...' if len(_diff)>4 else ''} — copy the contract into the plan; two documents that both claim to be the design is how a wrong bound or threshold survives review")
+# --- MESHFID: the campaign runs on the production mesh; a second, cheaper fidelity only when it DISAGREES with the
+#     production mesh beyond the mesh tolerance (cfd-mesh-independence). Two meshes that agree are one fidelity.
+_mesh=d.get("mesh") or {}
+_mprod=_mesh.get("production")
+_fsrc=_ct if isinstance(_ct,dict) and _ct else (camp if isinstance(camp,dict) and camp else None)
+if _fsrc is not None:
+    if not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
+    else:
+        _mprod=str(_mprod)
+        _op=_fsrc.get("optimizer") or {}
+        _search=sorted({str(x) for x in ((_fsrc.get("screen") or {}).get("fidelity"), _op.get("screen_fidelity")) if x})
+        _tg=_op.get("target_fidelity")
+        _lvl={str(l.get("name")):l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name")}
+        _mt=_mesh.get("tolerance_pct"); _mt=float(_mt) if _isnum(_mt) and 0<_mt<=2 else 2.0
+        _prob=[]; _multi=[]
+        if _tg and str(_tg)!=_mprod: _prob.append(f"target fidelity {_tg!r} is not the production mesh {_mprod!r} — the claim is made on the production mesh")
+        for s in _search:
+            if s==_mprod: continue
+            qa=(_lvl.get(s) or {}).get("qoi") or {}; qb=(_lvl.get(_mprod) or {}).get("qoi") or {}
+            _chg=[abs(qb[q]-qa[q])/abs(qb[q])*100 for q in qa if q in qb and _isnum(qa[q]) and _isnum(qb[q]) and qb[q]]
+            if not _chg: _prob.append(f"search fidelity {s!r} is not a mesh level with quantities in common with {_mprod!r}, so nothing shows the two differ")
+            elif max(_chg)<_mt: _prob.append(f"search fidelity {s!r} agrees with production {_mprod!r} within {_mt:g}% (max {max(_chg):.2f}%) — the meshes are one fidelity: search on the production mesh")
+            else: _multi.append(f"{s} differs from {_mprod} by {max(_chg):.2f}%")
+        emit("MESHFID", not _prob,
+             (f"multi-fidelity justified ({'; '.join(_multi)}); claim on production mesh {_mprod}" if _multi else f"single fidelity: search and claim on production mesh {_mprod}") if not _prob
+             else f"{'; '.join(_prob[:2])} — use the production mesh for every campaign run and the finer mesh once, for the final check")
 # --- CAMPSTOPFID: every target_met rule names its fidelity AND its threshold re-derives from its basis (#208)
 def _basis_eval(basis, bl):
     def _sub(m):
@@ -841,6 +867,34 @@ else:
     emit("CAMPPHASES", not _prob,
          f"{len(_need)} executed phase(s) each have a result file and DB rows: {_need}" if not _prob
          else f"{'; '.join(_prob)} — every executed phase writes phases/<phase>_result.json AND its rows (§7); the next phase refuses to start otherwise (campaign_lib.require_phase)")
+    # --- MESHFINAL: the final result was run ONCE on the mesh finer than production, and the mesh effect there is
+    #     below min(tolerance, claimed improvement / 10) (cfd-mesh-independence). Read from the DB, never from prose.
+    _mesh=d.get("mesh") or {}
+    _mprod=_mesh.get("production")
+    _lv=sorted([l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name") and _isnum(l.get("cells"))], key=lambda l: l["cells"])
+    _ln=[str(l["name"]) for l in _lv]
+    if not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1:
+        print("MESHFINAL|N/A|no mesh finer than mesh.production recorded — nothing to run the final result on")
+    else:
+        _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
+        _mt=_mesh.get("tolerance_pct"); _mt=float(_mt) if _isnum(_mt) and 0<_mt<=2 else 2.0
+        _fr=[r for r in _rows if r.get("fidelity")==_fine and _isnum(r.get("objective")) and _same_params(_bparams, r.get("params"))]
+        _bo=_best.get("objective")
+        if not _fr: emit("MESHFINAL", False, f"the final result was never run on the finer mesh {_fine!r}: evaluate the incumbent once there (results_db row with fidelity {_fine!r}, phase final_check)")
+        elif not _isnum(_bo) or not _bo: warn("MESHFINAL", f"final check on {_fine} found, but campaign_result.best.objective is not a number")
+        else:
+            _eff=abs(_fr[-1]["objective"]-_bo)/abs(_fr[-1]["objective"])*100
+            _b=next((r["objective"] for r in _rows if r.get("phase") in ("baseline","anchor") and r.get("fidelity")==_mprod and _isnum(r.get("objective"))), None)
+            if _b is None:
+                _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
+                _b=next((v for v in (_bp.get(f"objective_{_mprod}"), (_bp.get("baseline") or {}).get(f"objective_{_mprod}")) if _isnum(v)), None)
+            if _b is None:
+                warn("MESHFINAL", f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}); no baseline at {_mprod} (DB baseline/anchor row or phases/baseline_result.json objective_{_mprod}), so the claim/10 limit cannot be checked")
+            else:
+                _claim=(_b-_bo)/abs(_b)*100 if _b else 0.0
+                _lim=min(_mt,_claim/10) if _claim>0 else _mt
+                if _eff<_lim: emit("MESHFINAL", True, f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}) < {_lim:.2f}% = min({_mt:g}%, claimed {_claim:.1f}% / 10)")
+                else: warn("MESHFINAL", f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}) >= {_lim:.2f}% = min({_mt:g}%, claimed {_claim:.1f}% / 10) — report the claim with the mesh effect as its error bar, or refine")
     # --- CAMPLOCKBOX: held-out test set discipline (§3.1 lockbox.json): contacts <= max_contacts, and no DB row touched a
     # test case outside the allowed phases. Absent file -> WARN (legacy / no held-out set declared).
     _lbp=os.path.join(_base,"lockbox.json")
@@ -2216,14 +2270,15 @@ check_magnitude() { # RELATIVE magnitude sanity across a comparison series — N
 check_meshindep() { # SPATIAL V&V: is the QoI independent of mesh RESOLUTION? args: <tol%> <coarse> <medium> [<fine>]
   # Mesh-independent iff the relative change between the two FINEST meshes is below tol AND (with >=3 meshes)
   # the change is SHRINKING with refinement. A drifting QoI is mesh-DEPENDENT -> report provisional, refine.
-  local tol="${1:-3}"; shift || true
+  # tol = min(2, the improvement to be claimed / 10); run it once per tracked quantity (the optimized one included).
+  local tol="${1:-2}"; shift || true
   local -a q=("$@")
-  if [ "${#q[@]}" -lt 2 ]; then row MESHINDEP WARN "need a tol% + >=2 QoI values coarse..fine: gate.sh meshindep 3 <coarse> <medium> [fine]"; return 0; fi
+  if [ "${#q[@]}" -lt 2 ]; then row MESHINDEP WARN "need a tol% + >=2 QoI values coarse..fine: gate.sh meshindep 2 <coarse> <medium> [fine]"; return 0; fi
   local n=${#q[@]}
   local fine="${q[$((n-1))]}" med="${q[$((n-2))]}" d_fine verdict detail
   d_fine=$(awk -v a="$med" -v b="$fine" 'BEGIN{ if(b==0){print 999.9} else {d=(b-a)/b; if(d<0)d=-d; printf "%.2f", d*100} }')
   if awk -v d="$d_fine" -v t="$tol" 'BEGIN{exit !(d<t)}'; then
-    verdict=PASS; detail="finest-pair change ${d_fine}% < ${tol}% -> mesh-INDEPENDENT (report the finest / Richardson-extrapolated value)"
+    verdict=PASS; detail="finest-pair change ${d_fine}% < ${tol}% -> mesh-INDEPENDENT: the coarser mesh of the passing pair is the production mesh (record mesh.levels + mesh.production; gate.sh meshdepth checks them)"
   else
     verdict=FAIL; detail="finest-pair change ${d_fine}% >= ${tol}% -> mesh-DEPENDENT; value is PROVISIONAL, refine further (do NOT report as a converged result — spatial twin of 'endTime != converged')"
   fi
@@ -2404,13 +2459,16 @@ check_meshdepth() { # PROVENANCE-CONDITIONAL mesh depth (the step-4 rule): a SEL
   # mesh-independence study (+ quality); a TRUSTED/PROVIDED mesh needs quality + y+ + a CITED source (the citation is
   # the PROOF the independence study was already done — so 'trusted' is not a free skip). Reads the manifest's `mesh`
   # block (provenance/source/gate_meshcheck/gate_meshindep/gate_yplus). Unknown provenance => treated as self-built
-  # (require the study; fail-safe). args: <manifest.json> [case_dir]
+  # (require the study; fail-safe). The study itself is read from mesh.levels (cfd-mesh-independence): refinement
+  # ratio >= 1.3 per direction (MESHRATIO), tolerance <= 2% (MESHTOL), the optimized quantity tracked on every level
+  # (MESHQTY), and mesh.production = the coarser mesh of a passing pair (MESHPROD); a trusted mesh with an optimized
+  # quantity needs one finer spot-check or a recorded waiver (MESHSPOT). args: <manifest.json> [case_dir]
   local M="$1"
   echo "### gate.sh meshdepth: $M"
   [ -f "$M" ] || { row MESHDEPTH FAIL "manifest not found: $M"; return 9; }
   command -v python3 >/dev/null 2>&1 || { row MESHDEPTH WARN "no python3 to parse the manifest mesh block"; return 0; }
   local out; out=$(py - "$M" <<'PY'
-import sys, json, re
+import sys, json, re, os
 try: m = json.load(open(sys.argv[1]))
 except Exception as e: print("MESHDEPTH\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
 mesh = m.get("mesh") or {}
@@ -2421,17 +2479,47 @@ def norm(p):
     if re.search(r'provid|user|supplied', p): return 'provided'
     return 'unknown'
 kind = norm(prov)
-def emit(n, ok, msg): print("%s\t%s\t%s" % (n, "PASS" if ok else "FAIL", msg))
+def out(n, s, msg): print("%s\t%s\t%s" % (n, s, msg))
+def emit(n, ok, msg): out(n, "PASS" if ok else "FAIL", msg)
+def num(x):
+    if isinstance(x, bool): return None
+    try: return float(x)
+    except (TypeError, ValueError): return None
 mc = str(mesh.get("gate_meshcheck", "")).upper()
 mi = str(mesh.get("gate_meshindep", "")).upper()
 yp = str(mesh.get("gate_yplus", "")).upper()
 src = str(mesh.get("source", "")).strip()
+# --- the optimized quantity (if this study optimizes one): plan.campaign.objective, else the design contract
+qs = (((m.get("plan") or {}).get("campaign") or {}).get("objective") or {}).get("quantities") or {}
+objq = [str(q) for q in (qs.keys() if isinstance(qs, dict) else qs if isinstance(qs, list) else [])]
+try: _ct = json.load(open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "contracts", "design.contract.json")))
+except Exception: _ct = {}
+_cq = ((_ct or {}).get("objective") or {}).get("quantity") if isinstance(_ct, dict) else None
+if _cq and str(_cq) not in objq: objq.append(str(_cq))
+# --- the refinement study recorded in mesh.levels, coarse -> fine by cell count
+raw = mesh.get("levels") or []
+bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and num(l.get("cells")) and isinstance(l.get("qoi"), dict))]
+lv = sorted([l for i, l in enumerate(raw) if i not in bad], key=lambda l: num(l["cells"]))
+names = [str(l["name"]) for l in lv]
+common = sorted(set.intersection(*[{q for q, v in l["qoi"].items() if num(v) is not None} for l in lv])) if lv else []
+tol = num(mesh.get("tolerance_pct"))
+tol_use = tol if (tol is not None and 0 < tol <= 2) else 2.0
+def change(a, b, q):
+    va, vb = num(a["qoi"][q]), num(b["qoi"][q])
+    return abs(vb - va) / abs(vb) * 100 if vb else (0.0 if va == vb else float("inf"))
+ch = [{q: change(lv[i], lv[i + 1], q) for q in common} for i in range(len(lv) - 1)]
+ok_pair = [bool(c) and all(v < tol_use for v in c.values()) for c in ch]
+valid = [i for i in range(len(lv) - 1) if all(ok_pair[i:])]
+prod = mesh.get("production")
+prod = str(prod) if prod not in (None, "") else None
+study_ok = bool(valid)   # the study passed; whether the right mesh was chosen is MESHPROD's question
+fmt = lambda c: ", ".join("%s %.2f%%" % (q, v) for q, v in c.items())
 if kind in ("built", "unknown"):
     tag = "" if kind == "built" else " (mesh.provenance unset -> treated as self-built, fail-safe: declare it)"
-    ok = (mi == "PASS" and mc == "PASS")
+    ok = mc == "PASS" and (mi == "PASS" or study_ok)
     emit("MESHDEPTH", ok,
          ("self-built mesh: mesh-independence study PASSED + quality PASSED%s" % tag) if ok else
-         ("self-built mesh REQUIRES a PASSED independence study AND quality: meshindep=%s meshcheck=%s%s — run gate.sh meshindep (2-3 resolutions) + meshcheck and record mesh.gate_meshindep/gate_meshcheck" % (mi or "MISSING", mc or "MISSING", tag)))
+         ("self-built mesh REQUIRES a PASSED independence study AND quality: meshindep=%s meshcheck=%s%s — run the study (mesh.levels) + gate.sh meshcheck and record mesh.gate_meshindep/gate_meshcheck" % (mi or ("PASS" if study_ok else "MISSING"), mc or "MISSING", tag)))
 else:
     miss = []
     if not src: miss.append("no mesh.source citation (the citation IS the proof the study was already done — 'trusted' is not a free skip)")
@@ -2440,6 +2528,51 @@ else:
     emit("MESHDEPTH", not miss,
          ("%s mesh: cited source + quality + y+ all PASS (grid independence inherited from the cited study)" % kind) if not miss
          else ("%s mesh needs a CITED source + quality + y+ PASS: %s" % (kind, "; ".join(miss))))
+    if len(lv) >= 2: out("MESHSPOT", "PASS", "finer spot-check recorded: %s" % names)
+    elif objq:
+        w = str(mesh.get("spot_check_waived") or "").strip()
+        if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
+        else: out("MESHSPOT", "FAIL", "%s mesh with an optimized quantity %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, objq))
+    else: out("MESHSPOT", "N/A", "%s mesh, no optimized quantity: cited source + quality + y+ suffice" % kind)
+if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells + qoi{quantity: value}" % bad)
+if len(lv) < 2:
+    if kind in ("built", "unknown"):
+        out("MESHPROD", "FAIL", "self-built mesh: record the refinement study in mesh.levels (>= 2 meshes, each {name, cells, qoi}) and name mesh.production, the mesh every later run uses")
+    else: out("MESHPROD", "N/A", "single %s mesh: it is the production mesh" % kind)
+else:
+    dim = num(mesh.get("dim"))
+    if dim not in (1.0, 2.0, 3.0):
+        out("MESHRATIO", "FAIL", "declare mesh.dim (the number of refined directions: 2 for a 2-D case, 3 for 3-D) so the per-direction refinement ratio can be computed")
+    else:
+        r = [(num(lv[i + 1]["cells"]) / num(lv[i]["cells"])) ** (1.0 / dim) for i in range(len(lv) - 1)]
+        low = [("%s->%s" % (names[i], names[i + 1]), round(x, 2)) for i, x in enumerate(r) if round(x, 2) < 1.3]
+        emit("MESHRATIO", not low, ("per-direction refinement ratio(s) %s >= 1.3" % [round(x, 2) for x in r]) if not low else
+             ("refinement ratio below 1.3 per direction: %s — a slightly finer mesh cannot show independence; refine by >= 1.3 per direction (~1.7x cells in 2-D, ~2.2x in 3-D)" % low))
+    if tol is None: out("MESHTOL", "FAIL", "declare mesh.tolerance_pct = min(2, the improvement to be claimed / 10), set before the study")
+    else: emit("MESHTOL", 0 < tol <= 2, ("tolerance %.3g%% (<= 2%%)" % tol) if 0 < tol <= 2 else
+               ("tolerance %.3g%% — the rule caps it at 2%% and at a tenth of the improvement to be claimed; a looser tolerance lets the mesh decide the result" % tol))
+    miss = [q for q in objq if q not in common]
+    if not common: out("MESHQTY", "FAIL", "no quantity has a numeric value on every level (mesh.levels[].qoi) — nothing to compare")
+    elif miss: out("MESHQTY", "FAIL", "optimized quantity %s not tracked on every level (tracked: %s) — independence must hold for the quantity being optimized, not only a physical QoI" % (miss, common))
+    elif objq and set(common) <= set(objq): out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
+    else: out("MESHQTY", "PASS", "tracked on every level: %s" % common)
+    pairs = "; ".join("%s->%s: %s" % (names[i], names[i + 1], fmt(c)) for i, c in enumerate(ch))
+    if not common: pass
+    elif not valid: out("MESHPROD", "FAIL", "no pair of meshes agrees within %.3g%% (%s) — the result is mesh-DEPENDENT: refine again" % (tol_use, pairs))
+    elif prod is None: out("MESHPROD", "FAIL", "name mesh.production: the coarser mesh of the passing pair (%s here); every later run uses it and the others are retired" % names[valid[0]])
+    elif prod not in names: out("MESHPROD", "FAIL", "mesh.production %r is not a recorded level %s" % (prod, names))
+    elif names.index(prod) not in valid:
+        out("MESHPROD", "FAIL", "production %r is not the coarser mesh of a passing pair (valid: %s) — %s (%s)" % (prod, [names[i] for i in valid],
+            "the finest mesh has nothing finer to confirm it" if names.index(prod) == len(lv) - 1 else "a finer pair still disagrees", pairs))
+    else:
+        i = names.index(prod); c = ch[i]
+        msg = "production mesh %s (%d cells): %s->%s %s < %.3g%%" % (prod, num(lv[i]["cells"]), prod, names[i + 1], fmt(c), tol_use)
+        if i != valid[0]: msg += "; %s would also pass and is cheaper" % names[valid[0]]
+        bq = [q for q in c if c[q] >= 0.75 * tol_use]
+        if bq:
+            if i + 1 < len(ch) and all(ch[i + 1][q] < c[q] for q in bq): out("MESHPROD", "PASS", msg + "; borderline %s, confirmed shrinking by %s" % (bq, names[i + 2]))
+            else: out("MESHPROD", "WARN", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh to confirm the change is shrinking")
+        else: out("MESHPROD", "PASS", msg)
 PY
 )
   while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
@@ -2549,7 +2682,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

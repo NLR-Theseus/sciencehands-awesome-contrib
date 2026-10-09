@@ -56,7 +56,7 @@ PLAN: `delegate` → spawn agent_types=['cfd_architect'] with the physics goal, 
 
 ## CONSULT RULE
 - Request a design consult ONLY after `phases/baseline_result.json` exists (gate `HANDOFFSEQ`); on #208 it came first and the design was built around a coefficient name that did not exist.
-- Write `handoffs/h-NNN.request.json` (§5) with MEASURED inputs: baseline objective per fidelity, solve time, core count, confirmed parameter keys, frozen values, target, constraints, the `deliverable` path (`contracts/design.contract.json` or `model.contract.json`). Then ask the coadvisor to open a tracking issue for the helper identity, set `tracking_issue`, and relay the request's FILE PATH — never its content.
+- Write `handoffs/h-NNN.request.json` (§5) with MEASURED inputs: baseline objective per fidelity, solve time, core count, the mesh study (`inputs.mesh`: production mesh, finer mesh, change per tracked quantity, tolerance), confirmed parameter keys, frozen values, target, constraints, the `deliverable` path (`contracts/design.contract.json` or `model.contract.json`). Then ask the coadvisor to open a tracking issue for the helper identity, set `tracking_issue`, and relay the request's FILE PATH — never its content.
 - Within ONE turn verify via the roster that a session exists on that tracking issue; if none, ask the coadvisor to fix routing. Never wait on a session you have not seen.
 - Consume only a contract that passes `gate.sh contractcheck <contract>`; set the request `status: consumed`; enter CONTRACT_RECEIVED. Never improvise search or model decisions — those lanes are the specialists'.
 

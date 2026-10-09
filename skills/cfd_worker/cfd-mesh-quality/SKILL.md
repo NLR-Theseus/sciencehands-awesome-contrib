@@ -26,16 +26,17 @@ gate.
   these targets. **Do NOT re-grade, re-mesh, reject, OR REPLACE-WITH-A-BUILD a validated downloaded
   mesh** — a trusted acquired mesh is LOCKED; fix any compat issue (cyclic / OF-version / patch) IN PLACE
   per `../cfd-initial-mesh` §6b, NEVER rebuild it to dodge a fixable error (churned the
-  cyclic, then built a flat box). For a downloaded mesh, the existing `../cfd-initial-mesh` checkMesh +
-  GEOMETRY GATE is sufficient; run it and move on. (Downloaded-first is still the default; building is the
+  cyclic, then built a flat box). For a downloaded mesh, the `../cfd-initial-mesh` checkMesh + GEOMETRY GATE
+  plus a y+ check on THIS setup (`gate.sh yplus`) are sufficient; run them and move on. (Downloaded-first is still the default; building is the
   last resort, only on a genuine acquisition failure.)
 - **Guidance, not a blocking gate.** These are targets that get you NEAR mesh-independence. If you can't
   hit one exactly, get as close as practical and **FLAG it in the report** (e.g. "max y+≈4, slightly
   high for wall-resolved SST — its automatic wall treatment tolerates this") — do NOT fail an otherwise-
   good run over a target miss, and do NOT over-refine past what the budget / `../cfd-efficient-parallel`
   (~10k cells/rank) allows.
-- **Getting these right ≠ a proof of independence.** It gets you CLOSE. The rigorous multi-level
-  Richardson/GCI study is `../cfd-mesh-independence` — run that only when the cosolver delegates it.
+- **Getting these right ≠ a proof of independence.** It gets you CLOSE. A mesh built here ALWAYS goes through
+  the refinement study in `../cfd-mesh-independence` (ratio ≥ 1.3 per direction, tolerance min(2%, claimed
+  improvement / 10)), which picks the production mesh; the architect's mesh plan schedules it.
 - **RANS only here.** LES/DNS need much stricter near-wall AND streamwise/spanwise spacing (wall-resolved
   y+~1 with Δx+~50–150, Δz+~15–40); that is out of scope — flag an LES task and defer.
 
@@ -104,11 +105,8 @@ run:
    max). Wall-resolved: **max y+ ≲ 3–5, mean ~1**, and NO large fraction of wall cells in y+ 5–30.
    Wall-function: **30 ≲ y+ ≲ 300** with few cells in the buffer band. If y+ is off, adjust `h₁` (STEP 2)
    and re-mesh — a mesh whose y+ is wrong for its wall treatment is not trustworthy, however "converged".
-2. **(cheap sanity, optional)** if budget allows, one coarser or one finer level on the PRIMARY QoI to
-   confirm it's roughly stable (< ~5% change). This is a sanity check, not the formal study.
-3. For a **defensible** independence claim (a V&V deliverable, a production mesh), hand off to
-   `../cfd-mesh-independence` — the multi-level Richardson/GCI study (GCI < 5% validation / < 10% exploratory).
-   Do NOT reproduce that here.
+2. Independence is NOT checked here: the refinement study and the choice of the production mesh are
+   `../cfd-mesh-independence`. Do NOT substitute a looser one-level sanity check for it.
 
 ## Report (add to the mesh/run report)
 - wall treatment chosen + **target y+**; the estimated `h₁` and the correlation/Cf used;

@@ -48,7 +48,9 @@ run; the library runs it.
 7. **Objectives** — one scalar, or several in tension? Say so now: a scalarized weighted sum silently encodes
    a preference the task may not have given you.
 8. **Fidelities** — is there a cheaper approximation (shorter run, coarser resolution, a subset of
-   conditions)? If yes, a multi-fidelity strategy usually beats a single-fidelity one at equal cost.
+   conditions)? If it DISAGREES with full fidelity beyond the tolerance the claim needs, a multi-fidelity
+   strategy usually beats a single-fidelity one at equal cost. If a resolution study showed it agrees within
+   that tolerance, it is the production fidelity: search single-fidelity on it.
 9. **Budget** — total evaluations affordable at each fidelity, and the wall-clock ceiling.
 
 ## C — Identifiability, before you optimize anything (CALIBRATE especially)
@@ -139,7 +141,9 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
     (`opt-problem-triage`). Say plainly if the parameter set looks non-identifiable from the cases on offer: a
     campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
     answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
-  * `multi_fidelity` — the schedule, if the physics allows one (coarse for screening, full for finalists).
+  * `multi_fidelity` — single-fidelity on the production mesh when the requester's mesh study passed (screen and
+    target fidelity both its name, final result once on the finer mesh); a coarse-screen/full-target schedule
+    only when the fidelities disagree beyond the tolerance.
   * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
     an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
     into the failure region instead of repelling it.

@@ -52,7 +52,8 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   rule of this skill (see the T1 bug below): a mesh that is the wrong shape makes every downstream
   QoI meaningless. A flat rectangle for a hill/step/airfoil case is a **FAIL**, not a fallback.
 - **A TRUSTED acquired mesh is LOCKED — correct around it, NEVER replace it.** Once a mesh
-  is acquired from a trusted source (para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes
+  is acquired from a trusted source (supplied with the task / para-database / NASA-TMR / ERCOFTAC /
+  closure-challenge / the grid of a cited JFM or AIAA study) and passes
   the geometry gate, TRUST it: any cyclic / OF-version / patch / BC problem is fixed **IN PLACE** (step
   6b), not by rebuilding. You may NOT abandon a good acquired mesh and build a replacement to dodge a
   fixable error — if an in-place repair truly can't be made, return NEEDS_INFO, never a rebuild.
@@ -123,7 +124,8 @@ building one yourself is the LAST resort (step 5); FAIL before running a wrong-g
    gives a mesh at a path (a ready `constant/polyMesh` in a repo/HPC dir, or a grid file to convert at a
    named location), that IS the mesh: stage it to `$SCRATCH` (a ready polyMesh → copy directly, step 3
    path (0); a grid file → convert per step 4), then prove it with `bash $SCRATCH/gate.sh meshcheck
-   <case>`. Do NOT download a different grid or build a `blockMeshDict` when a mesh was provided — that
+   <case>`, and check its statistics (cell count, first-cell height, stretching) against what the task or its
+   source states. Do NOT download a different grid or build a `blockMeshDict` when a mesh was provided — that
    silently swaps the geometry the task asked for. (In MODE A the mesh comes with the copied base case —
    `cfd-adapt-case` — and is reused as-is.) Only fall to the sources below when NO mesh is provided (MODE C).
 1. **NASA Turbulence Modeling Resource** (`https://turbmodels.larc.nasa.gov`) — canonical RANS V&V
@@ -140,12 +142,18 @@ building one yourself is the LAST resort (step 5); FAIL before running a wrong-g
    ~15k cells; correct `cyclic`/`wall`/`empty` patches). **VERIFIED on Perlmutter:** `case_1p0`
    downloads onto `$SCRATCH` and passes the geometry gate as a real hill (bottomWall y-extent = h,
    domain 9h × 3.036h) — this is the mesh the T1 run should have used.
-4. **Other maintained tutorials / GitHub cases** — a reputable repo with the geometry's mesh or a
+4. **The mesh a published study used** — a JFM or AIAA paper (or the database it deposited) that gives
+   the grid itself; cite the paper and the file. This counts as a trusted source.
+   **Other maintained tutorials / GitHub cases** — a reputable repo with the geometry's mesh or a
    mesh generator; cite the exact repo + commit/path. Also the closest `$FOAM_TUTORIALS` case (verify
    `echo $FOAM_TUTORIALS` at runtime — **OF-10 on Perlmutter has NO periodic-hill tutorial**, so do
    not assume one exists).
-5. **LAST RESORT — build a genuine `blockMeshDict` yourself** (step 5), only if 1–4 all fail, and only
-   from a cited real geometry profile — never a flat placeholder.
+5. **Recreate the literature's mesh** (step 5) when no grid file can be obtained: build it from the
+   published mesh statistics (cell/node counts per direction, first-cell height, stretching, block layout)
+   of a cited study of this geometry, so the result is comparable to that study.
+   **LAST RESORT — build a genuine `blockMeshDict` from scratch** (step 5), only if no mesh statistics are
+   published, and only from a cited real geometry profile — never a flat placeholder. A recreated or
+   from-scratch mesh is self-built: it needs the full refinement study (`cfd-mesh-independence`).
 6. **Else FAIL** (`status: failed / NEEDS_INFO`). A wrong-geometry mesh is never acceptable.
 
 Record the **real** source URL/path now — it goes in the report verbatim and is never invented.
@@ -262,14 +270,18 @@ conversion is WRONG (usually the `-2D`/`-noBlank` flag) — fix the flag and rec
 ### 5. Acquisition genuinely FAILED → BUILD a genuine `blockMeshDict` for the REAL geometry
 **⛔ ENTRY GUARD (read before entering this step).** Enter step 5 ONLY when step 3's `ls`
 showed the download did NOT land (no grid on disk). **A mesh that WAS acquired from a trusted source
-(para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes the geometry gate is TRUSTED and
-LOCKED** — a cyclic / OF-version / patch / BC error on it is a **REPAIR task (step 6b, corrected IN
+(supplied / para-database / NASA-TMR / ERCOFTAC / closure-challenge / a cited JFM or AIAA study's grid) and
+passes the geometry gate is TRUSTED and LOCKED** — a cyclic / OF-version / patch / BC error on it is a **REPAIR task (step 6b, corrected IN
 PLACE), NEVER a rebuild trigger.** Do NOT abandon a good acquired mesh and build a replacement to dodge a
 *fixable* error — in one case the worker churned the cyclic separation, then built a **FLAT box** and lost
 the hill entirely (the exact anti-pattern). If the in-place repair (6b) genuinely cannot be made within
 its bounded attempts, return **NEEDS_INFO** — do NOT fall back to building. Otherwise (a genuine
 acquisition failure): the goal is a mesh that is **demonstrably the intended shape**, authored from a
-**cited reference**, never a flat placeholder.
+**cited reference**, never a flat placeholder. **Resolution first from the literature:** when a cited study
+of this geometry publishes its mesh statistics (cells per direction, first-cell height, stretching, block
+layout), reproduce them, so the starting mesh is comparable to that study; size from scratch
+(`cfd-mesh-quality`) only when none are published. Either way the mesh is self-built and goes through the
+refinement study in `cfd-mesh-independence`.
 
 **5a. Obtain the REAL geometry definition from an authoritative source — do NOT type invented
 coefficients.** Most benchmark geometries are published as an exact profile:

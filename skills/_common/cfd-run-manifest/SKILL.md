@@ -46,7 +46,11 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
   ],
   "mesh": {"provenance": "built|trusted-acquired|provided", "source": "<citation if trusted/provided>",
            "wall_treatment": "wall-resolved|wall-function",
-           "gate_meshcheck": "PASS|FAIL", "gate_meshindep": "PASS|FAIL|N/A", "gate_yplus": "PASS|FAIL"},
+           "gate_meshcheck": "PASS|FAIL", "gate_meshindep": "PASS|FAIL|N/A", "gate_yplus": "PASS|FAIL",
+           // the study (cfd-mesh-independence; gate.sh meshdepth): refined directions, tolerance, one entry per mesh,
+           // and the ONE production mesh every later run uses (level names = the fidelity names in results_db)
+           "dim": 2, "tolerance_pct": 2.0,
+           "levels": [{"name": "<m1>", "cells": 0, "qoi": {"<quantity>": 0.0}}], "production": "<m1>"},
   "models": {
     // KEYS = the run's ACTUAL models (FREE-FORM). sa/kepsilon/komega below are EXAMPLES — for an LES use
     // {"wale":{...},"smagorinsky":{...}}, an RSM {"lrr":...,"ssg":...}, two variants {"realizableKE":...,"RNGkEpsilon":...},

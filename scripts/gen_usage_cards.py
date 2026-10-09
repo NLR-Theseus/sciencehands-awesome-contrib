@@ -309,7 +309,7 @@ def _gate_cfd_modes(src):
     for i, (name, st) in enumerate(starts):
         en = starts[i + 1][1] if i + 1 < len(starts) else end_all
         bodies[name] = src[st:en]
-    rx = re.compile(r'\brow ([A-Z][A-Z0-9_]+)\b|(?:emit|warn|add)\(\s*"([A-Z][A-Z0-9_]+)"|print\(f?"([A-Z][A-Z0-9_]+)(?:\\t|\|)'
+    rx = re.compile(r'\brow ([A-Z][A-Z0-9_]+)\b|(?:emit|warn|add|out)\(\s*"([A-Z][A-Z0-9_]+)"|print\(f?"([A-Z][A-Z0-9_]+)(?:\\t|\|)'
                     r'|\w+\.append\(\(\s*"([A-Z][A-Z0-9_]+)"|"([A-Z][A-Z0-9_]{2,})\|(?:PASS|FAIL|WARN)')
     out = []
     for mode, fn in disp:
