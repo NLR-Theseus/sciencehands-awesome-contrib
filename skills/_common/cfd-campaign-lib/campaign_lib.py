@@ -2267,6 +2267,11 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     key = generation if checkpoint_key is None else checkpoint_key
     ck = checkpoint_read(root)
     same = bool(ck) and ck.get("key", ck.get("generation")) == key
+    if ck and ck.get("status") == "submitted" and not same:
+        # one batch at a time: overwriting the checkpoint would orphan the running job and lose its results
+        raise CampaignError(f"another batch is in flight (job {ck.get('job_id')}, {ck.get('key', ck.get('generation'))!r}): "
+                            "finish it with the call that started it, or `scancel` it and run `tuning_lib.py abandon-batch "
+                            "<study_root> --reason ...`")
     if same and ck.get("status") == "harvested":
         return {"status": "harvested", "rows": ck.get("rows", []), "states": ck.get("states", {}), "job_id": ck.get("job_id")}
     if same and ck.get("status") == "submitted":

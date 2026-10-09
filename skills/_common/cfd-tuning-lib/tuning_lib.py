@@ -302,7 +302,7 @@ def _xvec(row, names, np):
 
 
 # ============================================================================ screen design
-def screen_design(parameters, n_morris_traj, n_lhs, seed, levels=4):
+def screen_design(parameters, n_morris_traj, n_lhs, seed, levels=4, id_prefix=""):
     """Morris trajectories (SALib) + Latin hypercube (scipy.stats.qmc) + the nominal anchor point.
 
     Returns a list of {eval_id, phase, source, params, ...}: "anchor_nominal" first, then
@@ -331,16 +331,36 @@ def screen_design(parameters, n_morris_traj, n_lhs, seed, levels=4):
         if X.shape != (n_morris_traj * (k + 1), k):
             raise TuningError(f"SALib returned a Morris design of shape {X.shape}, expected {(n_morris_traj*(k+1), k)}")
         for i, row in enumerate(X):
-            out.append({"eval_id": f"screen_morris_{i:02d}", "phase": "screen", "source": "morris",
+            out.append({"eval_id": f"{_id_prefix(id_prefix)}screen_morris_{i:02d}", "phase": "screen", "source": "morris",
                         "trajectory": i // (k + 1),
                         "params": {n: float(v) for n, v in zip(names, np.clip(row, lb_a, ub_a))}})
     if n_lhs:
         unit = qmc.LatinHypercube(d=k, seed=int(seed)).random(n=n_lhs)
         X = lb_a + unit * (ub_a - lb_a)
         for i, row in enumerate(X):
-            out.append({"eval_id": f"screen_lhs_{i:02d}", "phase": "screen", "source": "lhs",
+            out.append({"eval_id": f"{_id_prefix(id_prefix)}screen_lhs_{i:02d}", "phase": "screen", "source": "lhs",
                         "params": {n: float(v) for n, v in zip(names, row)}})
     return out
+
+
+def _id_prefix(p):
+    """'' or '<p>_' for a re-screen's point names (screen --id-prefix): letters and digits only."""
+    p = str(p or "").strip().rstrip("_")
+    if p and not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", p):
+        raise TuningError(f"--id-prefix {p!r}: letters and digits only (e.g. s2)")
+    return f"{p}_" if p else ""
+
+
+_PREFIXED_SCREEN = re.compile(r"^[A-Za-z][A-Za-z0-9]*_screen_(morris|lhs)_\d+$")
+
+
+def screen_rows(rows, id_prefix=""):
+    """The rows of ONE screen for identifiability: with a prefix, that re-screen's points (plus the anchor); without
+    one, every row except the prefixed re-screens', so two screens of one study never mix in the Morris count."""
+    pre = _id_prefix(id_prefix)
+    if pre:
+        return [r for r in rows if str(r.get("eval_id", "")).startswith(pre) or r.get("phase") == "anchor"]
+    return [r for r in rows if not _PREFIXED_SCREEN.match(str(r.get("eval_id", "")))]
 
 
 # ============================================================================ identifiability
@@ -1123,12 +1143,17 @@ def load_evaluator(evaluator):
 
 
 def _params_equal(a, b):
-    """True when every parameter of `a` is in `b` with the same value (b may carry extra keys)."""
+    """True when every parameter of `a` is in `b` with the same value (b may carry extra keys): numbers to a relative
+    1e-9 (so 1e-12 and 2e-12 differ), anything else by plain equality."""
     a, b = a or {}, b or {}
-    try:
-        return bool(a) and all(k in b and abs(float(b[k]) - float(a[k])) <= 1e-9 * max(1.0, abs(float(a[k]))) for k in a)
-    except (TypeError, ValueError):
+    if not (isinstance(a, dict) and isinstance(b, dict)) or not a:
         return False
+
+    def same(x, y):
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)) and not isinstance(x, bool) and not isinstance(y, bool):
+            return math.isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-300)
+        return x == y
+    return all(k in b and same(a[k], b[k]) for k in a)
 
 
 def init_state(contract, rows, *, verdict=None, array_width=None, x0="db_best"):
@@ -1701,7 +1726,16 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
     if wrong:
         raise TuningError(f"design cases are marked fidelity {wrong} but would run at {fid!r}: pass --fidelity, one fidelity per call")
     db = root / "results_db.jsonl"
-    have = {r.get("eval_id") for r in (db_rows(db) if db.is_file() else [])}
+    by_db = {}
+    for r in (db_rows(db) if db.is_file() else []):
+        by_db[r.get("eval_id")] = r
+    clash = [x["eval_id"] for x in cases if x["eval_id"] in by_db and isinstance(x.get("params"), dict)
+             and not _params_equal(x["params"], by_db[x["eval_id"]].get("params"))]
+    if clash:
+        raise TuningError(f"design point(s) {clash[:5]} already have results_db rows with OTHER parameter values (an earlier "
+                          "design): a revised design is a new screen with new names — `screen --id-prefix s2`, then "
+                          "`run-points` and `identify --id-prefix s2`; the DB keeps every evaluation")
+    have = set(by_db)
     todo = [x for x in cases if x.get("eval_id") not in have]
     other = sorted({x.get("phase") for x in todo if x.get("phase") and x.get("phase") != phase})
     if other:
@@ -1737,7 +1771,8 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
                        if str(ck_key).startswith(f"{phase}@design#") and set(ck_ids) <= set(by_id) else "")
                 raise TuningError(f"another batch is in flight in this study{why} (job {ck.get('job_id')}, {ck_key!r}): "
                                   "finish it first with the same call that started it (drive, confirm or run-points with "
-                                  "the same design), or cancel the job and say so — never start a second batch over it")
+                                  f"the same design), or `scancel {ck.get('job_id')}` and `tuning_lib.py abandon-batch "
+                                  "<study_root> --reason ...` — never start a second batch over it")
             key = f"{phase}@design#" + hashlib.sha256(json.dumps(sorted(x["eval_id"] for x in todo)).encode()).hexdigest()[:12]
             batch = todo
         left = None if deadline_s is None else max(0.0, deadline_s - (_t.monotonic() - t0))   # one deadline per call
@@ -1758,6 +1793,28 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
     return {"status": "done", "phase": phase, "fidelity": fid, "job_id": job, "n_rows": len(rows),
             "n_feasible": sum(1 for r in rows if _is_feasible(r)), "skipped_existing": n_skipped,
             "incumbent": _row_summary(incumbent(db_rows(db), fid))}
+
+
+def abandon_batch(study_root, *, reason, alive_fn=None):
+    """The way out after `scancel`: mark the in-flight batch in optimizer/loop_checkpoint.json as abandoned (with the
+    reason and time) so the next drive / confirm / run-points can start. Refused while Slurm still shows the job
+    queued or running, and when no batch is in flight. Rows the cancelled job never harvested are not recorded; the
+    next call runs those points again."""
+    cl = _cl_required("abandon_batch")
+    root = Path(study_root)
+    ck = (cl.checkpoint_read(root) or {}) if hasattr(cl, "checkpoint_read") else {}
+    if ck.get("status") != "submitted":
+        raise TuningError(f"no batch is in flight (checkpoint status {ck.get('status')!r}): nothing to abandon")
+    if not str(reason or "").strip():
+        raise TuningError("abandon-batch needs --reason (why the job was cancelled): it is the study's record")
+    job = ck.get("job_id")
+    if (alive_fn or _job_alive)(str(job) if job else None):
+        raise TuningError(f"job {job} is still queued or running (or Slurm cannot say): `scancel {job}` first, then abandon")
+    doc = dict(ck, status="abandoned", abandoned_at=_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               abandon_reason=str(reason).strip())
+    cl.checkpoint_write(root, doc)
+    return {"abandoned": True, "job_id": job, "key": ck.get("key", ck.get("generation")), "eval_ids": ck.get("eval_ids"),
+            "reason": doc["abandon_reason"], "next": "run the design (or drive / confirm) again: its points are re-run"}
 
 
 def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
@@ -1895,7 +1952,8 @@ def _emit(obj, out=None):
 def _cli_screen(a):
     c = validate_contract(a.contract)
     scr = c["screen"]
-    design = screen_design(c["parameters"], _screen_traj_count(c), scr["n_lhs"], scr["seed"], scr.get("levels", 4))
+    design = screen_design(c["parameters"], _screen_traj_count(c), scr["n_lhs"], scr["seed"], scr.get("levels", 4),
+                           id_prefix=a.id_prefix)
     for d in design:
         d["fidelity"] = scr["fidelity"]
     _emit({"schema": SCHEMA_VERSION, "producer": "tuning_lib", "library_version": __version__, "seed": scr["seed"],
@@ -1906,12 +1964,12 @@ def _cli_screen(a):
 def _cli_identify(a):
     c = validate_contract(a.contract)
     phases = set(p.strip() for p in a.phases.split(",") if p.strip())
-    rows = [r for r in db_rows(a.db) if r.get("phase") in phases]
+    rows = screen_rows([r for r in db_rows(a.db) if r.get("phase") in phases], a.id_prefix)
     ident = c["screen"].get("identifiability") or {}
     v = identifiability(rows, c["parameters"], active_frac=float(ident.get("active_frac", 0.10)),
                         min_points_per_param=int(ident.get("min_points_per_param", 5)),
                         levels=int(c["screen"].get("levels", 4)), noise_floor=ident.get("noise_floor"))
-    v["source"] = {"db": str(a.db), "phases": sorted(phases), "contract": str(a.contract)}
+    v["source"] = {"db": str(a.db), "phases": sorted(phases), "contract": str(a.contract), "id_prefix": a.id_prefix or None}
     _emit(v, a.out)
 
 
@@ -1986,10 +2044,14 @@ def main(argv=None):
     sub.add_parser("deps", help="install SALib/scipy/cma once (pip) and print versions").set_defaults(
         fn=lambda a: print(json.dumps({"python": sys.executable, "installed": (ensure_deps(install=True), dep_versions())[1]}, indent=2)))
     p = sub.add_parser("screen", help="Morris+LHS design (+anchor) from the contract")
-    p.add_argument("--contract", required=True); p.add_argument("--out"); p.set_defaults(fn=_cli_screen)
+    p.add_argument("--contract", required=True); p.add_argument("--out")
+    p.add_argument("--id-prefix", default="", help="a re-screen of the same study: name its points <p>_screen_*")
+    p.set_defaults(fn=_cli_screen)
     p = sub.add_parser("identify", help="identifiability verdict from results_db screen rows")
     p.add_argument("--contract", required=True); p.add_argument("--db", required=True); p.add_argument("--out")
-    p.add_argument("--phases", default="screen,anchor"); p.set_defaults(fn=_cli_identify)
+    p.add_argument("--phases", default="screen,anchor")
+    p.add_argument("--id-prefix", default="", help="the re-screen to analyse (the --id-prefix given to screen)")
+    p.set_defaults(fn=_cli_identify)
     p = sub.add_parser("ask", help="propose one CMA-ES generation (init from the DB incumbent if no state)")
     p.add_argument("--contract", required=True); p.add_argument("--db"); p.add_argument("--state", required=True)
     p.add_argument("--verdict", help="identifiability_verdict.json (fixed_not_identifiable are held fixed)")
@@ -2061,6 +2123,9 @@ def main(argv=None):
     p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
     p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest))))
+    p = sub.add_parser("abandon-batch", help="after scancel: mark the in-flight batch abandoned so the study can go on")
+    p.add_argument("study_root"); p.add_argument("--reason", required=True)
+    p.set_defaults(fn=lambda a: _emit(abandon_batch(a.study_root, reason=a.reason)))
     p = sub.add_parser("contract-check", help="validate a design.contract.json")
     p.add_argument("contract"); p.add_argument("--baseline"); p.set_defaults(fn=_cli_contract_check)
     a = ap.parse_args(argv)
@@ -2708,6 +2773,42 @@ def _selftest():
               "the same design (grown by one point) finishes its own batch at its own mesh, then runs the new point")
         check(len(seen_dl) == 2 and seen_dl[0] <= 100 and seen_dl[1] < seen_dl[0],
               "the second batch of a call waits only for the time left, not a fresh deadline")
+        # ---- sixth review: a revised design after the old one was harvested; the way out after scancel; one batch at a time
+        raises(lambda: run_design(ds_v, cq, _Ev(planted_quadratic), design={"cases": vb}, phase="screen", **hooks),
+               "a revised design whose ids already have rows with other values is refused, not reported done")
+        d_s2 = screen_design(params, 2, 4, 20261002, id_prefix="s2")
+        check(d_s2[0]["eval_id"] == "anchor_nominal" and all(x["eval_id"].startswith("s2_screen_") for x in d_s2[1:]),
+              "screen --id-prefix names a re-screen's points (the anchor keeps its name)")
+        _rs = [{"eval_id": "anchor_nominal", "phase": "anchor"}, {"eval_id": "screen_morris_00", "phase": "screen"},
+               {"eval_id": "s2_screen_morris_00", "phase": "screen"}]
+        check([r["eval_id"] for r in screen_rows(_rs)] == ["anchor_nominal", "screen_morris_00"]
+              and [r["eval_id"] for r in screen_rows(_rs, "s2")] == ["anchor_nominal", "s2_screen_morris_00"],
+              "identify reads one screen: the prefixed re-screen, or everything but the re-screens")
+        raises(lambda: screen_design(params, 2, 4, 1, id_prefix="s 2"), "a prefix with spaces is refused")
+        ds_x = new_study("drive_x")
+        run_design(ds_x, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        raises(lambda: abandon_batch(ds_x, reason="cancelled", alive_fn=lambda j: True), "abandon is refused while the job runs")
+        raises(lambda: abandon_batch(ds_x, reason=" ", alive_fn=lambda j: False), "abandon needs a reason")
+        ab = abandon_batch(ds_x, reason="wrong bounds, scancelled", alive_fn=lambda j: False)
+        ck_x = json.loads((ds_x / "optimizer" / "loop_checkpoint.json").read_text())
+        check(ab["abandoned"] and ck_x["status"] == "abandoned" and ck_x["abandon_reason"] == "wrong bounds, scancelled",
+              "abandon-batch records the reason and frees the study")
+        rx = run_design(ds_x, cq, _Ev(planted_quadratic), design={"cases": vb}, phase="screen", **hooks)
+        check(rx["status"] == "done" and rx["n_rows"] == 3, "... and the revised design then runs")
+        raises(lambda: abandon_batch(ds_x, reason="x", alive_fn=lambda j: False), "nothing in flight: nothing to abandon")
+        ds_y = new_study("drive_y")
+        run_design(ds_y, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        try:
+            cl_mod.run_generation(ds_y, None, [("z_0", dict(x0))], fidelity="coarse", stage_fn=lambda r, e, p: str(r),
+                                  run_cmd="true", job_name="z", checkpoint_key="confirm@coarse", submit_fn=f_submit)
+            guarded = False
+        except Exception as e:                # noqa: BLE001
+            guarded = type(e).__name__ == "CampaignError" and "in flight" in str(e)
+        check(guarded, "confirm / drive cannot overwrite another batch in flight (run_generation refuses)")
+        check(_params_equal({"m": "sst", "a": 1.0}, {"m": "sst", "a": 1.0 + 1e-12}) and not _params_equal({"a": 1e-12}, {"a": 2e-12})
+              and not _params_equal({"m": "sst"}, {"m": "sa"}), "parameters compare text by value and small numbers relatively")
         # the lock: a finished job, our own requeued job, a dead login-node process are stale; a live one is not
         lp2 = td / "lk2" / "drive.lock"; lp2.parent.mkdir()
         lp2.write_text(json.dumps({"token": "x", "job_id": "4242", "expires_at": __import__("time").time() + 3600}))

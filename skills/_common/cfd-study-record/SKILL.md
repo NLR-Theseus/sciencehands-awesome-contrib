@@ -115,7 +115,8 @@ contract; the final claim is at `contract.optimizer.target_fidelity`.
 
 **`handoffs/h-NNN.request.json`** (requester) — `schema: 1, id, status (requested|answered|consumed|NEEDS_INFO),
 from, from_issue, to_identity_class, tracking_issue, question, inputs {manifest, baseline {objective_<fidelity>,
-solve_s_<fidelity>, cores_per_case}, mesh {production, finer, change_pct {<tracked quantity>: %}, tolerance_pct},
+solve_s_<fidelity>, cores_per_case}, mesh {production, finer, change_pct {<tracked quantity>: %}, tolerance_pct;
+a suite: the per-case shape in cfd-mesh-independence},
 parameters [], frozen {}, target {}, constraints []},
 deliverable, requested_at`. Measured `inputs` are MANDATORY for a design consult; a request before
 `phases/baseline_result.json` exists is gate failure `HANDOFFSEQ`. **`handoffs/h-NNN.response.json`**

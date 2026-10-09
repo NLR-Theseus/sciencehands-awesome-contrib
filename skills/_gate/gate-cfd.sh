@@ -711,6 +711,10 @@ if _reqs:
         _mprod_h=(d.get("mesh") or {}).get("production") if isinstance(d.get("mesh"),dict) else None
         _im=(hd.get("inputs") or {}).get("mesh") if isinstance((hd.get("inputs") or {}).get("mesh"),dict) else {}
         if cls=="parameter_tuning_agent" and hp==_mesh_req and _mprod_h and str(_im.get("production"))!=str(_mprod_h): _prob.append(f"{hid}: the study's mesh is settled (production {_mprod_h!r}) but inputs.mesh does not name it — the design would search on the wrong mesh")
+        _cs_h=(d.get("mesh") or {}).get("cases") if isinstance(d.get("mesh"),dict) else None
+        if cls=="parameter_tuning_agent" and hp==_mesh_req and isinstance(_cs_h,dict) and _cs_h:
+            _ic=_im.get("cases") if isinstance(_im.get("cases"),dict) else {}
+            if _im.get("production")!="production" or set(_ic)!=set(_cs_h): _prob.append(f"{hid}: a suite's design consult needs inputs.mesh with production 'production' and every case ({sorted(_cs_h)[:6]}) — got cases {sorted(_ic)[:6]}")
     if _nd==0: emit("HANDOFFSEQ", True, f"{len(_reqs)} handoff request(s), none a design consult")
     elif _note_h and not _prob: warn("HANDOFFSEQ", f"{_nd} design consult(s) in order with measured inputs; but {_note_h}")
     else: emit("HANDOFFSEQ", not _prob, f"{_nd} design consult(s) requested after phases/baseline_result.json ({(_bres or {}).get('produced_at')}) with measured baseline inputs" if not _prob else f"{_prob[:3]} — BASELINE_DONE precedes CONSULT_REQUESTED (§2.1); the tuning agent designs against MEASURED objective/solve-time/core facts, never against a plan")

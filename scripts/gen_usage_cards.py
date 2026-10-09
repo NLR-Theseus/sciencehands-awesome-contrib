@@ -105,8 +105,8 @@ LIBS = [
             ("deps", "install SALib / scipy / cma once (pip) and print versions"),
             ("contract-check <contract.json> [--baseline <handoffs/h-NNN.request.json>]",
              "validate a design contract (THE contract check; exit 2 on a problem)"),
-            ("screen --contract <contract.json> [--out <design.json>]", "Morris + LHS design (+ anchor) from the contract"),
-            ("identify --contract <contract.json> --db <results_db.jsonl> [--out <verdict.json>] [--phases <a,b>]",
+            ("screen --contract <contract.json> [--out <design.json>] [--id-prefix <p>]", "Morris + LHS design (+ anchor) from the contract; --id-prefix names a re-screen's points"),
+            ("identify --contract <contract.json> --db <results_db.jsonl> [--out <verdict.json>] [--phases <a,b>] [--id-prefix <p>]",
              "identifiability verdict from the screen rows"),
             ("ask --contract <contract.json> --state <state.pkl> [--db <results_db.jsonl>] [--verdict <verdict.json>] [--array-width <n>]",
              "propose one CMA-ES generation (initialised from the DB incumbent when there is no state)"),
@@ -126,6 +126,8 @@ LIBS = [
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
             ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
              "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
+            ("abandon-batch <study_root> --reason <why>",
+             "after `scancel`: mark the in-flight batch abandoned (refused while Slurm shows the job alive) so the study can go on"),
             ("campaign-result <study_root> --contract <c>",
              "write the manifest's campaign_result (best = incumbent at target, stop_reason, generations) from the files"),
             ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
@@ -149,7 +151,10 @@ LIBS = [
   with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
   predates the review passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
-  while the previous version's batch is still running.
+  while the previous version's batch is still running, and a design whose point names already have results with other
+  values is refused: a re-screen is `screen --id-prefix s2`, `run-points`, then `identify --id-prefix s2`.
+- **A batch you cancelled:** `scancel <job>`, then `abandon-batch <study_root> --reason "..."`; the next call re-runs
+  its points. One batch at a time: drive, confirm and run-points all refuse to start over a batch in flight.
 - **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity, and
   `confirm --phase final_check --fidelity <finer mesh>` once whenever a mesh finer than production exists (both with
   `--deadline-min 4`, repeated until `done`); then `campaign-result` writes the manifest's `campaign_result`.

@@ -73,6 +73,21 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
                 self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
 
+    def test_subagent_prompts_name_tools_for_their_server_count(self) -> None:
+        # With one MCP server a sub-agent's tools keep their bare names; with two or more, fastmcp prefixes each with its
+        # server's name (hpc_slurm_command, odr_conduct_deep_research). A prompt that teaches the wrong form sends every
+        # tool call to a name that does not exist.
+        import yaml
+        role = yaml.safe_load((REPO_ROOT / "agent_teams" / "cfd" / "configs" / "cfd.yaml").read_text())
+        for sub in role["cosolver_subagents"]:
+            with self.subTest(sub["name"]):
+                text = (REPO_ROOT / "agent_teams" / "cfd" / "prompts" / sub["system_prompt"]).read_text()
+                if len(sub.get("mcpServers") or {}) >= 2:
+                    self.assertNotIn("(one MCP server)", text)
+                    self.assertIn("`hpc_slurm_command`", text)
+                else:
+                    self.assertNotIn("two MCP servers", text)
+
     def test_cfd_literature_agent_is_the_default_teams_unchanged(self) -> None:
         # The CFD team includes the default team's Literature Agent as-is. The installer reads only the team's own
         # directory, so the two files are copies; this keeps them from drifting apart.

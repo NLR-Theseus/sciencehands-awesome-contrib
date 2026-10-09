@@ -427,6 +427,20 @@ class MeshRule(unittest.TestCase):
         rows = self._gate("campaigncheck", man, db=db, name="trs")[1]
         self.assertEqual(rows["MESHFINAL"][0], "N/A")                       # no finer mesh exists: nothing to run
 
+    def test_handoffseq_checks_a_suite_consult(self):
+        d = self.td / "hsu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
+        (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))
+        tr = {"provenance": "trusted-acquired", "source": "x", "gate_meshcheck": "PASS", "gate_yplus": "PASS", "production": "m"}
+        man = {"plan": {"mode": "E"}, "mesh": {"cases": {"hill": tr, "duct": tr}}}
+        req = {"id": "h-001", "to_identity_class": "parameter_tuning_agent", "requested_at": "2026-10-02T00:00:00Z",
+               "inputs": {"baseline": {"objective_production": 1.0}, "mesh": {"production": "m"}}}
+        (d / "handoffs" / "h-001.request.json").write_text(json.dumps(req))
+        (d / "contracts" / "design.contract.json").write_text(json.dumps({"for_handoff": "h-001"}))
+        self.assertEqual(self._gate("plancheck", man, name="hsu")[1]["HANDOFFSEQ"][0], "FAIL")   # the single-mesh shape
+        req["inputs"]["mesh"] = {"production": "production", "cases": {"hill": {"production": "m"}, "duct": {"production": "m"}}}
+        (d / "handoffs" / "h-001.request.json").write_text(json.dumps(req))
+        self.assertEqual(self._gate("plancheck", man, name="hsu")[1]["HANDOFFSEQ"][0], "PASS")
+
     def test_handoffseq_unknown_answered_request_and_odd_contract(self):
         d = self.td / "hu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
         (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))

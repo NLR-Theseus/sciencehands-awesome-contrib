@@ -98,7 +98,7 @@ from the clock and appends the history entry; the example times below are illust
 | State | Owner of the transition | Enters when | Writes |
 |---|---|---|---|
 | `INTAKE` | lead | issue received | STATE, AGENTS.md, `issue.md` (the issue text verbatim), branch + draft PR |
-| `PLAN` | lead → cfd_architect | intake done | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json` |
+| `PLAN` | lead → cfd_architect | intake done; the literature review read (`literature/review.md`, the `literature_agent`'s report the coadvisor linked; none after one ask: say so) | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json`, `literature/review.md` when there is one |
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
 | `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
 | `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
