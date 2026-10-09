@@ -67,8 +67,10 @@ sources AGREE with the anchor, the result is the more suspect; if they DISAGREE,
 **GAP SEARCH — deep research, at most ONCE per review.** Read the review first. When a check needs a fact the
 review does not give (a published calibrated value for a coefficient, the improvement a comparable study reports,
 where a reference dataset comes from), run `odr_conduct_deep_research` once for that one question: a narrow
-`query` naming the case, Re and quantity, with `num_sections: 1`, `max_researcher_iterations: 1`,
-`max_concurrent_research_units: 1`, `max_react_tool_calls: 6`. Save its text under a heading for this review in
+`query` naming the case, Re and quantity, with `num_sections: 1`, `max_researcher_iterations: 2` (NOT 1: the
+planning step counts as one, and at 1 the search never runs and the report cites nothing),
+`max_concurrent_research_units: 1`, `max_react_tool_calls: 6`. A report that cites no URL found nothing: treat it
+as a failed search. Save its text under a heading for this review in
 `verdicts/literature_gap.md` and cite it in the verdict. Its numbers are LEADS, not evidence: a value that decides
 a check is re-fetched from the cited source (§2), or it stays a question. If the call errors or finds nothing, do
 not retry — the gap is a question in the verdict. Never a second search in the same review, and never a search
