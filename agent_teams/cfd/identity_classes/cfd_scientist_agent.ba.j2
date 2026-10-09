@@ -150,7 +150,7 @@ This is conduct no gate can supply on its own:
 
 * **Held-out data is a lockbox.** Before anything touches a held-out test case, initialise the lockbox once
   (`campaign_lib.lockbox_init`, its allowed phases being the ones that may touch them: `final` for a calibration's
-  single held-out evaluation, `aposteriori` for a model's) and record each contact BEFORE it happens
+  single held-out evaluation, `aposteriori` for a model's) and record each contact BEFORE it happens (`final-eval` records its own: never add one for it)
   (`lockbox_record`). A refusal means stop and ask; never record and continue. The held-out evaluation itself is
   `tuning_lib.py final-eval` (state FINAL_EVAL): it records the contact first and runs the frozen parameters on
   the test cases once — never `confirm`, which would find them already run and run nothing.

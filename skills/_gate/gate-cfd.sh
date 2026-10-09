@@ -428,6 +428,18 @@ camp=p.get("campaign")
 if mode=="E" and not isinstance(camp,dict):
     emit("CAMPBLOCK", False, "mode=E (CAMPAIGN) but plan.campaign is missing — the campaign must be DESIGNED and gated before the evaluator is built, not discovered during it")
 elif isinstance(camp,dict):
+    # plan.campaign is PROMOTED from contracts/design.contract.json (spec §6): when the contract exists, the rows below
+    # read its fields (objective.quantity, screen.identifiability, anchor.expected, failure handling by the library,
+    # cost measured at BASELINE_DONE) instead of the older plan-only fields.
+    _cdir=os.path.dirname(os.path.abspath(sys.argv[1])); _srx=str((p.get("environment") or {}).get("study_root") or "")
+    _ct0=None
+    for _cp0 in [os.path.join(_cdir,"contracts","design.contract.json")]+([os.path.join(_srx if os.path.isabs(_srx) else os.path.join(_cdir,_srx),"contracts","design.contract.json")] if _srx else []):
+        if os.path.isfile(_cp0):
+            try: _ct0=json.load(open(_cp0))
+            except Exception: _ct0=None
+            break
+    if not isinstance(_ct0,dict): _ct0=None
+    _cshape=_ct0 is not None or bool((camp.get("objective") or {}).get("quantity"))
     prm=camp.get("parameters") or {}
     _bad=[k for k,v in prm.items() if not isinstance(v,dict) or not v.get("bounds") or not str(v.get("source","")).strip()]
     emit("CAMPPARAM", bool(prm) and not _bad,
@@ -441,27 +453,48 @@ elif isinstance(camp,dict):
     # MIT-shape plan. normalization + source are required either way.
     _qbad=[k for k,v in q.items() if not isinstance(v,dict) or ("reference" not in v and not _has_suite) or "normalization" not in v or not str(v.get("source","")).strip()]
     _agg=obj.get("aggregate")
-    emit("CAMPOBJ", bool(q) and not _qbad and _agg in ("mean","rms","max"),
+    if not q and _cshape:
+        _co=obj if obj.get("quantity") else ((_ct0 or {}).get("objective") or {})
+        _miss=[k for k in ("quantity","normalization") if not str(_co.get(k) or "").strip()]+([] if (str(_co.get("reference") or "").strip() or _has_suite) else ["reference"])
+        emit("CAMPOBJ", not _miss, f"objective {_co.get('quantity')!r} from the contract: normalization + reference recorded" if not _miss
+             else f"the contract's objective lacks {_miss} — an un-normalized objective, or one with no reference, cannot be judged")
+    else: emit("CAMPOBJ", bool(q) and not _qbad and _agg in ("mean","rms","max"),
          f"{len(q)} quantity(ies), sourced normalization, aggregate={_agg}" if (q and not _qbad and _agg in ("mean","rms","max"))
          else (f"quantity(ies) {_qbad} missing " + ("normalization/source (a SUITE carries its reference PER CASE)" if _has_suite else "reference/normalization/source") + " — an un-normalized multi-quantity objective optimizes whichever has the biggest units" if _qbad else (f"aggregate must be mean|rms|max (got {_agg!r})" if q else "campaign.objective.quantities is empty")))
     fp=obj.get("failure_policy") or {}
     _fpok=fp.get("mode") in ("sentinel","skip","fail") and (fp.get("mode")!="sentinel" or isinstance(fp.get("value"),(int,float)))
-    emit("CAMPFAIL", _fpok,
+    _cfp=camp.get("failure_policy") if camp.get("failure_policy") is not None else (_ct0 or {}).get("failure_policy")
+    if not _fpok and _cshape and _cfp:
+        print(f"CAMPFAIL|PASS|failed evaluations are infeasible rows, never a score (campaign_lib.run_generation); policy: {str(_cfp)[:90]}")
+    else: emit("CAMPFAIL", _fpok,
          f"failure_policy={fp.get('mode')}" + (f" value={fp.get('value')}" if fp.get("mode")=="sentinel" else "") if _fpok
          else "failure_policy.mode must be sentinel|skip|fail (sentinel needs a numeric value) — at N=1000 a sentinel the search can EXPLOIT steers it INTO the failure region, because a sentinel looks like a good score")
     sp=camp.get("split") or {}
     _spok=bool(sp.get("train")) and bool(sp.get("test")) and sp.get("test_peek") is False
-    emit("CAMPSPLIT", _spok,
+    _stest=any(isinstance(c,dict) and c.get("role")=="test" for c in ((camp.get("suite") or {}).get("cases") if isinstance(camp.get("suite"),dict) else (camp.get("suite") or [])) or [])
+    if camp.get("split") is None and not _stest:
+        print("CAMPSPLIT|N/A|no held-out cases declared: the claim is made on the training case(s); a study with held-out flows declares them (campaign.suite roles or split) and a lockbox")
+    else: emit("CAMPSPLIT", _spok,
          f"train={len(sp.get('train') or [])} test={len(sp.get('test') or [])} test_peek=false" if _spok
          else "split needs non-empty train AND test plus test_peek:false — coefficients chosen with any sight of the test cases are not a result")
     idn=camp.get("identifiability") or {}
-    emit("CAMPIDENT", idn.get("rung") in ("OAT","morris","sobol","jacobian_profile"),
+    _scr0=camp.get("screen") or (_ct0 or {}).get("screen") or {}
+    _cid=(_scr0.get("identifiability") or {}) if isinstance(_scr0,dict) else {}
+    if idn.get("rung") not in ("OAT","morris","sobol","jacobian_profile") and _cshape and ("morris" in str(_scr0.get("method","")).lower() or str(_cid.get("individual","")).startswith("morris")):
+        print(f"CAMPIDENT|PASS|identifiability from the contract's screen: {_scr0.get('method')} (individual {_cid.get('individual')}, joint {_cid.get('joint')})")
+    else: emit("CAMPIDENT", idn.get("rung") in ("OAT","morris","sobol","jacobian_profile"),
          f"identifiability rung={idn.get('rung')} run_first={idn.get('run_first')}" if idn.get("rung") in ("OAT","morris","sobol","jacobian_profile")
          else "declare an identifiability rung (OAT|morris|sobol|jacobian_profile) — fitting non-identifiable coefficients spends a campaign to get one of many equally good answers")
     bud=camp.get("budget") or {}
     _cpe=bud.get("cost_per_eval_s")
     _budok=isinstance(_cpe,(int,float)) and _cpe>0 and bool(str(bud.get("measured_from","")).strip())
-    emit("CAMPBUDGET", _budok,
+    _bl={}
+    try: _bl=json.load(open(os.path.join(_cdir,"phases","baseline_result.json")))
+    except Exception: _bl={}
+    _sv={k:v for k,v in (_bl.items() if isinstance(_bl,dict) else []) if str(k).startswith("solve_s_") and isinstance(v,(int,float)) and v>0}
+    if not _budok and _cshape and _sv:
+        print(f"CAMPBUDGET|PASS|cost per evaluation measured at BASELINE_DONE (phases/baseline_result.json): {_sv}")
+    else: emit("CAMPBUDGET", _budok,
          f"cost_per_eval_s={_cpe} measured_from={bud.get('measured_from')}" if _budok
          else "budget.cost_per_eval_s must be >0 AND carry measured_from — a budget derived from a GUESS is how a campaign gets killed at 60% with nothing to show (hpc-run: wall limit from MEASURED cost)")
     # CAMPSUITE: only when the campaign spans a SUITE of cases (absent => single-case campaign, asked nothing)
@@ -497,7 +530,10 @@ elif isinstance(camp,dict):
     _atol=anc.get("tol_frac")
     _avals=[k for k in anc if k not in ("tol_frac","source")]
     _ancok=bool(_avals) and isinstance(_atol,(int,float)) and _atol>0 and bool(str(anc.get("source","")).strip())
-    emit("CAMPANCHOR", _ancok,
+    _aexp=anc.get("expected")
+    if not _ancok and _cshape and isinstance(_aexp,(int,float)) and not isinstance(_aexp,bool) and isinstance(_atol,(int,float)) and _atol>0:
+        print(f"CAMPANCHOR|PASS|contract anchor: {anc.get('quantity')} expected={_aexp} tol_frac={_atol} at {anc.get('fidelity')} (tuning_lib.py anchor-check runs it)")
+    else: emit("CAMPANCHOR", _ancok,
          f"anchor on {_avals} tol_frac={_atol}" if _ancok
          else "anchor needs at least one known quantity value, a positive tol_frac, and a source — without it the evaluator cannot be verified, only believed")
 # ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §8) =======================
@@ -823,6 +859,7 @@ else:
         best=None
         for r in rows:
             if (fid is not None and r.get("fidelity")!=fid) or r.get("feasible") is not True or not _isnum(r.get("objective")): continue
+            if r.get("phase") in ("final","aposteriori","baseline_check"): continue   # a held-out score is never the best
             if best is None or r["objective"]<best["objective"]: best=r
         return best
     def _same_params(a,b):

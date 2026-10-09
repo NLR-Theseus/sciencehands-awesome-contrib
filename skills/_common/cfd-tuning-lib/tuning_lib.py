@@ -238,6 +238,9 @@ def _latest_rows(rows):
     return out
 
 
+_LOCKBOX_PHASES = ("final", "aposteriori", "baseline_check")   # held-out scores: never a candidate for "best"
+
+
 def incumbent(rows, fidelity=None):
     """The feasible row with the minimum objective at `fidelity` (None = any). campaign_lib.incumbent when present.
     THERE IS NO OTHER DEFINITION OF 'BEST' (STUDY_RECORD_SPEC §4)."""
@@ -253,7 +256,7 @@ def incumbent(rows, fidelity=None):
     for r in _latest_rows(rows).values():
         if fidelity is not None and r.get("fidelity") != fidelity:
             continue
-        if not _is_feasible(r):
+        if not _is_feasible(r) or r.get("phase") in _LOCKBOX_PHASES:
             continue
         if best is None or float(r["objective"]) < float(best["objective"]):
             best = r
@@ -1607,7 +1610,7 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
     c = validate_contract(contract)
     ev = load_evaluator(evaluator)
     db = root / "results_db.jsonl"
-    rows = db_rows(db) if db.is_file() else []
+    rows = [r for r in (db_rows(db) if db.is_file() else []) if r.get("phase") not in _LOCKBOX_PHASES]
     src = from_fidelity or c["optimizer"].get("screen_fidelity")
     ranked = sorted((r for r in _latest_rows(rows).values() if _is_feasible(r) and r.get("fidelity") == src),
                     key=lambda r: float(r["objective"]))
@@ -1762,8 +1765,17 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
     if other == ["anchor"] and any(r.get("phase") == "anchor" for r in by_db.values()):
         other = []                        # a re-screen's own anchor: the evaluator already passed its anchor check
     if other:
-        raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first (the anchor is the "
-                          "evaluator-build anchor check), then this phase")
+        raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first — the anchor is "
+                          "`tuning_lib.py anchor-check` (it runs the nominal point and records it), then this phase")
+    ap = root / "phases" / "anchor_result.json"
+    if phase != "anchor" and ap.is_file():
+        try:
+            a_doc = json.loads(ap.read_text())
+        except Exception:                 # noqa: BLE001
+            a_doc = {}
+        if a_doc.get("anchor_pass") is False:
+            raise TuningError("the anchor check FAILED (phases/anchor_result.json): the evaluator does not reproduce the "
+                              "known answer — fix it and re-run `anchor-check` before any screen or generation")
     import hashlib
     import time as _t
     by_id = {x["eval_id"]: x for x in cases}
@@ -1818,6 +1830,41 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
             "incumbent": _row_summary(incumbent(db_rows(db), fid))}
 
 
+def anchor_check(study_root, contract, evaluator, *, producer="cfd_worker", deadline_s=None, submit_fn=None,
+                 poll_fn=None, sleep_fn=None, interval_s=60, allow_unreviewed=False):
+    """The anchor, run through the evaluator before any screen (cfd-evaluator-build step 3): the nominal parameters
+    once, as eval_id `anchor_nominal` (the id `screen` gives it, so the screen then skips it), at the contract's
+    anchor fidelity; the objective is compared with `anchor.expected` within `anchor.tol_frac`, and
+    phases/anchor_result.json records anchor_pass, rows and tol_frac — which `campaign-result` copies into the
+    manifest. A failed anchor makes run-points and drive refuse: the evaluator is wrong, not the physics."""
+    root = Path(study_root)
+    c = validate_contract(contract)
+    anc = c.get("anchor") or {}
+    exp, tol = anc.get("expected"), anc.get("tol_frac")
+    if not (isinstance(exp, (int, float)) and not isinstance(exp, bool)) or not (isinstance(tol, (int, float)) and tol > 0):
+        raise TuningError("the contract's anchor needs a numeric `expected` and a positive `tol_frac` (spec §6)")
+    fid = anc.get("fidelity") or (c.get("optimizer") or {}).get("target_fidelity")
+    nominal = {k: v["nominal"] for k, v in c["parameters"].items() if isinstance(v, dict) and "nominal" in v}
+    res = run_design(root, contract, evaluator, design=[{"eval_id": "anchor_nominal", "phase": "anchor", "params": nominal}],
+                     phase="anchor", fidelity=fid, producer=producer, deadline_s=deadline_s, submit_fn=submit_fn,
+                     poll_fn=poll_fn, sleep_fn=sleep_fn, interval_s=interval_s, allow_unreviewed=allow_unreviewed)
+    if res["status"] == "pending":
+        return dict(res, next="anchor-check again: it resumes this job")
+    row = next((r for r in db_rows(root / "results_db.jsonl") if r.get("eval_id") == "anchor_nominal"), {})
+    got = row.get("objective")
+    num = isinstance(got, (int, float)) and not isinstance(got, bool)
+    rel = abs(got - exp) / (abs(exp) or 1.0) if num else None
+    passed = bool(num and _is_feasible(row) and rel <= tol)
+    rows = [{"quantity": anc.get("quantity") or "objective", "expected": exp, "got": got, "rel_error": rel,
+             "tol_frac": tol, "status": "PASS" if passed else "FAIL"}]
+    cl = _cl_required("anchor_check")
+    cl.record_phase_from_db(root, "anchor", producer=producer, contract=c,
+                            extra={"anchor_pass": passed, "rows": rows, "tol_frac": tol, "fidelity": fid})
+    return {"status": "done", "anchor_pass": passed, "rows": rows, "fidelity": fid,
+            "next": "screen: `run-points --phase screen`" if passed else
+                    "FIX THE EVALUATOR (wrong sample, column, normalisation or case), then anchor-check again"}
+
+
 def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cfd_worker", deadline_s=None,
                submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json"):
     """The held-out evaluation, ONCE, after the parameters are frozen (spec §9: phase `final`, a lockbox contact).
@@ -1861,14 +1908,24 @@ def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cf
     ck = (cl.checkpoint_read(root) or {}) if hasattr(cl, "checkpoint_read") else {}
     resuming = ck.get("status") == "submitted" and ck.get("key") == key
     if done and not resuming:
+        if not (root / "phases" / "final_result.json").is_file():   # harvested, then interrupted before the phase file
+            cl.record_phase_from_db(root, "final", producer=producer, contract=c)
         return {"status": "done", "phase": "final", "already_done": True, "rows": [_row_summary(r) for r in done],
                 "contacts_used": len(lb.get("contacts") or []), "note": "already evaluated: no new contact"}
-    if not resuming:
-        if ck.get("status") == "submitted":
+    purpose = f"final held-out evaluation {eid} of the frozen parameters"
+    contacted = any(eid in str(x.get("purpose", "")) for x in (lb.get("contacts") or []) if isinstance(x, dict))
+    if not resuming and ck.get("status") == "submitted":
+        try:
+            st = cl.array_states(ck.get("job_id"), poll_fn)
+        except Exception:                 # noqa: BLE001 - cannot tell: assume it runs
+            st = {}
+        n_old = len(ck.get("eval_ids") or [])
+        if not (st and len(st) >= n_old and all(v in getattr(cl, "_TERMINAL", ()) for v in st.values())):
             raise TuningError(f"another batch is in flight (job {ck.get('job_id')}, {ck.get('key')!r}): finish or abandon it "
                               "before the held-out evaluation, so no lockbox contact is spent on a run that cannot start")
+    if not resuming and not contacted:   # this evaluation's contact, recorded once: a retry after a failure reuses it
         try:
-            cl.lockbox_record(root, "final held-out evaluation of the frozen parameters", lb["test_cases"], by, "final")
+            cl.lockbox_record(root, purpose, lb["test_cases"], by, "final")
         except RuntimeError as e:
             if type(e).__name__ != "CampaignError":
                 raise
@@ -1876,8 +1933,20 @@ def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cf
     post = str(getattr(ev, "POST_CMD", "") or "").strip() or None
     fn = getattr(ev, "array_kwargs", None)
     kw = fn(fid) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
-    res = cl.run_generation(root, None, [(eid, dict(params))], fidelity=fid,
-                            stage_fn=lambda r, e, p: ev.stage(r, e, p, fid, roles=("test",)), run_cmd=ev.RUN_CMD,
+    def stage_test(r, e, p):
+        d = ev.stage(r, e, p, fid, roles=("test",))
+        rj = Path(d) / "roles.json"
+        try:
+            ok = "test" in json.loads(rj.read_text())
+        except Exception:                 # noqa: BLE001
+            ok = False
+        if not ok:                        # the stager ignored roles: it would score the TRAINING flows as phase final
+            Path(d).rename(Path(d).with_name(Path(d).name + ".rejected"))
+            raise TuningError(f"the evaluator staged {d} without roles.json naming 'test': it would run the training flows "
+                              "as the held-out evaluation — make stage() honour roles and write roles.json "
+                              "(cfd-evaluator-build step 4b); the lockbox contact is kept for the retry")
+        return d
+    res = cl.run_generation(root, None, [(eid, dict(params))], fidelity=fid, stage_fn=stage_test, run_cmd=ev.RUN_CMD,
                             post_cmd=post, score_fn=None if post else getattr(ev, "score", None),
                             job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_final", array_kwargs=dict(kw or {}),
                             phase="final", checkpoint_key=key, deadline_s=deadline_s, submit_fn=submit_fn,
@@ -1907,7 +1976,10 @@ def abandon_batch(study_root, *, reason, alive_fn=None):
         raise TuningError(f"job {job} is still queued or running (or Slurm cannot say): `scancel {job}` first, then abandon")
     stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     moved = []
-    for d in ck.get("case_dirs") or []:   # aside, never deleted: the re-run stages fresh, and no stale score is harvested
+    have = {r.get("eval_id") for r in (db_rows(root / "results_db.jsonl") if (root / "results_db.jsonl").is_file() else [])}
+    for e, d in zip(ck.get("eval_ids") or [], ck.get("case_dirs") or []):   # aside, never deleted: the re-run stages
+        if e in have:                     # fresh and no stale score is harvested; a point already recorded keeps its dir
+            continue
         pd = Path(d) if Path(d).is_absolute() else root / d
         if pd.exists():
             dest = pd.with_name(f"{pd.name}.abandoned-{stamp}")
@@ -1965,6 +2037,13 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
     block.update({"best": {"eval_id": inc["eval_id"], "fidelity": tf, "objective": inc["objective"],
                            "parameters": dict(inc.get("params") or {})},
                   "stop_reason": stop, "generations": gens, "results_db": dbrel, "written_by": "tuning_lib.campaign_result"})
+    try:
+        a_doc = json.loads((root / "phases" / "anchor_result.json").read_text())
+    except Exception:                     # noqa: BLE001
+        a_doc = None
+    if isinstance(a_doc, dict) and "anchor_pass" in a_doc:   # anchor-check's record, never typed
+        block["anchor_result"] = {"anchor_pass": a_doc["anchor_pass"], "rows": a_doc.get("rows") or [],
+                                  "tol_frac": a_doc.get("tol_frac"), "source": "phases/anchor_result.json"}
     block.pop("written_at", None)
     if man.get("campaign_result") != block:
         man["campaign_result"] = block
@@ -2231,6 +2310,13 @@ def main(argv=None):
     p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
     p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest))))
+    p = sub.add_parser("anchor-check", help="run the nominal point through the evaluator once and compare with the contract's anchor")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
+    p.add_argument("--allow-unreviewed-design", action="store_true")
+    p.set_defaults(fn=lambda a: _emit(anchor_check(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), interval_s=a.poll_s,
+                                                   allow_unreviewed=a.allow_unreviewed_design,
+                                                   deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("final-eval", help="the held-out evaluation, once: frozen parameters on the lockbox test cases (phase final)")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--by", default="cfd_worker"); p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
@@ -2957,6 +3043,51 @@ def _selftest():
         (ds_h / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0, Cb1=0.2)}}}))
         raises(lambda: final_eval(ds_h, cq_h, _EvR(planted_quadratic), **hooks),
                "other frozen parameters: refused once the lockbox budget is spent (nothing run)")
+        # ---- the dry run and the eighth review
+        db_append(ds_h / "results_db.jsonl", {"eval_id": "final_low", "phase": "final", "generation": None, "fidelity": "coarse",
+                                              "params": dict(x0, Cb1=0.11), "objective": -1.0, "feasible": True, "status": "ok"})
+        check(incumbent(db_rows(ds_h / "results_db.jsonl"), "coarse")["eval_id"] != "final_low"
+              and cl_mod.incumbent(db_rows(ds_h / "results_db.jsonl"), "coarse")["eval_id"] != "final_low",
+              "a held-out (phase final) row is never the incumbent, however low its score")
+        (ds_h / "phases" / "final_result.json").unlink()
+        (ds_h / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0), "fidelity": "coarse"}}}))
+        final_eval(ds_h, cq_h if "cq_h" in dir() else dict(cq, optimizer=dict(cq["optimizer"], target_fidelity="coarse")),
+                   _EvR(planted_quadratic), **hooks)
+        check((ds_h / "phases" / "final_result.json").is_file(), "final-eval re-writes a phase file lost after the harvest")
+        ds_g = new_study("drive_heldout2")
+        (ds_g / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0), "fidelity": "coarse"}}}))
+        cl_mod.lockbox_init(ds_g, 1, test_cases=["t_a"], allowed_phases=["final"])
+        cq_g = dict(cq, optimizer=dict(cq["optimizer"], target_fidelity="coarse"))
+
+        class _EvNoRoles(_EvR):           # accepts roles but ignores them: would score the training flows
+            def stage(self, root, eid, prm, fidelity, roles=("train",)):
+                return _Ev.stage(self, root, eid, prm, fidelity)
+        raises(lambda: final_eval(ds_g, cq_g, _EvNoRoles(planted_quadratic), **hooks),
+               "final-eval refuses an evaluator that ignores roles (it would score the training flows)")
+        fg = final_eval(ds_g, cq_g, _EvR(planted_quadratic), **hooks)
+        check(fg["status"] == "done" and len(json.loads((ds_g / "lockbox.json").read_text())["contacts"]) == 1,
+              "... and the retry reuses that evaluation's contact: a failure never costs a second one")
+        ds_a = td / "anchor_only"; (ds_a / "optimizer").mkdir(parents=True)
+        cq_a = dict(cq, anchor=dict(cq.get("anchor") or {}, expected=planted_quadratic(x0), tol_frac=0.02, fidelity="coarse"))
+        ra = anchor_check(ds_a, cq_a, _Ev(planted_quadratic), **hooks)
+        ap_doc = json.loads((ds_a / "phases" / "anchor_result.json").read_text())
+        check(ra["anchor_pass"] and ap_doc["anchor_pass"] is True and ap_doc["tol_frac"] == 0.02
+              and any(r["eval_id"] == "anchor_nominal" for r in db_rows(ds_a / "results_db.jsonl")),
+              "anchor-check runs the nominal point once and records anchor_pass + tol_frac")
+        ds_b = td / "anchor_bad"; (ds_b / "optimizer").mkdir(parents=True)
+        rb_ = anchor_check(ds_b, dict(cq_a, anchor=dict(cq_a["anchor"], expected=planted_quadratic(x0) * 2)), _Ev(planted_quadratic), **hooks)
+        raises(lambda: run_design(ds_b, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen", **hooks),
+               "a FAILED anchor stops the screen" if not rb_["anchor_pass"] else "anchor unexpectedly passed")
+        ds_k = new_study("drive_keep")
+        run_design(ds_k, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
+                   submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        ck_k = json.loads((ds_k / "optimizer" / "loop_checkpoint.json").read_text())
+        db_append(ds_k / "results_db.jsonl", {"eval_id": ck_k["eval_ids"][0], "phase": "screen", "generation": None,
+                                              "fidelity": "coarse", "params": va[0]["params"], "objective": 1.0, "feasible": True,
+                                              "status": "ok", "case_dir": ck_k["case_dirs"][0]})
+        ab_k = abandon_batch(ds_k, reason="x", alive_fn=lambda j: False)
+        check(Path(ck_k["case_dirs"][0]).exists() and len(ab_k["case_dirs_moved_aside"]) == len(ck_k["case_dirs"]) - 1,
+              "abandon-batch keeps the dir of a point whose row is already recorded")
         # ---- seventh review
         ds_z = new_study("drive_z")
         run_design(ds_z, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",

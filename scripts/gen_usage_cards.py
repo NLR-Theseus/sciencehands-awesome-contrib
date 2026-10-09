@@ -56,8 +56,14 @@ LIBS = [
             ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked] [--contract <path>] [--pr <url>] [--missing <a,b>] [--note <text>]",
              "write the response; answered_at from the clock"),
             ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check"),
-            ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra <json>]",
+            ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra '<json>'|<file>]",
              "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
+            ("phase-result <study_root> <phase> --json '<json>'|<file>",
+             "write phases/<phase>_result.json for a phase with no DB rows of its own (e.g. baseline: producer, objective_<fid>, solve_s_<fid>, cores_per_case)"),
+            ("require-phase <study_root> <phase>",
+             "exit 2 unless phases/<phase>_result.json exists (the precondition check before a phase starts)"),
+            ("lockbox-init <study_root> <max_contacts> --test-cases <a,b> [--allowed-phases final[,baseline_check]]",
+             "create lockbox.json once: the held-out budget, the test case names, the phases allowed to touch them"),
         ],
         recipes="""- **Record the skills you opened** (once per phase):
   `python3 campaign_lib.py record_skill_read <study_dir> <path/SKILL.md> <path/SKILL.md> --role cfd_worker`
@@ -124,6 +130,8 @@ LIBS = [
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
              "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
+            ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
+             "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
             ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
              "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final)"),
             ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
@@ -140,7 +148,8 @@ LIBS = [
   first), then `python3 tuning_lib.py contract-check contracts/design.contract.json --baseline handoffs/h-001.request.json`.
   This is the contract check; your own gate.sh has no contract mode. Field meanings: `STUDY_RECORD_SPEC.md` §6
   (in the cfd-study-record skill directory).
-- **Screen:** `python3 tuning_lib.py screen --contract <c> --out phaseA_screen/design.json`, run the points, then
+- **Screen** (run from STUDY_ROOT: `--out` is relative to the current directory, `--design` to STUDY_ROOT): first
+  `anchor-check` (the nominal point, once), then `python3 tuning_lib.py screen --contract <c> --out phaseA_screen/design.json`, run the points, then
   `python3 tuning_lib.py identify --contract <c> --db results_db.jsonl --out identifiability_verdict.json`.
 - **Optimize (the normal path): ONE driver job per stretch.** The evaluator module (`tools/evaluator.py`:
   `evaluator.stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `evaluator.score(case_dir)`,
@@ -149,7 +158,8 @@ LIBS = [
   `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.
-- **The screen:** `screen` writes the design; `run-points --design <it> --phase screen` runs it as one array (repeat
+- **The screen:** `anchor-check` first (a failed anchor stops everything after it); then `screen` writes the design;
+  `run-points --design <it> --phase screen` runs it as one array (repeat
   with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
   predates the review passes `--allow-unreviewed-design` and says so in the report. A revised design is refused

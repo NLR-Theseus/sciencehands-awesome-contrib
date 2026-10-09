@@ -65,6 +65,11 @@ the library records that as `failed` and the declared `failure_policy` decides w
 a made-up value for a failed case.**
 
 ## Step 3 — THE ANCHOR CHECK (non-negotiable, before any generation)
+**The record is `python3 tuning_lib.py anchor-check <STUDY_ROOT> --contract <c> --evaluator tools/evaluator.py`:** it
+runs the nominal point once through the evaluator (eval_id `anchor_nominal`, so the screen skips it), compares the
+objective with the contract's `anchor.expected` within `anchor.tol_frac`, and writes `phases/anchor_result.json`;
+a FAILED anchor makes run-points and drive refuse. The Python check below is the quick look before it, on a case you
+already have:
 ```python
 import campaign_lib as cl
 anchor = cl.validate_anchor(extract_fn(known_case_dir),
@@ -126,7 +131,9 @@ it, `RUN_CMD` runs them (a loop, or one task per flow inside the job), and `POST
 parameters; anchor every flow separately here with `validate_anchor` before any generation. **Held-out flows:**
 `stage(study_root, eval_id, params, fidelity, roles=("train",))` — the search always stages the training flows;
 `tuning_lib.py final-eval` calls it ONCE with `roles=("test",)`, and the score then aggregates those flows
-(`aggregate_suite(..., roles=roles)`; write the roles into the evaluation directory for `POST_CMD` to read).
+(`aggregate_suite(..., roles=roles)`; write them as `roles.json` in the evaluation directory — `final-eval` refuses a
+stager that does not, since it would score the training flows — and let `POST_CMD` read it). **MPI per evaluation:**
+`array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": 1}` for a case run with `mpirun -np N`.
 A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the single-case ones:
 `load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
 `harvest_suite_generation` → `aggregate_suite(..., roles=("train",))`. The array becomes `n_params × m_cases`.
@@ -151,9 +158,9 @@ is going down. See `opt-search-loop` for the two alarms.
 ```
 bash $G campaigncheck <manifest>
 ```
-Have `tuning_lib.py campaign-result` write the manifest's `campaign_result` block (never type it), then add — `anchor_result` (the EXECUTED check with its rows and
-`tol_frac`), `generations` (each with `objective` AND `failure_rate`), `results_db`, and `test_evaluations` —
-then run the gate and fix every FAIL before you report. The gate exists because *"I checked the anchor"* in
+Have `tuning_lib.py campaign-result` write the manifest's `campaign_result` block (never type it): it carries
+`best`, `generations` (each with `objective` AND `failure_rate`), `results_db`, and `anchor_result` copied from
+`anchor-check`'s `phases/anchor_result.json` (the EXECUTED check with its rows and `tol_frac`) — then run the gate and fix every FAIL before you report. The gate exists because *"I checked the anchor"* in
 prose is not a record: an anchor declared in the plan but never run FAILs `CAMPANCHORRUN`, and a test set
 evaluated more than once FAILs `CAMPTEST`.
 

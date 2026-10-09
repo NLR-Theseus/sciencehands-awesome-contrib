@@ -39,10 +39,11 @@ States — owner → writes:
 INTAKE lead → STATE, AGENTS.md, issue.md (the issue text VERBATIM, for the judge), branch + draft PR
 PLAN lead → cfd_architect → manifest plan/acceptance, tools/, verdicts/plan_verdict.json
 PLAN_VERIFIED lead (+ plan_verifier) → STATE (plan_verdict PASS; plan_verify PASS or no verifier)
-BUILD lead → cfd_worker, ONE case → case dir, phases/build_<case>_result.json
+BUILD lead → cfd_worker; N independent cases = ONE delegation to up to 8 workers in parallel, each a batch → case dirs, phases/build_<case>_result.json
 VALIDATE lead → cfd_worker → gate PASS, phases/validate_<case>_result.json, manifest models
 MESH_SETTLED lead → cfd_worker, ONE delegation for the mesh study → manifest mesh block (levels, production), gate.sh meshdepth all-PASS
-BASELINE_DONE lead → phases/baseline_result.json (QoI + solve time + cores measured)
+BASELINE_DONE lead → phases/baseline_result.json (QoI + solve time + cores measured; `campaign_lib.py phase-result . baseline --json ...`)
+SWEEP lead → cfd_worker (cfd-experiment: the plan's FIXED point list as one array) → phases/sweep_result.json
 CONSULT_REQUESTED lead → handoffs/h-NNN.request.json
 CONTRACT_RECEIVED lead → STATE (response points at a contract passing gate.sh contractcheck)
 CAMPAIGN_PLANNED lead → cfd_architect → plan.campaign FROM the contract; plancheck all-PASS incl. CAMPCONTRACT
@@ -50,6 +51,7 @@ DESIGN_REVIEWED lead → cfd_judge ("design review") → verdicts/design_review.
 SCREEN lead → cfd_worker: the evaluator + its anchor check, then the screen (tuning_lib.py run-points) → results_db rows (screen), phases/screen_result.json, identifiability verdict
 OPTIMIZE lead → cfd_worker, ONE driver stretch (tuning_lib.py drive) → results_db rows, phases/optimize_genNN_result.json per generation, optimizer/drive_report.json
 CONFIRM lead → cfd_worker (tuning_lib.py confirm) → target-fidelity rows + phases/confirm_result.json when the search ran at a cheaper fidelity, AND the final check on the mesh finer than production + phases/final_check_result.json; manifest campaign_result
+FINAL_EVAL lead → cfd_worker (tuning_lib.py final-eval; held-out cases only) → the lockbox contact, phase final rows, phases/final_result.json
 MODEL_TRAIN lead → cfd_worker (ML) → phases/model_train_result.json (shape 5)
 APOSTERIORI lead → cfd_worker → held-out rows, phases/aposteriori_result.json (shape 5)
 ANALYZE lead → cfd_analyst → verdicts/analyst_verdict.json, plot, reference checks
@@ -72,7 +74,7 @@ PLAN: `delegate` → spawn agent_types=['cfd_architect'] with the physics goal, 
 ROUTING RULE: learning/fitting/discovering a model → machine_learning_agent; optimizing/calibrating/tuning parameters → parameter_tuning_agent — NEVER inline in your session, however small. cfd_worker EXECUTES their contract, delegated as a physics goal with the manifest + contract paths; never hand-write case files or Slurm scripts, never ask the user to run scripts or configure credentials.
 
 ## MODE E (campaign)
-TEST-SET LOCKBOX: when the study has held-out test cases, `campaign_lib.lockbox_init` once (budget, test case names, allowed phases — the phases that may touch them: `final` for a calibration's single held-out evaluation, `aposteriori` for a model's), and `lockbox_record` BEFORE any run that touches a test case; a refusal means stop and ask the human, never record-and-continue (gate row CAMPLOCKBOX). The held-out evaluation is `tuning_lib.py final-eval` (state FINAL_EVAL): it records the contact first and runs the frozen parameters on the test cases once — never `confirm`, which would find them already run. THE LOOP IS CODE: one `cfd_worker` delegation per stretch runs ONE driver job (`tuning_lib.py drive`: ask, one job array per generation via `campaign_lib.run_generation`, tell, stop rules, phase files); no LLM call per generation, and an interrupted driver resumes from its state and `optimizer/loop_checkpoint.json`. Size the stretch to the time left in your turn; read `optimizer/drive_report.json` (status, stop, `next`).
+TEST-SET LOCKBOX: when the study has held-out test cases, `campaign_lib.lockbox_init` once (budget, test case names, allowed phases — the phases that may touch them: `final` for a calibration's single held-out evaluation, `aposteriori` for a model's), and `lockbox_record` BEFORE any run that touches a test case (except `final-eval`, which records its own — never record one for it); a refusal means stop and ask the human, never record-and-continue (gate row CAMPLOCKBOX). The held-out evaluation is `tuning_lib.py final-eval` (state FINAL_EVAL): it records the contact first and runs the frozen parameters on the test cases once — never `confirm`, which would find them already run. THE LOOP IS CODE: one `cfd_worker` delegation per stretch runs ONE driver job (`tuning_lib.py drive`: ask, one job array per generation via `campaign_lib.run_generation`, tell, stop rules, phase files); no LLM call per generation, and an interrupted driver resumes from its state and `optimizer/loop_checkpoint.json`. Size the stretch to the time left in your turn; read `optimizer/drive_report.json` (status, stop, `next`).
 The deliverable is a validated evaluator + a best parameter set defined ONLY as `campaign_lib.incumbent(results_db, target_fidelity)` — never a number from prose or a private CSV (#208: the optimizer never saw the screen's best point because results were not in one DB). After each worker return run `gate.sh campaigncheck <manifest>` yourself and confirm: `anchor_result.anchor_pass` true with its `tol_frac`, each generation carrying `objective` AND `failure_rate`, screen rows present in the DB, `test_evaluations` <= 1, a `phases/*_result.json` per executed phase, stop rules fired at the fidelity/basis the CONTRACT names. An anchor planned but never run = a claimed-but-absent verdict → re-delegate.
 
 ## VERIFICATION RULE (never trust prose)

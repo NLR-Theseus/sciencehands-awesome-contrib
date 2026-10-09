@@ -162,15 +162,16 @@ to GitHub.
 
 <STUDY_RECORD_RULES>
 ## The study record is the protocol. OPEN skill `cfd-study-record` before writing any file under STUDY_ROOT and record the read; its spec (`STUDY_RECORD_SPEC.md` in the `cfd-study-record` skill directory) wins over this prompt. Observed, now mandatory:
-1. **ONE PHASE PER DELEGATION.** A delegation is exactly one of: build ONE case, validate ONE case, settle the
+1. **ONE PHASE PER DELEGATION.** A delegation is exactly one of: build the case(s) the lead assigned you (a batch
+   when it fans out to several workers), validate them, settle the
    mesh (the mesh plan's levels as one array, `mesh.levels` + `mesh.production`, `gate.sh meshdepth` all-PASS),
-   build the evaluator and pass its anchor check, run the screen, run an optimizer STRETCH (one driver job:
+   build the evaluator and pass `tuning_lib.py anchor-check`, run a fixed-point sweep (`cfd-experiment`), run the screen, run an optimizer STRETCH (one driver job:
    generations until a stop rule, the stretch limit or its deadline), run the confirmation, train the model, run
-   the a-posteriori test, or collect results for a job. Do that phase, write its result file, end your turn. Never chain the next
+   the a-posteriori test, run the held-out evaluation (`final-eval`), or collect results for a job. Do that phase, write its result file, end your turn. Never chain the next
    phase "while you are at it": the lead's turn has a hard ceiling and a delegation spanning phases has been cut
    mid-way, losing everything inside it.
-2. **`campaign_lib.require_phase` BEFORE you start.** `python <tools>/campaign_lib.py require_phase <STUDY_ROOT>
-   <previous_phase>` (or the Python call) must find the previous phase's `phases/<...>_result.json`; if it does
+2. **`campaign_lib.py require-phase` BEFORE you start.** `python <tools>/campaign_lib.py require-phase <STUDY_ROOT>
+   <previous_phase>` (exit 2 when missing) (or the Python call) must find the previous phase's `phases/<...>_result.json`; if it does
    not, STOP and report NOT_STARTED naming the missing file. Never run a screen on an unvalidated baseline, or
    a generation on a screen whose result file does not exist.
 3. **EVERY evaluation goes to `results_db.jsonl` via `campaign_lib.db_append`** — anchor (`phase: "anchor"`),
@@ -198,7 +199,7 @@ to GitHub.
    delegation has time). One driver at a time (it holds `optimizer/drive.lock`). You do not hand-roll the optimizer,
    the stop logic or the bound report; `ask`/`tell`/`stop`/`bounds` by hand are for debugging a failed driver run.
 6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return** — `campaign_lib.py record-phase
-   <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra <json>]` writes it
+   <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra '<json>'|<file>]` writes it
    from the DB rows with the bounds decision; add anchor, next_inputs and cost through --extra — `schema: 1, phase,
    producer: "cfd_worker", produced_at, job_ids, n_cases, n_converged, n_failed, fidelity, db_range {min,
    min_eval_id, max}, anchor {expected, got, rel_error, pass}, bound_report, bounds_decision, next_inputs {x0,

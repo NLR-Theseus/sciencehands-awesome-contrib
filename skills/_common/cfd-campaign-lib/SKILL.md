@@ -239,8 +239,9 @@ evidence-bound rules (stale inputs, PASS over FAIL, FAIL without evidence, malfo
 
 ## Lockbox (spec §3.1)
 `lockbox_init(study_root, max_contacts, test_cases, allowed_phases)` once; `lockbox_record(study_root, purpose, cases,
-by, phase)` before every test-set contact (raises beyond budget or outside an allowed phase: stop, do not continue);
-`lockbox_violations(doc, rows)`; CLI `lockbox-record`, `lockbox-status`. Gate row `CAMPLOCKBOX`.
+by, phase)` before every test-set contact (raises beyond budget or outside an allowed phase: stop, do not continue;
+`tuning_lib.py final-eval` records its own);
+`lockbox_violations(doc, rows)`; CLI `lockbox-init`, `lockbox-record`, `lockbox-status`. Gate row `CAMPLOCKBOX`.
 
 ## Generation driver (spec §4b) — the loop is code
 `warm_start_case(base, converged_time, dst, sweeps)`, `write_array_script(...)` (run + scorer + cleanup for the file

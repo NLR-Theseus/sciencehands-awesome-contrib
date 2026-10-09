@@ -825,6 +825,10 @@ def db_append(db_path, row):
     return str(p)
 
 
+# Phases that touch held-out (lockbox) cases: their rows are a TEST score, never a candidate for "best".
+LOCKBOX_PHASES = ("final", "aposteriori", "baseline_check")
+
+
 def incumbent(db_rows, fidelity):
     """THE definition of best: the feasible row with the minimum objective at `fidelity`.
 
@@ -837,6 +841,8 @@ def incumbent(db_rows, fidelity):
     best = None
     for r in db_rows:
         if (fidelity is not None and r.get("fidelity") != fidelity) or r.get("feasible") is not True:
+            continue
+        if r.get("phase") in LOCKBOX_PHASES:   # a held-out score is never the calibrated best
             continue
         o = r.get("objective")
         if not _is_finite(o):
@@ -2064,14 +2070,17 @@ def warm_start_case(base_case, converged_time, dst, sweeps, *, apply_fn=None, pr
 
 def write_array_script(path, case_dirs, run_cmd, *, job_name, account=None, partition=None, time_limit="02:00:00",
                        cpus_per_task=1, env_lines=(), post_cmd=None, cleanup=True, keep=("log.simpleFoam", "score.json"),
-                       score_file="score.json"):
+                       score_file="score.json", ntasks=1, nodes=None):
     """Write ONE Slurm job-array script running `run_cmd` in each case dir (array index = position), then `post_cmd`
     (e.g. the scorer writing score.json), then an optional cleanup that deletes time and processor directories but
     keeps `keep` (the file-count quota is the silent killer of long campaigns). Returns the script path."""
     if not case_dirs:
         raise CampaignError("write_array_script: no case dirs")
     lines = ["#!/usr/bin/env bash", f"#SBATCH --job-name={job_name}", f"#SBATCH --array=0-{len(case_dirs) - 1}",
-             f"#SBATCH --time={time_limit}", f"#SBATCH --cpus-per-task={int(cpus_per_task)}", "#SBATCH --output=%x_%A_%a.out"]
+             f"#SBATCH --time={time_limit}", f"#SBATCH --ntasks={int(ntasks)}", f"#SBATCH --cpus-per-task={int(cpus_per_task)}",
+             "#SBATCH --output=%x_%A_%a.out"]
+    if nodes:
+        lines.append(f"#SBATCH --nodes={int(nodes)}")   # an MPI case run with `mpirun -np N` needs ntasks=N per element
     if account:
         lines.append(f"#SBATCH --account={account}")
     if partition:
@@ -4002,6 +4011,10 @@ def _selftest():
         _sw = Path(tempfile.mkdtemp())
         advance_state(_sw, "SWEEP", by="lead", study_id="sweep_selftest")
         check("a fixed-point sweep has its own state (SWEEP)", json.loads((_sw / "STATE.json").read_text())["state"] == "SWEEP")
+        _sc = write_array_script(_sw / "a.sh", ["c0", "c1"], "mpirun -np 4 simpleFoam -parallel", job_name="t", ntasks=4, nodes=1)
+        _txt = Path(_sc).read_text() if not isinstance(_sc, dict) else (_sw / "a.sh").read_text()
+        check("an MPI array element gets --ntasks (mpirun -np N needs N tasks) and --nodes",
+              "#SBATCH --ntasks=4" in _txt and "#SBATCH --nodes=1" in _txt)
         inputs = {"baseline": {"objective_coarse": 1.0}}
 
         def _req(hid="h-001", inp=None):
@@ -4158,7 +4171,13 @@ if __name__ == "__main__":
         print(f"lockbox: {len(doc['contacts'])} of {doc['max_contacts']} contacts used"); sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
-    _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase")
+    _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase",
+                    "phase-result", "require-phase", "lockbox-init")
+
+    def _json_arg(v):
+        """A JSON argument given inline ('{...}') or as a file path."""
+        v = str(v or "")
+        return json.loads(v) if v.lstrip()[:1] in ("{", "[") else json.loads(Path(v).read_text())
     if len(sys.argv) > 3 and sys.argv[1] in _RECORD_CMDS:
         # Record writers stamped from the clock (USAGE.md lists the arguments). Errors print one line, exit 2.
         _a = sys.argv[4:]
@@ -4180,7 +4199,7 @@ if __name__ == "__main__":
                 if not _o("--inputs"):
                     raise CampaignError("--inputs <inputs.json> is required (the measured facts)")
                 out = write_handoff_request(root, arg, frm=_o("--from"), to_identity_class=_o("--to"), question=_o("--question"),
-                                            inputs=json.loads(Path(_o("--inputs")).read_text()), deliverable=_o("--deliverable"),
+                                            inputs=_json_arg(_o("--inputs")), deliverable=_o("--deliverable"),
                                             from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"))
                 print(f"wrote {out}")
             elif cmd == "handoff-response":
@@ -4192,10 +4211,21 @@ if __name__ == "__main__":
                 print(f"wrote {mark_handoff_consumed(root, arg, by=_o('--by'))}")
             elif cmd == "record-phase":
                 c = json.loads(Path(_o("--contract")).read_text()) if _o("--contract") else None
-                ex = json.loads(Path(_o("--extra")).read_text()) if _o("--extra") else None
+                ex = _json_arg(_o("--extra")) if _o("--extra") else None
                 out = record_phase_from_db(root, arg, producer=_o("--producer"), db_path=_o("--db"),
                                            generation=_int("--generation"), contract=c, extra=ex)
                 print(f"wrote {out}")
+            elif cmd == "phase-result":    # a phase with no DB rows of its own, e.g. baseline: write_phase_result
+                if not _o("--json"):
+                    raise CampaignError("--json '<payload>' (inline or a file) is required; it needs \"producer\"")
+                print(f"wrote {write_phase_result(root, arg, _json_arg(_o('--json')))}")
+            elif cmd == "require-phase":   # exit 2 unless phases/<phase>_result.json exists
+                require_phase(root, arg)
+                print(f"phase {arg!r}: result file present")
+            elif cmd == "lockbox-init":    # lockbox-init <study_root> <max_contacts> --test-cases a,b [--allowed-phases final]
+                doc_p = lockbox_init(root, int(arg), test_cases=[t for t in (_o("--test-cases") or "").split(",") if t],
+                                     allowed_phases=tuple(x for x in (_o("--allowed-phases") or "baseline_check,final").split(",") if x))
+                print(f"wrote {doc_p}")
         except (CampaignError, OSError, ValueError) as e:
             print(f"ERROR: {e}", file=sys.stderr)
             sys.exit(2)
@@ -4204,4 +4234,8 @@ if __name__ == "__main__":
         for _r in read_db(sys.argv[2]):
             print(json.dumps(_r))
         sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help", "help"):
+        # an unknown command (or a known one missing its arguments) must not pass silently as "done"
+        print(f"ERROR: unknown command or missing arguments: {' '.join(sys.argv[1:4])!r} (see USAGE.md)", file=sys.stderr)
+        sys.exit(2)
     print(__doc__)

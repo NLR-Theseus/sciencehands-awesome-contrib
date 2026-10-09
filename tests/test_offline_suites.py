@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 342),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 343),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 192),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 199),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -436,6 +436,21 @@ class MeshRule(unittest.TestCase):
                        "objective": 1.0, "feasible": True}]
                 rc, rows, out = self._gate("campaigncheck", dict(man, mesh=mesh), db=db, name="badlv")
                 self.assertNotIn("Traceback", out); self.assertIn("MESHFINAL", rows, out)
+
+    def test_campaign_plan_promoted_from_a_contract_passes(self):
+        # the dry run: a plan.campaign copied from a spec-§6 contract failed six rows that read older plan-only fields,
+        # and CAMPSPLIT demanded held-out cases a #228-style calibration does not have
+        ct = json.loads((SK / "_common" / "cfd-campaign-lib" / "tests" / "fixtures" / "study_corrected" / "contracts"
+                         / "design.contract.json").read_text())
+        d = self.td / "promo"; (d / "contracts").mkdir(parents=True); (d / "phases").mkdir()
+        (d / "contracts" / "design.contract.json").write_text(json.dumps(ct))
+        (d / "phases" / "baseline_result.json").write_text(json.dumps({"producer": "w", "objective_coarse": 0.0027, "solve_s_coarse": 600}))
+        camp = {k: ct[k] for k in ("parameters", "objective", "screen", "optimizer", "stop_rules", "anchor", "confirmation",
+                                   "failure_policy") if k in ct}
+        rc, rows, out = self._gate("plancheck", {"plan": {"mode": "E", "campaign": camp}, "mesh": self.HILL}, name="promo")
+        for r in ("CAMPOBJ", "CAMPFAIL", "CAMPIDENT", "CAMPBUDGET", "CAMPANCHOR", "CAMPCONTRACT"):
+            self.assertEqual(rows.get(r, ("missing",))[0], "PASS", f"{r}: {out}")
+        self.assertEqual(rows["CAMPSPLIT"][0], "N/A", out)                  # no held-out case declared: nothing to split
 
     def test_handoffseq_checks_a_suite_consult(self):
         d = self.td / "hsu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
