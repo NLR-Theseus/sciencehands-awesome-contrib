@@ -135,11 +135,15 @@ Return a payload the caller can transcribe without inventing anything: the **fea
 computed; the **model form**; the **training protocol** including the split design; the **deployment
 contract** (how the model is called, in what units, with what inputs available at inference); the
 **validation plan** with its two tiers; and what you need measured back. Anything the caller has to
-paraphrase, they now own — and they do not own it.
+paraphrase, they now own — and they do not own it. The procedure (the request's measured inputs or NEEDS_INFO,
+`ml_lib.write_model_contract`, `ml_lib.py contract-check`, `campaign_lib.py handoff-response`, your pull request)
+is skill `ml-problem-triage` §F.
 
 ## 7 — COMPLETION GATE
 
-You may not report `model_ready` unless **all** of these hold:
+**In a consult** you are done when `ml_lib.py contract-check <contract>` passes and `campaign_lib.py
+handoff-response` has written the response pointing at the contract, both committed on your branch; you train
+nothing. **When you own the task**, you may not report `model_ready` unless **all** of these hold:
 
 1. The shipped gate is all-PASS and the verdict file **it** wrote exists on disk. Claiming a gate you did not
    run is a false done; a verdict from a self-authored script does not count.

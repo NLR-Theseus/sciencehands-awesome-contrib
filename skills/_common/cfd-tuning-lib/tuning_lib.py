@@ -1818,6 +1818,78 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
             "incumbent": _row_summary(incumbent(db_rows(db), fid))}
 
 
+def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cfd_worker", deadline_s=None,
+               submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json"):
+    """The held-out evaluation, ONCE, after the parameters are frozen (spec §9: phase `final`, a lockbox contact).
+    In order: refuse until the manifest has campaign_result.best (`campaign-result`) and lockbox.json names the test
+    cases; resume this evaluation's own batch if it is in flight (no second contact); return the recorded rows if it
+    already ran; refuse while another batch is in flight; otherwise record the lockbox contact FIRST (refused past
+    the budget or for a phase lockbox.json does not allow), then stage the frozen parameters on the TEST cases
+    (`evaluator.stage(..., roles=("test",))`), run them once at the target fidelity, and write the rows (phase
+    `final`) and phases/final_result.json. `confirm` cannot do this: it would find the parameters already run at
+    that fidelity on the training cases and run nothing."""
+    import hashlib
+    import inspect
+    cl = _cl_required("final_eval")
+    root = Path(study_root)
+    c = validate_contract(contract)
+    ev = load_evaluator(evaluator)
+    try:
+        sp = inspect.signature(ev.stage).parameters
+        takes_roles = "roles" in sp or any(v.kind == v.VAR_KEYWORD for v in sp.values())
+    except (TypeError, ValueError):
+        takes_roles = False
+    if not takes_roles:
+        raise TuningError("the evaluator's stage() takes no `roles`, so it cannot stage the held-out cases: give it "
+                          "stage(study_root, eval_id, params, fidelity, roles=(\"train\",)) (cfd-evaluator-build step 4b)")
+    man = _load_json(root / manifest) if (root / manifest).is_file() else {}
+    best = ((man.get("campaign_result") or {}).get("best") or {}) if isinstance(man, dict) else {}
+    params = best.get("parameters") if isinstance(best, dict) else None
+    if not isinstance(params, dict) or not params:
+        raise TuningError("no campaign_result.best.parameters in the manifest: the parameters are not frozen — run "
+                          "`campaign-result` first")
+    lb = cl.lockbox_read(root) if hasattr(cl, "lockbox_read") else None
+    if not isinstance(lb, dict) or not lb.get("test_cases"):
+        raise TuningError("no lockbox.json naming test_cases: declare the held-out set first (campaign_lib.lockbox_init)")
+    fid = (c.get("optimizer") or {}).get("target_fidelity")
+    if not fid:
+        raise TuningError("the contract declares no optimizer.target_fidelity: the held-out cases run at the claim's fidelity")
+    tag = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()[:10]
+    key, eid = f"final@{tag}", f"final_{tag}"
+    db = root / "results_db.jsonl"
+    done = [r for r in (db_rows(db) if db.is_file() else []) if r.get("phase") == "final" and r.get("eval_id") == eid]
+    ck = (cl.checkpoint_read(root) or {}) if hasattr(cl, "checkpoint_read") else {}
+    resuming = ck.get("status") == "submitted" and ck.get("key") == key
+    if done and not resuming:
+        return {"status": "done", "phase": "final", "already_done": True, "rows": [_row_summary(r) for r in done],
+                "contacts_used": len(lb.get("contacts") or []), "note": "already evaluated: no new contact"}
+    if not resuming:
+        if ck.get("status") == "submitted":
+            raise TuningError(f"another batch is in flight (job {ck.get('job_id')}, {ck.get('key')!r}): finish or abandon it "
+                              "before the held-out evaluation, so no lockbox contact is spent on a run that cannot start")
+        try:
+            cl.lockbox_record(root, "final held-out evaluation of the frozen parameters", lb["test_cases"], by, "final")
+        except RuntimeError as e:
+            if type(e).__name__ != "CampaignError":
+                raise
+            raise TuningError(f"lockbox refused the held-out evaluation, nothing was run: {e}") from e
+    post = str(getattr(ev, "POST_CMD", "") or "").strip() or None
+    fn = getattr(ev, "array_kwargs", None)
+    kw = fn(fid) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
+    res = cl.run_generation(root, None, [(eid, dict(params))], fidelity=fid,
+                            stage_fn=lambda r, e, p: ev.stage(r, e, p, fid, roles=("test",)), run_cmd=ev.RUN_CMD,
+                            post_cmd=post, score_fn=None if post else getattr(ev, "score", None),
+                            job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_final", array_kwargs=dict(kw or {}),
+                            phase="final", checkpoint_key=key, deadline_s=deadline_s, submit_fn=submit_fn,
+                            poll_fn=poll_fn, sleep_fn=sleep_fn, interval_s=interval_s)
+    if res["status"] == "pending":
+        return {"status": "pending", "phase": "final", "job_id": res["job_id"], "next": "final-eval again: it resumes this job"}
+    cl.record_phase_from_db(root, "final", producer=producer, contract=c)
+    rows = [r for r in db_rows(db) if r.get("phase") == "final" and r.get("eval_id") == eid]
+    return {"status": "done", "phase": "final", "fidelity": fid, "job_id": res.get("job_id"),
+            "rows": [_row_summary(r) for r in rows], "contacts_used": len((cl.lockbox_read(root) or {}).get("contacts") or [])}
+
+
 def abandon_batch(study_root, *, reason, alive_fn=None):
     """The way out after `scancel`: mark the in-flight batch in optimizer/loop_checkpoint.json as abandoned (with the
     reason and time) so the next drive / confirm / run-points can start. Refused while Slurm still shows the job
@@ -2159,6 +2231,12 @@ def main(argv=None):
     p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
     p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest))))
+    p = sub.add_parser("final-eval", help="the held-out evaluation, once: frozen parameters on the lockbox test cases (phase final)")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--by", default="cfd_worker"); p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
+    p.set_defaults(fn=lambda a: _emit(final_eval(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), by=a.by,
+                                                 interval_s=a.poll_s,
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("abandon-batch", help="after scancel: mark the in-flight batch abandoned so the study can go on")
     p.add_argument("study_root"); p.add_argument("--reason", required=True)
     p.set_defaults(fn=lambda a: _emit(abandon_batch(a.study_root, reason=a.reason)))
@@ -2846,6 +2924,39 @@ def _selftest():
         check(_params_equal({"m": "sst", "a": 1.0}, {"m": "sst", "a": 1.0 + 1e-12}) and not _params_equal({"a": 1e-12}, {"a": 2e-12})
               and not _params_equal({"m": "sst"}, {"m": "sa"}) and _params_equal({"a": "0.5"}, {"a": 0.5}),
               "parameters compare numbers (also written as text) relatively, other text by value")
+        # ---- the held-out evaluation (final-eval)
+        ds_h = new_study("drive_heldout")
+
+        class _EvR(_Ev):                    # stages the training or the held-out cases; held-out scores differ
+            def stage(self, root, eid, prm, fidelity, roles=("train",)):
+                d = super().stage(root, eid, prm, fidelity)
+                (Path(d) / "roles.json").write_text(json.dumps(list(roles)))
+                return d
+
+            def score(self, case_dir):
+                out = super().score(case_dir)
+                if "test" in json.loads((Path(case_dir) / "roles.json").read_text()):
+                    out["objective"] *= 1.5
+                return out
+        raises(lambda: final_eval(ds_h, cq, _EvR(planted_quadratic), **hooks), "final-eval refuses before the parameters are frozen")
+        (ds_h / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0), "fidelity": "coarse"}}}))
+        raises(lambda: final_eval(ds_h, cq, _EvR(planted_quadratic), **hooks), "... and without a lockbox naming the test cases")
+        cl_mod.lockbox_init(ds_h, 1, test_cases=["t_a", "t_b"], allowed_phases=["final"])
+        raises(lambda: final_eval(ds_h, cq, _Ev(planted_quadratic), **hooks), "... and with an evaluator that cannot stage held-out cases")
+        cq_h = dict(cq, optimizer=dict(cq["optimizer"], target_fidelity="coarse"))
+        fe = final_eval(ds_h, cq_h, _EvR(planted_quadratic), **hooks)
+        lbh = json.loads((ds_h / "lockbox.json").read_text())
+        hrow = [r for r in db_rows(ds_h / "results_db.jsonl") if r.get("phase") == "final"]
+        check(fe["status"] == "done" and len(lbh["contacts"]) == 1 and lbh["contacts"][0]["phase"] == "final"
+              and len(hrow) == 1 and json.loads((Path(hrow[0]["case_dir"]) / "roles.json").read_text()) == ["test"]
+              and (ds_h / "phases" / "final_result.json").is_file(),
+              "final-eval records the contact, runs the frozen parameters on the TEST cases once, writes phase final")
+        fe2 = final_eval(ds_h, cq_h, _EvR(planted_quadratic), **hooks)
+        check(fe2.get("already_done") and len(json.loads((ds_h / "lockbox.json").read_text())["contacts"]) == 1,
+              "... and again: already done, no second contact")
+        (ds_h / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0, Cb1=0.2)}}}))
+        raises(lambda: final_eval(ds_h, cq_h, _EvR(planted_quadratic), **hooks),
+               "other frozen parameters: refused once the lockbox budget is spent (nothing run)")
         # ---- seventh review
         ds_z = new_study("drive_z")
         run_design(ds_z, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",

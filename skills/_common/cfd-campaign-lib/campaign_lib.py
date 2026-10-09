@@ -707,9 +707,9 @@ import re
 
 DB_ROW_KEYS = ("eval_id", "phase", "generation", "fidelity", "params", "objective",
                "feasible", "status", "job_id", "wall_s", "case_dir", "ts")
-STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "MESH_SETTLED", "BASELINE_DONE",
+STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "MESH_SETTLED", "BASELINE_DONE", "SWEEP",
           "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "DESIGN_REVIEWED", "SCREEN", "OPTIMIZE",
-          "CONFIRM", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
+          "CONFIRM", "FINAL_EVAL", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
           "NEEDS_INFO", "DONE")
 VERDICT_ROLES = ("plan", "plan_verify", "analyst", "judge")
 VERDICT_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE")
@@ -3999,6 +3999,9 @@ def _selftest():
               and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None
               and st["history"][-1]["cost_usd"] == 1.2, st)
         check("advance_state refuses an unknown state", raises(lambda: advance_state(root, "NOPE", by="lead")))
+        _sw = Path(tempfile.mkdtemp())
+        advance_state(_sw, "SWEEP", by="lead", study_id="sweep_selftest")
+        check("a fixed-point sweep has its own state (SWEEP)", json.loads((_sw / "STATE.json").read_text())["state"] == "SWEEP")
         inputs = {"baseline": {"objective_coarse": 1.0}}
 
         def _req(hid="h-001", inp=None):

@@ -82,8 +82,8 @@ Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUES
 or DONE (spec §2.2). The lead never asks "did I already run the judge?" of its memory. It asks
 `verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest. One phase per
 delegation; an optimizer stretch (one driver job, `tuning_lib.py drive`) is one phase. States: INTAKE, PLAN,
-PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
-DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, MODEL_TRAIN, APOSTERIORI,
+PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, SWEEP, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
+DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, FINAL_EVAL, MODEL_TRAIN, APOSTERIORI,
 ANALYZE, JUDGE, POST, REVISE, NEEDS_INFO, DONE (owner, preconditions and outputs per state: spec §2.1; paths per
 shape: spec §9). Sub-agents do not transition STATE; they write the files the lead's transition needs.
 

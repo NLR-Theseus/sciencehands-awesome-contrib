@@ -100,10 +100,11 @@ from the clock and appends the history entry; the example times below are illust
 | `INTAKE` | lead | issue received | STATE, AGENTS.md, `issue.md` (the issue text verbatim), branch + draft PR |
 | `PLAN` | lead → cfd_architect | intake done; the literature review read (`literature/review.md`, the `literature_agent`'s report the coadvisor linked; none after one ask: say so) | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json`, `literature/review.md` when there is one |
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
-| `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
+| `BUILD` | lead → cfd_worker; N independent cases are ONE delegation to up to 8 workers in parallel, each a batch of cases | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
 | `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
 | `MESH_SETTLED` | lead → cfd_worker, one delegation for the whole mesh study | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`; for a suite, `mesh.cases.<case id>` with one such block per case) and `gate.sh meshdepth` all-PASS: ONE production mesh per case, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`). The delegation waits for its levels' array (bounded wait) and, when production is not the mesh VALIDATE used, re-points `models.<m>.case_dir` to the production case and re-runs `gate.sh case`/`qoicheck` there |
 | `BASELINE_DONE` | lead | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) |
+| `SWEEP` | lead → cfd_worker (skill `cfd-experiment`: the plan's FIXED point list as one Slurm array) | baseline done; the point list fixed in the plan (a list that depends on results is a campaign, MODE E) | `phases/sweep_result.json` (`campaign_lib.write_phase_result`: each point's values, case dir, job id, QoI, gate status) |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
@@ -111,6 +112,7 @@ from the clock and appends the history entry; the example times below are illust
 | `SCREEN` | lead → cfd_worker: first the evaluator (`tools/evaluator.py` and its anchor check, `cfd-evaluator-build`), then the screen | the design reviewed | the anchor row, results_db rows (phase=screen, `tuning_lib.py run-points`), `phases/screen_result.json`, identifiability verdict |
 | `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
 | `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity when the search ran at a cheaper one (`phases/confirm_result.json`; an incumbent already confirmed there is reused, not re-run), AND the final check once on the mesh finer than production whenever `mesh.levels` has one (`phases/final_check_result.json`, gate row MESHFINAL); manifest `campaign_result` |
+| `FINAL_EVAL` | lead → cfd_worker (`tuning_lib.py final-eval`) | the parameters frozen (`campaign_result`), held-out cases declared in `lockbox.json` | the lockbox contact (recorded FIRST, by the command), results_db rows phase `final` on the held-out cases, `phases/final_result.json` |
 | `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
 | `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's text report + `gate.sh render` tables), which the judge reviews |
@@ -519,10 +521,11 @@ applies and the table above is the effective behaviour.
 | Shape | Path through the states |
 |---|---|
 | 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → MESH_SETTLED → BASELINE_DONE → ANALYZE → JUDGE → POST |
+| 4, fixed points | … → MESH_SETTLED → BASELINE_DONE → SWEEP → ANALYZE → JUDGE → POST (no consult: nothing is searched) |
 | 4 | … → MESH_SETTLED → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → DESIGN_REVIEWED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
 | 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → MESH_SETTLED (supplied meshes: quality, y+, spot-check or waiver) → BASELINE_DONE → consult/campaign as 4 over the suite |
 | 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → MESH_SETTLED (per case) → BASELINE_DONE → as 2 |
-| 1, 2 held-out | after θ* is frozen, the held-out flows are evaluated ONCE as phase `final` (a lockbox contact, allowed phase `final`), then ANALYZE |
+| 1, 2 held-out | … → CONFIRM → FINAL_EVAL → ANALYZE: after θ* is frozen (`campaign-result`), `tuning_lib.py final-eval` records the lockbox contact and evaluates the held-out flows ONCE as phase `final` |
 | 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |
 
 The lead's identity prompt carries only the turn rule (§2.2) and the lane boundaries. Everything else it needs

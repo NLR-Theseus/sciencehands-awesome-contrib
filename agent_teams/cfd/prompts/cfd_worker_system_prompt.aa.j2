@@ -188,7 +188,8 @@ to GitHub.
    `tuning_lib.py run-points`; the generations are ONE driver job per stretch (`drive-script` from
    `cd <STUDY_ROOT>`, then `hpc_slurm_submit`); after a stop, `confirm` (target fidelity when the search ran at a
    cheaper one; `--phase final_check` once on the mesh finer than production); last, `campaign-result` writes the
-   manifest's `campaign_result` — never type it. The driver and run-points refuse a design the judge has not reviewed.
+   manifest's `campaign_result` — never type it; held-out cases, when the study has them: `final-eval` once (it
+   records the lockbox contact first). The driver and run-points refuse a design the judge has not reviewed.
    **Wait without a tight poll:** `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60;
    done'; echo wait_rc=$?; date -u"`, repeated (the tool stops a command at 300 s; `wait_rc=124` = still running); or
    call `run-points` / `confirm` again with `--deadline-min 4` until `done`. Then read the result: a driver's

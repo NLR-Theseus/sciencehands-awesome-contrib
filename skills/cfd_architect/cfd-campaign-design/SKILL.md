@@ -27,7 +27,8 @@ say so. A campaign over an unvalidated case is N wrong answers.
 
 ## Bounded sweep or iterative campaign? Decide it here
 If the point list is **fixed before the run starts** (an enumerated set of values), it is a bounded sweep:
-plan it as an ordinary MODE A/B/C task and let `cfd-experiment` run it as one array. MODE E is for an
+plan it as an ordinary MODE A/B/C task and let `cfd-experiment` run it as one array (state SWEEP; the worker
+records the points in `phases/sweep_result.json` with `campaign_lib.write_phase_result`). MODE E is for an
 **iterative** search whose next points depend on the last results — a calibration, an optimisation, "find the best coefficients". Getting this wrong in either direction is costly: a bounded sweep dressed as a
 campaign pays for machinery it never uses, and a calibration dressed as a sweep re-derives its loop and
 spends an agent turn per case.

@@ -124,6 +124,8 @@ LIBS = [
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
              "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
+            ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
+             "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final)"),
             ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
              "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
             ("abandon-batch <study_root> --reason <why>",

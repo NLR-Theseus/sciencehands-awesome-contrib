@@ -123,7 +123,10 @@ stages each flow's case (on that flow's production mesh when `fidelity` is `prod
 `finer`: the suite's fidelity names; a suite on trusted meshes has only `production`) under
 it, `RUN_CMD` runs them (a loop, or one task per flow inside the job), and `POST_CMD` scores them with
 `aggregate_suite` into the ONE `score.json` the driver reads. The contract's `anchor` is the aggregate at the nominal
-parameters; anchor every flow separately here with `validate_anchor` before any generation.
+parameters; anchor every flow separately here with `validate_anchor` before any generation. **Held-out flows:**
+`stage(study_root, eval_id, params, fidelity, roles=("train",))` — the search always stages the training flows;
+`tuning_lib.py final-eval` calls it ONCE with `roles=("test",)`, and the score then aggregates those flows
+(`aggregate_suite(..., roles=roles)`; write the roles into the evaluation directory for `POST_CMD` to read).
 A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the single-case ones:
 `load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
 `harvest_suite_generation` → `aggregate_suite(..., roles=("train",))`. The array becomes `n_params × m_cases`.

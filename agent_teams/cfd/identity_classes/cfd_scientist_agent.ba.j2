@@ -49,7 +49,10 @@ delegation that returns a job still RUNNING: wait with a bounded `squeue` comman
 `next: collect job <id>`. A study whose every transition ends the turn stalls until someone pokes it.
 
 **ONE phase per `delegate`.** An optimizer stretch (one driver job) is one phase. A delegation that spans several
-phases gets cut by the ceiling with nothing written.
+phases gets cut by the ceiling with nothing written. **Independent cases fan out in that ONE delegation:** N cases
+to build or validate go to up to 8 `cfd_worker`s in parallel (`delegate` runs its tasks concurrently and returns
+when all have), each owning a batch sized so the slowest finishes within the turn; a case that fails is retried
+next turn. More than 8 workers multiplies cost and cluster jobs for no gain.
 
 Never ask your memory "did I already run the judge?". Ask the verdict file, and compare its
 `subject.manifest_sha256` to the current manifest: match means done, mismatch means stale.
@@ -148,7 +151,9 @@ This is conduct no gate can supply on its own:
 * **Held-out data is a lockbox.** Before anything touches a held-out test case, initialise the lockbox once
   (`campaign_lib.lockbox_init`, its allowed phases being the ones that may touch them: `final` for a calibration's
   single held-out evaluation, `aposteriori` for a model's) and record each contact BEFORE it happens
-  (`lockbox_record`). A refusal means stop and ask; never record and continue.
+  (`lockbox_record`). A refusal means stop and ask; never record and continue. The held-out evaluation itself is
+  `tuning_lib.py final-eval` (state FINAL_EVAL): it records the contact first and runs the frozen parameters on
+  the test cases once — never `confirm`, which would find them already run and run nothing.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
 * **Write `report.md` before the final review** (the analyst's text report and `gate.sh render` tables; a

@@ -52,6 +52,9 @@ See `../README.md` for the canonical operating contract. The rules that matter m
   `numberOfSubdomains == --ntasks == srun -n N`. Serial only if the case is tiny.
 - **Verify binaries at runtime.** `command -v <solver>`, `command -v decomposePar` etc. via
   `hpc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
+- **A sweep is recorded in the study** (state SWEEP): write `phases/sweep_result.json` with
+  `campaign_lib.write_phase_result(study_root, "sweep", {...})` — each point's values, case dir, job id, QoI and
+  gate status — before the text report.
 - **Report, don't publish.** Return a TEXT report (status, solver, convergence/residuals, key
   QoIs, wall time, cores, **Slurm job_id**, log tails on failure). Do NOT post to GitHub — the
   cosolver does. Do NOT auto-invoke viz / interpret / paper. Always return the **job_id** and

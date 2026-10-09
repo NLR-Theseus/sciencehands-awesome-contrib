@@ -84,3 +84,28 @@ problem_card: { class, secondary_class|null, unknown: "<what is actually unknown
 Announce the card in your first report and proceed — it is an FYI, not a permission request. If the task
 text is genuinely ambiguous between two tiers whose costs differ by an order of magnitude, pick the
 CHEAPER one, say why, and note that escalation stays available.
+
+## F — CONSULT: when another identity owns the task (the CFD lead on a CFD+ML task)
+You SHAPE someone else's modelling work; you run nothing (no solver, no cluster). The CFD agent owns the solves;
+you own the model FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the solver
+(then the deployment contract and the a-posteriori plan are the load-bearing parts; an a-priori-only result is a
+partial deliverable) or stays OUTSIDE it (a surrogate or analysis model: the held-out metric is the claim, and a
+surrogate's speedup is EARNED — build cost amortised, break-even call count stated).
+
+1. **Read the request file** whose PATH the coadvisor relays (`handoffs/h-NNN.request.json` on the requester's
+   study; you work on your OWN tracking issue). **Measured inputs are mandatory:** `inputs.baseline` (QoI per
+   fidelity, solve time, `cores_per_case`), the dataset inventory (cases, fields, fidelity), the candidate
+   held-out case ids, `target`, the manifest path. Anything missing, or a request sent before
+   `phases/baseline_result.json` exists: answer `{"status": "NEEDS_INFO", "missing": [...]}` naming EVERY missing
+   field — never a contract built on guessed data.
+2. **Write `contracts/model.contract.json` with `ml_lib.write_model_contract(...)`** (skill `cfd-ml-lib`; §6 of
+   the study-record spec): `features` (each computable at the point of use IN THE SOLVER — a feature the solver
+   cannot evaluate makes the model undeployable), `targets`, `train_test_split` naming the held-out cases BY ID
+   (split by flow, never by cell), `model_form` with the strong simple baseline it must beat, `training`,
+   `deployment` (inputs, outputs, units, any back-transform, realizability constraints), `aposteriori` (which
+   held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
+   scripts or a coupling driver: the cfd_worker runs MODEL_TRAIN and APOSTERIORI through `ml_lib` against it.
+3. **Run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no contract mode).
+4. **Write the response** with `campaign_lib.py handoff-response` (it stamps the time): `{"status": "answered",
+   "contract": "<path>", "pr": "<your PR>"}`, and commit contract and response on your branch. You have no cluster
+   access: the lead fetches both from your pull request into its study. Say plainly that you ran nothing.
