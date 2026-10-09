@@ -30,7 +30,7 @@ SUITES = [
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 199),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 201),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],

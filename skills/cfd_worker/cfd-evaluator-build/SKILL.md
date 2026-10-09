@@ -90,11 +90,12 @@ Write the evaluator ONCE as `tools/evaluator.py`; `tuning_lib.py drive` imports 
 # tools/evaluator.py -- the only study-specific part of the campaign loop
 RUN_CMD = "./Allrun"                                  # run inside each case dir by its array task
 POST_CMD = "python3 score.py > /dev/null"             # writes score.json {"objective": float|null, "feasible": bool}
-def stage(study_root, eval_id, params, fidelity):     # one evaluation's case dir, on the mesh named by `fidelity`
+def stage(study_root, eval_id, params, fidelity, roles=("train",)):   # one evaluation's case dir, on the mesh named by `fidelity`
     ...                                               # e.g. campaign_lib.warm_start_case + the runtime coeff dict
+    Path(case_dir, "roles.json").write_text(json.dumps(list(roles)))   # final-eval stages roles=("test",) and checks this
     return case_dir
-def array_kwargs(fidelity):                           # optional: account, partition, time_limit, cpus_per_task, env_lines
-    return {...}
+def array_kwargs(fidelity):                           # optional: account, partition, time_limit, ntasks (mpirun -np N),
+    return {...}                                      #   nodes, cpus_per_task, env_lines
 ```
 The screen: `tuning_lib.py screen` writes the design, `tuning_lib.py run-points --design <it> --phase screen` runs it
 as one array (repeat with `--deadline-min 4` until `done`). The generations: `tuning_lib.py drive-script` → submit →

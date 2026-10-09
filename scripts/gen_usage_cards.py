@@ -133,7 +133,7 @@ LIBS = [
             ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
              "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
             ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
-             "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final)"),
+             "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final); the evaluator's stage() takes roles and writes roles.json"),
             ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
              "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
             ("abandon-batch <study_root> --reason <why>",

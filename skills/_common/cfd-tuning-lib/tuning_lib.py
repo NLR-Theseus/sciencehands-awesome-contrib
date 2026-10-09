@@ -1934,7 +1934,13 @@ def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cf
     fn = getattr(ev, "array_kwargs", None)
     kw = fn(fid) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
     def stage_test(r, e, p):
-        d = ev.stage(r, e, p, fid, roles=("test",))
+        try:
+            d = ev.stage(r, e, p, fid, roles=("test",))
+        except TuningError:
+            raise
+        except Exception as exc:          # noqa: BLE001 - the evaluator's own failure: a refusal, not a traceback
+            raise TuningError(f"the evaluator's stage() failed for the held-out cases: {type(exc).__name__}: {exc} — fix "
+                              "it and call final-eval again; the lockbox contact is kept for the retry") from exc
         rj = Path(d) / "roles.json"
         try:
             ok = "test" in json.loads(rj.read_text())
@@ -3067,6 +3073,18 @@ def _selftest():
         fg = final_eval(ds_g, cq_g, _EvR(planted_quadratic), **hooks)
         check(fg["status"] == "done" and len(json.loads((ds_g / "lockbox.json").read_text())["contacts"]) == 1,
               "... and the retry reuses that evaluation's contact: a failure never costs a second one")
+        ds_c = new_study("drive_heldout3")
+        (ds_c / "run_manifest.json").write_text(json.dumps({"campaign_result": {"best": {"parameters": dict(x0), "fidelity": "coarse"}}}))
+        cl_mod.lockbox_init(ds_c, 1, test_cases=["t_a"], allowed_phases=["final"])
+
+        class _EvCrash(_EvR):
+            def stage(self, root, eid, prm, fidelity, roles=("train",)):
+                raise FileNotFoundError("test mesh not on scratch yet")
+        raises(lambda: final_eval(ds_c, cq_g, _EvCrash(planted_quadratic), **hooks),
+               "a crashing stager is a clean refusal (TuningError), not a traceback")
+        fc = final_eval(ds_c, cq_g, _EvR(planted_quadratic), **hooks)
+        check(fc["status"] == "done" and len(json.loads((ds_c / "lockbox.json").read_text())["contacts"]) == 1,
+              "... and the retry reuses the contact")
         ds_a = td / "anchor_only"; (ds_a / "optimizer").mkdir(parents=True)
         cq_a = dict(cq, anchor=dict(cq.get("anchor") or {}, expected=planted_quadratic(x0), tol_frac=0.02, fidelity="coarse"))
         ra = anchor_check(ds_a, cq_a, _Ev(planted_quadratic), **hooks)
