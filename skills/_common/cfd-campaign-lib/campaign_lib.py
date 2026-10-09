@@ -1450,12 +1450,24 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
         im = inputs.get("mesh") if isinstance(inputs.get("mesh"), dict) else {}
         if isinstance(mesh_.get("cases"), dict) and mesh_.get("cases"):
             ic = im.get("cases") if isinstance(im.get("cases"), dict) else {}
-            if (im.get("production"), im.get("finer")) != ("production", "finer") or set(ic) != set(mesh_["cases"]) \
-                    or not all(isinstance(v, dict) and isinstance(v.get("change_pct"), dict) and v["change_pct"] for v in ic.values()):
+
+            def _studied(blk):            # the case's own study recorded a mesh finer than its production mesh
+                lv = sorted((l for l in (blk.get("levels") or []) if isinstance(l, dict) and l.get("name")
+                             and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
+                nm = [str(l["name"]) for l in lv]
+                return str(blk.get("production")) in nm and nm.index(str(blk.get("production"))) < len(nm) - 1
+            studied = {c for c, b in mesh_["cases"].items() if isinstance(b, dict) and _studied(b)}
+            ok = (im.get("production") == "production" and set(ic) == set(mesh_["cases"])
+                  and ((im.get("finer") == "finer") if studied else not im.get("finer"))
+                  and all(isinstance(v, dict) and v.get("production") for v in ic.values())
+                  and all(isinstance(ic[c].get("change_pct"), dict) and ic[c]["change_pct"] and ic[c].get("finer") for c in studied))
+            if not ok:
                 raise CampaignError("a design consult on a suite with settled meshes needs inputs.mesh = {\"production\": "
-                                    "\"production\", \"finer\": \"finer\", \"tolerance_pct\": <t>, \"cases\": {<case id>: "
-                                    "{\"production\": <mesh>, \"finer\": <mesh>, \"change_pct\": {<quantity>: <%>}}}} with "
-                                    f"every case of the manifest ({sorted(mesh_['cases'])}) — got {im or None}")
+                                    "\"production\", \"cases\": {<case id>: {\"production\": <mesh>, ...}}} with every case "
+                                    f"of the manifest ({sorted(mesh_['cases'])}); a case with its own refinement study "
+                                    f"({sorted(studied) or 'none here'}) also gives \"finer\": <mesh> and \"change_pct\": "
+                                    "{<quantity>: <%>}, and then the block has \"finer\": \"finer\" and \"tolerance_pct\"; a "
+                                    f"suite on trusted meshes has no finer mesh — got {im or None}")
         elif prod and str(im.get("production")) != str(prod):
             raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
@@ -3984,7 +3996,9 @@ def _selftest():
         check("... and accepted with the production mesh named", (root / "handoffs" / "h-003.request.json").is_file())
         (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c"}}}}))
         check("a suite's design consult is refused without inputs.mesh", raises(lambda: _req("h-004")))
-        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c"}, "b": {"production": "c"}}}}))
+        _lvs = [{"name": "c", "cells": 9800, "qoi": {"J": 1.0}}, {"name": "f", "cells": 20000, "qoi": {"J": 1.0}}]
+        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c", "levels": _lvs},
+                                                                              "b": {"production": "c", "levels": _lvs}}}}))
         _sm = {"production": "production", "finer": "finer", "tolerance_pct": 2,
                "cases": {"a": {"production": "c", "finer": "f", "change_pct": {"J": 0.5}}}}
         check("a suite's design consult is refused when a case is missing from inputs.mesh.cases",
@@ -3994,6 +4008,14 @@ def _selftest():
         _sm["cases"]["b"] = {"production": "c", "finer": "f", "change_pct": {"J": 0.8}}
         _req("h-005", inp={**inputs, "mesh": _sm})
         check("... and accepted in the suite shape", (root / "handoffs" / "h-005.request.json").is_file())
+        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {
+            "a": {"production": "m_a", "provenance": "trusted-acquired"}, "b": {"production": "m_b", "provenance": "trusted-acquired"}}}}))
+        _tm = {"production": "production", "cases": {"a": {"production": "m_a"}, "b": {"production": "m_b"}}}
+        _req("h-006", inp={**inputs, "mesh": _tm})
+        check("a suite on trusted meshes consults with no finer mesh and no mesh-change numbers (none exist)",
+              (root / "handoffs" / "h-006.request.json").is_file())
+        check("... but not claiming a finer mesh it does not have",
+              raises(lambda: _req("h-007", inp={**inputs, "mesh": dict(_tm, finer="finer")})))
         (root / "run_manifest.json").unlink()
         check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
         check("a NEEDS_INFO response must list what is missing",

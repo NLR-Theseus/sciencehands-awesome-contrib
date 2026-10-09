@@ -1198,13 +1198,17 @@ def _finer_mesh(root, production):
         mesh = (json.loads((Path(root) / "run_manifest.json").read_text()).get("mesh") or {})
     except Exception:                     # noqa: BLE001
         return None
+    def finer_of(blk, prod):
+        lv = sorted((l for l in (blk.get("levels") or []) if isinstance(l, dict) and l.get("name")
+                     and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
+        names = [str(l["name"]) for l in lv]
+        return names[names.index(prod) + 1] if prod in names and names.index(prod) < len(names) - 1 else None
     if isinstance(mesh.get("cases"), dict) and mesh.get("cases"):
-        return "finer"                    # a suite: every case on its own finer mesh, one evaluation (cfd-evaluator-build 4b)
-    lv = sorted((l for l in (mesh.get("levels") or []) if isinstance(l, dict) and l.get("name")
-                 and isinstance(l.get("cells"), (int, float)) and l["cells"] > 0), key=lambda l: l["cells"])
-    names = [str(l["name"]) for l in lv]
-    prod = str(mesh.get("production") or production or "")
-    return names[names.index(prod) + 1] if prod in names and names.index(prod) < len(names) - 1 else None
+        # a suite: every case on its own finer mesh in one evaluation (cfd-evaluator-build 4b) — when any case has one;
+        # a suite on trusted/provided meshes has none, so no final check
+        own = [finer_of(b, str(b.get("production") or "")) for b in mesh["cases"].values() if isinstance(b, dict)]
+        return "finer" if any(own) else None
+    return finer_of(mesh, str(mesh.get("production") or production or ""))
 
 
 def _next_step(contract, status, root=None):
@@ -2789,8 +2793,12 @@ def _selftest():
               "a suite contract searching and claiming at 'production' passes")
         c_s["optimizer"]["target_fidelity"] = "fine"
         check(mesh_fidelity_problem(c_s, req_s) is not None, "... and one claiming on another fidelity is refused")
-        (ds_u / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {}, "b": {}}}}))
+        _lv2 = [{"name": "c", "cells": 9800, "qoi": {"J": 1.0}}, {"name": "f", "cells": 20000, "qoi": {"J": 1.0}}]
+        (ds_u / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "c", "levels": _lv2},
+                                                                              "b": {"production": "m", "provenance": "trusted-acquired"}}}}))
         check(_finer_mesh(ds_u, "production") == "finer", "a suite's final check runs at the suite fidelity 'finer'")
+        (ds_u / "run_manifest.json").write_text(json.dumps({"mesh": {"cases": {"a": {"production": "m"}, "b": {"production": "m"}}}}))
+        check(_finer_mesh(ds_u, "production") is None, "... and a suite on trusted meshes (no finer mesh) has no final check")
 
         # the evaluator contract, the module form, and the driver's batch script
         class _NoRun:

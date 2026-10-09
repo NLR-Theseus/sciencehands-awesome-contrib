@@ -406,6 +406,27 @@ class MeshRule(unittest.TestCase):
         rows = self._gate("campaigncheck", man, db=db, name="sfin")[1]
         self.assertEqual(rows["MESHFINAL"][0], "PASS")                      # 0.12% < min(2%, 20%/10)
 
+    def test_suite_on_trusted_meshes(self):
+        # MIT closure: every case on a mesh from a trusted source — quality and y+ checked, no refinement study, so no
+        # finer mesh and no final check; one suite-level waiver stands for the spot-check of every case
+        tr = {"provenance": "trusted-acquired", "source": "the challenge's own meshes", "gate_meshcheck": "PASS",
+              "gate_yplus": "PASS", "production": "m"}
+        suite = {"cases": {"hill": tr, "duct": tr}}
+        rc, rows, out = self._depth(suite)
+        self.assertEqual((rows["MESHSPOT[hill]"][0], rows["MESHSPOT[duct]"][0]), ("FAIL", "FAIL"), out)   # calibrating: say why no spot-check
+        rc, rows, out = self._depth(dict(suite, spot_check_waived="the challenge scores on these meshes"))
+        self.assertEqual((rc, rows["MESHSPOT[hill]"][0], rows["MESHDEPTH[duct]"][0]), (0, "PASS", "PASS"), out)
+        rc, rows, out = self._depth({"cases": {"hill": dict(tr, gate_yplus="FAIL"), "duct": tr}, "spot_check_waived": "x"})
+        self.assertEqual(rows["MESHDEPTH[hill]"][0], "FAIL", out)            # every mesh is still checked
+        p = {"a": 1.1}
+        db = [{"eval_id": "anchor", "phase": "anchor", "generation": None, "fidelity": "production", "params": {"a": 1.0},
+               "objective": 1.0, "feasible": True},
+              {"eval_id": "gen00_01", "phase": "optimize", "generation": 0, "fidelity": "production", "params": p, "objective": 0.8, "feasible": True}]
+        man = {"plan": {"campaign": dict(self.CAMP, optimizer={"screen_fidelity": "production", "target_fidelity": "production"})},
+               "mesh": suite, "campaign_result": {"best": {"fidelity": "production", "objective": 0.8, "parameters": p}, "results_db": "results_db.jsonl"}}
+        rows = self._gate("campaigncheck", man, db=db, name="trs")[1]
+        self.assertEqual(rows["MESHFINAL"][0], "N/A")                       # no finer mesh exists: nothing to run
+
     def test_handoffseq_unknown_answered_request_and_odd_contract(self):
         d = self.td / "hu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
         (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))

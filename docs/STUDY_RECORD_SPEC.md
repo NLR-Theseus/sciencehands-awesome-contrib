@@ -398,9 +398,9 @@ for an active session on `tracking_issue`; if none exists within one turn, it as
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
 the finer mesh, the change per tracked quantity keyed by the names in `mesh_plan.tracked_quantities`, the
-tolerance). For a suite (`mesh.cases`), `inputs.mesh` is `{"production": "production", "finer": "finer",
-"tolerance_pct": t, "cases": {<case id>: {"production": <mesh>, "finer": <mesh>, "change_pct": {...}}}}` with every
-case. `campaign_lib.py handoff-request` refuses a design consult without that block when the manifest's mesh is
+tolerance). For a suite (`mesh.cases`), `inputs.mesh` is `{"production": "production", "cases": {<case id>:
+{"production": <mesh>}}}` with every case; a case with its own refinement study adds `"finer"` and `"change_pct"`,
+and then the block has `"finer": "finer"` and `"tolerance_pct"` (a suite on trusted meshes has no finer mesh). `campaign_lib.py handoff-request` refuses a design consult without that block when the manifest's mesh is
 settled (gate row HANDOFFSEQ checks the same). `tuning_lib.py contract-check --baseline <request>` refuses an
 `objective.quantity` the mesh study did not track (single mesh), a target fidelity other than the production mesh,
 a search on the finer mesh, and any other search fidelity without `optimizer.fidelity_reason`. Baseline keys are `objective_<fidelity name>`

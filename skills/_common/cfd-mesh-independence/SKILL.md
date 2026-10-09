@@ -99,10 +99,14 @@ The whole study is ONE delegation, state MESH_SETTLED, before the baseline is de
 array and wait for it in the delegation (bounded wait). If production is not the mesh VALIDATE used, point
 `models.<m>.case_dir` at the production case and re-run `gate.sh case` / `qoicheck` there. **A suite** (several flows,
 each with its own mesh) records one block per flow: `"mesh": {"cases": {"<case id>": {<a block as above>}, ...}}`;
-`gate.sh meshdepth` checks each case on its own. The suite's two fidelities are named `production` (every case on
-its production mesh) and `finer` (every case on its finer mesh: the final check), in the contract and results_db.
-A suite's design consult carries `inputs.mesh` = `{"production": "production", "finer": "finer", "tolerance_pct": t,
-"cases": {<case id>: {"production": <mesh>, "finer": <mesh>, "change_pct": {<quantity>: <%>}}}}`, every case listed.
+`gate.sh meshdepth` checks each case on its own: every mesh gets quality and y+; only a case NOT on a trusted
+mesh runs the refinement study. The suite's fidelities are named `production` (every case on its production mesh)
+and, when any case has its own study, `finer` (those cases on their finer mesh: the final check), in the contract
+and results_db. A suite on trusted meshes (e.g. the MIT closure sets) has no finer mesh and no final check; when a
+calibration needs no finer spot-check, one `"spot_check_waived": "<why>"` beside `cases` covers every case.
+A suite's design consult carries `inputs.mesh` = `{"production": "production", "cases": {<case id>: {"production":
+<mesh>}}}`, every case listed; a case with its own study adds `"finer": <mesh>, "change_pct": {<quantity>: <%>}`,
+and then the block has `"finer": "finer", "tolerance_pct": t`.
 
 Gate rows: `gate.sh meshdepth` → MESHDEPTH (depth matches provenance), MESHRATIO, MESHTOL, MESHQTY, MESHPROD,
 MESHSPOT (trusted mesh); `gate.sh plancheck` → MESHFID (the campaign searches and claims on the production mesh);

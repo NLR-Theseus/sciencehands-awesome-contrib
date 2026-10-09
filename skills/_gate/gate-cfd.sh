@@ -914,9 +914,17 @@ else:
     _lv=sorted([l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
     _ln=[str(l["name"]) for l in _lv]
     _suite=isinstance(_mesh.get("cases"),dict) and bool(_mesh.get("cases"))
+    def _has_finer(blk):   # a case whose own study recorded a mesh finer than its production mesh
+        if not isinstance(blk,dict): return False
+        lv_=sorted([l for l in (blk.get("levels") or []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
+        nm_=[str(l["name"]) for l in lv_]; pr_=str(blk.get("production") or "")
+        return pr_ in nm_ and nm_.index(pr_)<len(nm_)-1
+    _sfin=[c for c,b in _mesh.get("cases").items() if _has_finer(b)] if _suite else []
     if _suite:
         _mprod="production"; _ln=["production","finer"]   # a suite's two fidelities (cfd-evaluator-build 4b)
-    if not _suite and (not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1):
+    if _suite and not _sfin:
+        print("MESHFINAL|N/A|a suite on trusted/provided meshes: no case has a mesh finer than its production mesh, so there is no final check")
+    elif not _suite and (not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1):
         print("MESHFINAL|N/A|no mesh finer than mesh.production recorded — nothing to run the final result on")
     else:
         _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
@@ -2729,7 +2737,10 @@ CASES = MESH.get("cases") if isinstance(MESH.get("cases"), dict) and MESH.get("c
 if CASES:   # a suite: one block per case; the suite's aggregate objective is not a per-case quantity
     if len(CASES) < 2 or any(MESH.get(k) not in (None, "", []) for k in ("levels", "production", "provenance")):
         print("MESHDEPTH\tFAIL\ta suite records its meshes ONLY under mesh.cases, with two or more cases (one case: use the top-level block) — mixing the two leaves the checks ambiguous")
+    _sw = str(MESH.get("spot_check_waived") or "").strip()   # one reason for every case (e.g. the challenge scores on its own meshes)
     for cid, blk in CASES.items():
+        if _sw and isinstance(blk, dict) and not str(blk.get("spot_check_waived") or "").strip():
+            blk = dict(blk, spot_check_waived="suite: " + _sw)
         own = _d(blk).get("tracked_quantities")
         own = [own] if isinstance(own, str) else (own if isinstance(own, list) else [])
         own = [str(q) for q in own if isinstance(q, str) and q.strip() and not is_placeholder(q)]
