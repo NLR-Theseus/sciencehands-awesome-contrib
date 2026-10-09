@@ -724,7 +724,9 @@ def save_state(state, path):
         pickle.dump(state, f, protocol=pickle.HIGHEST_PROTOCOL)
     os.replace(tmp, p)
     side = _sidecar_path(p)
-    side.write_text(json.dumps(state_summary(state), indent=2, sort_keys=True) + "\n")
+    stmp = side.with_name(side.name + ".tmp")
+    stmp.write_text(json.dumps(state_summary(state), indent=2, sort_keys=True) + "\n")
+    os.replace(stmp, side)
     return {"state": str(p), "sidecar": str(side)}
 
 
@@ -739,13 +741,18 @@ def load_state(path):
     if state.get("schema") != SCHEMA_VERSION or "es" not in state:
         raise TuningError(f"{p} is not a tuning_lib CMA-ES state")
     side = _sidecar_path(p)
-    if side.is_file():
-        meta = json.loads(side.read_text())
-        if meta.get("generation") != state["generation"]:
-            raise TuningError(f"sidecar {side} says generation {meta.get('generation')} but pickle says "
-                              f"{state['generation']}; the pair is inconsistent")
-    else:
-        sys.stderr.write(f"[tuning_lib] warning: sidecar {side} missing\n")
+    try:
+        meta = json.loads(side.read_text()) if side.is_file() else None
+    except Exception:                     # noqa: BLE001 - a truncated sidecar is rewritten below
+        meta = "unreadable"
+    if meta is None or meta == "unreadable" or meta.get("generation") != state["generation"]:
+        # the pickle is written first and IS the state; a missing, truncated or lagging sidecar (an interrupt between
+        # the two writes) is regenerated from it instead of wedging the study
+        sys.stderr.write(f"[tuning_lib] warning: sidecar {side} "
+                         f"{'missing' if meta is None else 'unreadable' if meta == 'unreadable' else 'lags the pickle'}; rewritten\n")
+        stmp = side.with_name(side.name + ".tmp")
+        stmp.write_text(json.dumps(state_summary(state), indent=2, sort_keys=True) + "\n")
+        os.replace(stmp, side)
     if state.get("library_version") != __version__:
         sys.stderr.write(f"[tuning_lib] warning: state written by tuning_lib {state.get('library_version')}, "
                          f"this is {__version__}\n")
@@ -1151,6 +1158,12 @@ def init_state(contract, rows, *, verdict=None, array_width=None, x0="db_best"):
     return state
 
 
+def _stop_text(sc):
+    """'<rule>: <reason>' once — the reason of a fired rule often starts with its id already."""
+    rid, why = str(sc.get("rule_id") or ""), str(sc.get("reason") or "")
+    return why if why.startswith(rid + ":") else f"{rid}: {why}"
+
+
 def tell_and_stop(state, rows, contract=None, baseline=None, array_width=None):
     """cmaes_tell, then the contract's stop rules: a stall restarts the strategy, a stop is written into the state.
     Returns the stop_check result, or None without a contract."""
@@ -1162,7 +1175,7 @@ def tell_and_stop(state, rows, contract=None, baseline=None, array_width=None):
         cmaes_restart(state, array_width)
         sc["restart_applied"] = state["restarts"][-1]
     elif sc["stop"]:
-        state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+        state["stop_reason"] = _stop_text(sc)
     return sc
 
 
@@ -1232,28 +1245,37 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
     opt = c["optimizer"]
     sf = opt.get("screen_fidelity")
     tf = opt.get("target_fidelity") or (c.get("confirmation") or {}).get("fidelity")
-    # the design that runs must be the reviewed one (spec §3.1 design review): a stale or unclosed review stops here
-    dr_status, dr_detail = (cl.design_review_problems(root) if hasattr(cl, "design_review_problems") else ("WARN", "not checked"))
-    if dr_status == "FAIL":
-        raise TuningError(f"design review: {dr_detail} — re-run the judge's design review on the current contract first")
     out = root / DRIVE_REPORT
     lock = _take_lock(root / DRIVE_LOCK, deadline_s)   # one driver per study; refused BEFORE touching its report
     report = {"schema": SCHEMA_VERSION, "producer": "tuning_lib.drive", "library_version": __version__,
               "started_at": _now(), "status": "running", "study_root": str(root), "state": str(sp), "db": str(db),
-              "design_review": {"status": dr_status, "detail": dr_detail},
-              "generations": [], "confirmations": [], "pending_job": None, "stop": None}
-    _write_report(out, report)            # a crash below can never leave the PREVIOUS call's report looking current
+              "generations": [], "confirmations": [], "caught_up": [], "pending_job": None, "stop": None}
     import signal as _signal
-    try:                                  # the scheduler's SIGTERM at the wall time becomes a recorded error
-        _prev_term = _signal.signal(_signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit("SIGTERM (wall time or scancel)")))
-    except ValueError:                    # not the main thread
-        _prev_term = None
+    _prev_term = None
     try:
+        try:                              # the scheduler's SIGTERM at the wall time becomes a recorded error
+            _prev_term = _signal.signal(_signal.SIGTERM, _sigterm_to_exit)
+        except ValueError:                # not the main thread
+            _prev_term = None
+        _write_report(out, report)        # from here on, a failure can never leave the PREVIOUS report looking current
+        # the design that runs must be the reviewed one (spec §3.1): a stale or unclosed review stops here
+        cpath = contract if isinstance(contract, (str, Path)) else None
+        dr_status, dr_detail = (cl.design_review_problems(root, contract_path=cpath)
+                                if hasattr(cl, "design_review_problems") else ("WARN", "not checked"))
+        report["design_review"] = {"status": dr_status, "detail": dr_detail}
+        if dr_status == "FAIL":
+            raise TuningError(f"design review: {dr_detail} — re-run the judge's design review on the current contract first")
         return _drive_loop(root, c, ev, cl, sp, db, read, report, out, baseline=baseline, verdict=verdict,
                            array_width=array_width, max_generations=max_generations, deadline_s=deadline_s,
                            producer=producer, hooks=hooks, clock=clock, t0=t0, sf=sf, tf=tf)
     except BaseException as e:            # noqa: BLE001 - recorded, then re-raised unchanged
+        try:                              # a second SIGTERM must not interrupt the error report
+            _signal.signal(_signal.SIGTERM, _signal.SIG_IGN)
+        except ValueError:
+            pass
+        ck = (cl.checkpoint_read(root) or {}) if hasattr(cl, "checkpoint_read") else {}
         report.update({"status": "error", "ended_at": _now(), "error": f"{type(e).__name__}: {e}"[:2000],
+                       "pending_job": ck.get("job_id") if ck.get("status") == "submitted" else report.get("pending_job"),
                        "next": "read the error; fix it; drive again (the state and the checkpoint resume)"})
         try:
             _write_report(out, report)
@@ -1262,37 +1284,79 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
         raise
     finally:
         if _prev_term is not None:
-            _signal.signal(_signal.SIGTERM, _prev_term)
-        try:
-            lock.unlink()
-        except FileNotFoundError:
-            pass
+            try:
+                _signal.signal(_signal.SIGTERM, _prev_term)
+            except ValueError:
+                pass
+        _release_lock(lock)
+
+
+def _sigterm_to_exit(*_):
+    raise SystemExit("SIGTERM (wall time or scancel)")
 
 
 DRIVE_LOCK = "optimizer/drive.lock"
 
 
-def _take_lock(path, deadline_s):
-    """optimizer/drive.lock: one driver per study. A lock is honoured until its expires_at (the holder's deadline plus
-    15 minutes, or 12 hours without a deadline), so a driver killed without cleanup blocks the study only that long."""
+def _job_alive(job_id):
+    """Is Slurm job `job_id` still queued or running? True when it cannot be told (no squeue): the safe answer."""
+    if not job_id:
+        return True
+    try:
+        r = subprocess.run(["squeue", "-h", "-j", str(job_id), "-o", "%T"], capture_output=True, text=True, timeout=30)
+    except Exception:                     # noqa: BLE001 - no scheduler here
+        return True
+    if r.returncode != 0 and "Invalid job id" not in (r.stderr or ""):
+        return True
+    return bool(r.stdout.strip())
+
+
+def _take_lock(path, deadline_s, *, alive_fn=None):
+    """optimizer/drive.lock: one driver per study, created atomically (O_EXCL) with a token only its holder removes.
+    A held lock is stale, and taken over, when its expires_at has passed (the holder's deadline + 15 minutes, 12 hours
+    without one), when it is unreadable, or when its holder's Slurm job has left the queue (a driver killed by the
+    scheduler, the OOM killer or a node failure). Returns (path, token)."""
     import socket
     import time as _t
-    now = _t.time()
-    if path.is_file():
-        try:
-            held = json.loads(path.read_text())
-        except Exception:                 # noqa: BLE001 - an unreadable lock is a stale lock
-            held = {}
-        if float(held.get("expires_at") or 0) > now:
-            raise TuningError(f"another driver holds this study (job {held.get('job_id')}, host {held.get('host')}, started "
-                              f"{held.get('started_at')}) until {_dt.datetime.fromtimestamp(float(held['expires_at']), _dt.timezone.utc):%Y-%m-%dT%H:%MZ}; "
-                              "wait for it to finish (its report is optimizer/drive_report.json). If it is certainly dead, delete "
-                              f"{path}")
+    import uuid
+    alive = alive_fn or _job_alive
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"job_id": os.environ.get("SLURM_JOB_ID"), "host": socket.gethostname(), "pid": os.getpid(),
-                                "started_at": _now(),
-                                "expires_at": now + (float(deadline_s) + 900 if deadline_s is not None else 12 * 3600)}))
-    return path
+    token = uuid.uuid4().hex
+    doc = {"token": token, "job_id": os.environ.get("SLURM_JOB_ID"), "host": socket.gethostname(), "pid": os.getpid(),
+           "started_at": _now(), "expires_at": _t.time() + (float(deadline_s) + 900 if deadline_s is not None else 12 * 3600)}
+    for _ in range(2):
+        try:
+            fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            try:
+                held = json.loads(path.read_text())
+                exp = float(held.get("expires_at"))
+            except Exception:             # noqa: BLE001 - an unreadable lock is a stale lock
+                held, exp = {}, 0.0
+            if exp > _t.time() and alive(held.get("job_id")):
+                raise TuningError(f"another driver holds this study (job {held.get('job_id')}, host {held.get('host')}, "
+                                  f"started {held.get('started_at')}) until "
+                                  f"{_dt.datetime.fromtimestamp(exp, _dt.timezone.utc):%Y-%m-%dT%H:%MZ}; wait for it (its "
+                                  f"report is optimizer/drive_report.json). If it is certainly dead, delete {path}") from None
+            try:
+                path.unlink()             # stale: take it over
+            except FileNotFoundError:
+                pass
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(doc))
+        return (path, token)
+    raise TuningError(f"could not take {path}: another driver took it at the same moment")
+
+
+def _release_lock(lock):
+    """Remove the lock only if it is still ours (a holder that outlived its expiry must not delete its successor's)."""
+    path, token = lock
+    try:
+        if json.loads(path.read_text()).get("token") == token:
+            path.unlink()
+    except (FileNotFoundError, ValueError):
+        pass
 
 
 def _write_report(path, doc):
@@ -1314,13 +1378,25 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
     for h in state["history"]:
         if not cl.phase_result_path(root, f"optimize_gen{int(h['generation']):02d}").is_file():
             cl.record_phase_from_db(root, "optimize", generation=h["generation"], producer=producer, contract=c)
-    if any(r.get("phase") == "confirm_periodic" for r in read()) and not cl.phase_result_path(root, "confirm_periodic").is_file():
-        cl.record_phase_from_db(root, "confirm_periodic", producer=producer, contract=c)
+            report["caught_up"].append(f"optimize_gen{int(h['generation']):02d}")
+    n_conf = sum(1 for r in read() if r.get("phase") == "confirm_periodic")
+    if n_conf:                            # the confirm_periodic file is shared: it must cover EVERY confirmation's rows
+        cpf = cl.phase_result_path(root, "confirm_periodic")
+        try:
+            have = json.loads(cpf.read_text()).get("n_rows") if cpf.is_file() else None
+        except Exception:                 # noqa: BLE001 - an unreadable file is rewritten
+            have = None
+        if have != n_conf:
+            cl.record_phase_from_db(root, "confirm_periodic", producer=producer, contract=c)
+            report["caught_up"].append("confirm_periodic")
     last = None
     if not state.get("stop_reason") and not state["pending"]:
+        # only a TARGET already met by existing rows (a screen point, a confirmation's rows) stops a call before it asks;
+        # budget, stall and feasibility rules are about generations and are evaluated after each tell
         sc0 = stop_check(c, read(), state=state, baseline=baseline)
-        if sc0["stop"]:
-            state["stop_reason"] = f"{sc0['rule_id']}: {sc0['reason']}"
+        types = {r.get("id"): r.get("type") for r in c.get("stop_rules") or []}
+        if sc0["stop"] and types.get(sc0.get("rule_id")) == "target_met":
+            state["stop_reason"] = _stop_text(sc0)
             save_state(state, sp)
             last = sc0
     prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
@@ -1352,7 +1428,7 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
                                                 "of": inc.get("eval_id"), "rows": [_row_summary(r) for r in res["rows"]]})
                 sc = stop_check(c, read(), state=state, baseline=baseline)   # a rule at the target fidelity may now hold
                 if sc["stop"]:
-                    state["stop_reason"] = f"{sc['rule_id']}: {sc['reason']}"
+                    state["stop_reason"] = _stop_text(sc)
                     save_state(state, sp)
                     last = sc
                 continue
@@ -1419,9 +1495,12 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
     if not todo and not any(r.get("phase") == phase for r in rows):
         # every point is already evaluated at this fidelity under another phase (e.g. a periodic confirmation of the
         # same incumbent): the number is known, so nothing is run and no empty phase file is written
+        reused = [r for r in rows if r.get("fidelity") == fidelity and any(_params_equal(p, r.get("params")) for p in picks)]
         return {"status": "done", "phase": phase, "fidelity": fidelity, "from_fidelity": src, "job_id": None,
-                "already_done": len(picks), "reused_from": sorted({r.get("phase") for r in rows if r.get("fidelity") == fidelity
-                                                                    and any(_params_equal(p, r.get("params")) for p in picks)}),
+                "already_done": len(picks), "reused_from": sorted({r.get("phase") for r in reused}),
+                "reused_eval_ids": [r.get("eval_id") for r in reused],
+                "phase_file": None, "note": f"nothing run: these points were already evaluated at {fidelity}; their rows "
+                                            f"and phase file ({sorted({r.get('phase') for r in reused})}) are the record",
                 "points": [{"params": p, "rows": [_row_summary(r) for r in rows
                                                   if r.get("fidelity") == fidelity and _params_equal(p, r.get("params"))]}
                            for p in picks],
@@ -1446,6 +1525,93 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
             "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
 
 
+def mesh_name_problem(contract, request):
+    """The optimized quantity must be one the mesh study tracked, by the same name: the requester's
+    inputs.mesh.change_pct keys (cfd-mesh-independence). None when the request carries no mesh study."""
+    if not isinstance(request, dict):
+        return None
+    cp = ((request.get("inputs") or {}).get("mesh") or {}).get("change_pct")
+    if not isinstance(cp, dict) or not cp:
+        return None
+    q = ((contract or {}).get("objective") or {}).get("quantity")
+    if q not in cp:
+        return (f"objective.quantity {q!r} is not a quantity the mesh study tracked {sorted(cp)} — name (and define) the "
+                "objective exactly as the requester's mesh study did, or the mesh independence shown is not for it")
+    return None
+
+
+def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None, producer="cfd_worker", deadline_s=None,
+               submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60):
+    """Run a fixed list of points (e.g. the screen from `tuning_lib.py screen`) as ONE array, resumably: points whose
+    eval_id is already in the results DB are skipped, a submitted array is waited on, and phases/<phase>_result.json is
+    written once every point has a row. `design` is that JSON (a dict with "cases") or the list itself. Call it again
+    (e.g. with deadline_s=240 from a login-node command) until status is "done"."""
+    cl = _cl_required("run_design")
+    root = Path(study_root)
+    c = validate_contract(contract)
+    ev = load_evaluator(evaluator)
+    cases = design.get("cases") if isinstance(design, dict) else design
+    if isinstance(design, (str, Path)):
+        d = _load_json(design)
+        cases = d.get("cases") if isinstance(d, dict) else d
+    if not isinstance(cases, list) or not cases:
+        raise TuningError("design has no cases")
+    fid = fidelity or (c.get("screen") or {}).get("fidelity")
+    db = root / "results_db.jsonl"
+    have = {r.get("eval_id") for r in (db_rows(db) if db.is_file() else [])}
+    todo = [x for x in cases if x.get("eval_id") not in have]
+    other = sorted({x.get("phase") for x in todo if x.get("phase") and x.get("phase") != phase})
+    if other:
+        raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first (the anchor is the "
+                          "evaluator-build anchor check), then this phase")
+    job = None
+    if todo:
+        res = _run_batch(cl, root, ev, generation=None, candidates=[(x["eval_id"], dict(x["params"])) for x in todo],
+                         fidelity=fid, phase=phase, key=f"{phase}@design", job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_{phase}",
+                         deadline_s=deadline_s, hooks={"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn,
+                                                       "interval_s": interval_s})
+        if res["status"] == "pending":
+            return {"status": "pending", "job_id": res["job_id"], "phase": phase, "n_todo": len(todo)}
+        job = res["job_id"]
+    cl.record_phase_from_db(root, phase, producer=producer, contract=c)
+    rows = [r for r in db_rows(db) if r.get("phase") == phase]
+    return {"status": "done", "phase": phase, "fidelity": fid, "job_id": job, "n_rows": len(rows),
+            "n_feasible": sum(1 for r in rows if _is_feasible(r)), "skipped_existing": len(cases) - len(todo),
+            "incumbent": _row_summary(incumbent(db_rows(db), fid))}
+
+
+def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
+    """Write the manifest's campaign_result from the files, never by hand: best = incumbent(results_db,
+    target_fidelity) with its parameters, stop_reason from the optimizer state (or the driver report), generations
+    (best objective and failure rate of each, from the state history) and the DB path. Keys already there that this
+    does not compute (anchor_result, test_evaluations, bounds_decision, plot) are kept. Returns the block."""
+    root = Path(study_root)
+    c = validate_contract(contract)
+    mp = Path(manifest) if Path(manifest).is_absolute() else root / manifest
+    man = json.loads(mp.read_text()) if mp.is_file() else {}
+    rows = db_rows(root / "results_db.jsonl")
+    tf = c["optimizer"].get("target_fidelity")
+    inc = incumbent(rows, tf)
+    if inc is None:
+        raise TuningError(f"no feasible results_db row at the target fidelity {tf!r}: nothing to report as best")
+    sp = root / DRIVE_STATE
+    state = load_state(sp) if sp.is_file() else None
+    rep = json.loads((root / DRIVE_REPORT).read_text()) if (root / DRIVE_REPORT).is_file() else {}
+    stop = (state or {}).get("stop_reason") or ((rep.get("stop") or {}).get("reason"))
+    gens = [{"generation": h["generation"], "objective": h.get("gen_best_obj"),
+             "failure_rate": round(1.0 - float(h.get("feasibility_rate") or 0.0), 6)} for h in (state or {}).get("history", [])]
+    block = dict(man.get("campaign_result") or {})
+    block.update({"best": {"eval_id": inc["eval_id"], "fidelity": tf, "objective": inc["objective"],
+                           "parameters": dict(inc.get("params") or {})},
+                  "stop_reason": stop, "generations": gens, "results_db": "results_db.jsonl",
+                  "written_by": "tuning_lib.campaign_result", "written_at": _now()})
+    man["campaign_result"] = block
+    tmp = mp.with_name(mp.name + ".tmp")
+    tmp.write_text(json.dumps(man, indent=2) + "\n")
+    os.replace(tmp, mp)
+    return block
+
+
 def _minutes(time_limit):
     """Whole minutes in a Slurm time limit, by Slurm's own grammar: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S."""
     t = str(time_limit).strip()
@@ -1468,14 +1634,18 @@ def drive_script(path, study_root, *, site, time_limit, drive_args=(), python="p
                  job_name="sh_drive", lib=None):
     """Write the ONE batch script that runs `tuning_lib.py drive` for a stretch. One task and no MPI: the driver only
     stages, submits each generation's array, waits and does the arithmetic. Its deadline is the wall time minus 10
-    minutes, so optimizer/drive_report.json is written before the scheduler stops the job."""
+    minutes (half of it for a short limit), so optimizer/drive_report.json is written before the scheduler stops the
+    job. `drive_args` is a list of separate arguments, each quoted as one."""
     import shlex
     cl = _campaign_lib()
     if cl is None:
         raise TuningError("drive_script needs campaign_lib next to tuning_lib")
     if isinstance(site, dict) and isinstance(site.get("plan"), dict):
         site = site["plan"].get("environment") or {}
-    deadline = max(5, _minutes(time_limit) - 10)
+    mins = _minutes(time_limit)
+    if mins < 2:
+        raise TuningError(f"time limit {time_limit!r} is too short for a driver job")
+    deadline = mins - 10 if mins > 20 else max(1, mins // 2)    # always ends before the scheduler's kill
     root = Path(study_root).resolve()
     lines = ["#!/usr/bin/env bash"]
     lines += cl.sbatch_directives(site, job_name=job_name, ntasks=1, time_limit=time_limit,
@@ -1590,6 +1760,10 @@ def _cli_bounds(a):
 
 def _cli_contract_check(a):
     doc = validate_contract(a.contract, baseline=_load_baseline(a.baseline))
+    if a.baseline:
+        prob = mesh_name_problem(doc, _load_json(a.baseline))
+        if prob:
+            raise TuningError(prob)
     _emit({"ok": True, "contract": str(a.contract), "parameters": list(doc["parameters"]),
            "stop_rules": [r["id"] for r in doc["stop_rules"]], "basis_checked": a.baseline is not None})
 
@@ -1660,6 +1834,17 @@ def main(argv=None):
         _emit(drive_script(_rel(a, a.out), a.study_root, site=_load_json(_rel(a, a.site)), time_limit=a.time, drive_args=args,
                            python=a.python, env_lines=a.env_line))
     p.set_defaults(fn=_cli_drive_script)
+    p = sub.add_parser("run-points", help="run a fixed design (e.g. the screen) as one array, resumably; call again until done")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--design", required=True, help="the `screen` output JSON (cases) or a list of {eval_id, params}")
+    p.add_argument("--phase", default="screen"); p.add_argument("--fidelity"); p.add_argument("--deadline-min", type=float)
+    p.add_argument("--poll-s", type=float, default=60.0); p.add_argument("--producer", default="cfd_worker")
+    p.set_defaults(fn=lambda a: _emit(run_design(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), design=_rel(a, a.design),
+                                                 phase=a.phase, fidelity=a.fidelity, producer=a.producer, interval_s=a.poll_s,
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+    p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
+    p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest))))
     p = sub.add_parser("contract-check", help="validate a design.contract.json")
     p.add_argument("contract"); p.add_argument("--baseline"); p.set_defaults(fn=_cli_contract_check)
     a = ap.parse_args(argv)
@@ -2166,6 +2351,79 @@ def _selftest():
             main(["drive-script", str(ds_l), "--site", "run_manifest.json", "--time", "01:00:00", "--out", "optimizer/drive.sh",
                   "--contract", "contracts/design.contract.json", "--evaluator", "tools/evaluator.py"])
         check((ds_l / "optimizer" / "drive.sh").is_file(), "drive-script resolves --site and --out from the study root, whatever the cwd")
+
+        # ---- third review: the shared confirm_periodic file covers EVERY confirmation; only a target stops a call early
+        r_conf = [r for r in db_rows(ds_f / "results_db.jsonl") if r["phase"] == "confirm_periodic"][0]
+        db_append(ds_f / "results_db.jsonl", {**r_conf, "eval_id": "confirm_g04_00", "objective": r_conf["objective"] * 0.99})
+        rc3 = drive(ds_f, c_pc, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=0, **hooks)
+        check("confirm_periodic" in rc3["caught_up"] and json.loads((ds_f / "phases" / "confirm_periodic_result.json").read_text())["n_rows"] == 2,
+              "a confirm_periodic file that misses a later confirmation's row is rewritten (not only a missing file)")
+        ds_s = new_study("drive_s")
+        for i in range(3):
+            db_append(ds_s / "results_db.jsonl", {"eval_id": f"screen_{i}", "phase": "screen", "generation": None, "fidelity": "coarse",
+                                                  "params": x0, "objective": None, "feasible": False, "status": "failed"})
+        rs = drive(ds_s, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=1, **hooks)
+        check(rs["status"] == "stretch_done" and rs["generations_run"] == 1,
+              "a screen with many failed points does not stop the optimizer before generation 0 (only a met TARGET does)")
+        # the lock is atomic, owned by a token, and released only by its owner; a dead holder's lock is taken over
+        lp = td / "lk" / "drive.lock"
+        lk = _take_lock(lp, 60)
+        raises(lambda: _take_lock(lp, 60, alive_fn=lambda j: True), "a fresh lock whose holder is alive is refused")
+        lp.write_text(json.dumps({"token": "someone-else", "expires_at": 0}))
+        _release_lock(lk)
+        check(lp.is_file(), "a holder never removes a lock that is no longer its own")
+        lp.write_text(json.dumps({"token": "x", "job_id": "123", "expires_at": __import__("time").time() + 3600}))
+        lk2 = _take_lock(lp, 60, alive_fn=lambda j: False)
+        check(json.loads(lp.read_text())["token"] == lk2[1], "a fresh lock whose Slurm job has left the queue is taken over")
+        _release_lock(lk2)
+        check(not lp.exists(), "the owner's release removes its lock")
+        # a refusal after the lock leaves an error report, never the previous one
+        rep_l = json.loads((ds_l / DRIVE_REPORT).read_text())
+        check(rep_l["status"] == "error" and "design review" in rep_l["error"],
+              "a design-review refusal writes an error report (the previous report never looks current)")
+        # the state's summary file: a lagging or truncated sidecar is rewritten from the pickle, not a wedge
+        sp_ = ds_d / DRIVE_STATE
+        _sidecar_path(sp_).write_text('{"generation": 99}')
+        g_ok = load_state(sp_)["generation"]
+        check(json.loads(_sidecar_path(sp_).read_text())["generation"] == g_ok, "a lagging sidecar is rewritten from the pickle")
+        _sidecar_path(sp_).write_text('{"genera')
+        check(load_state(sp_)["generation"] == g_ok, "a truncated sidecar does not wedge the study")
+        check(drive_script(td / "optimizer" / "short.sh", td, site={}, time_limit="10")["deadline_min"] == 5,
+              "a short wall time still gets a deadline before the scheduler's kill")
+        raises(lambda: drive_script(td / "optimizer" / "short.sh", td, site={}, time_limit="1"), "a 1-minute driver job is refused")
+        check(fc_r["phase_file"] is None and fc_r["reused_eval_ids"] and "nothing run" in fc_r["note"],
+              "confirm reuse says plainly that no phase file is written and which rows hold the number")
+
+        # ---- walkthrough review: the screen as code, campaign_result from the files, the objective named as the mesh study
+        ds_r = new_study("drive_r")
+        des = screen_design(params, 2, 4, 20261002)              # anchor_nominal + Morris + LHS, anchor already in the DB
+        for x in des:
+            x["fidelity"] = "coarse"
+        jobs_before = jobs["submits"]
+        pend = run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": des}, phase="screen",
+                          submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)
+        check(pend["status"] == "pending" and jobs["submits"] == jobs_before + 1, "run_design submits the screen as ONE array and returns pending")
+        done = run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": des}, phase="screen",
+                          submit_fn=lambda s: (_ for _ in ()).throw(AssertionError("resubmitted")), poll_fn=f_poll, sleep_fn=lambda s: None)
+        scr = [r for r in db_rows(ds_r / "results_db.jsonl") if r["phase"] == "screen"]
+        check(done["status"] == "done" and len(scr) == len(des) - 1 and done["skipped_existing"] == 1
+              and (ds_r / "phases" / "screen_result.json").is_file(),
+              "the resumed call harvests the same job: every screen point is a DB row, the anchor already there is skipped, phase file written")
+        again = run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": des}, phase="screen", **hooks)
+        check(again["status"] == "done" and again["skipped_existing"] == len(des) and again["job_id"] is None,
+              "run_design is idempotent: a finished design runs nothing")
+        (ds / "run_manifest.json").write_text(json.dumps({"campaign_result": {"anchor_result": {"anchor_pass": True}}}))
+        cr = campaign_result(ds, cq)
+        inc_t = incumbent(db_rows(ds / "results_db.jsonl"), "fine")
+        man_r = json.loads((ds / "run_manifest.json").read_text())["campaign_result"]
+        check(cr["best"]["eval_id"] == inc_t["eval_id"] and cr["best"]["objective"] == inc_t["objective"]
+              and cr["stop_reason"].startswith("STOP-A") and len(cr["generations"]) == rep["generations_run"]
+              and all("failure_rate" in g for g in cr["generations"]) and man_r["anchor_result"] == {"anchor_pass": True},
+              "campaign_result writes best = incumbent at the target fidelity, the stop reason and the generations; keeps anchor_result")
+        req = {"inputs": {"baseline": base_q, "mesh": {"production": "coarse", "change_pct": {"J_rmse": 1.2}}}}
+        check(mesh_name_problem(cq, req) is not None and mesh_name_problem({"objective": {"quantity": "J_rmse"}}, req) is None
+              and mesh_name_problem(cq, {"inputs": {"baseline": base_q}}) is None,
+              "the objective must carry the name the mesh study tracked (checked when the request carries inputs.mesh)")
 
         # the evaluator contract, the module form, and the driver's batch script
         class _NoRun:

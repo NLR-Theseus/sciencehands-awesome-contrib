@@ -102,17 +102,18 @@ from the clock and appends the history entry; the example times below are illust
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
 | `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
 | `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
-| `BASELINE_DONE` | lead | every required case validated; baseline QoI and solve time measured | `phases/baseline_result.json` |
+| `MESH_SETTLED` | lead → cfd_worker, one delegation for the whole mesh study | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`) and `gate.sh meshdepth` all-PASS: ONE production mesh, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`) |
+| `BASELINE_DONE` | lead | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
 | `DESIGN_REVIEWED` | lead → cfd_judge (design review) | campaign planned | `verdicts/design_review.json` PASS on the current contract; REVISE → each finding to its `fix_owner`, then re-review |
-| `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
+| `SCREEN` | lead → cfd_worker: first the evaluator (`tools/evaluator.py` and its anchor check, `cfd-evaluator-build`), then the screen | the design reviewed | the anchor row, results_db rows (phase=screen, `tuning_lib.py run-points`), `phases/screen_result.json`, identifiability verdict |
 | `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
 | `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity when the search ran at a cheaper one (`phases/confirm_result.json`; an incumbent already confirmed there is reused, not re-run), AND the final check once on the mesh finer than production whenever `mesh.levels` has one (`phases/final_check_result.json`, gate row MESHFINAL); manifest `campaign_result` |
 | `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
-| `ANALYZE` | lead → cfd_analyst | results complete | `verdicts/analyst_verdict.json`, plot, reference checks |
+| `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's text report + `gate.sh render` tables), which the judge reviews |
 | `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
 | `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
 | `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
@@ -392,7 +393,11 @@ for an active session on `tracking_issue`; if none exists within one turn, it as
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
-the finer mesh, the change per tracked quantity, the tolerance). A consult requested before BASELINE_DONE is a gate
+the finer mesh, the change per tracked quantity keyed by the names in `mesh_plan.tracked_quantities`, the
+tolerance). `campaign_lib.py handoff-request` refuses a design consult without `inputs.mesh.production` when the
+manifest's mesh is settled (gate row HANDOFFSEQ checks the same), and `tuning_lib.py contract-check --baseline
+<request>` refuses an `objective.quantity` the mesh study did not track. Baseline keys are `objective_<fidelity name>`
+and `solve_s_<fidelity name>`, the fidelity names being the mesh level names. A consult requested before BASELINE_DONE is a gate
 failure (`HANDOFFSEQ`).
 
 ---
@@ -415,7 +420,7 @@ CAMPCONTRACT` against `plan.campaign`.
   "screen": {"method": "morris+lhs", "n_morris": 24, "n_lhs": 6, "fidelity": "coarse", "seed": 20261002,
              "identifiability": {"individual": "morris_mu_star", "joint": "hessian_active_set", "min_points_per_param": 5}},
   "optimizer": {"method": "cmaes", "popsize_rule": "max(4+3ln(n), 8) rounded to array width", "maxiter": 15,
-                "x0": "db_best", "screen_fidelity": "coarse", "target_fidelity": "fine", "batch": "one sbatch array per generation"},
+                "x0": "db_best", "screen_fidelity": "coarse", "target_fidelity": "coarse", "batch": "one sbatch array per generation"},
   "stop_rules": [
     {"id": "STOP-A", "type": "target_met", "fidelity": "coarse", "basis": "0.9 * baseline.objective_coarse", "threshold": 0.0024628},
     {"id": "STOP-B", "type": "budget", "max_generations": 15},
@@ -424,7 +429,7 @@ CAMPCONTRACT` against `plan.campaign`.
   ],
   "anchor": {"quantity": "Cf_RMSE", "fidelity": "coarse", "expected": 0.002736, "tol_frac": 0.02},
   "bounds_protocol": {"near_bound_frac": 0.08, "action": "report; widen and re-search only with a recorded bounds_decision"},
-  "confirmation": {"fidelity": "fine", "candidates": "db_best + up to 2 runners-up", "robustness": "two initial fields within 1%"},
+  "confirmation": {"fidelity": "fine", "candidates": "db_best", "purpose": "the final check, once, on the mesh finer than production"},
   "failure_policy": "report best-found as budget-limited; 3-hypothesis diagnosis; escalate only on repeated feasibility collapse",
   "library_calls": ["tuning_lib.screen_design", "tuning_lib.identifiability", "tuning_lib.cmaes_ask", "tuning_lib.cmaes_tell", "tuning_lib.stop_check", "tuning_lib.bound_report"]
 }
@@ -434,8 +439,9 @@ Fidelity rule (`cfd-mesh-independence`): the campaign searches and claims on the
 study passed, the contract is single-fidelity: `screen.fidelity`, `optimizer.screen_fidelity`,
 `optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names
 the finer mesh, where the final result is run once (`phase: "final_check"`). A cheaper screen fidelity is allowed
-only when it differs from the production mesh beyond the tolerance (`plancheck MESHFID`). The example above is
-#208's design; its meshes agreed within 1.2%, so under this rule it would be single-fidelity on `coarse`.
+only when it differs from the production mesh beyond the tolerance, or, for a fidelity that is not a mesh level (a
+short run), with `optimizer.fidelity_reason` recorded (`plancheck MESHFID`). The example above is single-fidelity on
+`coarse`, the production mesh of a study whose two meshes agreed within 1.2%.
 
 Rules: every `stop_rules[].threshold` of type `target_met` carries `fidelity` and `basis`; the gate recomputes
 `basis` from `baseline` in the handoff request and fails a mismatch above 1 %. `grounding` ∈ {`cited`, `assumed`};
@@ -505,9 +511,9 @@ applies and the table above is the effective behaviour.
 
 | Shape | Path through the states |
 |---|---|
-| 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → BASELINE_DONE → ANALYZE → JUDGE → POST |
-| 4 | … → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → DESIGN_REVIEWED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
-| 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → BASELINE_DONE → consult/campaign as 4 over the suite |
+| 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → MESH_SETTLED → BASELINE_DONE → ANALYZE → JUDGE → POST |
+| 4 | … → MESH_SETTLED → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → DESIGN_REVIEWED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
+| 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → MESH_SETTLED (supplied meshes: quality, y+, spot-check or waiver) → BASELINE_DONE → consult/campaign as 4 over the suite |
 | 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → BASELINE_DONE → as 2 |
 | 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |
 

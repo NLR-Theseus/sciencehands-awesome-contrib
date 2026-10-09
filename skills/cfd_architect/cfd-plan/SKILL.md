@@ -125,7 +125,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "iteration_budget": "~3000-5000",
      "mesh_plan": {"source_class": "supplied | trusted | recreated-from-literature | built",
                    "refinement_study": true, "ratio_per_direction": 1.4, "tolerance_pct": 2.0,
-                   "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],
+                   "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],   // binding NAMES: the mesh
+                   // levels' qoi keys and, for the optimized one, the contract's objective.quantity and its definition
                    "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh"},
      "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited

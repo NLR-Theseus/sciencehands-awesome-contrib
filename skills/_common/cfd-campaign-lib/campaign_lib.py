@@ -707,7 +707,7 @@ import re
 
 DB_ROW_KEYS = ("eval_id", "phase", "generation", "fidelity", "params", "objective",
                "feasible", "status", "job_id", "wall_s", "case_dir", "ts")
-STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "BASELINE_DONE",
+STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "MESH_SETTLED", "BASELINE_DONE",
           "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "DESIGN_REVIEWED", "SCREEN", "OPTIMIZE",
           "CONFIRM", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
           "NEEDS_INFO", "DONE")
@@ -1443,6 +1443,13 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
         if not phase_result_path(study_root, "baseline").is_file():
             raise CampaignError("design consult requested before the baseline is measured: phases/baseline_result.json "
                                 "is missing (§5, gate row HANDOFFSEQ) — measure the baseline first")
+        # a settled mesh is part of the measured facts: the design searches on the production mesh (cfd-mesh-independence)
+        man = _json_or_none(Path(study_root) / "run_manifest.json")
+        prod = ((man.get("mesh") or {}).get("production") if isinstance(man, dict) else None)
+        im = inputs.get("mesh") if isinstance(inputs.get("mesh"), dict) else {}
+        if prod and str(im.get("production")) != str(prod):
+            raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
+                                f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
     doc = {"schema": SCHEMA_VERSION, "id": hid, "status": "requested", "from": str(frm), "from_issue": from_issue,
            "to_identity_class": str(to_identity_class), "tracking_issue": tracking_issue, "question": str(question),
            "inputs": inputs, "deliverable": str(deliverable), "requested_at": _utcnow()}
@@ -1522,8 +1529,8 @@ def design_review_problems(study_root, *, contract_path=None):
     probs = []
     if d.get("stage") != "design":
         probs.append(f"stage is {d.get('stage')!r}, expected 'design'")
-    if d.get("producer_kind") != "subagent":
-        probs.append(f"producer_kind {d.get('producer_kind')!r} — the judge sub-agent writes the design review")
+    if d.get("producer_kind") not in ("subagent", "human"):
+        probs.append(f"producer_kind {d.get('producer_kind')!r} — the judge sub-agent (or a human) writes the design review, never the lead")
     v = d.get("verdict")
     if v == "REVISE":
         probs.append(f"design review is REVISE with {len(d.get('findings') or [])} finding(s) never closed by a re-review")
@@ -1531,6 +1538,8 @@ def design_review_problems(study_root, *, contract_path=None):
         probs.append(f"design review verdict {v!r} not in ('PASS', 'REVISE')")
     cp = Path(contract_path) if contract_path else root / "contracts" / "design.contract.json"
     if not cp.is_file():
+        if probs:
+            return "FAIL", "; ".join(probs)
         return "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"
     cur = sha256_file(cp)
     rev = (d.get("subject") or {}).get("contract_sha256")
@@ -2180,6 +2189,25 @@ def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
     return out
 
 
+class _sigterm_deferred:
+    """Block SIGTERM for a few lines (POSIX, main thread); a signal that arrives meanwhile is delivered on exit."""
+    def __enter__(self):
+        self._on = False
+        try:
+            import signal
+            if hasattr(signal, "pthread_sigmask"):
+                signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM}); self._on = True
+        except (ValueError, OSError):
+            pass
+        return self
+
+    def __exit__(self, *exc):
+        if self._on:
+            import signal
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        return False
+
+
 def checkpoint_read(study_root):
     p = Path(study_root) / CHECKPOINT_FILE
     return json.loads(p.read_text()) if p.is_file() else None
@@ -2224,9 +2252,10 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             case_dirs.append(stage_fn(root, eid, params)); eval_ids.append(eid); params_by_id[eid] = dict(params)
         script = write_array_script(root / "optimizer" / f"{job_name}.sh", case_dirs, run_cmd, job_name=job_name,
                                     post_cmd=post_cmd, **(array_kwargs or {}))
-        job_id = submit_array(script, submit_fn)
-        checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
-                                "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script})
+        with _sigterm_deferred():      # a wall-time SIGTERM between sbatch and this record would orphan the job
+            job_id = submit_array(script, submit_fn)
+            checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
+                                    "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
@@ -2632,6 +2661,10 @@ def verdict_evidence_problems(verdict, checks):
                         "raise it as a question (questions[]) instead; objections need a cited file and value")
     # the two axes: integrity is the runner's to decide; science is the judge's, and the overall verdict follows both
     axes = verdict.get("axes")
+    if v == "REVISE":
+        axes = None                       # a REVISE is a request for changes, not a judgement on the two axes
+    elif axes is None and isinstance(checks.get("axes"), dict):
+        problems.append("verdict lacks axes {integrity, scientific_validity} — the runner reports axes, so the verdict states both")
     if axes is not None:
         caxes = checks.get("axes") or {}
         integ, sci = (axes or {}).get("integrity"), (axes or {}).get("scientific_validity")
@@ -2647,7 +2680,7 @@ def verdict_evidence_problems(verdict, checks):
             if sci == "FAIL" and not sci_failed and not contradicted:
                 problems.append("scientific_validity FAIL without evidence (no FAILed science check, no contradicted claim)")
             want = "FAIL" if "FAIL" in (integ, sci) else sci
-            if v in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL") and v != want:
+            if v != want:
                 problems.append(f"verdict {v} does not follow the axes (integrity {integ}, science {sci} -> {want})")
     prev = verdict.get("previous")
     if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs \
@@ -3377,7 +3410,10 @@ def _selftest():
         def jv(**kw):
             d = {"schema": 1, "role": "judge", "producer": "cfd_judge", "producer_kind": "subagent", "verdict": "PASS",
                  "subject": {"manifest_sha256": jsha, "inputs_sha256": jd2["inputs_sha256"]}, "checks_run": ["db_min", "stop_rederived"], "claims": [], "questions": []}
-            d.update(kw); return d
+            d.update(kw)
+            if "axes" not in kw and d["verdict"] in SCIENCE_VALUES:     # the judge always states both axes
+                d["axes"] = {"integrity": "PASS", "scientific_validity": d["verdict"]}
+            return d
         chk_path = jr / "verdicts" / JUDGE_CHECKS_FILE
         check("evidence rule: PASS with clean checks is valid", not verdict_evidence_problems(jv(), jd2))
         check("evidence rule: PASS over a FAILed check rejected", any("PASS over" in p for p in verdict_evidence_problems(jv(), jd)))
@@ -3436,6 +3472,26 @@ def _selftest():
         drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
                                    "subject": {"contract_sha256": csha}, "findings": []}))
         check("a design review PASS on the current contract counts", design_review_problems(jr)[0] == "PASS")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "human", "verdict": "PASS", "subject": {"contract_sha256": csha}}))
+        check("a design review written by a human counts too", design_review_problems(jr)[0] == "PASS")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "cosolver", "verdict": "PASS", "subject": {"contract_sha256": csha}}))
+        check("a design review written by the lead does not", design_review_problems(jr)[0] == "FAIL")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE", "subject": {}}))
+        check("an unclosed REVISE FAILs even when no contract file can be found",
+              design_review_problems(jr, contract_path=jr / "no_such_contract.json")[0] == "FAIL")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
+                                   "subject": {"contract_sha256": csha}, "findings": []}))
+        import signal as _sg
+        _got = {"n": 0}
+        _old = _sg.signal(_sg.SIGTERM, lambda *a: _got.__setitem__("n", _got["n"] + 1))
+        try:
+            with _sigterm_deferred():
+                os.kill(os.getpid(), _sg.SIGTERM)
+                _inside = _got["n"]
+            check("SIGTERM is held off inside the submit+record window and delivered right after it",
+                  _inside == 0 and _got["n"] == 1, (_inside, _got))
+        finally:
+            _sg.signal(_sg.SIGTERM, _old)
         import subprocess as _sp
         _rc = _sp.run([sys.executable, str(Path(__file__).resolve()), "design-review-check", str(jr)], capture_output=True, text=True)
         check("CLI design-review-check exits 0 on a PASS and names it", _rc.returncode == 0 and "DESIGNREVIEW PASS" in _rc.stdout, _rc.stdout + _rc.stderr)
@@ -3505,6 +3561,8 @@ def _selftest():
         sh2 = judge_checks(jr, report=None)["science_inputs_sha256"]
         check("science_inputs_sha256 changes with lockbox.json and with the handoff baseline", len({sh0, sh1, sh2}) == 3)
         (jr / LOCKBOX_FILE).unlink(); (jr / "handoffs" / "h-001.request.json").unlink()
+        check("a final verdict without axes is refused once the runner reports axes",
+              any("lacks axes" in p for p in verdict_evidence_problems({k: v for k, v in jv().items() if k != "axes"}, jdb)))
         check("a REVISE verdict carrying axes is not forced to follow them",
               not any("follow the axes" in p for p in verdict_evidence_problems(
                   jw(verdict="REVISE", axes={"integrity": "PASS", "scientific_validity": "PASS"}), jdb)))
@@ -3891,6 +3949,11 @@ def _selftest():
         check("request stamped from the clock, not before the baseline",
               hreq["status"] == "requested" and hreq["requested_at"] >= base_at, hreq)
         check("an existing request is never overwritten", raises(lambda: _req()))
+        (root / "run_manifest.json").write_text(json.dumps({"mesh": {"production": "coarse"}}))
+        check("a design consult on a study with a settled mesh is refused without inputs.mesh", raises(lambda: _req("h-002")))
+        _req("h-003", inp={**inputs, "mesh": {"production": "coarse", "finer": "fine", "change_pct": {"J": 1.2}, "tolerance_pct": 2}})
+        check("... and accepted with the production mesh named", (root / "handoffs" / "h-003.request.json").is_file())
+        (root / "run_manifest.json").unlink()
         check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
         check("a NEEDS_INFO response must list what is missing",
               raises(lambda: write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO")))

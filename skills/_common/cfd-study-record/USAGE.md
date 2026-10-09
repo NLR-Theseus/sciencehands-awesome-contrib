@@ -51,7 +51,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `magnitude` | <model_csv>... [reference_csv] | MAGNITUDE |
 | `meshindep` | <tol%> <coarse> <medium> [fine] | MESHINDEP |
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
-| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
+| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
 | `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |

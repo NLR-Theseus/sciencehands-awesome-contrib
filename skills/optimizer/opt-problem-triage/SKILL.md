@@ -160,7 +160,10 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   issue reaches nobody (3 hours were lost that way in one case) — and the coadvisor relays the request file's PATH
   to you, never its content: read the file (`STUDY_ROOT` and the repo path are in it; never search for it).
   (i) **Measured inputs are mandatory.** `inputs.baseline` (objective per fidelity, solve time per fidelity,
-  `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path. A request missing any
+  `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path, and for a CFD study
+  `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance). Name and define
+  `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct`; `contract-check
+  --baseline <request>` refuses another name). A request missing any
   of them, or sent before `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json`
   `{"status": "NEEDS_INFO", "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field —
   never a design built on guessed costs or unconfirmed coefficient names ( 's design was built around a

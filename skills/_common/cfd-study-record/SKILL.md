@@ -82,7 +82,7 @@ Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUES
 or DONE (spec §2.2). The lead never asks "did I already run the judge?" of its memory. It asks
 `verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest. One phase per
 delegation; an optimizer stretch (one driver job, `tuning_lib.py drive`) is one phase. States: INTAKE, PLAN,
-PLAN_VERIFIED, BUILD, VALIDATE, BASELINE_DONE, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
+PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
 DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, MODEL_TRAIN, APOSTERIORI,
 ANALYZE, JUDGE, POST, REVISE, NEEDS_INFO, DONE (owner, preconditions and outputs per state: spec §2.1; paths per
 shape: spec §9). Sub-agents do not transition STATE; they write the files the lead's transition needs.
@@ -114,8 +114,9 @@ of "best"**. A failed case is `objective: null, feasible: false, status: "failed
 contract; the final claim is at `contract.optimizer.target_fidelity`.
 
 **`handoffs/h-NNN.request.json`** (requester) — `schema: 1, id, status (requested|answered|consumed|NEEDS_INFO),
-from, from_issue, to_identity_class, tracking_issue, question, inputs {manifest, baseline {objective per
-fidelity, solve_s per fidelity, cores_per_case}, parameters [], frozen {}, target {}, constraints []},
+from, from_issue, to_identity_class, tracking_issue, question, inputs {manifest, baseline {objective_<fidelity>,
+solve_s_<fidelity>, cores_per_case}, mesh {production, finer, change_pct {<tracked quantity>: %}, tolerance_pct},
+parameters [], frozen {}, target {}, constraints []},
 deliverable, requested_at`. Measured `inputs` are MANDATORY for a design consult; a request before
 `phases/baseline_result.json` exists is gate failure `HANDOFFSEQ`. **`handoffs/h-NNN.response.json`**
 (responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`. Write them with

@@ -124,6 +124,10 @@ LIBS = [
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
              "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
+            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
+             "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
+            ("campaign-result <study_root> --contract <c>",
+             "write the manifest's campaign_result (best = incumbent at target, stop_reason, generations) from the files"),
             ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
              "--contract <c> --evaluator <e> [--python <py>] [--env-line <line>]... [drive options]",
              "write the one-task batch script that runs `drive`; its deadline is the wall time minus 10 minutes"),
@@ -141,8 +145,11 @@ LIBS = [
   `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run.
-- **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity;
-  `confirm --phase final_check --fidelity <finer mesh>` once after a single-fidelity (production mesh) campaign.
+- **The screen:** `screen` writes the design; `run-points --design <it> --phase screen` runs it as one array (repeat
+  with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted).
+- **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity, and
+  `confirm --phase final_check --fidelity <finer mesh>` once whenever a mesh finer than production exists (both with
+  `--deadline-min 4`, repeated until `done`); then `campaign-result` writes the manifest's `campaign_result`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
   `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
@@ -154,7 +161,8 @@ LIBS = [
             ("Screening and identifiability", ["screen_design", "identifiability"]),
             ("CMA-ES (ask / tell)", ["init_state", "cmaes_init", "cmaes_ask", "cmaes_tell", "tell_and_stop", "cmaes_restart",
                                      "batch_size", "save_state", "load_state", "state_summary"]),
-            ("The campaign driver", ["drive", "confirm", "drive_script", "load_evaluator"]),
+            ("The campaign driver", ["drive", "confirm", "run_design", "campaign_result", "drive_script", "load_evaluator",
+                                     "mesh_name_problem"]),
             ("Results and stopping", ["db_rows", "db_append", "incumbent", "stop_check", "bound_report", "confirmation_due"]),
         ],
         skip={"main"},

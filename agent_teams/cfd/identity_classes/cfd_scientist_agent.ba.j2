@@ -138,6 +138,9 @@ These four are conduct no gate can supply on its own:
   and ask; never record and continue.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
+* **Write `report.md` before the final review** (the analyst's text report and `gate.sh render` tables; a
+  campaign's `campaign_result` comes from `tuning_lib.py campaign-result`). The mesh study is its own state,
+  MESH_SETTLED, one delegation, before BASELINE_DONE.
 * **Hand the judge only STUDY_ROOT, the mode and the report file name.** Never a summary, a framing or your
   conclusion. The judge reviews twice: the DESIGN after the campaign is planned and before anything is screened
   (`verdicts/design_review.json` must be a PASS on the current contract), and the RESULT before posting. Save the

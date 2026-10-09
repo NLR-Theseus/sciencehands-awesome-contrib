@@ -91,8 +91,11 @@ def stage(study_root, eval_id, params, fidelity):     # one evaluation's case di
 def array_kwargs(fidelity):                           # optional: account, partition, time_limit, cpus_per_task, env_lines
     return {...}
 ```
-Then `tuning_lib.py drive-script` → submit → wait → read `optimizer/drive_report.json` (worker prompt, rule 5;
-`USAGE.md` in the cfd-tuning-lib directory). The driver does what the steps below describe, for every generation.
+The screen: `tuning_lib.py screen` writes the design, `tuning_lib.py run-points --design <it> --phase screen` runs it
+as one array (repeat with `--deadline-min 4` until `done`). The generations: `tuning_lib.py drive-script` → submit →
+wait → read `optimizer/drive_report.json` (worker prompt, rule 5; `USAGE.md` in the cfd-tuning-lib directory). At
+the end `tuning_lib.py campaign-result` writes the manifest's `campaign_result`. The driver does what the steps
+below describe, for every generation.
 
 ### What one generation is (the driver does this; by hand only to debug)
 ```python
