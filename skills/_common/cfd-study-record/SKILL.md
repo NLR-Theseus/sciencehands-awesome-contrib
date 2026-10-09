@@ -31,7 +31,8 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
 │   ├── plan_verify_verdict.json   plan_verifier (when on the team)
 │   ├── analyst_verdict.json       cfd_analyst
-│   └── judge_verdict.json         cfd_judge
+│   ├── design_review.json         cfd_judge, before a campaign spends
+│   └── judge_verdict.json         cfd_judge (+ judge_checks.json, referee_report.md)
 ├── handoffs/                      inter-identity requests and responses
 │   ├── h-001.request.json
 │   └── h-001.response.json
@@ -91,9 +92,11 @@ shape: spec §9). Sub-agents do not transition STATE; they write the files the l
 
 **`verdicts/<role>_verdict.json`**, `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`} —
 `schema: 1, role, producer (the sub-agent type), producer_kind ∈ {subagent, cosolver, human}, produced_at,
-subject {manifest_sha256, results_db_sha256, commit}, verdict ∈ {PASS, FAIL, REVISE}, blockers [{check, found,
-fix_owner}], caveats [], recomputed {}, checks_run []`. `FAIL` requires non-empty `blockers`, each with a
-`fix_owner`. `subject.manifest_sha256` (from `sha256sum run_manifest.json`, never typed) must equal the current
+subject {manifest_sha256, results_db_sha256, commit}, verdict ∈ {PASS, PASS_WITH_LIMITATIONS, FAIL, REVISE},
+blockers [{check, found, fix_owner}], caveats [], recomputed {}, checks_run []`. `FAIL` requires non-empty `blockers`,
+each with a `fix_owner`; `PASS_WITH_LIMITATIONS` requires `limitations [{id, limitation, evidence}]`, posted by id.
+The judge's final verdict also carries `axes {integrity, scientific_validity}` (integrity copied from the runner) and
+its design review is `verdicts/design_review.json` (spec §3.1). `subject.manifest_sha256` (from `sha256sum run_manifest.json`, never typed) must equal the current
 manifest or the verdict is STALE and the role is re-run. **A `producer_kind: cosolver` verdict for `analyst` or
 `judge` fails the deliverable gate** — the lead never writes those files. A campaign judge's `checks_run` must
 include `db_min` and `stop_rederived`.

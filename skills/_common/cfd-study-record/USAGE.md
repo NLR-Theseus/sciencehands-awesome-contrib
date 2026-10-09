@@ -19,6 +19,8 @@ The spec, `STUDY_RECORD_SPEC.md`, is in this directory; the section is given for
 | `lockbox.json` | lead | `campaign_lib.lockbox_init` once, `lockbox-record` before each contact | §3.1 |
 | `verdicts/judge_checks.json` | judge (runner) | `campaign_lib.py judge-checks <study_root>` | §3.1 |
 | `verdicts/*_verdict.json` | analyst / judge / plan verifier | written per the §3 schema; checked by `verdict_evidence_problems` | §3 |
+| `verdicts/design_review.json` | judge (design review) | written per §3.1 before a campaign spends; checked by `design_review_problems` | §3.1 |
+| `issue.md` | lead | the issue text verbatim, saved at INTAKE; the judge judges against it | §1 |
 | `provenance/overlay.json` | architect | a copy of the installed skills/OVERLAY_MANIFEST.json (gate row OVERLAYPROV) | architect prompt |
 
 ## Gates
@@ -49,7 +51,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `magnitude` | <model_csv>... [reference_csv] | MAGNITUDE |
 | `meshindep` | <tol%> <coarse> <medium> [fine] | MESHINDEP |
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
-| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, VERDICTS, JUDGECHECKS, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
+| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
 | `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |

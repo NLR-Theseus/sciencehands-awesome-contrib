@@ -26,7 +26,7 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 300),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 319),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
@@ -362,6 +362,80 @@ class MeshRule(unittest.TestCase):
         self.assertEqual(row[0], "FAIL", out)
         row, out = self._final(0.00232, mesh=self._mesh(production="fine"))
         self.assertEqual(row[0], "N/A", out)
+
+
+class JudgeVerdictRows(unittest.TestCase):
+    """The CFD judge's outcomes at the deliverable gate: PASS_WITH_LIMITATIONS posts only with its limitations
+    disclosed by id in the posted text; the verdict follows its two axes; the campaign's design review must be a
+    PASS on the contract that actually ran."""
+
+    GATE = SK / "_gate" / "gate-cfd.sh"
+
+    def setUp(self):
+        import hashlib
+        self.td = Path(tempfile.mkdtemp())
+        for d in ("verdicts", "contracts"):
+            (self.td / d).mkdir()
+        (self.td / "contracts" / "design.contract.json").write_text('{"parameters": {}}\n')
+        self.man = self.td / "run_manifest.json"
+        self.man.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "e1", "objective": 1.0}}}))
+        sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+        self.msha, self.csha = sha(self.man), sha(self.td / "contracts" / "design.contract.json")
+        (self.td / "verdicts" / "judge_checks.json").write_text(json.dumps(
+            {"inputs_sha256": "a" * 64, "axes": {"integrity": "PASS", "science_floor": "PASS"}, "checks": [], "verdict_floor": "PASS"}))
+        self._write("analyst", verdict="PASS")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def _write(self, role, **kw):
+        d = {"schema": 1, "role": role, "producer": f"cfd_{role}", "producer_kind": "subagent",
+             "subject": {"manifest_sha256": self.msha, "inputs_sha256": "a" * 64}, "checks_run": ["db_min", "stop_rederived"],
+             "claims": [], "questions": []}
+        d.update(kw)
+        (self.td / "verdicts" / f"{role}_verdict.json").write_text(json.dumps(d))
+
+    def _rows(self, posted=None):
+        args = ["bash", str(self.GATE), "deliverable", str(self.man)] + ([str(posted)] if posted else [])
+        out = subprocess.run(args, capture_output=True, text=True).stdout
+        return {m.group(1): (m.group(2), m.group(3)) for m in re.finditer(r"(?m)^  (\S+)\s+(PASS|FAIL|WARN|N/A|INFO)\s?(.*)$", out)}, out
+
+    LIM = [{"id": "L1", "limitation": "two coefficients end on their upper bounds", "evidence": "judge_checks bound_active"}]
+    AX = {"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}
+
+    def test_pass_with_limitations_posts_only_when_disclosed(self):
+        self._write("judge", verdict="PASS_WITH_LIMITATIONS", limitations=self.LIM, axes=self.AX)
+        hidden = self.td / "hidden.md"; hidden.write_text("Result: RMSE reduced by 14.7%.\n")
+        shown = self.td / "shown.md"; shown.write_text("Result: RMSE reduced by 14.7%.\n\n## Limitations\n- L1: two coefficients on their upper bounds.\n")
+        rows, out = self._rows(hidden)
+        self.assertEqual(rows["VERDICTS"][0], "FAIL", out); self.assertIn("not disclosed", rows["VERDICTS"][1])
+        rows, out = self._rows(shown)
+        self.assertEqual(rows["VERDICTS"][0], "PASS", out)
+        self.assertEqual(rows["JUDGECHECKS"][0], "PASS", out)
+
+    def test_pass_with_limitations_needs_named_limitations(self):
+        self._write("judge", verdict="PASS_WITH_LIMITATIONS", axes=self.AX)
+        rows, out = self._rows()
+        self.assertEqual(rows["VERDICTS"][0], "FAIL", out)
+
+    def test_verdict_follows_the_axes(self):
+        self._write("judge", verdict="PASS", axes=self.AX)
+        rows, out = self._rows()
+        self.assertEqual(rows["JUDGECHECKS"][0], "FAIL", out); self.assertIn("does not follow the axes", rows["JUDGECHECKS"][1])
+
+    def test_design_review_must_cover_the_contract_that_ran(self):
+        self._write("judge", verdict="PASS")
+        rows, out = self._rows()
+        self.assertEqual(rows["DESIGNREVIEW"][0], "WARN", out)
+        dr = self.td / "verdicts" / "design_review.json"
+        dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": self.csha}}))
+        self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "PASS")
+        dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": "0" * 64}}))
+        self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "FAIL")
+        dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE", "findings": [{"item": "bounds"}],
+                                  "subject": {"contract_sha256": self.csha}}))
+        self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "FAIL")
 
 
 if __name__ == "__main__":

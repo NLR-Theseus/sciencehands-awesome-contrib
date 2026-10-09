@@ -24,6 +24,7 @@ Three rules follow from that:
 ```
 STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, mirrored at $SCRATCH/<study_id>/
 ├── STATE.json                     where the study is; read first, written last, every turn
+├── issue.md                       the issue text VERBATIM, saved by the lead at INTAKE (what the judge judges against)
 ├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
@@ -32,7 +33,10 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
 │   ├── plan_verify_verdict.json   plan_verifier (when on the team)
 │   ├── analyst_verdict.json       cfd_analyst
-│   └── judge_verdict.json         cfd_judge
+│   ├── design_review.json         cfd_judge, design review before a campaign spends (§3.1)
+│   ├── judge_checks.json          the judge's deterministic runner (§3.1)
+│   ├── judge_verdict.json         cfd_judge, final review
+│   └── referee_report.md          cfd_judge's one-page report, posted with the result
 ├── handoffs/                      inter-identity requests and responses (§5)
 │   ├── h-001.request.json
 │   └── h-001.response.json
@@ -93,7 +97,7 @@ from the clock and appends the history entry; the example times below are illust
 
 | State | Owner of the transition | Enters when | Writes |
 |---|---|---|---|
-| `INTAKE` | lead | issue received | STATE, AGENTS.md, branch + draft PR |
+| `INTAKE` | lead | issue received | STATE, AGENTS.md, `issue.md` (the issue text verbatim), branch + draft PR |
 | `PLAN` | lead → cfd_architect | intake done | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json` |
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
 | `BUILD` | lead → cfd_worker, one case per delegation | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
@@ -102,14 +106,15 @@ from the clock and appends the history entry; the example times below are illust
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck` (the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
+| `DESIGN_REVIEWED` | lead → cfd_judge (design review) | campaign planned | `verdicts/design_review.json` PASS on the current contract; REVISE → each finding to its `fix_owner`, then re-review |
 | `SCREEN` | lead → cfd_worker | campaign planned with a screen | results_db rows (phase=screen), `phases/screen_result.json`, identifiability verdict |
 | `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
 | `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity (`phases/confirm_result.json`), or for a single-fidelity campaign the final check on the finer mesh (`phases/final_check_result.json`); manifest `campaign_result` |
 | `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
 | `ANALYZE` | lead → cfd_analyst | results complete | `verdicts/analyst_verdict.json`, plot, reference checks |
-| `JUDGE` | lead → cfd_judge | analyst verdict exists | `verdicts/judge_verdict.json` |
-| `POST` | lead | judge PASS, `gate.sh deliverable` + `reportcheck` PASS | final report, issue comment, PR ready |
+| `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
+| `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
 | `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
 | `NEEDS_INFO` | lead | any `must_ask` non-empty | question posted; wait |
 | `DONE` | lead | posted and no open items | STATE |
@@ -168,7 +173,11 @@ Rules:
 - `producer` is the sub-agent type that wrote it; `producer_kind` ∈ {`subagent`, `cosolver`, `human`}. **A verdict
   with `producer_kind: cosolver` for roles `analyst` or `judge` fails the deliverable gate.** The tag is a
   convention the engine does not enforce; it exists to stop amnesia and accidental self-certification.
-- `verdict` ∈ {`PASS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with a `fix_owner`.
+- `verdict` ∈ {`PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with a
+  `fix_owner`. `PASS_WITH_LIMITATIONS` requires `limitations[]`, each `{id, limitation, evidence, effect_on_claim}`
+  with a unique id; the posted report names every id under a Limitations heading (gate row `VERDICTS`).
+- The judge's final verdict carries `stage: "final"` and `axes: {integrity, scientific_validity}` (§3.1); the
+  verdict is FAIL if either axis is FAIL, else the science value.
 - `subject.manifest_sha256` must equal the sha256 of the current `run_manifest.json` for the verdict to count.
   A stale verdict is not a verdict; the lead re-runs the role.
 - The judge's `checks_run` must include `db_min` and `stop_rederived` for a campaign deliverable.
@@ -194,10 +203,27 @@ Rules:
 }
 ```
 
-Checks: `manifest`, `db_min`, `screen_rows`, `stop_rederived`, `bounds_report`, `phases_present`,
-`ident_claims`, `lockbox`, `provenance` (job ids vs `sacct`, SKIP where unavailable), `prev_verdict`. No
-simulation is re-run: a confirmation run is a contract phase, never a judge action. The runner costs seconds and
-no tokens; the judge reads one small JSON instead of the raw logs.
+Checks: `manifest`, `db_min`, `screen_rows`, `stop_rederived`, `bounds_report`, `bound_active`, `phases_present`,
+`ident_claims`, `lockbox`, `design_review`, `issue_record`, `provenance` (job ids vs `sacct`, SKIP where unavailable),
+`metric_recompute`, `prev_verdict`. No simulation is re-run: a confirmation run is a contract phase, never a judge
+action. The runner costs seconds and no tokens; the judge reads one small JSON instead of the raw logs.
+
+**Two axes.** Every row carries `axis`: **integrity** (the record — `manifest`, `contract`, `screen_rows`,
+`phases_present`, `bounds_report` (a decision recorded), `provenance`, `design_review`, `issue_record`) or
+**science** (the result — `db_min`, `stop_rederived`, `bound_active`, `ident_claims`, `lockbox`, `metric_recompute`).
+The doc reports `axes: {integrity, science_floor}`, `limitations_detected` (the science WARNs, e.g. an incumbent on a
+bound) and `science_inputs_sha256`: a hash over the results DB, the contract, the identifiability verdict, the report
+and the manifest's CLAIMS (`task_verbatim`, `objective`, `acceptance`, `deliverable`, `mesh`,
+`campaign_result.best/stop_reason/anchor_result`) — not over phase files, provenance or record fields. A records-only
+fix changes `inputs_sha256` but not `science_inputs_sha256`; the judge then re-checks integrity only and carries the
+science axis, limitations and claims forward (`carried_from`). `prev_verdict.same_science_inputs` says when that holds.
+
+**The design review** (`verdicts/design_review.json`, state DESIGN_REVIEWED): the judge checks plan + contract + mesh
+plan against `issue.md` before the campaign spends (checklist D1-D8 in skill `cfd-adversarial-review`):
+`{"schema": 1, "role": "judge", "stage": "design", "producer_kind": "subagent", "subject": {"manifest_sha256",
+"contract_sha256", "issue_sha256"}, "verdict": "PASS|REVISE", "findings": [{"item", "issue", "evidence", "fix_owner",
+"fix"}], "questions": [], "checked": ["D1", ...]}`. It counts only as a PASS on the CURRENT contract (runner
+`design_review`, gate row `DESIGNREVIEW`).
 
 **Layer 2, the LLM as referee.** Its inputs are the checks file, the contract and verdict files, and the
 report. It writes a **claim table** and **questions** into the verdict:
@@ -209,27 +235,40 @@ report. It writes a **claim table** and **questions** into the verdict:
     {"claim": "reattachment moved to 5.1H", "evidence": "no reattachment field in results_db or phases/", "status": "unverifiable"}
   ],
   "questions": ["Why was gen01 stopped at coarse fidelity before the fine confirmation of gen01_02?"],
-  "previous": {"verdict": "PASS", "produced_at": "2026-10-03T06:32:00Z", "inputs_sha256": "7c1d...a0"},
-  "change_reason": null
+  "previous": {"verdict": "PASS", "produced_at": "2026-10-03T06:32:00Z", "inputs_sha256": "7c1d...a0",
+               "science_inputs_sha256": "51ab...", "scientific_validity": "PASS"},
+  "change_reason": null,
+  "axes": {"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"},
+  "verdict": "PASS_WITH_LIMITATIONS",
+  "limitations": [{"id": "L1", "limitation": "Cb1 and Cs end on their upper bounds", "evidence": "judge_checks bound_active",
+                   "effect_on_claim": "state the result as the best inside the box; the optimum may lie outside it"}],
+  "carried_from": null,
+  "referee_report": "verdicts/referee_report.md"
 ```
 
 **Evidence-bound rules (gate row `JUDGECHECKS`, library `verdict_evidence_problems`):**
 - `subject.inputs_sha256` equals the checks file's `inputs_sha256`; otherwise the checks are stale for this verdict.
-- A `PASS` over a `FAIL`ed deterministic check is refused.
+- A `PASS` or `PASS_WITH_LIMITATIONS` over a `FAIL`ed deterministic check is refused.
+- `axes.integrity` equals the runner's; `scientific_validity` is not PASS over a FAILed science row and not FAIL
+  without evidence; the verdict follows the axes; a changed `scientific_validity` on unchanged
+  `science_inputs_sha256` needs a `change_reason`.
 - A `FAIL` needs evidence: a `FAIL`ed check, or a claim with status `contradicted` citing the file and value.
   Anything else the judge objects to goes into `questions[]` for the lead's next turn; it is not a failure.
 - `claims[]` entries carry `claim`, `evidence` and a status in {`verified`, `contradicted`, `unverifiable`}.
   `unverifiable` is not `contradicted`: a sentence the files cannot confirm is a question, not a defect.
 - **Idempotence:** the judge records the previous verdict in `previous`; a changed outcome on unchanged
   `inputs_sha256` needs a `change_reason`. Same files, same verdict.
-- **Fixed framing and budget:** the lead hands the judge only `STUDY_ROOT`; the task text comes from the
-  manifest's `task_verbatim`. One pass per invocation; the lead re-invokes the judge only when
+- **Fixed framing and budget:** the lead hands the judge only `STUDY_ROOT`, the mode and the report name; the task
+  text comes from `issue.md` (the manifest's `task_verbatim` is a restatement). One pass per invocation; the lead re-invokes the judge only when
   `inputs_sha256` changed (`campaign_lib.judge_checks` reports `prev_verdict.same_inputs`).
 
 **Evidence classes (the only grounds for a judge FAIL):** (a) a FAILed check in `judge_checks.json`; (b) a FAILed
 `gate.sh` row; (c) a claim marked `contradicted` with its cited file and value (the judge's own recompute against the
 reported metric, a plot against its CSV); (d) a task-adherence contradiction citing the task sentence and the
-artefact; (e) a reference-comparability mismatch with cited provenance. Everything else is a question or a caveat.
+artefact; (e) a reference-comparability mismatch with cited provenance. A material limitation that does not
+contradict the claim as stated (an active bound, a missed target, a worse held-out quantity, a single run called the
+optimum, a mesh effect above a tenth of the claim) makes the verdict PASS_WITH_LIMITATIONS and is disclosed by id.
+Everything else is a question or a caveat.
 
 **`objective.recipe` (manifest) and the runner's `metric_recompute` check.** The analyst records how the task's
 quantity is computed: `"objective": {"name": "...", "definition": "<formula, normalisation, evaluation locations,
@@ -446,8 +485,9 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
 | campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` is recorded but no `results_db` row runs `campaign_result.best` on it (WARN when the change there is at or above min(tolerance, claimed improvement / 10)) |
 | campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
-| deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale |
-| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, or a flipped verdict on unchanged inputs without `change_reason` (§3.1); WARN when the runner file is absent |
+| deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale; a `PASS_WITH_LIMITATIONS` without `limitations[]`, or (with the posted text) a limitation id not disclosed in it |
+| deliverable | `DESIGNREVIEW` | (campaign) `verdicts/design_review.json` is REVISE, not `stage: design`, written by the lead, or reviewed another contract than `contracts/design.contract.json`; WARN when absent |
+| deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, a flipped verdict on unchanged inputs without `change_reason`, or a verdict that does not follow its `axes` (§3.1); WARN when the runner file is absent |
 | reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
 
 Existing rows are unchanged. A gate that cannot find `STATE.json` says so and continues; STATE is for agents,
@@ -466,7 +506,7 @@ applies and the table above is the effective behaviour.
 | Shape | Path through the states |
 |---|---|
 | 3 | INTAKE → PLAN → PLAN_VERIFIED → BUILD → VALIDATE → BASELINE_DONE → ANALYZE → JUDGE → POST |
-| 4 | … → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
+| 4 | … → BASELINE_DONE → CONSULT_REQUESTED → CONTRACT_RECEIVED → CAMPAIGN_PLANNED → DESIGN_REVIEWED → SCREEN → OPTIMIZE* → CONFIRM → ANALYZE → JUDGE → POST |
 | 2 | INTAKE → PLAN → PLAN_VERIFIED → VALIDATE (per provided case; refuse unvalidated) → BASELINE_DONE → consult/campaign as 4 over the suite |
 | 1 | INTAKE → PLAN → PLAN_VERIFIED → (BUILD → VALIDATE)×N with a per-case budget cap and parallel workers → BASELINE_DONE → as 2 |
 | 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |

@@ -90,7 +90,7 @@ LIBS = [
                                    "aggregate_suite", "aggregate"]),
             ("Bounds, anchor and sensitivity", ["bound_report", "validate_anchor", "check_sensitivity", "sensitivity_report"]),
             ("Held-out data (lockbox)", ["lockbox_init", "lockbox_record", "lockbox_read", "lockbox_violations"]),
-            ("Judge and verdicts", ["judge_checks", "verdict_evidence_problems", "verdict_valid"]),
+            ("Judge and verdicts", ["judge_checks", "verdict_evidence_problems", "verdict_valid", "design_review_problems"]),
             ("Environment", ["resolve_environment"]),
         ],
     ),
@@ -243,6 +243,8 @@ RECORD_FILES = [
     ("lockbox.json", "lead", "`campaign_lib.lockbox_init` once, `lockbox-record` before each contact", "§3.1"),
     ("verdicts/judge_checks.json", "judge (runner)", "`campaign_lib.py judge-checks <study_root>`", "§3.1"),
     ("verdicts/*_verdict.json", "analyst / judge / plan verifier", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
+    ("verdicts/design_review.json", "judge (design review)", "written per §3.1 before a campaign spends; checked by `design_review_problems`", "§3.1"),
+    ("issue.md", "lead", "the issue text verbatim, saved at INTAKE; the judge judges against it", "§1"),
     ("provenance/overlay.json", "architect", "a copy of the installed skills/OVERLAY_MANIFEST.json (gate row OVERLAYPROV)", "architect prompt"),
 ]
 

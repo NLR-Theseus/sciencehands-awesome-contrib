@@ -708,11 +708,17 @@ import re
 DB_ROW_KEYS = ("eval_id", "phase", "generation", "fidelity", "params", "objective",
                "feasible", "status", "job_id", "wall_s", "case_dir", "ts")
 STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "BASELINE_DONE",
-          "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "SCREEN", "OPTIMIZE",
+          "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "DESIGN_REVIEWED", "SCREEN", "OPTIMIZE",
           "CONFIRM", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
           "NEEDS_INFO", "DONE")
 VERDICT_ROLES = ("plan", "plan_verify", "analyst", "judge")
-VERDICT_VALUES = ("PASS", "FAIL", "REVISE")
+VERDICT_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE")
+SCIENCE_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL")
+# judge_checks rows by verdict axis (spec §3.1): INTEGRITY = the record (files, provenance, process) — decided by the
+# runner alone and fixable without a scientific re-review; SCIENCE = whether the result is right and what limits it.
+INTEGRITY_CHECKS = ("manifest", "contract", "screen_rows", "phases_present", "bounds_report", "provenance",
+                    "design_review", "issue_record", "db_without_campaign")
+SCIENCE_CHECKS = ("db_min", "stop_rederived", "bound_active", "ident_claims", "lockbox", "metric_recompute")
 PRODUCER_KINDS = ("subagent", "cosolver", "human")
 STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
 JUDGE_CAMPAIGN_CHECKS = ("db_min", "stop_rederived")
@@ -1485,6 +1491,54 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def _limitation_problems(lims):
+    """A PASS_WITH_LIMITATIONS verdict names each limitation: {id, limitation, evidence[, effect_on_claim]}."""
+    if not isinstance(lims, list) or not lims:
+        return ["verdict PASS_WITH_LIMITATIONS with no limitations[] — name each one (id, limitation, evidence), or PASS"]
+    bad = [i for i, x in enumerate(lims) if not isinstance(x, dict)
+           or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence"))]
+    ids = [str(x.get("id")) for x in lims if isinstance(x, dict)]
+    out = [f"limitations {bad} need id, limitation and evidence"] if bad else []
+    if len(set(ids)) != len(ids):
+        out.append("limitation ids must be unique (the report cites them)")
+    return out
+
+
+DESIGN_REVIEW_FILE = "design_review.json"
+
+
+def design_review_problems(study_root, *, contract_path=None):
+    """Does verdicts/design_review.json cover the campaign that ran? -> (status, detail): PASS | FAIL | WARN (absent).
+
+    The design review is the judge's check of plan + contract against the original issue BEFORE the campaign spends.
+    It counts when it is a sub-agent's PASS on the CURRENT contract (a contract changed after the review ran an
+    unreviewed design); REVISE means its findings were never closed."""
+    root = Path(study_root)
+    d = _json_or_none(root / "verdicts" / DESIGN_REVIEW_FILE)
+    if d is None:
+        return "WARN", "no verdicts/design_review.json — the campaign design was not reviewed against the issue before it ran"
+    if not isinstance(d, dict):
+        return "FAIL", "verdicts/design_review.json is not a JSON object"
+    probs = []
+    if d.get("stage") != "design":
+        probs.append(f"stage is {d.get('stage')!r}, expected 'design'")
+    if d.get("producer_kind") == "cosolver":
+        probs.append("producer_kind=cosolver — the lead may not review its own design")
+    v = d.get("verdict")
+    if v == "REVISE":
+        probs.append(f"design review is REVISE with {len(d.get('findings') or [])} finding(s) never closed by a re-review")
+    elif v != "PASS":
+        probs.append(f"design review verdict {v!r} not in ('PASS', 'REVISE')")
+    cp = Path(contract_path) if contract_path else root / "contracts" / "design.contract.json"
+    cur = sha256_file(cp) if cp.is_file() else None
+    rev = (d.get("subject") or {}).get("contract_sha256")
+    if cur and rev != cur:
+        probs.append(f"stale: reviewed contract {str(rev)[:12]} != current contract {cur[:12]} — the campaign ran on a design nobody reviewed")
+    if probs:
+        return "FAIL", "; ".join(probs)
+    return "PASS", f"design reviewed against the issue on the current contract ({len(d.get('findings') or [])} finding(s), all closed)"
+
+
 def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=None):
     """Does verdicts/<role>_verdict.json COUNT? -> {"valid", "problems", "verdict"}.
 
@@ -1518,6 +1572,8 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
     v = d.get("verdict")
     if v not in VERDICT_VALUES:
         problems.append(f"verdict {v!r} not in {VERDICT_VALUES}")
+    elif v == "PASS_WITH_LIMITATIONS":
+        problems.extend(_limitation_problems(d.get("limitations")))
     elif v == "FAIL":
         bl = d.get("blockers") or []
         if not isinstance(bl, list) or not bl:
@@ -2252,7 +2308,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     checks = []
 
     def add(name, status, found=None, claimed=None, detail=""):
-        checks.append({"name": name, "status": status, "found": found, "claimed": claimed, "detail": detail})
+        axis = "integrity" if name in INTEGRITY_CHECKS else "science" if name in SCIENCE_CHECKS else "meta"
+        checks.append({"name": name, "status": status, "axis": axis, "found": found, "claimed": claimed, "detail": detail})
 
     man = _json_or_none(mpath)
     if not isinstance(man, dict):
@@ -2330,9 +2387,13 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                         add("bounds_report", "FAIL", found=relevant[:5],
                             detail="row(s) at or better than the incumbent sit within near_bound_frac of a bound and no phase result records a bounds_decision (§6 bounds_protocol)")
                     elif relevant:
-                        add("bounds_report", "WARN", found=relevant[:5], detail="row(s) on a bound; bounds_decision recorded — the optimum may still lie outside the box")
+                        add("bounds_report", "PASS", found=relevant[:5], detail="row(s) on a bound and a bounds_decision is recorded")
                     else:
                         add("bounds_report", "PASS", detail="no row at or better than the incumbent sits near a bound")
+                    # the record above is integrity; that the optimum may lie outside the box is a SCIENCE limitation
+                    add("bound_active", "WARN" if relevant else "PASS", found=relevant[:5],
+                        detail="row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box — "
+                               "a limitation to disclose unless the bound is physical" if relevant else "the incumbent region is interior")
                 except CampaignError as e:
                     add("bounds_report", "FAIL", detail=str(e))
             else:
@@ -2383,6 +2444,13 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
             add("ident_claims", "FAIL" if over else "PASS", found=len(modelled), claimed=claims,
                 detail=f"report claims {over} jointly identifiable but the verdict modelled {len(modelled)}" if over
                 else "no identifiability claim exceeds what the verdict modelled")
+
+    if is_campaign and isinstance(contract, dict):
+        st_, dt_ = design_review_problems(root)
+        add("design_review", st_, detail=dt_)
+    add("issue_record", "PASS" if (root / "issue.md").is_file() else "WARN",
+        detail="issue.md: the original issue text, verbatim" if (root / "issue.md").is_file() else
+        "no issue.md — the judge has only task_verbatim, a restatement; the lead saves the issue verbatim at INTAKE")
 
     lb = _json_or_none(root / LOCKBOX_FILE)
     if isinstance(lb, dict):
@@ -2456,11 +2524,23 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
               "report": (_sha_or_none(rp) if rp is not None else None),
               "phases": {p.name: sha256_file(p) for p in (sorted(pdir.glob("*_result.json")) if pdir.is_dir() else [])}}
     inputs_sha = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    # The SCIENCE inputs: the evaluations, the design, the report and the manifest's CLAIMS — not the record files.
+    # A fix to the record alone (a phase file, a bounds decision, provenance) leaves this hash unchanged, so the
+    # scientific axis of the previous verdict carries over and only the integrity axis is re-checked (§3.1).
+    cr_ = man.get("campaign_result") if isinstance(man.get("campaign_result"), dict) else {}
+    claims_ = {k: man.get(k) for k in ("task_verbatim", "objective", "acceptance", "deliverable", "mesh")}
+    claims_["campaign_result"] = {k: cr_.get(k) for k in ("best", "stop_reason", "anchor_result")}
+    science = {"results_db": inputs["results_db"], "contract": inputs["contract"], "identifiability": inputs["identifiability"],
+               "report": inputs["report"],
+               "manifest_claims": hashlib.sha256(json.dumps(claims_, sort_keys=True, default=str).encode()).hexdigest()}
+    science_sha = hashlib.sha256(json.dumps(science, sort_keys=True).encode()).hexdigest()
     prev = _json_or_none(root / "verdicts" / "judge_verdict.json")
     if isinstance(prev, dict):
         same = (prev.get("subject") or {}).get("inputs_sha256") == inputs_sha
         add("prev_verdict", "PASS",
             found={"verdict": prev.get("verdict"), "produced_at": prev.get("produced_at"), "same_inputs": same,
+                   "same_science_inputs": (prev.get("subject") or {}).get("science_inputs_sha256") == science_sha,
+                   "scientific_validity": (prev.get("axes") or {}).get("scientific_validity"),
                    "manifest_current": (prev.get("subject") or {}).get("manifest_sha256") == inputs["manifest"]},
             detail="inputs UNCHANGED since the previous verdict: the outcome must be the same unless change_reason says what else changed"
             if same else "inputs changed since the previous verdict")
@@ -2468,9 +2548,15 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
         add("prev_verdict", "SKIP", detail="no previous judge verdict")
 
     summary = {s: sum(1 for c in checks if c["status"] == s) for s in ("PASS", "FAIL", "WARN", "SKIP")}
+    axes = {ax: "FAIL" if any(c["axis"] == ax and c["status"] == "FAIL" for c in checks) else "PASS"
+            for ax in ("integrity", "science")}
     doc = {"schema": SCHEMA_VERSION, "producer": "campaign_lib.judge_checks", "produced_at": _utcnow(),
            "study_root": str(root), "manifest": str(mpath), "is_campaign": is_campaign,
-           "inputs_sha256": inputs_sha, "inputs": inputs, "checks": checks, "summary": summary,
+           "inputs_sha256": inputs_sha, "science_inputs_sha256": science_sha, "inputs": inputs, "science_inputs": science,
+           "checks": checks, "summary": summary,
+           "axes": {"integrity": axes["integrity"], "science_floor": axes["science"]},
+           "limitations_detected": [{"check": c["name"], "detail": c["detail"]} for c in checks
+                                    if c["axis"] == "science" and c["status"] == "WARN"],
            "verdict_floor": "FAIL" if summary["FAIL"] else "PASS"}
     if write:
         _write_json_atomic(root / "verdicts" / JUDGE_CHECKS_FILE, doc)
@@ -2485,6 +2571,10 @@ def verdict_evidence_problems(verdict, checks):
     - FAIL needs evidence: a FAILed check, or a claim with status 'contradicted'; otherwise it is a QUESTION
     - claims[] entries need claim, evidence and a status in CLAIM_STATUSES
     - previous.{verdict, inputs_sha256}: a changed outcome on unchanged inputs needs change_reason
+    - PASS_WITH_LIMITATIONS: never over a FAILed check; names each limitation (id, limitation, evidence)
+    - axes {integrity, scientific_validity} (when present): integrity equals the runner's; science is not PASS over a
+      FAILed science check and not FAIL without evidence; the verdict is FAIL if either axis fails, else the science
+      value; a changed science value on unchanged science inputs needs change_reason
     """
     problems = []
     if not isinstance(verdict, dict) or not isinstance(checks, dict):
@@ -2507,15 +2597,42 @@ def verdict_evidence_problems(verdict, checks):
                     problems.append(f"claims[{i}] needs claim, evidence and status in {CLAIM_STATUSES}")
                 elif c.get("status") == "contradicted":
                     contradicted.append(c)
-    if v == "PASS" and failed:
-        problems.append(f"PASS over {len(failed)} FAILed deterministic check(s) {failed} — a judge may not pass what the runner failed")
+    if v in ("PASS", "PASS_WITH_LIMITATIONS") and failed:
+        problems.append(f"{v} over {len(failed)} FAILed deterministic check(s) {failed} — a judge may not pass what the runner failed")
+    if v == "PASS_WITH_LIMITATIONS":
+        problems.extend(_limitation_problems(verdict.get("limitations")))
     if v == "FAIL" and not failed and not contradicted:
         problems.append("FAIL without evidence: no FAILed deterministic check and no claim with status 'contradicted' — "
                         "raise it as a question (questions[]) instead; objections need a cited file and value")
+    # the two axes: integrity is the runner's to decide; science is the judge's, and the overall verdict follows both
+    axes = verdict.get("axes")
+    if axes is not None:
+        caxes = checks.get("axes") or {}
+        integ, sci = (axes or {}).get("integrity"), (axes or {}).get("scientific_validity")
+        if integ not in ("PASS", "FAIL") or sci not in SCIENCE_VALUES:
+            problems.append(f"axes needs integrity in (PASS, FAIL) and scientific_validity in {SCIENCE_VALUES}")
+        else:
+            if caxes.get("integrity") and integ != caxes["integrity"]:
+                problems.append(f"axes.integrity {integ} != the runner's {caxes['integrity']} — integrity is decided by the runner, copy it")
+            sci_failed = [c.get("name") for c in (checks.get("checks") or []) if isinstance(c, dict)
+                          and c.get("axis") == "science" and c.get("status") == "FAIL"]
+            if sci != "FAIL" and sci_failed:
+                problems.append(f"scientific_validity {sci} over FAILed science check(s) {sci_failed}")
+            if sci == "FAIL" and not sci_failed and not contradicted:
+                problems.append("scientific_validity FAIL without evidence (no FAILed science check, no contradicted claim)")
+            want = "FAIL" if "FAIL" in (integ, sci) else sci
+            if v != want:
+                problems.append(f"verdict {v} does not follow the axes (integrity {integ}, science {sci} -> {want})")
     prev = verdict.get("previous")
     if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs \
             and prev.get("verdict") and prev.get("verdict") != v and not str(verdict.get("change_reason", "")).strip():
         problems.append(f"verdict changed {prev.get('verdict')} -> {v} on UNCHANGED inputs without change_reason — same files, same verdict (#208 judge loop)")
+    ss = (verdict.get("subject") or {}).get("science_inputs_sha256")
+    if isinstance(prev, dict) and ss and prev.get("science_inputs_sha256") == ss and prev.get("scientific_validity") \
+            and isinstance(axes, dict) and axes.get("scientific_validity") != prev.get("scientific_validity") \
+            and not str(verdict.get("change_reason", "")).strip():
+        problems.append(f"scientific validity changed {prev.get('scientific_validity')} -> {axes.get('scientific_validity')} on UNCHANGED "
+                        "science inputs without change_reason — a records-only fix re-checks integrity, it does not re-open the science")
     return problems
 
 
@@ -3278,6 +3395,88 @@ def _selftest():
         jman.write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "screen_a", "objective": 0.8}}}))
         st7 = {c["name"]: c for c in judge_checks(jr, report=None)["checks"]}
         check("metric_recompute SKIP without a recipe", st7["metric_recompute"]["status"] == "SKIP")
+        # --- the two verdict axes (§3.1): integrity = the record, decided by the runner; science = the result
+        jdx = judge_checks(jr, report=None)
+        ax = {c["name"]: c["axis"] for c in jdx["checks"]}
+        check("judge_checks tags every row with its axis",
+              ax.get("db_min") == "science" and ax.get("phases_present") == "integrity" and ax.get("bounds_report") == "integrity"
+              and ax.get("bound_active") == "science" and ax.get("prev_verdict") == "meta", ax)
+        check("axes: a clean record and a clean result", jdx["axes"] == {"integrity": "PASS", "science_floor": "PASS"}, jdx["axes"])
+        stx = {c["name"]: c for c in jdx["checks"]}
+        check("no design review and no issue.md are WARNs, not failures",
+              stx["design_review"]["status"] == "WARN" and stx["issue_record"]["status"] == "WARN", (stx["design_review"], stx["issue_record"]))
+        csha = sha256_file(jr / "contracts" / "design.contract.json")
+        drp = jr / "verdicts" / DESIGN_REVIEW_FILE
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
+                                   "subject": {"contract_sha256": csha}, "findings": []}))
+        check("a design review PASS on the current contract counts", design_review_problems(jr)[0] == "PASS")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS", "subject": {"contract_sha256": "0" * 64}}))
+        check("a design review of another contract is stale (the campaign ran an unreviewed design)", design_review_problems(jr)[0] == "FAIL")
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE",
+                                   "subject": {"contract_sha256": csha}, "findings": [{"item": "bounds"}]}))
+        jdr = judge_checks(jr, report=None)
+        check("an unclosed design REVISE fails the INTEGRITY axis, not the science axis",
+              jdr["axes"] == {"integrity": "FAIL", "science_floor": "PASS"} and jdr["verdict_floor"] == "FAIL", jdr["axes"])
+        drp.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "PASS",
+                                   "subject": {"contract_sha256": csha}, "findings": []}))
+        (jr / "issue.md").write_text("Calibrate the coefficients ...\n")
+        jda = judge_checks(jr, report=None)
+        (jr / "phases" / "screen_result.json").write_text(json.dumps({"phase": "screen", "producer": "cfd_worker", "bounds_decision": "kept; re-read"}))
+        jdb = judge_checks(jr, report=None)
+        check("a records-only edit changes inputs_sha256 but not science_inputs_sha256",
+              jda["inputs_sha256"] != jdb["inputs_sha256"] and jda["science_inputs_sha256"] == jdb["science_inputs_sha256"])
+        jman_claims = json.loads(jman.read_text())
+        jman.write_text(json.dumps({**jman_claims, "campaign_result": {**jman_claims["campaign_result"], "bounds_decision": "kept"}}))
+        check("a bounds_decision added to campaign_result is a record, not a claim: science inputs unchanged",
+              judge_checks(jr, report=None)["science_inputs_sha256"] == jdb["science_inputs_sha256"])
+        jman.write_text(json.dumps(jman_claims))
+        check("restoring the manifest restores the inputs", judge_checks(jr, report=None)["inputs_sha256"] == jdb["inputs_sha256"])
+        jsha_b = sha256_file(jman)
+
+        def jw(**kw):
+            d = jv(subject={"manifest_sha256": jsha_b, "inputs_sha256": jdb["inputs_sha256"], "science_inputs_sha256": jdb["science_inputs_sha256"]})
+            d.update(kw); return d
+        lim = [{"id": "L1", "limitation": "two coefficients end on their upper bounds", "evidence": "judge_checks bound_active",
+                "effect_on_claim": "the optimum may lie outside the box"}]
+        ok_pwl = verdict_evidence_problems(jw(verdict="PASS_WITH_LIMITATIONS", limitations=lim,
+                                              axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)
+        check("PASS_WITH_LIMITATIONS with named limitations and consistent axes is valid", not ok_pwl, ok_pwl)
+        check("PASS_WITH_LIMITATIONS without limitations is rejected",
+              any("no limitations" in p for p in verdict_evidence_problems(
+                  jw(verdict="PASS_WITH_LIMITATIONS", axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)))
+        check("PASS_WITH_LIMITATIONS over a FAILed check is rejected",
+              any("PASS_WITH_LIMITATIONS over" in p for p in verdict_evidence_problems(jw(verdict="PASS_WITH_LIMITATIONS", limitations=lim), jd)))
+        check("the verdict must follow the axes",
+              any("does not follow the axes" in p for p in verdict_evidence_problems(
+                  jw(verdict="PASS", axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)))
+        check("axes.integrity is copied from the runner, never chosen",
+              any("decided by the runner" in p for p in verdict_evidence_problems(
+                  jw(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}], claims=[{"claim": "c", "evidence": "e", "status": "contradicted"}],
+                     axes={"integrity": "FAIL", "scientific_validity": "PASS"}), jdb)))
+        check("a science FAIL needs evidence",
+              any("scientific_validity FAIL without evidence" in p for p in verdict_evidence_problems(
+                  jw(verdict="FAIL", blockers=[{"check": "X", "fix_owner": "cfd_worker"}], axes={"integrity": "PASS", "scientific_validity": "FAIL"}), jdb)))
+        prev_i = {"verdict": "FAIL", "inputs_sha256": jda["inputs_sha256"], "science_inputs_sha256": jdb["science_inputs_sha256"],
+                  "scientific_validity": "PASS_WITH_LIMITATIONS"}
+        carry_bad = verdict_evidence_problems(jw(verdict="PASS", axes={"integrity": "PASS", "scientific_validity": "PASS"}, previous=prev_i), jdb)
+        check("a records-only fix may not re-open the science without change_reason", any("UNCHANGED science inputs" in p for p in carry_bad), carry_bad)
+        carry_ok = verdict_evidence_problems(jw(verdict="PASS_WITH_LIMITATIONS", limitations=lim, previous=prev_i,
+                                                axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"}), jdb)
+        check("integrity FAIL -> records fixed -> the science axis carries over (incremental re-review)", not carry_ok, carry_ok)
+        (jr / "verdicts" / "judge_verdict.json").write_text(json.dumps(jw(verdict="PASS_WITH_LIMITATIONS", limitations=lim,
+                                                                         axes={"integrity": "PASS", "scientific_validity": "PASS_WITH_LIMITATIONS"})))
+        vpl = verdict_valid(jr / "verdicts" / "judge_verdict.json", jman, "judge", require_checks=JUDGE_CAMPAIGN_CHECKS, checks_path=chk_path)
+        check("verdict_valid counts a PASS_WITH_LIMITATIONS verdict", vpl["valid"], vpl)
+        import shutil as _sh
+        jr2 = root / "jstudy_bound"; _sh.copytree(jr, jr2)
+        db_append(jr2 / "results_db.jsonl", {"eval_id": "gen00_1", "phase": "optimize", "generation": 0, "fidelity": "coarse",
+                                             "params": {"Cb1": 0.199}, "objective": 0.7, "feasible": True, "status": "ok"})
+        (jr2 / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {"best": {"eval_id": "gen00_1", "objective": 0.7}}}))
+        jdc = judge_checks(jr2, report=None)
+        stc = {c["name"]: c["status"] for c in jdc["checks"]}
+        check("an incumbent on a bound WITH a recorded decision: the record passes, the science axis lists a limitation",
+              stc.get("bounds_report") == "PASS" and stc.get("bound_active") == "WARN"
+              and any(x["check"] == "bound_active" for x in jdc["limitations_detected"]) and jdc["axes"]["integrity"] == "PASS", (stc, jdc["axes"]))
         # --- lockbox: init once, record within budget and allowed phase, refuse otherwise, detect violations
         lr = root / "lstudy"; lr.mkdir()
         lockbox_init(lr, 2, test_cases=["alpha_05_4071_2024", "AR_1_Ret_360"], allowed_phases=["baseline_check", "final"])

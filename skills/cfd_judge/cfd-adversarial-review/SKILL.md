@@ -1,15 +1,16 @@
 ---
 name: cfd-adversarial-review
 description: >
-  The cfd_judge's method: a deterministic runner first (campaign_lib judge-checks writes verdicts/judge_checks.json
-  from the files), then scoped gate.sh rows, an INDEPENDENT recompute of the metric (a cfd-postprocess-lib primitive
-  where one exists; otherwise the novel-quantity protocol: own script from the manifest's objective definition,
-  known-answer test, then compare), the VLM plot review, bidirectional task adherence, reference comparability, and a
-  claim table (claim -> file: value -> verified | contradicted | unverifiable). FAIL only on evidence (failed check,
-  failed gate row, contradicted claim with cited value, task or reference contradiction); doubts are questions;
-  same inputs give the same verdict. Emits judge_verdict.json and a pointer block.
-triggers: ["/cfd-adversarial-review", "judge the deliverable", "review before posting", "refute", "independent recompute", "verify the comparison", "adversarial review", "task adherence check", "claim table"]
-version: 2.0.0
+  The cfd_judge's method, at two points: a DESIGN review of plan, contract and mesh plan against the original issue
+  before a campaign spends (checklist D1-D8 -> design_review.json), and the FINAL review: the runner (judge-checks,
+  integrity and science axes), scoped gate.sh rows, an independent recompute of the metric, the plot, task adherence
+  against issue.md, reference comparability, a claim table, and the V&V credibility checklist (convergence, mesh
+  independence, y+, reference, identifiability, bound activity, held-out generalization, robustness, stop decision,
+  result vs target and published studies). Outcome PASS, PASS_WITH_LIMITATIONS (disclosed by id) or FAIL, only on
+  evidence; a records-only failure is re-checked without re-opening the science. Emits judge_verdict.json and
+  referee_report.md.
+triggers: ["/cfd-adversarial-review", "design review", "review the design", "judge the deliverable", "review before posting", "refute", "independent recompute", "verify the comparison", "adversarial review", "task adherence check", "claim table"]
+version: 3.0.0
 ---
 # cfd-adversarial-review — recompute, cross-check, and fail only on evidence
 
@@ -69,6 +70,54 @@ Every claim in the report and manifest → file: value → `verified` | `contrad
 QUESTION, not a defect. Referee questions: does it answer the task, is the comparison fair, is "best" resting on one
 scalar, what is missing. Use your own knowledge freely for methodology and plausibility; it decides where to look,
 never the verdict. Fill caveats even on PASS; an empty caveats list on a nontrivial comparison means you did not look.
+
+## Two review points
+**Design review** (MODE A, before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
+(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review** (MODE B): the steps
+above, then the credibility checklist, the verdict on two axes, and the referee report. A judge that sees the
+design only after the budget is spent can report its flaws but cannot prevent them.
+
+### Design checklist (D1-D8) — each item against the issue, never against the plan's own restatement
+| Item | Check | A finding when |
+|---|---|---|
+| D1 objective and target | the quantity, condition set and target the issue names | the plan optimizes or reports something else, or drops a sub-ask |
+| D2 mesh plan | `cfd-mesh-independence` workflow; `gate.sh meshdepth` rows | no production mesh, the optimized quantity not checked, tolerance looser than the claim allows |
+| D3 objective definition | normalisation, evaluation locations, reference provenance (`cfd-literature-crosscheck`) | not comparable like with like, or a multi-quantity objective without sourced normalisations |
+| D4 bounds | cited or assumed; nominal interior; room for what comparable studies found (`literature.json`) | a published calibrated value lies outside the box, or the box is a guess presented as cited |
+| D5 stop rules | thresholds re-derive from their basis (`tuning_lib.py contract-check`); the target is reachable | a threshold on the wrong fidelity or basis, or a target the issue did not set |
+| D6 fidelity | one production mesh unless the meshes disagree (`plancheck` MESHFID) | a coarse-screen / fine-target schedule on meshes that agree |
+| D7 budget | evaluations x measured cost per evaluation vs the time available | the plan cannot finish the optimizer it designed |
+| D8 held-out data | a lockbox with the test cases and allowed phases | a held-out quantity the search can see |
+REVISE only on a finding with evidence (a gate FAIL, an issue sentence the design contradicts, a cited value).
+
+## The credibility checklist (final review) — what each item needs, and what it becomes
+| Item | Evidence | Outcome when it fails |
+|---|---|---|
+| Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
+| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent; LIMITATION when the mesh effect at the result exceeds a tenth of the claim |
+| Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
+| Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |
+| Identifiability | runner `ident_claims`, the identifiability verdict | FAIL when the report over-claims; LIMITATION for parameters fixed or poorly determined |
+| Bound activity | runner `bound_active` | LIMITATION (the optimum may lie outside the box) unless the bound is physical |
+| Held-out generalization | lockbox; the held-out quantity before and after | FAIL on a test peek; LIMITATION when the held-out quantity got worse |
+| Robustness | restarts, seeds or basins reported | LIMITATION when one run is called "the optimum" (say best-found) |
+| Stop decision | runner `stop_rederived` | FAIL on a flag |
+| Result vs the issue's target and vs comparable studies | the issue's target; `literature.json` reported improvements | LIMITATION when the target is missed (stated plainly) or the gain is far from what comparable studies report |
+
+## Outcomes and the two axes
+- **Integrity** (the record): the runner's `axes.integrity`, copied, never judged. A record-only failure is fixed by the
+  owner and re-checked without a scientific re-review: when `prev_verdict.same_science_inputs` is true, carry the
+  science axis, limitations and claims forward (`carried_from`).
+- **Scientific validity**: PASS, PASS_WITH_LIMITATIONS, or FAIL. FAIL needs evidence (a FAILed science row, a
+  contradicted claim, a task or reference contradiction). A LIMITATION is material but does not contradict the claim
+  as stated; it is disclosed in the posted report under a Limitations heading, by id (the deliverable gate checks).
+  A question is something the files cannot settle; a caveat is minor.
+- **The verdict** is FAIL if either axis is FAIL, otherwise the science value.
+
+## The referee report
+`verdicts/referee_report.md`, one page, for the issue: the verdict; what is solid, with your recomputed numbers; the
+limitations by id with how each must be stated; what would change the conclusion; the open questions. The lead
+posts it with the result.
 
 ## The evidence rule
 FAIL only on: a FAILed runner check; a FAILed gate row; a contradicted claim with its cited value (your recompute vs

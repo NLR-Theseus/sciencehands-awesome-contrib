@@ -1636,12 +1636,13 @@ check_deliverable() { # DELIVERABLE-completeness gate for a compare-vs-reference
   [ -f "$M" ] || { echo "  DELIVERABLE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row DELIVER WARN "no python3 to parse manifest JSON — verify the manifest by hand"; return 0; }
   local out
-  out=$(py - "$M" <<'PY'
+  out=$(py - "$M" "$T" <<'PY'
 import json, sys, os, re
 try:
     m = json.load(open(sys.argv[1]))
 except Exception as e:
     print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
+_posted = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] and os.path.isfile(sys.argv[2]) else None
 rows = []
 # ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
 # A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
@@ -1753,7 +1754,15 @@ def _verdict_rows(is_campaign):
         if pk not in ("subagent", "cosolver", "human"): probs.append("%s: producer_kind %r invalid" % (role, pk))
         elif pk == "cosolver": probs.append("%s: producer_kind=cosolver — the lead wrote its own review (self-certification); the %s sub-agent must produce it" % (role, role))
         vv = v.get("verdict")
-        if vv not in ("PASS", "FAIL", "REVISE"): probs.append("%s: verdict %r invalid" % (role, vv))
+        if vv not in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE"): probs.append("%s: verdict %r invalid" % (role, vv))
+        elif vv == "PASS_WITH_LIMITATIONS":
+            lims = v.get("limitations")
+            if not isinstance(lims, list) or not lims or any((not isinstance(x, dict)) or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence")) for x in lims):
+                probs.append("%s: PASS_WITH_LIMITATIONS needs limitations[] each with id, limitation, evidence" % role)
+            elif _posted:
+                _pt = open(_posted, errors="replace").read()
+                _undis = [str(x["id"]) for x in lims if not re.search(r"(?<![A-Za-z0-9])" + re.escape(str(x["id"])) + r"(?![A-Za-z0-9])", _pt)]
+                if _undis or not re.search(r"limitation", _pt, re.I): probs.append("%s: limitation(s) %s not disclosed in the posted text — a PASS_WITH_LIMITATIONS posts its limitations, by id, under a Limitations heading" % (role, _undis or "(no Limitations section)"))
         elif vv == "FAIL":
             bl = v.get("blockers") or []
             if not bl: probs.append("%s: FAIL with no blockers" % role)
@@ -1763,7 +1772,10 @@ def _verdict_rows(is_campaign):
         sha = (v.get("subject") or {}).get("manifest_sha256")
         if sha != cur: probs.append("%s: STALE — subject.manifest_sha256 %s != current manifest %s; re-run the %s" % (role, str(sha)[:12], cur[:12], role))
     out.append(("VERDICTS", "PASS" if not probs else "FAIL",
-                "analyst + judge verdicts present, subagent-produced, PASS, fresh (manifest sha %s)" % cur[:12] if not probs
+                "analyst + judge verdicts present, subagent-produced, %s, fresh (manifest sha %s)%s" % (
+                    (judge or {}).get("verdict", "PASS"), cur[:12],
+                    "; limitations disclosed in the posted text" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" and _posted else
+                    ("; run with the posted text to check the limitations are disclosed" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" else "")) if not probs
                 else "; ".join(probs[:4]) + (" ..." if len(probs) > 4 else "") + " — a verdict in a chat reply, a cosolver-written review, or a verdict on a previous manifest is not a verdict (§3)"))
     if is_campaign:
         if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
@@ -1791,7 +1803,13 @@ def _verdict_rows(is_campaign):
                             jprobs.append("claims[%d] needs claim, evidence, status in verified|contradicted|unverifiable" % i)
                         elif c.get("status") == "contradicted": contradicted.append(c)
                 vv = judge.get("verdict")
-                if vv == "PASS" and failed: jprobs.append("judge PASS over FAILed deterministic check(s) %s — a judge may not pass what the runner failed" % failed)
+                if vv in ("PASS", "PASS_WITH_LIMITATIONS") and failed: jprobs.append("judge %s over FAILed deterministic check(s) %s — a judge may not pass what the runner failed" % (vv, failed))
+                _ax = judge.get("axes"); _cax = cdoc.get("axes") or {}
+                if isinstance(_ax, dict):
+                    _i, _sv = _ax.get("integrity"), _ax.get("scientific_validity")
+                    if _cax.get("integrity") and _i != _cax.get("integrity"): jprobs.append("axes.integrity %r != the runner's %r (integrity is the runner's to decide)" % (_i, _cax.get("integrity")))
+                    _want = "FAIL" if "FAIL" in (_i, _sv) else _sv
+                    if _sv not in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL") or vv != _want: jprobs.append("verdict %r does not follow the axes (integrity %r, science %r)" % (vv, _i, _sv))
                 if vv == "FAIL" and not failed and not contradicted: jprobs.append("judge FAIL without evidence (no FAILed check, no contradicted claim) — objections need a cited file and value; otherwise they are questions[]")
                 prev = judge.get("previous")
                 if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs and prev.get("verdict") and prev.get("verdict") != vv and not str(judge.get("change_reason", "")).strip():
@@ -1803,6 +1821,22 @@ def _verdict_rows(is_campaign):
                 out.append(("JUDGECHECKS", "WARN", detail_ok + " — but no verdicts/judge_checks.json: the deterministic runner (campaign_lib.py judge-checks) was not run; legacy tolerance, new studies must have it"))
             else:
                 out.append(("JUDGECHECKS", "PASS" if not jprobs else "FAIL", detail_ok if not jprobs else "; ".join(jprobs[:4]) + (" ..." if len(jprobs) > 4 else "")))
+        # DESIGNREVIEW: the judge reviewed the plan + contract against the issue BEFORE the campaign spent (§2.1
+        # DESIGN_REVIEWED); it counts on the CURRENT contract only. Absent -> WARN (studies before the review existed).
+        _drp = os.path.join(vdir, "design_review.json"); _cp = os.path.join(_base, "contracts", "design.contract.json")
+        if not os.path.isfile(_drp):
+            out.append(("DESIGNREVIEW", "WARN", "no verdicts/design_review.json — the campaign design was never reviewed against the issue before it ran"))
+        else:
+            try: _dr = json.load(open(_drp))
+            except Exception as e: _dr = None; out.append(("DESIGNREVIEW", "FAIL", "design_review.json not valid JSON: %s" % e))
+            if isinstance(_dr, dict):
+                _dp = []
+                if _dr.get("stage") != "design": _dp.append("stage %r != 'design'" % _dr.get("stage"))
+                if _dr.get("producer_kind") == "cosolver": _dp.append("written by the lead (producer_kind=cosolver)")
+                if _dr.get("verdict") == "REVISE": _dp.append("REVISE with %d finding(s) never closed by a re-review" % len(_dr.get("findings") or []))
+                elif _dr.get("verdict") != "PASS": _dp.append("verdict %r" % _dr.get("verdict"))
+                if os.path.isfile(_cp) and (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale: reviewed a different contract than the one the campaign ran")
+                out.append(("DESIGNREVIEW", "PASS" if not _dp else "FAIL", "design reviewed against the issue on the current contract" if not _dp else "; ".join(_dp)))
     return out
 # A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
 # turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the

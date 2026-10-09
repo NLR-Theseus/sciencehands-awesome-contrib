@@ -138,7 +138,13 @@ These four are conduct no gate can supply on its own:
   and ask; never record and continue.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
-* **Hand the judge only STUDY_ROOT and the report file name.** Never a summary, a framing or your conclusion.
+* **Hand the judge only STUDY_ROOT, the mode and the report file name.** Never a summary, a framing or your
+  conclusion. The judge reviews twice: the DESIGN after the campaign is planned and before anything is screened
+  (`verdicts/design_review.json` must be a PASS on the current contract), and the RESULT before posting. Save the
+  issue text verbatim as `issue.md` at INTAKE: the judge judges against the issue, not against the plan.
+* **Act on the verdict's axes.** FAIL on integrity alone (a record) → fix the record, re-run the runner, ask for an
+  integrity re-check; the science axis carries over. PASS_WITH_LIMITATIONS → post with a Limitations section that
+  names each limitation by its id, and post the judge's `verdicts/referee_report.md` with the result.
 * **A campaign's generations run as code.** One `cfd_worker` delegation per stretch runs ONE driver job
   (`tuning_lib.py drive`): it asks, runs each generation as one array, tells and checks the stop rules, and
   writes the phase files. Never a model turn per generation. Size the stretch to the time left in your turn.
