@@ -1370,7 +1370,7 @@ def write_state(study_root, state):
     return _write_json_atomic(Path(study_root) / "STATE.json", state)
 
 
-def advance_state(study_root, new_state, *, by, study_id=None, generation=None, next_step=None, note=None):
+def advance_state(study_root, new_state, *, by, study_id=None, generation=None, next_step=None, note=None, cost_usd=None):
     """Move STATE.json to `new_state`: stamp entered_at from the clock, record who, append the history entry.
 
     Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
@@ -1396,6 +1396,8 @@ def advance_state(study_root, new_state, *, by, study_id=None, generation=None, 
         h["generation"] = int(generation)
     if note:
         h["note"] = str(note)
+    if cost_usd is not None:
+        h["cost_usd"] = float(cost_usd)
     cur.setdefault("history", []).append(h)
     write_state(study_root, cur)
     return cur
@@ -3566,10 +3568,11 @@ def _selftest():
                     "case_dir": eid, "ts": "2026-01-01T00:00:00Z"}
         check("advance_state refuses to create STATE without a study_id", raises(lambda: advance_state(root, "PLAN", by="lead")))
         advance_state(root, "INTAKE", by="lead", study_id="s1")
-        st = advance_state(root, "PLAN", by="lead", note="plan delegated")
+        st = advance_state(root, "PLAN", by="lead", note="plan delegated", cost_usd=1.2)
         check("advance_state stamps entered_at from the clock and appends history",
               st["state"] == "PLAN" and len(st["history"]) == 2 and st["entered_at"] == st["history"][-1]["entered_at"]
-              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None, st)
+              and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None
+              and st["history"][-1]["cost_usd"] == 1.2, st)
         check("advance_state refuses an unknown state", raises(lambda: advance_state(root, "NOPE", by="lead")))
         inputs = {"baseline": {"objective_coarse": 1.0}}
 
@@ -3710,7 +3713,8 @@ if __name__ == "__main__":
             cmd, root, arg = sys.argv[1], sys.argv[2], sys.argv[3]
             if cmd == "advance-state":
                 d = advance_state(root, arg, by=_o("--by"), study_id=_o("--study-id"), generation=_int("--generation"),
-                                  next_step=_o("--next"), note=_o("--note"))
+                                  next_step=_o("--next"), note=_o("--note"),
+                                  cost_usd=float(_o("--cost-usd")) if _o("--cost-usd") else None)
                 print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}")
             elif cmd == "handoff-request":
                 if not _o("--inputs"):

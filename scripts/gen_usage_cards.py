@@ -47,7 +47,7 @@ LIBS = [
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
             ("lockbox-status <study_root>", "print lockbox.json"),
-            ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--study-id <id>]",
+            ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
              "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
             ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> [--from-issue <n>] [--tracking-issue <n>]",
              "write the consult request; requested_at from the clock; a design consult is refused before the baseline phase exists"),

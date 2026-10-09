@@ -1015,12 +1015,21 @@ def confirmation_due(contract, rows, *, cadence=None):
         out["reason"] = "no feasible incumbent at the screen fidelity"
         return out
     tf = opt.get("target_fidelity") or ((contract or {}).get("confirmation") or {}).get("fidelity")
-    conf = [r for r in latest if r.get("fidelity") == tf and str(r.get("phase", "")).startswith("confirm")]
+    if not tf:
+        out["reason"] = "the contract declares no target fidelity (optimizer.target_fidelity / confirmation.fidelity)"
+        return out
+    # ANY row already evaluated at the target fidelity counts, whatever its phase is called
+    # (e.g. confirm_periodic, final_confirmation, or a baseline that happens to equal the incumbent)
+    conf = [r for r in latest if r.get("fidelity") == tf]
     ip = inc.get("params") or {}
 
     def _same(r):
         rp = r.get("params") or {}
-        return set(rp) == set(ip) and all(abs(float(rp[k]) - float(ip[k])) <= 1e-9 * max(1.0, abs(float(ip[k]))) for k in ip)
+        try:
+            return bool(ip) and all(k in rp and abs(float(rp[k]) - float(ip[k])) <= 1e-9 * max(1.0, abs(float(ip[k])))
+                                    for k in ip)
+        except (TypeError, ValueError):
+            return False
     prev = [r for r in conf if _same(r)]
     if prev:
         out["reason"] = (f"incumbent {inc.get('eval_id')} unchanged since its confirmation "
@@ -1592,6 +1601,12 @@ def _selftest():
     d3 = confirmation_due(cc, g3c + [r_(f"o{g}", "optimize", g, 0.80 if g == 5 else 0.95, {"a": 0.7}) for g in (4, 5, 6)])
     check(d3["due"], "a new incumbent is confirmed at the next cadence point")
     check(not confirmation_due({"optimizer": {"screen_fidelity": "coarse"}}, g3)["due"], "no cadence in the contract -> never due")
+    gfin = g3 + [r_("f3", "final_confirmation", None, 0.95, {"a": 0.53, "kappa": 0.41}, fid="fine")]
+    check(not confirmation_due(cc, gfin + [r_(f"o{g}", "optimize", g, 0.95, {"a": 0.6}) for g in (4, 5, 6)])["due"],
+          "a target-fidelity row under ANY phase name, with extra keys, counts as the confirmation")
+    cc_nt = {"optimizer": {"screen_fidelity": "coarse", "periodic_fine_confirmation": {"cadence_generations": 3}}}
+    d_nt = confirmation_due(cc_nt, g3)
+    check(not d_nt["due"] and "no target fidelity" in d_nt["reason"], "no target fidelity declared -> not due, said plainly")
 
     sc_ = {"optimizer": {"screen_fidelity": "coarse"},
            "stop_rules": [{"id": "STOP-C", "type": "stall", "window": 3, "min_rel_improvement": 0.01, "max_restarts": 2}]}

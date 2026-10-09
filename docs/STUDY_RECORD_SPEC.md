@@ -57,6 +57,9 @@ ever searches the filesystem for a tool or a file that this layout names.**
 
 ## 2. STATE.json
 
+Transitions are written with `campaign_lib.py advance-state <study> <STATE> --by <you>`, which stamps `entered_at`
+from the clock and appends the history entry; the example times below are illustrative, never type one.
+
 ```json
 {
   "schema": 1,
@@ -327,7 +330,9 @@ Rules, enforced by `campaign_lib`:
 Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor to open one
 and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder
 writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets
-`status: consumed` after `gate.sh contractcheck` passes. Before waiting on a handoff, the lead checks the roster
+`status: consumed` after `gate.sh contractcheck` passes. Write all three with `campaign_lib.py handoff-request`,
+`handoff-response` and `handoff-consumed`: they stamp the times from the clock (never type one; the example times
+above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the lead checks the roster
 for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
@@ -383,6 +388,8 @@ an `assumed` bound on the final incumbent is a judge caveat.
 
 `phases/<phase>[_<gen|case>]_result.json`, written by the executor at the end of each phase. The next phase
 refuses to start without the previous phase's file (`campaign_lib.require_phase`).
+`campaign_lib.py record-phase` writes it from the phase's results-DB rows (counts, `db_range`, best and, given the
+design contract, the `bounds_decision`); add the fields only the executor knows through `--extra`.
 
 ```json
 {
