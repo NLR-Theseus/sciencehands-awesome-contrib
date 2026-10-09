@@ -58,11 +58,11 @@ conclusion FLIPS under a plausible alternative same-Re / same-geometry reference
 spread exceeds the gap between models — the conclusion is FRAGILE and MUST be stated as a caveat. An
 unqualified "model X is best" on a within-reference-spread margin is over-claiming.
 
-**SENSITIVITY via the `literature.json` dossier (from cfd_literature).** When a result CONTRADICTS the plan's
+**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier). When a result CONTRADICTS the plan's
 grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
 RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
 sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
-**caveat**. You do NOT run the literature tool yourself (that is cfd_literature's job) — you re-fetch + recompute.
+**caveat**. You do NOT run the literature search yourself (that is the `literature_agent`'s job) — you re-fetch + recompute.
 Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers

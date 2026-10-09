@@ -65,6 +65,16 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                     checked += 1
                 self.assertGreaterEqual(checked, 4)
                 self.assertIn(lead_prompt, (cfg_dir / "cfd_scientist_agent.yaml").read_text())
+                self.assertTrue((cfg_dir / "literature_agent.yaml").is_file())          # both full arms carry it
+                self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
+
+    def test_cfd_literature_agent_is_the_default_teams_unchanged(self) -> None:
+        # The CFD team includes the default team's Literature Agent as-is. The installer reads only the team's own
+        # directory, so the two files are copies; this keeps them from drifting apart.
+        for rel in ("configs/literature_agent.yaml", "identity_classes/literature_agent.aa.j2"):
+            with self.subTest(rel):
+                self.assertEqual((REPO_ROOT / "agent_teams" / "cfd" / rel).read_bytes(),
+                                 (REPO_ROOT / "agent_teams" / "default" / rel).read_bytes())
 
     def test_overlay_manifest_records_the_hash_of_each_installed_prompt(self) -> None:
         import hashlib

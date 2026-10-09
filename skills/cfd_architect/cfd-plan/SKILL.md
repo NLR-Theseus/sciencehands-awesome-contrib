@@ -48,14 +48,15 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
 5. **Regime + modeling strategy** (skill `cfd-physics-modeling`). Re/Ma/Pr; steady/unsteady; incompressible
    (Ma<0.3)/compressible; wall-resolved (y+≈1)/wall-functions (y+ 30-300); turbulence family matched to the
    physics AND the reference, with its known limitation stated. → `plan.physics_and_modeling`.
-6. **Expected answer** (the `literature.json` dossier from cfd_literature + skill `cfd-case-knowledge`). The
-   grounded, cited ballpark + qualitative behavior; or "exploratory" if none is groundable. **FIRST read
-   `literature.json`** (cfd_literature already sized + ran the scan): its `expected_values` (each cited +
+6. **Expected answer** (the literature review + skill `cfd-case-knowledge`). The grounded, cited ballpark +
+   qualitative behavior; or "exploratory" if none is groundable. **FIRST read the literature review** the lead
+   gave you (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier): its expected
+   values, reported improvements and settings — in a `literature.json`, its `expected_values` (each cited +
    convention-tagged), `methods.reported_improvement`, and `conditions_enforcement` ARE your grounded anchors —
    carry them into `plan.expected_behavior` WITH their citation + convention (never strip the convention — that
    is the wrong-ruler trap). For anything the dossier lists under `gaps`, or if it is `unavailable`, ground from
    `cfd-case-knowledge` / your own knowledge or mark `must_verify` / `must_ask` — never a recalled number. You do
-   NOT call the literature tool yourself; that is cfd_literature's job. → `plan.expected_behavior`.
+   NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
 7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
    convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
    pre-warn the known-hard part. **Mesh plan** (skill `cfd-mesh-independence`, the workflow every CFD task

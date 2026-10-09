@@ -21,6 +21,12 @@ identity_classes:
   data_analysis_agent:
     config: configs/data_analysis_agent.yaml
     prompt: identity_classes/data_analysis_agent.aa.j2
+  # The default team's Literature Agent, copied unchanged (the installer reads only this team's directory; a test
+  # keeps the copies identical). It reviews prior work before the task's owner plans; the owner copies its report into
+  # the task's records as literature/review.md, which the CFD architect and judge read.
+  literature_agent:
+    config: configs/literature_agent.yaml
+    prompt: identity_classes/literature_agent.aa.j2
 
 # Subagent system prompts referenced by cfd.yaml's cosolver_subagents. Always
 # installed, regardless of which variation is selected.
@@ -115,12 +121,13 @@ mcp_servers:
 variations:
   SH_CFD_TEAM_0:
     description: >
-      Full CFD team: all four identity classes enabled, no overrides.
+      Full CFD team: all five identity classes enabled, no overrides.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent
       - parameter_tuning_agent
       - data_analysis_agent
+      - literature_agent
   SH_CFD_TEAM_0_BA:
     description: >
       The B arm of the aa/ba prompt comparison: SH_CFD_TEAM_0 with the restructured (.ba) identity prompts for the
@@ -131,6 +138,7 @@ variations:
       - machine_learning_agent
       - parameter_tuning_agent
       - data_analysis_agent
+      - literature_agent
     overrides:
       cfd_scientist_agent:
         prompt: identity_classes/cfd_scientist_agent.ba.j2

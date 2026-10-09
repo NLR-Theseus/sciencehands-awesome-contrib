@@ -84,7 +84,7 @@ design only after the budget is spent can report its flaws but cannot prevent th
 | D1 objective and target | the quantity, condition set and target the issue names | the plan optimizes or reports something else, or drops a sub-ask |
 | D2 mesh plan | `cfd-mesh-independence` workflow; `gate.sh meshdepth` rows | no production mesh, the optimized quantity not checked, tolerance looser than the claim allows |
 | D3 objective definition | normalisation, evaluation locations, reference provenance (`cfd-literature-crosscheck`) | not comparable like with like, or a multi-quantity objective without sourced normalisations |
-| D4 bounds | cited or assumed; nominal interior; room for what comparable studies found (`literature.json`) | a published calibrated value lies outside the box, or the box is a guess presented as cited |
+| D4 bounds | cited or assumed; nominal interior; room for what comparable studies found (the literature review) | a published calibrated value lies outside the box, or the box is a guess presented as cited |
 | D5 stop rules | thresholds re-derive from their basis (`tuning_lib.py contract-check`); the target is reachable | a threshold on the wrong fidelity or basis, or a target the issue did not set |
 | D6 fidelity | one production mesh unless the meshes disagree (`plancheck` MESHFID) | a coarse-screen / fine-target schedule on meshes that agree |
 | D7 budget | evaluations x measured cost per evaluation vs the time available | the plan cannot finish the optimizer it designed |
@@ -103,7 +103,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 | Held-out generalization | lockbox; the held-out quantity before and after | FAIL on a test peek; LIMITATION when the held-out quantity got worse |
 | Robustness | restarts, seeds or basins reported | LIMITATION when one run is called "the optimum" (say best-found) |
 | Stop decision | runner `stop_rederived` | FAIL on a flag |
-| Result vs the issue's target and vs comparable studies | the issue's target; `literature.json` reported improvements | LIMITATION when the target is missed (stated plainly) or the gain is far from what comparable studies report |
+| Result vs the issue's target and vs comparable studies | the issue's target; the literature review's reported improvements | LIMITATION when the target is missed (stated plainly) or the gain is far from what comparable studies report |
 
 ## Outcomes and the two axes
 - **Integrity** (the record): the runner's `axes.integrity`, copied, never judged. A record-only failure is fixed by the
