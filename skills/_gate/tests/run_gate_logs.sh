@@ -133,11 +133,11 @@ PY
 }
 mk_mesh mesh_ok;     expect "good mesh, 5 open patches" "$(bash "$GATE" meshcheck "$TMP/mesh_ok" 2>&1)" MESHTOPO PASS
 mk_mesh mesh_open " ***Open cells found, max cell openness: 0.5, number of open cells 3"
-expect "open cells" "$(bash "$GATE" meshcheck "$TMP/mesh_open" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+expect "open cells" "$(bash "$GATE" meshcheck "$TMP/mesh_open" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
 mk_mesh mesh_illegal "    Illegal cells (less than 4 faces or out of range faces) found,  number of cells: 2"   # OF-10 prints no "***" here
-expect "illegal cells" "$(bash "$GATE" meshcheck "$TMP/mesh_illegal" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+expect "illegal cells" "$(bash "$GATE" meshcheck "$TMP/mesh_illegal" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
 mk_mesh mesh_faceverts "  <<Writing 4 faces with out-of-range or duplicate vertices to set outOfRangeFaces"         # nor here
-expect "out-of-range face vertices" "$(bash "$GATE" meshcheck "$TMP/mesh_faceverts" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+expect "out-of-range face vertices" "$(bash "$GATE" meshcheck "$TMP/mesh_faceverts" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
 
 echo
 echo "================ the summary never says PASS when nothing was verified ================"

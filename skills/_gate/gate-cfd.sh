@@ -1144,7 +1144,8 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
   # own files (owner FoamFile note + boundary) and any log.checkMesh; runs checkMesh live only if on PATH.
   # args: <case_dir> [min_cells] [comma,sep,expected,patches] [aspect_ratio_warn_ceiling=1e5]
   #   NOTE: aspect ratio is WARN-only (never a hard-fail) — see the CAUTIONARY block. Tier-1 = truly-broken topology
-  #   (negative/zero cell volume, inside-out face pyramids, zero/collapsed face area, non-closed/open cells). Tier-2 =
+  #   (negative/zero cell volume, inside-out face pyramids, zero/collapsed face area, open or illegal cells,
+  #   out-of-range face vertices). Tier-2 =
   #   solver-killers (non-orth >85, skewness >20). checkMesh's OWN aspect-ratio number already EXCLUDES the empty
   #   (spanwise) direction (primitiveMeshTools::cellClosedness, meshD[dir]==1), so it is the true in-plane stretch.
   local D="$1" mincells="${2:-0}" want="${3:-}" armax="${4:-100000}"
@@ -1180,7 +1181,7 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
     printf '%s\n' "$cmlog" | grep -qiE '(negative|zero).{0,20}face area' && t1="$t1 zero/negative-face-area"
     # Skip the per-patch topology rows: OF-10 prints "ok (non-closed singly connected)" for every open patch of a GOOD
     # mesh. Not "***"-only: the illegal-cell and out-of-range face-vertex failures print without "***".
-    printf '%s\n' "$cmlog" | grep -viE 'singly connected' | grep -qiE 'not closed|non[- ]?closed|open cells found|out[- ]of[- ]range' && t1="$t1 non-closed/open-cells"
+    printf '%s\n' "$cmlog" | grep -viE 'singly connected' | grep -qiE 'not closed|non[- ]?closed|open cells found|out[- ]of[- ]range' && t1="$t1 open/illegal-cells-or-faces"
     # OF-10 prints boundary openness as a VECTOR "(x y z)" and fails on cmptMax(|component|). Parse the MAX
     # magnitude across ALL components — a first-number parse silently misses a hole in the y/z boundary face.
     local op; op=$(printf '%s\n' "$cmlog" | grep -iE 'boundary openness' | head -1 | grep -oE '[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?' | awk '{v=($1<0?-$1:$1); if(v>m)m=v} END{printf "%g", m+0}')

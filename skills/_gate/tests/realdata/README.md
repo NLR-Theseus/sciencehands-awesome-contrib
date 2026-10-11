@@ -4,7 +4,8 @@ Solver logs (and, for the channel and the duct, the converged U and p) from five
 shipped reference solutions: relative L2 of U at most 9e-6, test-set score reproducing the published 0.1036. They are
 the regression set for `gate.sh runcheck` and `gate.sh residualfloor`: a row that FAILs one of these cases is wrong
 about a correct run. Logs are trimmed to the first 15 and last 60 iterations, which keeps every quantity the gates
-read (early residual maxima, the final window, the closing lines).
+read (early residual maxima, the final window, the closing lines). The last row is different: one checkMesh log, the
+regression set for `gate.sh meshcheck`.
 
 | case | why it is here |
 |---|---|
