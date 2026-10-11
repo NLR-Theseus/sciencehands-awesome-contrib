@@ -13,5 +13,6 @@ read (early residual maxima, the final window, the closing lines).
 | AR_1_Ret_180 | periodic duct, stock SST: no secondary flow, uniform p; its controlDict has no `application` entry. Without its fields the decay check fails it exactly as it failed the channel |
 | NASA_2DWMH | through-flow: the cumulative continuity error carries the start-up transient (-0.0087 to -0.111) |
 | alpha_05_7071_2024 | periodic hill run to endTime: no 'solution converged' line by design |
+| BFS_m4_checkMesh | `gate.sh meshcheck` only: a good OF-10 mesh ("Mesh OK.") whose five open patches each print `ok (non-closed singly connected)`; MESHTOPO must PASS it. Host, PID and case path replaced |
 
 Run `bash skills/_gate/tests/run_gate_logs.sh`; it also builds synthetic logs that each row must FAIL.

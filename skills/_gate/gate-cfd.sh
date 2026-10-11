@@ -1178,7 +1178,9 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
     printf '%s\n' "$cmlog" | grep -qiE '(negative|zero).{0,20}cell volume|cell volume.{0,20}(negative|zero)|negative volume cell|min(imum)? volume[^.]*=[[:space:]]*-' && t1="$t1 negative/zero-cell-volume"
     printf '%s\n' "$cmlog" | grep -qiE 'incorrectly[- ]oriented' && t1="$t1 inside-out-face-pyramids"   # ONLY the FAILURE line ("...incorrectly oriented"); NEVER "Face pyramids OK." (the old |face-pyramid alt false-failed EVERY good mesh)
     printf '%s\n' "$cmlog" | grep -qiE '(negative|zero).{0,20}face area' && t1="$t1 zero/negative-face-area"
-    printf '%s\n' "$cmlog" | grep -qiE 'not closed|non[- ]?closed|open cells found|faces.*out of range' && t1="$t1 non-closed/open-cells"   # OF-10 says "non closed", not "not closed"
+    # Skip the per-patch topology rows: OF-10 prints "ok (non-closed singly connected)" for every open patch of a GOOD
+    # mesh. Not "***"-only: the illegal-cell and out-of-range face-vertex failures print without "***".
+    printf '%s\n' "$cmlog" | grep -viE 'singly connected' | grep -qiE 'not closed|non[- ]?closed|open cells found|out[- ]of[- ]range' && t1="$t1 non-closed/open-cells"
     # OF-10 prints boundary openness as a VECTOR "(x y z)" and fails on cmptMax(|component|). Parse the MAX
     # magnitude across ALL components — a first-number parse silently misses a hole in the y/z boundary face.
     local op; op=$(printf '%s\n' "$cmlog" | grep -iE 'boundary openness' | head -1 | grep -oE '[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?' | awk '{v=($1<0?-$1:$1); if(v>m)m=v} END{printf "%g", m+0}')

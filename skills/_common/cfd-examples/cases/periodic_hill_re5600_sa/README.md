@@ -40,7 +40,6 @@ path `cases/pehill_issue208_sa_calib/` (dicts under `case_dicts/`, `run_manifest
 
 checkMesh (both "Mesh OK"): max non-orthogonality 39.84° / 39.82°, max skewness 0.147 / 0.202, max aspect ratio
 55.3 / 78.5. Known **false positives** on this case, already adjudicated by the judge — do not re-debug them:
-`gate.sh` MESHTOPO FAIL (regex matches checkMesh's benign per-patch "ok (non-closed singly connected)"),
 `gate.sh operatingpoint` WARN (keyword mismatch with OF-10 `system/fvConstraints`; forcing Ubar achieved to 6
 significant figures in the log), `gate.sh refcheck` REFRE WARN (DNS header has no machine-parseable `Re=` token).
 

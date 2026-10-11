@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_gate_logs.sh — regression for the log-reading gate rows (runcheck, residualfloor) on REAL and SYNTHETIC logs.
+# run_gate_logs.sh — regression for the log-reading gate rows (runcheck, residualfloor, meshcheck) on REAL and SYNTHETIC logs.
 #
 #   bash skills/_gate/tests/run_gate_logs.sh            # from anywhere; GATE=/path/to/gate.sh to test another copy
 #
@@ -120,6 +120,26 @@ python3 "$LIB" record_skill_read "$TMP/roles/study" "$TMP/roles/sk/x/SKILL.md" "
 dv="$(bash "$GATE" deliverable "$TMP/roles/study/run_manifest.json" 2>&1)"; expect "two skills in one call" "$dv" SKILLREAD PASS
 
 echo
+echo "================ meshcheck: a good mesh's per-patch topology rows never FAIL; each real failure line does ================"
+# realdata/BFS_m4_checkMesh is a good OF-10 mesh ("Mesh OK."); every open patch prints "ok (non-closed singly connected)".
+mk_mesh() { # mk_mesh <name> [line to insert before "Mesh OK.", which then becomes a failure summary]
+  mkdir -p "$TMP/$1/constant/polyMesh"; cp "$HERE/realdata/BFS_m4_checkMesh/log.checkMesh" "$TMP/$1/log.checkMesh"
+  [ -z "${2:-}" ] || python3 - "$TMP/$1/log.checkMesh" "$2" <<'PY'
+import sys
+p, line = sys.argv[1], sys.argv[2]; s = open(p).read()
+assert s.count("\nMesh OK.\n") == 1, "fixture changed; update this test"
+open(p, "w").write(s.replace("\nMesh OK.\n", "\n" + line + "\n\nFailed 1 mesh checks.\n"))
+PY
+}
+mk_mesh mesh_ok;     expect "good mesh, 5 open patches" "$(bash "$GATE" meshcheck "$TMP/mesh_ok" 2>&1)" MESHTOPO PASS
+mk_mesh mesh_open " ***Open cells found, max cell openness: 0.5, number of open cells 3"
+expect "open cells" "$(bash "$GATE" meshcheck "$TMP/mesh_open" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+mk_mesh mesh_illegal "    Illegal cells (less than 4 faces or out of range faces) found,  number of cells: 2"   # OF-10 prints no "***" here
+expect "illegal cells" "$(bash "$GATE" meshcheck "$TMP/mesh_illegal" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+mk_mesh mesh_faceverts "  <<Writing 4 faces with out-of-range or duplicate vertices to set outOfRangeFaces"         # nor here
+expect "out-of-range face vertices" "$(bash "$GATE" meshcheck "$TMP/mesh_faceverts" 2>&1)" MESHTOPO FAIL "non-closed/open-cells"
+
+echo
 echo "================ the summary never says PASS when nothing was verified ================"
 expect_summary() { # expect_summary <label> <rc> <summary-needle> -- <gate args...>
   local label="$1" want_rc="$2" needle="$3"; shift 4
@@ -160,5 +180,5 @@ expect_summary "a verified case still passes" 0 "GATE PASS" -- runcheck "$TMP/fl
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> GATE LOG TEST FAIL: $FAILS assertion(s) missed"; exit 1; fi
-echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a crashed, empty or unverified gate never prints PASS"
+echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a crashed, empty or unverified gate never prints PASS"
 exit 0
