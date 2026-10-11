@@ -181,7 +181,7 @@ CHECK     record ras_model and wall_functions per model in the manifest.        
 SYMPTOM   createPatch FATAL "Face N is not an external face of the mesh" while splitting a converted
           Plot3D grid; a wall seems to be missing
 CAUSE     the topoSet box sat at an ASSUMED wall coordinate (y = 0) that is an interior plane of this grid;
-          the real floor lies lower. The box caught ~17,700 internal faces. It was misread as a wall
+          the real floor lies lower. The box caught ~17,700 faces, internal ones among them. It was misread as a wall
           "merged" into a block interface, and that warning later kept a run off the trusted grid.
 CHECK     read the grid's .nmf for which block faces are walls; find each wall from the mesh; keep boxes
           tight; defaultFaces must end empty.                                       (ref #141, #243)
