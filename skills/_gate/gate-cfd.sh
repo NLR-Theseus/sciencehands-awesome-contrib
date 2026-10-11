@@ -1664,7 +1664,9 @@ check_operatingpoint() { # PHYSICS-SANITY: did the flow reach its intended opera
   echo "### gate.sh operatingpoint: $D (intended Ubar=${ubar:-auto})"
   [ -d "$D" ] || { echo "  OPPOINT FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
   if [ -z "$ubar" ]; then   # derive |Ubar| from meanVelocityForce in fvConstraints
-    local uvec; uvec=$(grep -rhoE 'Ubar[[:space:]]*\([^)]*\)' "$D"/system/fvConstraints "$D"/constant/fvConstraints 2>/dev/null | head -1 | grep -oE '\([^)]*\)' | tr -d '()')
+    # The SETTING line only: a comment such as "// Ubar (volume average ...)" came first and was parsed as 0,
+    # which turned every driven case into "N/A" — an under-driven run included.
+    local uvec; uvec=$(grep -hE '^[[:space:]]*Ubar[[:space:]]*\(' "$D"/system/fvConstraints "$D"/constant/fvConstraints 2>/dev/null | head -1 | grep -oE '\([^)]*\)' | head -1 | tr -d '()')
     [ -n "$uvec" ] && ubar=$(echo "$uvec" | awk '{printf "%.6g", sqrt($1*$1+$2*$2+$3*$3)}')
   fi
   if [ -z "$ubar" ] || awk "BEGIN{exit !($ubar+0<=0)}"; then row OPPOINT WARN "no meanVelocityForce Ubar — N/A for an EXTERNAL/inlet-driven case (BFS, airfoil, hump: the operating point is set by the inlet BC, reached by construction). This check targets INTERNALLY-driven flows (periodic hill / channel) where a fixed force can under-drive."; return 0; fi

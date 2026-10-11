@@ -140,6 +140,33 @@ mk_mesh mesh_faceverts "  <<Writing 4 faces with out-of-range or duplicate verti
 expect "out-of-range face vertices" "$(bash "$GATE" meshcheck "$TMP/mesh_faceverts" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
 
 echo
+echo "================ operatingpoint: Ubar is read from the setting, never from a comment ================"
+mk_driven() { # mk_driven <name> <|U| scale>: a driven case whose fvConstraints COMMENT also mentions "Ubar (...)"
+  mkdir -p "$TMP/$1/system" "$TMP/$1/100"
+  cat > "$TMP/$1/system/fvConstraints" <<'EOF'
+// Ubar (volume average, what this fvConstraint enforces) = Q/Abar
+momentumForce
+{
+    type            meanVelocityForce;
+    selectionMode   all;
+    Ubar            (0.7210180 0 0);
+}
+EOF
+  python3 - "$TMP/$1/100/U" "$2" <<'PY'
+import sys
+p, u = sys.argv[1], float(sys.argv[2]); n = 20
+cells = "\n".join(f"({u * (0.8 + 0.02 * i):.6g} 0 0)" for i in range(n))
+open(p, "w").write(f"internalField   nonuniform List<vector>\n{n}\n(\n{cells}\n)\n;\n")
+PY
+}
+mk_driven op_reached 1.0
+expect "driven, reached Ubar" "$(bash "$GATE" operatingpoint "$TMP/op_reached" 2>&1)" OPPOINT PASS "Ubar=0.721018"
+mk_driven op_under 0.1
+expect "driven, under-driven" "$(bash "$GATE" operatingpoint "$TMP/op_under" 2>&1)" OPPOINT FAIL "UNDER-DRIVEN"
+mkdir -p "$TMP/op_inlet/system"
+expect "inlet-driven, no fvConstraints" "$(bash "$GATE" operatingpoint "$TMP/op_inlet" 2>&1)" OPPOINT WARN "N/A"
+
+echo
 echo "================ the summary never says PASS when nothing was verified ================"
 expect_summary() { # expect_summary <label> <rc> <summary-needle> -- <gate args...>
   local label="$1" want_rc="$2" needle="$3"; shift 4
@@ -180,5 +207,5 @@ expect_summary "a verified case still passes" 0 "GATE PASS" -- runcheck "$TMP/fl
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> GATE LOG TEST FAIL: $FAILS assertion(s) missed"; exit 1; fi
-echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a crashed, empty or unverified gate never prints PASS"
+echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a driven case's Ubar is read from its setting, not a comment; a crashed, empty or unverified gate never prints PASS"
 exit 0

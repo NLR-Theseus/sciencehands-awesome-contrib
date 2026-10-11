@@ -39,9 +39,8 @@ path `cases/pehill_issue208_sa_calib/` (dicts under `case_dicts/`, `run_manifest
 | pair | | | | | | | `meshindep` **PASS**: reattachment 7.7699H (fine) vs 7.7622H (coarse), 0.10 % change < 5 % |
 
 checkMesh (both "Mesh OK"): max non-orthogonality 39.84° / 39.82°, max skewness 0.147 / 0.202, max aspect ratio
-55.3 / 78.5. Known **false positives** on this case, already adjudicated by the judge — do not re-debug them:
-`gate.sh operatingpoint` WARN (keyword mismatch with OF-10 `system/fvConstraints`; forcing Ubar achieved to 6
-significant figures in the log), `gate.sh refcheck` REFRE WARN (DNS header has no machine-parseable `Re=` token).
+55.3 / 78.5. Known **false positive** on this case, already adjudicated by the judge — do not re-debug it:
+`gate.sh refcheck` REFRE WARN (DNS header has no machine-parseable `Re=` token).
 
 ## The relaxation lesson (why fvSolution looks conservative)
 The plan's starting numerics — `relaxationFactors U 0.8 / nuTilda 0.7` with **0** `nNonOrthogonalCorrectors` —
