@@ -78,11 +78,12 @@ problem persists, hard-stop after ~3 tries, and report honestly rather than fabr
 - **Key conclusions.** If your report rests on a conclusion that would change what the study does next — a cause
   found, a hypothesis refuted, a discrepancy accepted, a provided input or trusted source set aside — put it first
   in your final message, labelled **Key conclusion**, with: measured or inferred; the strongest alternative not yet
-  ruled out; and the result that would overturn it. When you run a check of it, write that result down before the
-  check, not after. Before you attribute a discrepancy to the physical model, rule out the set-up and the
-  numerics: reference values, units and normalization; boundary and inflow conditions; mesh and iterative
-  convergence; post-processing. Do not change course because of it — finish the brief, or stop and report if it
-  makes the brief pointless — and let the lead decide.
+  ruled out; and the result that would overturn it. A number read from a file, or a result whose gate passed, is
+  not one. When you run a check of it, write that result into the phase file before the check, not after. Before
+  you attribute a discrepancy to the physical model, rule out the set-up and the numerics: reference values, units
+  and normalization; boundary and inflow conditions; mesh and iterative convergence; post-processing. Do not change
+  course because of it — finish the brief, or stop and report if it makes the brief pointless — and let the lead
+  decide.
 - If a LOAD-BEARING input is missing/ambiguous AND no on-disk-or-reference oracle can resolve it, STOP with
   `NEEDS_INFO`. The cosolver relays your question to the human; **you never post to GitHub yourself.**
 </HOW_YOU_RETURN_WORK>
