@@ -111,8 +111,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
   "physics_and_modeling": {                     // job 5 (cfd-physics-modeling)
      "Re": 5600, "Ma": 0.0, "Pr": null, "regime": "steady incompressible, separated",
      "wall_treatment": "resolved (y+~1)", "turbulence": "kEpsilon",
-     "model_rationale": "matches reference; NOTE: kEpsilon under-predicts separation -> expect over-long bubble",
-     "grounded_by": "reference setup + [[periodic-hill-of10-recipe]]" },
+     "model_rationale": "matches the reference setup; how it over- or under-predicts is a finding to report, not an expectation",
+     "grounded_by": "reference setup + cfd-examples/cases/periodic_hill_re5600_sa/README.md" },
   "expected_behavior": {                        // job 6 (cfd-case-knowledge) — GROUNDED or "exploratory"
      // 'expected' is a GROUNDED value from cfd-case-knowledge (cited + re-verified), NEVER a guessed number;
      // omit the anchor entirely if no groundable value exists (set exploratory:true).
@@ -131,8 +131,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
                    "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh (none for a trusted mesh)"},
      "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
-     {"risk":"multi-block Plot3D wall merged to internal","trigger":"backstep .nmf one-to-one at y=0",
-      "mitigation":"createPatch from topoSet faceSet; verify viscous_solid is a boundary","source":"[[trial-2026-08-03-outcomes]]"} ],
+     {"risk":"Cf normalized by a nominal velocity, not the measured U_ref","trigger":"inlet freestream != 1 (precursor inflow)",
+      "mitigation":"normalize Cf and Cp by U_ref measured at x/H=-4","source":"casebook: Measurement"} ],
   "sizing": {"cells_estimate": 80000, "ranks": 8, "wall_time": "00:30:00", "queue": "shared"},   // job 10
   "deliverable_spec": {                         // job 10
      "plots": ["Cf(x/H) SA+kEps vs DNS","Cp(x/H)"], "format": "png committed to branch",

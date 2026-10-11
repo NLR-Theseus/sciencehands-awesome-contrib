@@ -58,6 +58,12 @@ CAUSE     wallShearStress was read from the internalField instead of the wall BO
 CHECK     qoicheck fails a curve where >30% of interior points are local extrema. Fix the extraction to use
           the wall patch; do not smooth past it.                                             (ref #114)
 
+SYMPTOM   Cf (or Cp) is off by a near-constant factor of a few % everywhere, even where the inflow matches
+CAUSE     normalized by a nominal velocity (1.0) while the inflow's freestream is not 1: a precursor-matched
+          inlet profile came out at U = 1.031, so every Cf read ~6% high.
+CHECK     normalize by the U_ref measured where the experiment measured it (TMR step: centre-channel near
+          x/H = -4), in every evaluation of a campaign, not only the baseline.                (ref #243)
+
 SYMPTOM   reattachment is wildly wrong (e.g. 6.97 where 3.47 is right); the plot disagrees with the
           gate-checked CSV
 CAUSE     extraction was hand-authored per model, so a sign flip or a non-uniform sampling crept into one
@@ -172,6 +178,14 @@ CAUSE     the model's RAS variant and wall-function choice were not recorded, so
 CHECK     record ras_model and wall_functions per model in the manifest.                   (ref #173)
 ```
 
+SYMPTOM   createPatch FATAL "Face N is not an external face of the mesh" while splitting a converted
+          Plot3D grid; a wall seems to be missing
+CAUSE     the topoSet box sat at an ASSUMED wall coordinate (y = 0) that is an interior plane of this grid;
+          the real floor lies lower. The box caught ~17,700 internal faces. It was misread as a wall
+          "merged" into a block interface, and that warning later kept a run off the trusted grid.
+CHECK     read the grid's .nmf for which block faces are walls; find each wall from the mesh; keep boxes
+          tight; defaultFaces must end empty.                                       (ref #141, #243)
+
 ## Campaigns, search and the record
 
 ```
@@ -221,6 +235,12 @@ CAUSE     the budget was advisory, enforced by the caller rather than by the ser
 CHECK     caps must be enforced where they cannot be bypassed, not in the prose that asks for them.
           (ref #60)
 ```
+
+SYMPTOM   the calibrated objective improves but a held-out quantity gets worse than stock
+CAUSE     the objective scores one quantity (lower-wall Cf); the search traded the other (reattachment
+          moved from -3% to +8.5% while Cf RMSE fell 9.9%).
+CHECK     report held-out quantities beside the objective; if one matters, put it in the objective or a
+          constraint.                                                                       (ref #243)
 
 ## Environment — can the code run at all
 

@@ -237,17 +237,16 @@ head -2 grid_file          # line 1 = nBlocks; line 2 = per-block dims
   `meshes/naca0012_225x65_polyMesh.tar.gz` from the run repo
   (`https://github.com/rabipathak9/sciencehands-cfd-demo/blob/main/meshes/naca0012_225x65_polyMesh.tar.gz` —
   curl the API contents endpoint with `$GH_TOKEN`, `tar xzf` into `constant/`). It is the PROVEN mesh
-  (Cp = CFL3D SST ±1% at α=10°, Re=6e6; **sane aspect ratio**; patches `airfoil`/`farfield`/`front`/`back`).
+  (Cp = CFL3D SST ±1% at α=10°, Re=6e6; patches `airfoil`/`farfield`/`front`/`back`).
   Extract it and author `0/`+`system/` for the case (Re=6e6/α=10°/M=0.15: U∞=(51.121,0,9.012), ν=8.65e-6).
-  **If you MUST convert a raw Plot3D grid instead:** in `plot3dToFoam -2D <thickness>` the `<thickness>` is the
-  SPANWISE extrusion depth — it MUST be THIN relative to the near-wall cell, **never `1`**. `-2D 1` on the fine
-  `n0012_449-129` grid (y+≪1, wall-normal ~1e-8) produced a **3×10⁷ aspect ratio → SA divergence/FPE** that
-  no scheme/relaxation/potentialFoam change could rescue. Use a thin depth (~the smallest in-plane spacing, e.g.
-  `-2D 0.001`), then **MANDATORY `gate.sh meshcheck <case>`** — Max aspect ratio ≪ 1e6 or the run WILL diverge.
-  (Do NOT feed the `.p3d`; the `.p2d` gives clean `empty` front/back for a 2D run.)
-- **Driver–Seegmiller backstep** — `backstep5_2levdn_2d.xyz` is 2D:
-  `plot3dToFoam -noBlank -2D 0.1 backstep5_2levdn_2d.xyz` → **79,872 cells** (128×128 + 48×128 +
-  192×224 + 64×224, the 4 blocks) merged, no illegal cells.
+  **If you MUST convert a raw Plot3D grid instead:** use the 2D `.p2d`/`.p2dfmt` (not the `.p3d`) with
+  `plot3dToFoam -2D <span>`, set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>`**. A very
+  large Max aspect ratio is normal for a wall-resolved airfoil grid (y⁺≪1 cells) and is a WARN, not a defect —
+  read the Tier-1/non-orth/skew rows (`cfd-error-triage`). An earlier note blamed `-2D 1` for an SA divergence; a
+  mesh with the same aspect ratio converges, so that was not the cause.
+- **Driver–Seegmiller backstep** — `backstep5_2levdn.p2dfmt` is 2D (older copies are named `…_2d.xyz`):
+  `plot3dToFoam -noBlank -2D 0.1 <file>` → **79,872 cells** (128×128 + 48×128 + 192×224 + 64×224, the 4 blocks
+  joined), no illegal cells. Name its patches from the `.nmf` (`cfd-examples/mesh/plot3d_convert.md`).
 
 #### 4b. Converted grid has ONE `defaultFaces` patch → SPLIT into named patches by location (VERIFIED)
 `plot3dToFoam` puts **every** boundary face into a single `defaultFaces` patch — the run cannot apply
@@ -259,8 +258,10 @@ plot3dToFoam **cannot read the `.nmf`**, so map its BC types onto patches **by g
 - the **thin (2-plane) direction** faces → `type empty` (2D) — e.g. `frontAndBack`, `backPlane`;
 - min-x / farfield → `inlet` (patch); max-x → `outlet` (patch); solid surfaces → `wall`
   (`lowerWall`/`upperWall`); symmetry planes → `symmetry`.
-The backstep run that worked ended with **9 named patches** (`inlet outlet upperWall lowerWall
-frontAndBack backPlane …`) — that is the target, not a lone `defaultFaces`.
+The target: every `.nmf` boundary face in a named patch and `defaultFaces` empty. For the TMR step that means inlet,
+outlet, the upstream symmetry segment, the floor and top walls of every block, the step face and the front/back
+`empty` planes. Find the floor from the mesh, not by assuming y=0: a box at an assumed wall coordinate catches internal faces
+and leaves no floor patch (casebook: search "not an external face").
 
 **Do not proceed on an unverified conversion — run the checkMesh PREFLIGHT GATE (step 6 / `gate.sh
 meshcheck`): cell count ≈ Σ(iᵢ-1)(jᵢ-1)(kᵢ-1) over the blocks, ZERO illegal cells, and the expected

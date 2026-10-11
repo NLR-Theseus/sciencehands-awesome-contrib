@@ -82,7 +82,7 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
                "confirmed_anchors": [{"quantity": "", "value": null, "definition": "", "reference": ""}],
                "guidance_received": [{"comment": "", "agent_applied": "", "change": "", "outcome": ""}],
                "caveats": [],
-               "curation_stub": "<ready-to-paste cfd-case-knowledge table row + [[memory-note]] stub>"}
+               "curation_stub": "<ready-to-paste cfd-case-knowledge table row + a short cfd-examples note>"}
 }
 ```
 
@@ -123,7 +123,7 @@ record contradicts a wrong link. `gate.sh deliverable` WARNs when `provenance.br
 finished run into a case-family-keyed card: the recipe that actually converged (`what_worked`), every failure→fix
 (pulled from the workers' `fix_log`), the QoI values it confirmed against the reference WITH their definitions
 (`confirmed_anchors`), any human `guidance_received` this run and how it was applied, and the caveats. It ALSO emits
-`curation_stub` — a ready-to-paste `cfd-case-knowledge` table row + a `[[memory-note]]` stub — so a human can promote
+`curation_stub` — a ready-to-paste `cfd-case-knowledge` table row + a short `cfd-examples` note — so a human can promote
 the run into the durable library (`cfd-case-knowledge` / `cfd-examples`) in seconds. **Capture is automatic; promotion
 stays a deliberate human step** — the system learns as knowledge-as-DATA that the architect retrieves on the next
 similar case (`cfd-case-knowledge`), NOT by self-editing skills.

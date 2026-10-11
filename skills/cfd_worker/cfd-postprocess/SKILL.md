@@ -44,7 +44,7 @@ and wrote its own `extract_cf.py`** that (a) read `wallShearStress`'s **`interna
 polyMesh face parse, collapsing ~55% of the points to `x=0`. Result: a checkerboard profile that passed
 every OTHER gate (non-degenerate, both signs, magnitude OK) yet was physically meaningless. Verified
 fix: reading the wall **boundary** field with the same tangent projection gave smooth profiles and real
-reattachments (DNS 4.47, k-ε 6.57, SA 7.29, k-ω 7.68 — all over-predicting the bubble, as RANS should).
+reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts is a finding, not an expectation).
 
 **The rules (both mechanical now):**
 1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv]` —

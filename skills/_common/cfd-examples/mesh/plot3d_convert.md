@@ -16,15 +16,17 @@ head -2 grid_file          # line 1 = nBlocks ; line 2 = per-block dims
 - **`-noBlank`**: if the grid has no iblank column, plot3dToFoam FATAL-IO-errors right after "Reading N blocks".
   Add `-noBlank` and retry. (Per-grid: read the error, don't assume.)
 
-**VERIFIED:** NACA0012 `n0012_449-129.p2d` (2D) → `plot3dToFoam -2D 1 n0012_449-129.p2d`.
-Backstep `backstep5_2levdn_2d.xyz` (2D) → `plot3dToFoam -noBlank -2D 0.1 ...` → 79,872 cells.
+**VERIFIED:** NACA0012 `n0012_449-129.p2d` (2D) → `plot3dToFoam -2D 1 n0012_449-129.p2d`, then set front/back to `empty`.
+Backstep `backstep5_2levdn.p2dfmt` (2D; older copies are named `…_2d.xyz`) → `plot3dToFoam -noBlank -2D 0.1 …` → 79,872 cells.
 
 ## After conversion: split the lone `defaultFaces` into named patches (multi-block TMR grids)
 `plot3dToFoam` puts every boundary face in one `defaultFaces` patch. The `.nmf` (Neutral Map File) names each
 block face (`farfield_riem`→inlet, `back_pressure`→outlet, `viscous_solid`→walls, `symmetry_*`→symmetry,
 `one-to-one`→internal block interfaces). plot3dToFoam can't read it, so split by geometric location
 (`createPatch` + `surfaceToPatch`/`topoSet` bounding-box or normal): thin (2-plane) faces → `empty`; min-x →
-`inlet`; max-x → `outlet`; solid surfaces → `wall`. **A physical wall that coincides with a `one-to-one` block
-interface gets MERGED into internal faces — recover it via a `topoSet` faceSet + `createPatch`, or its BC can't
-be applied.** Then verify: `bash gate.sh meshcheck <case> <min_cells> <expected,patches>` (cells vs expected,
+`inlet`; max-x → `outlet`; solid surfaces → `wall`. **Read the `.nmf` before splitting: it says which block faces are
+walls.** Do not assume a wall's coordinate. On the TMR step the floor is the `viscous_solid` face of blocks 3–4 and
+the mesh extends below y=0; a `topoSet` box placed at y=0 caught 17,727 internal faces and `createPatch` failed
+(#141), which was misread as a wall "merged" into a block interface. Keep each box tight around its boundary and
+check that `defaultFaces` ends up empty. Then verify: `bash gate.sh meshcheck <case> <min_cells> <expected,patches>` (cells vs expected,
 0 illegal, named patches present, not a lone defaultFaces).

@@ -89,11 +89,11 @@ way. They are **inspiration + a checklist to VERIFY against**, never a script to
 - **Match the reference Reynolds number.** Within S809 the gmsh-mesh cases run Re≈2e6 while the OSU/XFOIL refs are
   Re=1e6; only `s809_verifiedmesh` (nu=1.47e-5, U=14.607) actually matches — don't grade a 2e6 run against a 1e6 ref.
 
-## C. Boundary layers, flat plates, bumps, separated BLs — flat plate, NASA hump, Driver, reθ bumps, curved BL
+## C. Boundary layers, flat plates, bumps, separated BLs — flat plate, NASA hump, Driver (axisymmetric separated BL, not the Driver–Seegmiller step), reθ bumps, curved BL
 
 - **The top boundary is usually `slip` or `symmetryPlane`, NOT a no-slip wall.** `nasaHump/0/U` `upperSlip {type
   slip;}`; `flatPlate`/`NASAFlatPlate`/`ercoftac_C033` use `symmetryPlane`/`slip` tops with the plate as the only
-  no-slip wall. A no-slip top would spuriously grow a second boundary layer.
+  no-slip wall. A no-slip top would spuriously grow a second boundary layer. Exception: the NASA TMR backward-facing step treats both walls as viscous.
 - **Inflow is either a uniform freestream or a PRESCRIBED BL profile.** Uniform: hump `(34.6 0 0)`, flat plate
   `(16.77 0 0)`. Precursor profile: `backStep`, `reTheta{2500,4000}_bump` inlets are `nonuniform List<vector>`
   turbulent-BL profiles (don't overwrite them with a uniform value).

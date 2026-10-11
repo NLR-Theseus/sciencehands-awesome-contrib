@@ -11,27 +11,27 @@ system is built to prevent (see the "recompute, never recall" rule in `cfd-refer
 
 ## Why these numbers live here and not in the skills
 The same reattachment "truth" appeared in three general files with **three different values** (`~4.5`, `3.47`,
-`4.47`) because references and extractions legitimately differ by *definition* and by *run*. Divergent baked-in
+`4.47`) because extractions differed by method and by run. Divergent baked-in
 truths are the tell that they belong in one fixture, cited with their definition, not sprinkled as facts.
 
 ## Reference reattachment — DEFINITION-DEPENDENT, re-fetch every run
 | source | value (x_r/H) | definition | note |
 |---|---|---|---|
-| **Xiao et al. para-database DNS**, Re=5600 | **≈4.5** | `Cf=0` wall-shear sign change | primary same-Re DNS; ships mean fields → derive Cf via the wall-NORMAL gradient |
-| **Breuer et al. LES** (ERCOFTAC UFR 3-30) | **≈5.09** | mean dividing-streamline | classic, but tabulated at **Re=10595** (and other Re) — **label its own Re; never relabel as 5600** |
+| **KKW DNS** (Krank, Kronbichler & Wall 2018), Re=5600 | **5.04 ± 0.09** (sep 0.17) | `Cf=0`, from the published wall-Cf file | our extraction (#208) from the DNS Cf data |
+| **Breuer et al. 2009 LES** (ERCOFTAC UFR 3-30) | **5.09** at Re=5600 (4.69 at Re=10595) | wall shear = 0 | per Re 700…10595: 5.24, 5.19, 5.41, 5.09, 4.69 — **label the Re** |
+| Xiao et al. para-database DNS, Re=5600 | not stated in the paper | — | our ≈4.5 came from a wall gradient we derived from its mean field (below); ~10% short of both published values — **not a reference** |
 
-These two are **different numbers for the same flow** because the *definition* differs (Cf=0 vs streamline) —
-often a larger gap than the spread between turbulence models. Match like-with-like: compare a model's Cf=0
-reattachment to the Cf=0 reference, not to the streamline one. See `[[periodic-hill-re5600-reattachment-truth]]`.
+The two published values agree (≈5.0–5.1) and both use Cf = 0. Compare like with like: state the definition
+and the Re of every reference value.
 
 ## Derived-Cf regression fixture (para-database Re=5600 mean field, wall-normal gradient)
 `postprocess_lib.py derive_cf mean_files.dat 5600 <Ubar> out.csv` on the para-database structured-Cartesian
 mean field (`x y U V <uv> <uu>`, hill masked = 0), validated result:
-- full near-wall coverage, **0 exact-zeros**, a **robust `Cf=0` reattachment crossing ≈ 4.5**, passes `gate.sh qoicheck`.
+- full near-wall coverage, **0 exact-zeros**, a `Cf=0` reattachment crossing ≈ 4.5 (~10% short of the published 5.04/5.09), passes `gate.sh qoicheck`.
 - ⚠️ derived **|Cf|max ≈ 1e-2 is stencil-sensitive / may be UNDER-RESOLVED** — a coarse near-wall gradient
-  under-estimates the magnitude (in #100 the derived DNS Cf came out ~4× too weak). **TRUST the crossing/reattachment;
-  treat the derived MAGNITUDE as provisional** and test its sensitivity to near-wall point count before any
-  magnitude comparison.
+  under-estimates the magnitude (in #100 the derived DNS Cf came out ~4× too weak). **Treat both the magnitude and the
+  crossing as unverified** (the crossing is ~10% short of the published DNS/LES); for a reference, use the KKW Cf
+  file, and test any derived Cf's sensitivity to near-wall point count before comparing.
 
 ## Our past model reattachments (OUR runs — a smoke-test the pipeline reproduces, NOT the reference)
 From validated periodic-hill Re=5600 runs, `Cf=0` main crossing via `postprocess_lib.py`:
