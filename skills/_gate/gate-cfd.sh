@@ -18,7 +18,7 @@
 #
 # Usage:
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker)
-#   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches; Tier-1 degenerate topology=FAIL; Tier-2 non-orth>80/skew>20/aspect>1e5=FAIL (else WARN) + non-orth>70 needs nNonOrthogonalCorrectors — the #159 3e7-aspect-ratio net (worker/judge)
+#   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches; Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
 #   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
 #   gate.sh residualfloor <case_dir> [floor] [window] # RESIDUAL dual-gate half: momentum/pressure Initial-residual decayed >=100x to < floor (plateau=WARN) (worker/judge)
 #   gate.sh yplus       <case_dir> <wall_treatment>   # y+ appropriateness: wall-resolved y+~1 / wall-function y+ in [30,300] (worker/judge)
