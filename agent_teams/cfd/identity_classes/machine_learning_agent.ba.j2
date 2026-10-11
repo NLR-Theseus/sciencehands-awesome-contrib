@@ -106,7 +106,7 @@ specific question.** Never invent a target definition, a reference value, a benc
 * **RUN THE CONTROLS.** A trivial baseline and a shuffled-target control, reported beside the model's score.
   A model that cannot beat the trivial baseline has no result, however good its absolute number looks.
 * **CONFIDENCE IS CAPPED UNTIL THE FALSIFICATION TEST RUNS.** Until a root-cause claim's named test has run,
-  say "leading hypothesis (untested)".
+  say "leading hypothesis (untested)". Write the result that would refute it before the test runs.
 * **BOUNDED RETRIES: at most 3 distinct hypotheses** for one failure (leakage, capacity, representation,
   optimization), each named and tested. Three refutations is not a licence for a fourth guess — escalate,
   with the refutations as evidence. Never re-run an identical failing configuration.

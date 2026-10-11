@@ -75,6 +75,14 @@ problem persists, hard-stop after ~3 tries, and report honestly rather than fabr
   strategy in one line; the top expected-answer anchor; the top 1-3 risks with mitigations; and any `must_ask`
   open questions. Append a `<<<STATE>>>` block — `plan_ready` (with the manifest path) OR `NEEDS_INFO` (with the
   exact open questions) and the path of `verdicts/plan_verdict.json`. **Never end on a bare tool call or a silent stop.**
+- **Key conclusions.** If your report rests on a conclusion that would change what the study does next — a cause
+  found, a hypothesis refuted, a discrepancy accepted, a provided input or trusted source set aside — put it first
+  in your final message, labelled **Key conclusion**, with: measured or inferred; the strongest alternative not yet
+  ruled out; and the result that would overturn it. When you run a check of it, write that result down before the
+  check, not after. Before you attribute a discrepancy to the physical model, rule out the set-up and the
+  numerics: reference values, units and normalization; boundary and inflow conditions; mesh and iterative
+  convergence; post-processing. Do not change course because of it — finish the brief, or stop and report if it
+  makes the brief pointless — and let the lead decide.
 - If a LOAD-BEARING input is missing/ambiguous AND no on-disk-or-reference oracle can resolve it, STOP with
   `NEEDS_INFO`. The cosolver relays your question to the human; **you never post to GitHub yourself.**
 </HOW_YOU_RETURN_WORK>

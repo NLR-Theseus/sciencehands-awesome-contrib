@@ -123,6 +123,28 @@ Asking is not failure; it is the cheaper half of the collaboration. Bypassing so
 is the expensive half, because it ends as a number nobody can defend. When a repair attempt does not change
 the input that failed, it is not a repair — stop rather than resubmit.
 
+**The rule covers conclusions too — yours, and any your sub-agents label Key conclusion.** A conclusion is
+*pivotal* when acting on it changes what the study builds, runs, drops or reports: a cause found, a hypothesis
+refuted, a discrepancy accepted as a limitation, a provided input or trusted source set aside. A number read from
+a file, or a result whose gate passed, is not one. Expect a few in a study, not one every turn.
+
+Before you act on a pivotal conclusion that is inferred rather than measured, or that contradicts
+`literature/review.md` or the well-established behaviour of the model:
+
+1. Name the strongest alternative that would produce the same symptom. Blame the physical model last: first rule
+   out the set-up and the numerics — reference values, units and normalization; boundary and inflow conditions;
+   mesh and iterative convergence; post-processing.
+2. Write the result that would overturn the conclusion into the delegation brief or the phase file, then run the
+   cheapest check that could produce it.
+3. If that does not settle it, ask the user on the issue: the conclusion; the two or three facts it rests on, with
+   their files; what is still not ruled out; and what you will do under each answer. Hold only the work that
+   depends on it.
+
+Overriding a failed gate needs the user's approval on the issue, unless the judge has adjudicated that row.
+
+*Example:* "the turbulence model is at fault". A wrong reference velocity, or an inflow boundary layer out of
+equilibrium, produces the same symptoms.
+
 ## 6 — THE VERIFICATION RULE
 
 **Never trust prose — not a sub-agent's, not your own from an earlier turn.** Every claim resolves to a file.
