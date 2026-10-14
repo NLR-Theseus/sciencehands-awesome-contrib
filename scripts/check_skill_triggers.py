@@ -4,7 +4,7 @@
 Within one pack a trigger keyword must select exactly one skill; if two skills
 share a keyword the runtime router cannot tell which skill the user meant.
 Each ``skills/<pack>/*/SKILL.md`` is checked together with the shared
-``skills/_common`` skills a pack can be installed with:
+``skills/_common`` skills a pack can be installed with (including those in a team sub-folder, e.g. ``_common/cfd``):
 
 * ``cfd`` packs are checked against ALL of ``_common`` (a superset of what
   ``unpack_sciencehands._copy_common_skills`` installs today, which skips the
@@ -92,9 +92,13 @@ def _skill_dirs_for_pack(pack_dir: Path, domain: str) -> list[Path]:
     dirs = [d for d in sorted(pack_dir.iterdir()) if d.is_dir() and (d / "SKILL.md").is_file()]
     common_root = SKILLS_ROOT / "_common"
     if common_root.is_dir():
-        for d in sorted(common_root.iterdir()):
-            if d.is_dir() and (d / "SKILL.md").is_file() and _common_included(domain, d.name):
-                dirs.append(d)
+        # a shared skill sits directly under _common or in a team sub-folder of it (_common/cfd/), as the installer finds it
+        for entry in sorted(common_root.iterdir()):
+            if not entry.is_dir():
+                continue
+            for d in [entry] if (entry / "SKILL.md").is_file() else sorted(entry.iterdir()):
+                if d.is_dir() and (d / "SKILL.md").is_file() and _common_included(domain, d.name):
+                    dirs.append(d)
     return dirs
 
 

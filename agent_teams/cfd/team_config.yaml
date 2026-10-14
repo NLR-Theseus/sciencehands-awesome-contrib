@@ -84,7 +84,7 @@ skills:
     target: cosolver/exploratory-data-analysis
   # The lead cosolver uses skills/cosolver (not a cfd pack), so the always-on study-record skill
   # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
-  - source: _common/cfd-study-record
+  - source: _common/cfd/cfd-study-record
     target: cosolver/cfd-study-record
   # The lead records its own skill reads and runs the judge runner before delegating; both need campaign_lib listed.
   - source: _common/cfd-campaign-lib
@@ -102,9 +102,9 @@ skills:
     target: cfd_judge/cfd-reference-data
   - source: cfd_analyst/cfd-stats
     target: cfd_judge/cfd-stats
-  - source: _common/cfd-study-record
+  - source: _common/cfd/cfd-study-record
     target: optimizer/cfd-study-record
-  - source: _common/cfd-study-record
+  - source: _common/cfd/cfd-study-record
     target: ml_scientist/cfd-study-record
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/

@@ -165,7 +165,9 @@ def _campaign_lib():
     if env:
         p = Path(env)
         candidates.append(p / "campaign_lib.py" if p.is_dir() else p)
-    candidates += [here.parent / "cfd-campaign-lib" / "campaign_lib.py", here / "campaign_lib.py"]
+    candidates += [here.parent / "cfd-campaign-lib" / "campaign_lib.py",            # installed: sibling skills
+                   here.parent.parent / "cfd-campaign-lib" / "campaign_lib.py",     # source tree: _common/cfd/ -> _common/
+                   here / "campaign_lib.py"]
     for c in candidates:
         if c.is_file():
             spec = importlib.util.spec_from_file_location("campaign_lib", str(c))

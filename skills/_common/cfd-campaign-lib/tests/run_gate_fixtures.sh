@@ -16,7 +16,7 @@
 # twin's verdict shas are re-stamped from the copied manifest so a checkout's line-ending policy cannot fake a stale verdict.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GATE="${GATE:-$HERE/../../../_gate/gate-cfd.sh}"
+GATE="${GATE:-$HERE/../../../_gate/cfd/gate-cfd.sh}"
 [ -f "$GATE" ] || { echo "gate not found: $GATE"; exit 2; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 cp -r "$HERE/fixtures/study_defective" "$HERE/fixtures/study_corrected" "$TMP/"

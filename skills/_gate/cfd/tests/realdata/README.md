@@ -16,4 +16,4 @@ regression set for `gate.sh meshcheck`.
 | alpha_05_7071_2024 | periodic hill run to endTime: no 'solution converged' line by design |
 | BFS_m4_checkMesh | `gate.sh meshcheck` only: a good OF-10 mesh ("Mesh OK.") whose five open patches each print `ok (non-closed singly connected)`; MESHTOPO must PASS it. Host, PID and case path replaced |
 
-Run `bash skills/_gate/tests/run_gate_logs.sh`; it also builds synthetic logs that each row must FAIL.
+Run `bash skills/_gate/cfd/tests/run_gate_logs.sh`; it also builds synthetic logs that each row must FAIL.

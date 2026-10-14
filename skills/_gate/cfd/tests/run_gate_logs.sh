@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run_gate_logs.sh — regression for the log-reading gate rows (runcheck, residualfloor, meshcheck) on REAL and SYNTHETIC logs.
 #
-#   bash skills/_gate/tests/run_gate_logs.sh            # from anywhere; GATE=/path/to/gate.sh to test another copy
+#   bash skills/_gate/cfd/tests/run_gate_logs.sh            # from anywhere; GATE=/path/to/gate.sh to test another copy
 #
 # Two halves, because a check is only evidence if it both PASSES a correct run and FAILS a broken one:
 #   realdata/   five verified cases (see realdata/README.md). Each is copied to a temp dir and given NEWER decoy logs
@@ -95,7 +95,7 @@ rc="$(bash "$GATE" runcheck "$TMP/nolog" 2>&1)"; expect "only non-solver logs" "
 
 echo
 echo "================ deliverable provenance rows run for a SINGLE-CASE study (no campaign_result) ================"
-LIB="$HERE/../../_common/cfd-campaign-lib/campaign_lib.py"
+LIB="$HERE/../../../_common/cfd-campaign-lib/campaign_lib.py"
 mkdir -p "$TMP/single/study" "$TMP/single/skills/cfd_worker/cfd-case-setup"; echo "# case setup" > "$TMP/single/skills/cfd_worker/cfd-case-setup/SKILL.md"
 echo '{"plan": {"mode": "A", "skills_required": ["cfd_worker:cfd-case-setup"]}}' > "$TMP/single/study/run_manifest.json"
 python3 "$LIB" record_skill_read "$TMP/single/study" "$TMP/single/skills/cfd_worker/cfd-case-setup/SKILL.md" --role cfd_architect >/dev/null

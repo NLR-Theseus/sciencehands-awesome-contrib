@@ -90,7 +90,7 @@ _find_lib() { # _find_lib <name.py> [file_in_study]: the study's own tools/ firs
   local n="$1" f="${2:-}" d c s; d="$(dirname "$0")"
   if [ -n "$f" ]; then s="$(cd "$(dirname "$f")" 2>/dev/null && pwd)"
     for c in "$s/tools/$n" "$s/../tools/$n" "$s/../../tools/$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done; fi
-  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../_common/*/"$n" "$d"/../*/cfd-*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
+  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../../_common/*/"$n" "$d"/../../_common/cfd/*/"$n" "$d"/../*/cfd-*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
   find /workspace/sciencehands_overlay/skills /workspace/skills /tmp/sciencehands -name "$n" 2>/dev/null | head -1
 }
 

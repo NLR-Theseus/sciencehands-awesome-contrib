@@ -104,7 +104,7 @@ def fired_by(brief: str, packs: dict) -> dict:
 # Packs where a case reference is CORRECT: the examples library and the casebook exist to hold specific
 # cases, and a `references/` directory holds fixtures quoted verbatim. Everywhere else the general surface
 # stays case-free — the MECHANISM is generic knowledge and stays; only the case number goes.
-CITATION_EXEMPT = ("_common/cfd-examples/", "_common/casebook/")
+CITATION_EXEMPT = ("_common/cfd/cfd-examples/", "_common/cfd/casebook/")
 _CITATION = re.compile(
     r"(?:\bissues?[\s_/-]*#?\s*\d{2,4}\b"            # issue #208 · issue-208 · issue_208 · issues/208
     r"|#\d{2,4}\b"                                     # #208 (two digits minimum: `#1`, `#3` are list or column marks)
@@ -317,8 +317,8 @@ def _selftest() -> int:
     ck("a one-digit mark is not mistaken for a citation", citation_problems(pack(h=SMALL)) == [],
        citation_problems(pack(h=SMALL)))
     EXEMPT = pack(a=GOOD)
-    (EXEMPT / "_common" / "casebook").mkdir(parents=True)
-    (EXEMPT / "_common" / "casebook" / "CASEBOOK.md").write_text("SYMPTOM x\nCAUSE the #164 class\n")
+    (EXEMPT / "_common" / "cfd" / "casebook").mkdir(parents=True)
+    (EXEMPT / "_common" / "cfd" / "casebook" / "CASEBOOK.md").write_text("SYMPTOM x\nCAUSE the #164 class\n")
     ck("the casebook itself is exempt — holding case numbers is its job",
        citation_problems(EXEMPT) == [], citation_problems(EXEMPT))
 

@@ -63,7 +63,7 @@ with an `instantiate.py` (stdlib only) and a README that records its provenance 
 times, gates), the hard-won numerics lessons, the expected results as *fixtures*, and what is **not** validated.
 When the architect's `cfd-case-knowledge` match is **high** (same family, Re, model), the build step collapses to:
 ```bash
-python3 skills/_common/cfd-examples/cases/<name>/instantiate.py --dest <dir> --resolution fine|coarse \
+python3 <this skill's directory>/cases/<name>/instantiate.py --dest <dir> --resolution fine|coarse \
         [--coeff NAME=VALUE ...] [--account A --partition P --ntasks N]   # --selftest to check the template
 ```
 It copies the dicts, picks the mesh, writes runtime-read coefficient overrides (refusing unknown or derived

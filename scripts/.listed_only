@@ -1,6 +1,8 @@
 # Skills that are LISTED and never injected, by deliberate choice.
-# Format: <pack>/<skill-dir>, one per line. The loader test (check_skill_loading.py) otherwise treats a
-# skill with no triggers as a defect, because nothing would ever put its content in front of an agent.
+# Format: <pack>/<skill-dir>, one per line. A key is the top folder plus the skill's folder name, not a path:
+# `_common/casebook` is the casebook skill wherever it sits under _common/ (it is in _common/cfd/).
+# The loader test (check_skill_loading.py) otherwise treats a skill with no triggers as a defect, because
+# nothing would ever put its content in front of an agent.
 #
 # A name belongs here ONLY if some prompt tells the reader to open it and record the read. An untriggered
 # skill that no prompt points at is not "listed-only" — it is unreachable, and the test should keep failing.

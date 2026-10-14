@@ -429,6 +429,57 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 (target / "skills" / "cfd_worker" / "zz-description-probe" / "SKILL.md").is_file()
             )
 
+    # -- shared skills in a team sub-folder (skills/_common/cfd/, skills/_gate/cfd/) -----
+    def test_team_subfolder_skills_install_and_leftover_folders_are_ignored(self) -> None:
+        # After a move, git leaves an old skill folder behind when it still holds an ignored __pycache__/. Such a
+        # folder has no SKILL.md: it must neither install as a skill nor collide with another leftover.
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            for old in ("cfd-old-lib-a", "cfd-old-lib-b"):
+                (skills_copy / "_common" / old / "__pycache__").mkdir(parents=True)
+                (skills_copy / "_common" / old / "__pycache__" / "x.cpython-312.pyc").write_bytes(b"\0")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            worker = target / "skills" / "cfd_worker"
+            self.assertTrue((worker / "cfd-tuning-lib" / "SKILL.md").is_file())     # from skills/_common/cfd/
+            self.assertTrue((worker / "cfd-campaign-lib" / "SKILL.md").is_file())   # from skills/_common/
+            self.assertFalse((worker / "__pycache__").exists())
+            self.assertFalse((worker / "cfd-old-lib-a").exists())
+
+    def test_gate_script_in_two_places_is_rejected(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            shutil.copy2(skills_copy / "_gate" / "cfd" / "gate-cfd.sh", skills_copy / "_gate" / "gate-cfd.sh")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            self.assertIn("gate script in two places", str(context.exception))
+
+    def test_duplicate_shared_skill_name_is_rejected(self) -> None:
+        # Packs receive shared skills by name, so the same name at the top level and in a team sub-folder is refused.
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            shutil.copytree(skills_copy / "_common" / "environment", skills_copy / "_common" / "cfd" / "environment")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            self.assertIn("two shared skills named 'environment'", str(context.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

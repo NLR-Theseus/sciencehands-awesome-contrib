@@ -191,18 +191,34 @@ def _copy_tree_contents(source: Path, target: Path) -> None:
             shutil.copy2(child, destination)
 
 
+def _common_skill_dirs() -> dict[str, Path]:
+    """The shared skills by name: each directory directly under skills/_common that holds a SKILL.md, plus those in a
+    team sub-folder of it (e.g. skills/_common/cfd/). The sub-folder only groups files; which packs receive a skill is
+    decided below, exactly as for a skill at the top level. Only a directory holding a SKILL.md is a skill: a folder
+    git leaves behind after a move (holding only an ignored __pycache__/) must not install or collide."""
+    found: dict[str, Path] = {}
+    common_root = SKILLS_ROOT / "_common"
+    for entry in sorted(common_root.iterdir()) if common_root.is_dir() else []:
+        if not entry.is_dir():
+            continue
+        children = [entry] if (entry / "SKILL.md").is_file() else [
+            d for d in sorted(entry.iterdir()) if d.is_dir() and (d / "SKILL.md").is_file()]
+        for source in children:
+            if source.name in found:
+                raise UnpackError(f"two shared skills named {source.name!r}: {found[source.name]} and {source}")
+            found[source.name] = source
+    return found
+
+
 def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = None) -> None:
     """Copy the shared _common skills a pack receives. `allow` (team_config skill_packs[].common_skills) restricts
     the copy to the named skills, so a pack is not loaded with shared skills it never uses."""
-    common_root = SKILLS_ROOT / "_common"
+    common = _common_skill_dirs()
     if allow is not None:
-        missing = [n for n in allow if not (common_root / n).is_dir()]
+        missing = [n for n in allow if n not in common]
         if missing:
             raise UnpackError(f"common_skills names unknown _common skills: {missing}")
-    for source in common_root.iterdir():
-        if not source.is_dir():
-            continue
-        name = source.name
+    for name, source in common.items():
         if allow is not None and name not in allow:
             continue
         # A pack that NAMES a shared skill in `common_skills` gets it whatever its prefix: an explicit opt-in
@@ -496,9 +512,14 @@ def _prepare_stage(
         if allow is not None and (not isinstance(allow, list) or not all(isinstance(x, str) for x in allow)):
             raise UnpackError(f"skill_packs[{index}].common_skills must be a list of skill names")
         _copy_common_skills(domain, staged_target, allow=allow)
-        gate = SKILLS_ROOT / "_gate" / f"gate-{domain}.sh"
-        if not gate.is_file():
-            raise UnpackError(f"missing gate script: {gate}")
+        # a team's own gate may sit in its sub-folder (skills/_gate/cfd/gate-cfd.sh)
+        gates = [SKILLS_ROOT / "_gate" / f"gate-{domain}.sh", SKILLS_ROOT / "_gate" / domain / f"gate-{domain}.sh"]
+        found = [g for g in gates if g.is_file()]
+        if not found:
+            raise UnpackError(f"missing gate script: {gates[0]} (or {gates[1]})")
+        if len(found) > 1:
+            raise UnpackError(f"gate script in two places: {gates[0]} and {gates[1]}; keep one")
+        gate = found[0]
         shutil.copy2(gate, staged_target / "gate.sh")
         os.chmod(staged_target / "gate.sh", 0o755)
         _validate_skill_tree(staged_target)

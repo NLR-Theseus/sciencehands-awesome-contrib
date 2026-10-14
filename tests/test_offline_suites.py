@@ -27,15 +27,15 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
      r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 343),
-    ("postprocess_lib", [sys.executable, str(SK / "_common/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
+    ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
-    ("tuning_lib", [sys.executable, str(SK / "_common/cfd-tuning-lib/tuning_lib.py"), "selftest"],
+    ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
      r"PASS selftest: tuning_lib (\d+) known-answer cases", 201),
-    ("ml_lib", [sys.executable, str(SK / "_common/cfd-ml-lib/ml_lib.py"), "selftest"],
+    ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
      r"PASS selftest: case_lib agrees with all (\d+) known-answer cases", 18),
-    ("feature_parity", [sys.executable, str(SK / "_common/cfd-examples/cases/mit_closure_challenge/check_feature_parity.py"), "selftest"],
+    ("feature_parity", [sys.executable, str(SK / "_common/cfd/cfd-examples/cases/mit_closure_challenge/check_feature_parity.py"), "selftest"],
      r"PASS selftest: check_feature_parity agrees with all (\d+) known-answer cases", 13),
     ("check_skill_loading selftest", [sys.executable, str(REPO / "scripts/check_skill_loading.py"), "selftest"],
      r"PASS selftest: check_skill_loading agrees with all (\d+) known-answer cases", 21),
@@ -49,9 +49,9 @@ SUITES = [
      r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 16),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
      r">>> FIXTURE TEST PASS", None),
-    ("gate-cfd logs", ["bash", str(SK / "_gate/tests/run_gate_logs.sh")],
+    ("gate-cfd logs", ["bash", str(SK / "_gate/cfd/tests/run_gate_logs.sh")],
      r">>> GATE LOG TEST PASS", None),
-    ("usage cards", [sys.executable, str(REPO / "scripts/gen_usage_cards.py"), "--check"],
+    ("usage cards", [sys.executable, str(REPO / "scripts/cfd/gen_usage_cards.py"), "--check"],
      r"PASS usage cards: (\d+) checked", 6),
 ]
 
@@ -75,7 +75,7 @@ class OfflineSuites(unittest.TestCase):
                                             f"{label} ran {m.group(1)} cases, fewer than the {floor} recorded: a case stopped running")
 
     def test_gates_parse(self):
-        for g in ("gate-cfd.sh", "gate-ml.sh", "gate-opt.sh"):
+        for g in ("cfd/gate-cfd.sh", "gate-ml.sh", "gate-opt.sh"):
             with self.subTest(gate=g):
                 rc, out = _run(["bash", "-n", str(SK / "_gate" / g)])
                 self.assertEqual(rc, 0, out)
@@ -165,7 +165,7 @@ class ContractCheckRouting(unittest.TestCase):
     DESIGN contract to tuning_lib.py contract-check and a MODEL contract to ml_lib.py contract-check. Before the routing,
     a valid design contract got four method-contract FAILs it could never pass (2026-10-09)."""
 
-    GATE = SK / "_gate" / "gate-cfd.sh"
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
 
     def _gate(self, *args):
         p = subprocess.run(["bash", str(self.GATE), "contractcheck", *map(str, args)], capture_output=True, text=True)
@@ -175,7 +175,7 @@ class ContractCheckRouting(unittest.TestCase):
     def setUp(self):
         import importlib.util
         self.td = Path(tempfile.mkdtemp())
-        spec = importlib.util.spec_from_file_location("tuning_lib", SK / "_common/cfd-tuning-lib/tuning_lib.py")
+        spec = importlib.util.spec_from_file_location("tuning_lib", SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py")
         t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
         params = {n: {"nominal": 1.0, "bounds": [0.5, 1.5], "source": "test", "grounding": "cited"} for n in ("a", "b")}
         self.baseline = self.td / "baseline.json"
@@ -243,7 +243,7 @@ class MeshRule(unittest.TestCase):
     unless the meshes disagree, and run the final result once on the finer mesh. The mesh numbers in `HILL` are the
     ones #228 measured (9.8k/20k cells, Cf RMSE 1.19% apart): under this rule its campaign is single-fidelity."""
 
-    GATE = SK / "_gate" / "gate-cfd.sh"
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
     HILL = {"provenance": "built", "gate_meshcheck": "PASS", "gate_yplus": "PASS", "dim": 2, "tolerance_pct": 2.0,
             "levels": [{"name": "coarse", "cells": 9800, "qoi": {"J": 0.002736, "x_r": 4.71}},
                        {"name": "fine", "cells": 20000, "qoi": {"J": 0.002769, "x_r": 4.715}}],
@@ -572,7 +572,7 @@ class NonCampaignDeliverable(unittest.TestCase):
             (td / "verdicts" / f"{role}_verdict.json").write_text(json.dumps({"role": role, "producer": role, "producer_kind": "subagent",
                 "verdict": "PASS", "subject": {"manifest_sha256": sha, "inputs_sha256": "a" * 64}, "claims": [],
                 "axes": {"integrity": "PASS", "scientific_validity": "PASS"}}))
-        out = subprocess.run(["bash", str(SK / "_gate" / "gate-cfd.sh"), "deliverable", str(man)], capture_output=True, text=True).stdout
+        out = subprocess.run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(man)], capture_output=True, text=True).stdout
         self.assertRegex(out, r"(?m)^  JUDGECHECKS\s+FAIL")              # a PASS over a FAILed recompute, without a campaign
         self.assertNotIn("DESIGNREVIEW", out)
 
@@ -580,7 +580,7 @@ class NonCampaignDeliverable(unittest.TestCase):
         td = Path(tempfile.mkdtemp())
         man = td / "run_manifest.json"; man.write_text(json.dumps({"plan": {"mode": "C"}, "models": {}}))
         txt = td / "post.md"; txt.write_text("Result.\n")
-        a = subprocess.run(["bash", str(SK / "_gate" / "gate-cfd.sh"), "deliverable", str(man), str(txt)], capture_output=True, text=True).stdout
+        a = subprocess.run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(man), str(txt)], capture_output=True, text=True).stdout
         self.assertNotIn("POSTED", a); self.assertNotIn("GATECRASH", a); self.assertNotIn("DESIGNREVIEW", a)
 
 
@@ -589,7 +589,7 @@ class JudgeVerdictRows(unittest.TestCase):
     disclosed by id in the posted text; the verdict follows its two axes; the campaign's design review must be a
     PASS on the contract that actually ran."""
 
-    GATE = SK / "_gate" / "gate-cfd.sh"
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
 
     def setUp(self):
         import hashlib

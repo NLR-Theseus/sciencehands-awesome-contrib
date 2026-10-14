@@ -1,7 +1,7 @@
 """pytest entry for cfd-tuning-lib: the planted-answer selftest plus a few guards the selftest cannot
 observe from inside its own process (lazy imports, CLI exit codes).
 
-    python3 -m pytest skills/_common/cfd-tuning-lib/tests/      or      python3 tests/test_tuning_lib.py
+    python3 -m pytest skills/_common/cfd/cfd-tuning-lib/tests/      or      python3 tests/test_tuning_lib.py
 """
 import json
 import subprocess
