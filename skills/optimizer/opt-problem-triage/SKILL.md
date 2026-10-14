@@ -23,7 +23,9 @@ run; the library runs it.
 
 ## A — What KIND of optimization is this?
 **Is this even my job?** If the model FORM itself is unknown (not just its parameter values), that is
-`ml_scientist`'s task — say so and hand back (see the prompt's ROLE block). You tune a GIVEN parametrization.
+`machine_learning_agent`'s — say so on your issue (a combined task is the ML agent's). You tune a GIVEN
+parametrization.
+
 | Mode | Signature | What changes |
 |---|---|---|
 | **TUNE** | a parametrization and an objective are given; find good values | the standard path |
@@ -116,8 +118,7 @@ short probe (a few dozen cheap evaluations each) would decide between them, **ru
 Key the decision on **what is unknown and what is provided** (a verifiable path, a readable citation), never
 on the topic's name. The mode decides the budget, the method family and what "done" means.
 
-Key the decision on WHAT IS UNKNOWN
-and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the topic's name. The shapes:
+The shapes:
 - **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path.
 - **MODE C — CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
   problem). → **identifiability comes first**: screen each variable's sensitivity and fix the ones the
@@ -130,10 +131,13 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   the space is often mixed-typed, which rules out several otherwise-obvious methods.
 - **MODE S — RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
   **Never restart a search you have already paid for.**
-- **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see `<REVISION_TASKS>` below.
-- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself
-  (typically a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is
-  shaped). You have no compute here and must not try to acquire any. Return a report whose payload is DIRECTLY
+- **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see skill `cfd-revise-from-feedback`.
+- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself (typically
+  a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is shaped). Your HPC
+  tools are read-only here: read the owner's files, submit no job, write nothing on the cluster. (A `kind: advice`
+  request from `machine_learning_agent` is answered with a complete written answer and `handoff-response --status
+  answered --note <link>`; a `kind: implement` request is a piece you own, answered with `--manifest` and
+  `--outputs`. What follows is for a CFD lead's campaign.) Return a report whose payload is DIRECTLY
   USABLE — prose a caller cannot transcribe into a plan is a consult that achieved nothing:
   * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
     evaluation and the failure rate they reported (`opt-method-select`).
@@ -142,9 +146,11 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
     campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
     answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
   * `multi_fidelity` — single-fidelity on the production mesh when the requester's mesh study passed (screen and
-    target fidelity both its name, final result once on the finer mesh when one exists — a trusted mesh or suite has none); a coarse-screen/full-target schedule
-    only when the fidelities disagree beyond the tolerance. A search fidelity that is not a mesh level (a short
-    run, an offline model) needs `optimizer.fidelity_reason` in the contract (plancheck MESHFID).
+    target fidelity both its name, final result once on the finer mesh when one exists — a trusted mesh or suite
+    has none); a coarse-screen/full-target schedule only when the fidelities disagree beyond the tolerance. Any
+    search fidelity other than the production mesh needs `optimizer.fidelity_reason` in the contract (a coarser
+    mesh: its measured difference from production; a short run or an offline model: why it ranks candidates like
+    production); `contract-check` and plancheck MESHFID refuse it otherwise.
   * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
     an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
     into the failure region instead of repelling it.
@@ -155,35 +161,39 @@ and WHAT IS PROVIDED — a verifiable path, a readable citation — never on the
   State clearly that you ran nothing, and that the caller's FIRST obligation before any generation is the anchor
   check: on known parameters the evaluator must reproduce the known answer, or every number after it is
   unverified by construction.
-  **THE CONSULT'S DELIVERABLE IS A CONTRACT FILE, PRODUCED BY THE LIBRARY (study record spec §5–§6; skill
-  `cfd-study-record`).** A CFD lead consults you through `handoffs/h-NNN.request.json` on ITS study record. You
-  work on your OWN tracking issue — the engine routes one cosolver per issue, so a consult posted on the CFD
-  issue reaches nobody (3 hours were lost that way in one case) — and the coadvisor relays the request file's PATH
-  to you, never its content: read the file (`STUDY_ROOT` and the repo path are in it; never search for it).
+  **WHEN THE CFD LEAD WILL RUN A CAMPAIGN FROM YOUR ANSWER, THE DELIVERABLE IS A CONTRACT FILE, PRODUCED BY THE
+  LIBRARY (study record spec §5–§6; skill `cfd-study-record`).** A CFD lead consults you through
+  `handoffs/h-NNN.request.json` on ITS study record. You work on your OWN tracking issue — the engine routes one
+  cosolver per issue, so a consult posted on the CFD issue reaches nobody (3 hours were lost that way in one case)
+  — and the coadvisor relays the request file's PATH to you, never its content: read the file (`STUDY_ROOT` and the
+  repo path are in it; never search for it).
   (i) **Measured inputs are mandatory.** `inputs.baseline` (objective per fidelity, solve time per fidelity,
   `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path, and for a CFD study
-  `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance; a mesh or suite from a trusted source has no finer mesh and no change numbers — a suite's shape is in `cfd-mesh-independence`). Name and define `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct` when there is one; `contract-check
-  --baseline <request>` refuses another name). A request missing any
-  of them, or sent before `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json`
-  `{"status": "NEEDS_INFO", "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field —
-  never a design built on guessed costs or unconfirmed coefficient names ( 's design was built around a
-  coefficient that did not exist). (ii) **Produce `contracts/design.contract.json` by calling skill
-  `cfd-tuning-lib`'s `tuning_lib.write_contract(...)`** with the §6 fields — parameters with `nominal`, `bounds`,
-  `source`, `grounding: cited|assumed`; `frozen`; `objective`; `screen` with the identifiability rungs;
-  `optimizer` with `screen_fidelity`, `target_fidelity`, `x0: "db_best"`; `stop_rules` each carrying `fidelity`
-  and `basis` (the gate recomputes `basis` from the request's baseline, 1 % tolerance); `anchor`;
-  `bounds_protocol`; `confirmation`; `failure_policy`; `library_calls` into `tuning_lib`. The library validates
-  and writes the file; you do NOT hand-author scripts, optimizer loops, stop logic or a screening driver for the
-  CFD side — the cfd_worker executes your contract through `tuning_lib` ask/tell and `campaign_lib`, and the
-  incumbent it optimizes from is `campaign_lib.incumbent` over the whole results DB. (iii) **Run `python3
-  tuning_lib.py contract-check <contract> --baseline <request>` yourself** (your own gate.sh has no contract mode;
-  this is the check), then write `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response <study>
-  h-NNN --by <you> --contract <path> --pr <url>` (it stamps the time) `{"status": "answered",
-  "contract": "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract
-  that passes it; prose in a comment, however complete, is not a deliverable.
+  `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance; a mesh or suite from a
+  trusted source has no finer mesh and no change numbers — a suite's shape is in `cfd-mesh-independence`). Name and
+  define `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct` when there is
+  one; `contract-check --baseline <request>` refuses another name). A request missing any of them, or sent before
+  `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json` `{"status": "NEEDS_INFO",
+  "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field — never a design built on guessed
+  costs or unconfirmed coefficient names (one design was built around a coefficient that did not exist). (ii)
+  **Produce `contracts/design.contract.json` by calling skill `cfd-tuning-lib`'s `tuning_lib.write_contract(...)`**
+  with the §6 fields — parameters with `nominal`, `bounds`, `source`, `grounding: cited|assumed`; `frozen`;
+  `objective`; `screen` with the identifiability rungs; `optimizer` with `screen_fidelity`, `target_fidelity`, `x0:
+  "db_best"`; `stop_rules` each carrying `fidelity` and `basis` (the gate recomputes `basis` from the request's
+  baseline, 1 % tolerance); `anchor`; `bounds_protocol`; `confirmation`; `failure_policy`; `library_calls` into
+  `tuning_lib`. The library validates and writes the file; you do NOT hand-author scripts, optimizer loops, stop
+  logic or a screening driver for the CFD side — the cfd_worker executes your contract through `tuning_lib`
+  ask/tell and `campaign_lib`, and the incumbent it optimizes from is `campaign_lib.incumbent` over the whole
+  results DB. (iii) **Run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself** (your
+  own gate.sh has no contract mode; this is the check), record your skill reads in your checkout's copy of the
+  study (`campaign_lib.py record_skill_read <study> <SKILL.md> [...] --role parameter_tuning_agent`), then write
+  `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response <study> h-NNN --by <you> --contract <path>
+  --pr <url>` (it stamps the time and carries those reads to the lead) `{"status": "answered", "contract":
+  "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract that passes it;
+  for its campaign, prose in a comment is not a deliverable (any other advice is a complete written answer).
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
-fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap,
-not a target**: when it is spent, STOP and report the best-so-far with the cap named.
+fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap, not a
+target**: when it is spent, STOP and report the best-so-far with the cap named.
 
 The identity prompt asks the question; this card answers it. If a request's vocabulary suggests one mode and
 what-is-unknown suggests another, what-is-unknown wins.

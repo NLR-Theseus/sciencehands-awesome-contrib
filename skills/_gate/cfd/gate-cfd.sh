@@ -728,7 +728,7 @@ if _reqs:
     _bres=_load(_bpath) if os.path.isfile(_bpath) else None
     _prob=[]; _nd=0
     _answered=str((_ct or {}).get("for_handoff") or "") if isinstance(_ct,dict) else ""
-    _design_reqs=[hp for hp in _reqs if isinstance(_load(hp),dict) and str((_load(hp) or {}).get("to_identity_class") or "")=="parameter_tuning_agent"]
+    _design_reqs=[hp for hp in _reqs if isinstance(_load(hp),dict) and str((_load(hp) or {}).get("to_identity_class") or "")=="parameter_tuning_agent" and str((_load(hp) or {}).get("kind") or "design")=="design"]
     _mesh_req=next((hp for hp in _design_reqs if os.path.basename(hp).startswith(_answered+".") ), None) if _answered else None
     _note_h=(f"contract.for_handoff {_answered!r} names no request file; checked the latest instead" if (_answered and not _mesh_req and _design_reqs) else "")
     _mesh_req=_mesh_req or (_design_reqs[-1] if _design_reqs else None)   # the request the contract answers, else the latest
@@ -738,6 +738,7 @@ if _reqs:
         hid=hd.get("id") or os.path.basename(hp)
         cls=str(hd.get("to_identity_class") or "")
         if not (cls in ("parameter_tuning_agent","machine_learning_agent") or str(hd.get("deliverable") or "").startswith("contracts/")): continue
+        if str(hd.get("kind") or "design")!="design": continue   # advice and implement requests carry no CFD baseline (§5 Kinds)
         _nd+=1
         if _bres is None: _prob.append(f"{hid}: design consult to {cls or '?'} requested but phases/baseline_result.json does not exist"); continue
         ra=str(hd.get("requested_at") or ""); ba=str(_bres.get("produced_at") or "")

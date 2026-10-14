@@ -64,7 +64,7 @@ skill_packs:
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
     # express a domain-general shared skill. cfd-ml-lib and cfd-campaign-lib: the identity prompt names ml_lib and
     # requires campaign_lib (read records); a library that is not listed is a library the agent cannot find.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib]
+    common_skills: [casebook, environment, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib]
   - source: optimizer
     target: optimizer
     domain: opt
@@ -72,7 +72,7 @@ skill_packs:
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
     # express a domain-general shared skill. cfd-tuning-lib and cfd-campaign-lib: the identity prompt names tuning_lib
     # and requires campaign_lib (read records); tuning_lib imports its sibling cfd-campaign-lib.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib]
+    common_skills: [casebook, environment, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib]
   - source: plan_verifier
     target: plan_verifier
     domain: cfd

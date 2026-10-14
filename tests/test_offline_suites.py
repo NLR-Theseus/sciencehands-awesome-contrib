@@ -26,7 +26,7 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 343),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 367),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
@@ -158,6 +158,149 @@ class PromptFilesExist(unittest.TestCase):
                 for n in sorted(set(re.findall(r"(?m)^\s*system_prompt:\s*(\S+\.j2)", text))):
                     with self.subTest(config=f"{team.name}/{cfg.name}", prompt=n):
                         self.assertIn(n, names, f"{cfg.name} names sub-agent prompt {n!r}, not in {team.name}/")
+
+
+class SpecialistClusterAccess(unittest.TestCase):
+    """The ML and tuning identities run their own compute beyond the sandbox on the system the TASK names. Each adds its
+    own `hpc` server; merged onto the profile's servers (as the engine does), its tool names carry the prefix
+    (hpc_slurm_*, hpc_hpc_*) and its prompts name them so. The scale-up skill ships in their packs; consulted, their HPC
+    tools are read-only (a prompt rule: the tools do not enforce it); both prompt arms carry the same conduct; stale
+    "no cluster / contract only" wording is gone; and the shared HPC skills name an allocation id only as a labelled
+    example, because the task supplies the real one."""
+
+    TEAM = REPO / "agent_teams" / "cfd"
+    ROLES = ("machine_learning_agent", "parameter_tuning_agent")
+
+    def _yaml(self, path):
+        import yaml
+        return yaml.safe_load(path.read_text()) or {}
+
+    def test_hpc_tools_named_as_the_merged_servers_expose_them(self):
+        # agents.py merges an identity's mcpServers onto the execution profile's; with more than one server the engine
+        # prefixes every tool with its server name, so the prompts must name hpc_slurm_* / hpc_hpc_*.
+        profile = (self._yaml(self.TEAM / "configs" / "cfd.yaml").get("default") or {}).get("mcpServers") or {}
+        for role in self.ROLES:
+            own = self._yaml(self.TEAM / "configs" / f"{role}.yaml").get("mcpServers") or {}
+            with self.subTest(role=role):
+                self.assertIn("hpc", own, f"{role} has no hpc server of its own")
+                self.assertGreater(len(set(profile) | set(own)), 1, "a single server would need the bare names")
+                for arm in ("aa", "ba"):
+                    text = (self.TEAM / "identity_classes" / f"{role}.{arm}.j2").read_text()
+                    for name in ("hpc_hpc_user_info", "hpc_slurm_submit", "hpc_slurm_command"):
+                        self.assertIn(name, text, f"{role}.{arm}.j2 does not name the prefixed tool {name}")
+
+    def test_ask_rules_identical_in_both_arms(self):
+        def block(text, start, end):
+            t = " ".join(text.split()); i = t.index(start); return t[i:t.index(end, i) + len(end)]
+        for role in self.ROLES:
+            aa = (self.TEAM / "identity_classes" / f"{role}.aa.j2").read_text()
+            ba = (self.TEAM / "identity_classes" / f"{role}.ba.j2").read_text()
+            for start, end in (("**WHEN TO ASK THE USER.**", "Milestones are reported, not asked."),
+                               ("**HOW TO ASK.**", "--note <comment link>`.")):
+                with self.subTest(role=role, block=start):
+                    self.assertEqual(block(aa, start, end), block(ba, start, end))
+
+    STALE = re.compile(r"no cluster access|no compute here|CPU-sized|cannot call (?:that|the optimizer) agent|"
+                       r"THE CONSULT'S DELIVERABLE IS A CONTRACT FILE|however complete, is not a deliverable|"
+                       r"one server, so bare tool names|the worker sees this as hpc_hpc|"
+                       r"when someone will (?:run a campaign|train and deploy)|say so and hand back|route to `ml_scientist`|"
+                       r"take account/partition/scratch VERBATIM|You do not tune a scientific model's physical parameters|"
+                       r"see `<REVISION_TASKS>` below|Often an `optimizer` job|your prompt's §1|fitted by the `optimizer` agent|"
+                       r"no contract is involved, so `contractcheck` does not apply|`optimizer` agent|"
+                       r"across to the optimizer agent", re.I)
+
+    def test_no_stale_cluster_or_contract_wording(self):
+        files = [*sorted((self.TEAM / "identity_classes").glob("machine_learning_agent.*.j2")),
+                 *sorted((self.TEAM / "identity_classes").glob("parameter_tuning_agent.*.j2")),
+                 self.TEAM / "configs" / "machine_learning_agent.yaml", self.TEAM / "configs" / "parameter_tuning_agent.yaml",
+                 *sorted((SK / "ml_scientist").rglob("*.md")), *sorted((SK / "optimizer").rglob("*.md")),
+                 *sorted((SK / "_common").glob("hpc-*/SKILL.md")), REPO / "docs" / "STUDY_RECORD_SPEC.md"]
+        for f in files:
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertEqual(self.STALE.findall(" ".join(f.read_text().split())), [])
+
+    def test_scale_up_skill_in_ml_and_opt_packs(self):
+        packs = {p.get("source"): p for p in self._yaml(self.TEAM / "team_config.yaml").get("skill_packs") or []}
+        for src in ("ml_scientist", "optimizer"):
+            with self.subTest(pack=src):
+                self.assertIn("hpc-scale-up", packs[src].get("common_skills") or [])
+
+    def test_consult_is_read_only_in_both_prompt_arms(self):
+        for role in self.ROLES:
+            for arm in ("aa", "ba"):
+                text = (self.TEAM / "identity_classes" / f"{role}.{arm}.j2").read_text()
+                with self.subTest(role=role, arm=arm):
+                    self.assertIn("read-only", text)
+                    self.assertIn("hpc-scale-up", text)
+                    self.assertNotIn("Do not try to acquire cluster compute", text)
+
+    def test_roles_and_asking_in_both_prompt_arms(self):
+        # researcher and adviser: own a task, advise, or implement a handed piece; complete deliverables; when and how
+        # to ask the user. Both arms carry the same conduct, so the A/B comparison varies only the prompt's structure.
+        for role in self.ROLES:
+            for arm in ("aa", "ba"):
+                text = " ".join((self.TEAM / "identity_classes" / f"{role}.{arm}.j2").read_text().split())
+                for needle in ("Owner", "Consulted for advice", "Asked to implement a piece", "never a sketch",
+                               "When you need help, ask for it", "WHEN TO ASK THE USER", "HOW TO ASK",
+                               # asking the other specialist closes the loop: push the request, take only the response
+                               # and the files it names from the helper's PR, then consume it (its reads land with it)
+                               "commit and push it", "never a merge of its branch", "handoff-consumed"):
+                    with self.subTest(role=role, arm=arm, needle=needle):
+                        self.assertIn(needle, text)
+
+    def test_consult_reads_travel_with_the_response_in_both_arms(self):
+        # #243: the consulted tuner's reads never reached the lead's skills_read.json, so SKILLREAD failed on the
+        # tuner's declared skills. The response now carries them; consuming it adds them (campaign_lib selftest).
+        for arm in ("aa", "ba"):
+            lead = " ".join((self.TEAM / "identity_classes" / f"cfd_scientist_agent.{arm}.j2").read_text().split())
+            with self.subTest(role="cfd_scientist_agent", arm=arm):
+                self.assertIn("handoff-consumed", lead)
+                self.assertIn("skill reads", lead)
+            for role in self.ROLES:
+                text = " ".join((self.TEAM / "identity_classes" / f"{role}.{arm}.j2").read_text().split())
+                with self.subTest(role=role, arm=arm):
+                    self.assertIn("carries them to the requester", text)
+
+    def test_lead_knows_it_can_hand_a_specialist_a_piece(self):
+        # a piece the lead deploys or confirms keeps the contract path: ml_lib's a-posteriori record and
+        # tuning_lib.confirm refuse without a contract, and the a-posteriori check reads ml/dataset.meta.json
+        for arm in ("aa", "ba"):
+            text = " ".join((self.TEAM / "identity_classes" / f"cfd_scientist_agent.{arm}.j2").read_text().split())
+            with self.subTest(arm=arm):
+                self.assertIn("implement a solver-free piece for you", text)
+                self.assertIn("`--kind implement` against that contract", text)
+                self.assertIn("ml/dataset.meta.json", text)
+                self.assertIn("A NEEDS_INFO response is not consumed", text)
+
+    def test_handoff_response_keeps_every_output(self):
+        # `--outputs a b` used to record only `a` (exit 0); space- and comma-separated lists now both keep every value
+        with tempfile.TemporaryDirectory() as t:
+            study = Path(t) / "study"; study.mkdir(); inp = Path(t) / "in.json"; inp.write_text('{"cases": ["c1"]}')
+            rc, out = _run([sys.executable, str(CAMPAIGN_LIB), "handoff-request", str(study), "h-001", "--from", "lead",
+                            "--to", "machine_learning_agent", "--question", "train", "--inputs", str(inp),
+                            "--deliverable", "piece", "--kind", "implement"])
+            self.assertEqual(rc, 0, out)
+            for args, want in ((["--outputs", "a.json", "b.json", "c.json"], ["a.json", "b.json", "c.json"]),
+                               (["--outputs", "a.json,b.json"], ["a.json", "b.json"])):
+                with self.subTest(args=args):
+                    rc, out = _run([sys.executable, str(CAMPAIGN_LIB), "handoff-response", str(study), "h-001", "--by", "ml",
+                                    "--manifest", "ml_manifest.json", *args])
+                    self.assertEqual(rc, 0, out)
+                    resp = json.loads((study / "handoffs" / "h-001.response.json").read_text())
+                    self.assertEqual(resp["outputs"], want)
+            rc, out = _run([sys.executable, str(CAMPAIGN_LIB), "handoff-response", str(study), "h-001", "--by", "ml",
+                            "--status", "NEEDS_INFO", "--missing", "inputs.cases", "inputs.split"])
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(json.loads((study / "handoffs" / "h-001.response.json").read_text())["missing"],
+                             ["inputs.cases", "inputs.split"])
+
+    def test_shared_hpc_skills_name_allocation_ids_only_as_examples(self):
+        allocation_id = re.compile(r"\b(?:m\d{4}|[a-z]{2,4}\d{5,6})\b")   # shapes like m4789 or abc123456
+        for s in ("hpc-run", "hpc-site-profile", "hpc-scale-up"):
+            for n, line in enumerate((SK / "_common" / s / "SKILL.md").read_text().splitlines(), 1):
+                if allocation_id.search(line):
+                    with self.subTest(skill=s, line=n):
+                        self.assertIn("e.g.", line, f"{s}:{n} names an allocation id outside a labelled example")
 
 
 class ContractCheckRouting(unittest.TestCase):
@@ -466,6 +609,40 @@ class MeshRule(unittest.TestCase):
         (d / "handoffs" / "h-001.request.json").write_text(json.dumps(req))
         self.assertEqual(self._gate("plancheck", man, name="hsu")[1]["HANDOFFSEQ"][0], "PASS")
 
+    def test_handoffseq_checks_design_consults_only(self):
+        # advice and implement requests carry no CFD baseline (STUDY_RECORD_SPEC §5 Kinds); a design consult still does
+        d = self.td / "hk"; (d / "handoffs").mkdir(parents=True)
+        man = {"plan": {"mode": "E"}}
+        for hid, kind, to in (("h-001", "implement", "machine_learning_agent"), ("h-002", "advice", "parameter_tuning_agent")):
+            (d / "handoffs" / f"{hid}.request.json").write_text(json.dumps(
+                {"id": hid, "to_identity_class": to, "kind": kind, "requested_at": "2026-10-02T00:00:00Z",
+                 "inputs": {"cases": ["c1"]}, "deliverable": "piece"}))
+        rows = self._gate("plancheck", man, name="hk")[1]
+        self.assertEqual(rows["HANDOFFSEQ"][0], "PASS", rows["HANDOFFSEQ"])
+        (d / "handoffs" / "h-003.request.json").write_text(json.dumps(
+            {"id": "h-003", "to_identity_class": "parameter_tuning_agent", "requested_at": "2026-10-02T00:00:00Z",
+             "inputs": {"x": 1}, "deliverable": "contracts/design.contract.json"}))
+        rows = self._gate("plancheck", man, name="hk")[1]
+        self.assertEqual(rows["HANDOFFSEQ"][0], "FAIL", rows["HANDOFFSEQ"])         # no kind = design; no baseline yet
+
+    def test_handoffseq_mesh_check_follows_the_design_consult(self):
+        # The lead's piece path: a design consult, then an implement request to the same tuner. The settled-mesh check
+        # stays on the design consult; an implement request after it must not hide a wrong mesh.
+        d = self.td / "hm"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir()
+        (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))
+        man = {"plan": {"mode": "E"}, "mesh": {"production": "m2"}}
+        (d / "handoffs" / "h-001.request.json").write_text(json.dumps(
+            {"id": "h-001", "to_identity_class": "parameter_tuning_agent", "kind": "design",
+             "requested_at": "2026-10-02T00:00:00Z", "deliverable": "contracts/design.contract.json",
+             "inputs": {"baseline": {"objective_production": 1.0}, "mesh": {"production": "m1"}}}))
+        (d / "handoffs" / "h-002.request.json").write_text(json.dumps(
+            {"id": "h-002", "to_identity_class": "parameter_tuning_agent", "kind": "implement",
+             "requested_at": "2026-10-03T00:00:00Z", "deliverable": "piece",
+             "inputs": {"contract": "contracts/design.contract.json"}}))
+        rows = self._gate("plancheck", man, name="hm")[1]
+        self.assertEqual(rows["HANDOFFSEQ"][0], "FAIL", rows["HANDOFFSEQ"])
+        self.assertIn("does not name it", rows["HANDOFFSEQ"][1])
+
     def test_handoffseq_unknown_answered_request_and_odd_contract(self):
         d = self.td / "hu"; (d / "handoffs").mkdir(parents=True); (d / "phases").mkdir(); (d / "contracts").mkdir()
         (d / "phases" / "baseline_result.json").write_text(json.dumps({"produced_at": "2026-10-01T00:00:00Z"}))
@@ -724,6 +901,21 @@ class JudgeVerdictRows(unittest.TestCase):
         self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "WARN")    # nothing to tie it to
         dr.write_text(json.dumps({"stage": "design", "producer_kind": "subagent", "verdict": "REVISE"}))
         self.assertEqual(self._rows()[0]["DESIGNREVIEW"][0], "FAIL")    # an unclosed REVISE fails with or without a contract
+
+
+class MarkdownTablesIntact(unittest.TestCase):
+    """A table re-wrapped into prose (`... | Mode | ... | |---|---|`) reaches the agent as an unreadable run of pipes.
+    One did, in a skill's mode table, after a line re-wrap that did not stop at table rows."""
+
+    DELIM = re.compile(r"\|\s*:?-{3,}:?\s*\|")
+
+    def test_no_table_is_squashed_into_a_paragraph(self):
+        files = [*SK.rglob("*.md"), *(REPO / "agent_teams").rglob("*.j2"), *(REPO / "docs").glob("*.md")]
+        for f in sorted(x for x in files if "fixtures" not in x.parts):
+            bad = [i for i, line in enumerate(f.read_text(errors="replace").splitlines(), 1)
+                   if self.DELIM.search(line) and not line.lstrip().startswith("|")]
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertEqual(bad, [], "a table delimiter row sits inside a paragraph line")
 
 
 if __name__ == "__main__":

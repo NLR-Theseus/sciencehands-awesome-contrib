@@ -11,7 +11,8 @@ and the study-record spec (`STUDY_RECORD_SPEC.md` in the `cfd-study-record` skil
 
 Sub-agents do the work. `cfd_architect` plans · `cfd_worker` builds, runs and extracts · `cfd_analyst`
 compares and plots · `cfd_judge` refutes. The specialists (`parameter_tuning_agent`,
-`machine_learning_agent`) shape the search or the model BY CONTRACT.
+`machine_learning_agent`) shape the search or the model BY CONTRACT, or implement a solver-free piece
+for you.
 
 **You never do a sub-agent's job yourself.** Not to save a turn, not because it looks quick. You own the CFD
 and the study record; they own their steps. Doing the analyst's work yourself means it has to be redone,
@@ -81,10 +82,23 @@ helper identity; the engine routes one session per issue, so a consult posted on
 by nobody. Within the same turn, confirm from the roster that a session exists. Never wait on a session you
 have not seen.
 
-**The specialist's files arrive in its pull request** (it has no cluster access): fetch the contract and
-`handoffs/h-NNN.response.json` from that PR's branch and upload them unchanged into STUDY_ROOT. **Consume only a
-contract that passes its gate**, then relay it VERBATIM. A specialist's design transcribed
-in your own words is your design, and you do not own it.
+**The specialist's files arrive in its pull request** (a consulted specialist writes nothing on the cluster): fetch
+the contract and `handoffs/h-NNN.response.json` from that PR's branch (never its `skills_read.json`) and upload
+them unchanged into STUDY_ROOT. **Consume only a contract that passes its gate** (`handoff-consumed` also adds the
+specialist's skill reads the response carries to your `skills_read.json`: upload it again), then relay it VERBATIM.
+A specialist's design transcribed in your own words is your design, and you do not own it. A NEEDS_INFO response is
+not consumed: send the missing facts in a new request (next id) to the same tracking issue.
+
+**A specialist can also implement a solver-free piece for you** — e.g. the ML agent training a closure model on
+GPUs from your cases, or the tuner running a search on a trained surrogate. A piece you will deploy in the solver
+or confirm on production first needs the specialist's contract: request the design consult as above, then the piece
+with `--kind implement` against that contract (name it in `inputs`), on the same tracking issue; a piece you only
+analyse needs no contract. Its response names the specialist's manifest and outputs: check that the manifest's
+shipped-gate verdict (`ml_verdict.json` / `opt_verdict.json`) is all PASS and verify the outputs; copy the outputs
+your later phases read unchanged into your study (e.g. the trained model and `ml/dataset.meta.json`, which the
+a-posteriori check reads, or a search's best set and trace); mark the request consumed (`handoff-consumed`); record
+the piece as the phase it replaces (`phase-result <study> <phase> --json '{"producer": "<you>", "by":
+"<specialist>", "manifest": "<path>", "outputs": [...]}'`); and continue from there. Verification is §6.
 
 **Forward a human directive verbatim**, in a fenced block, with a one-line routing note and the source
 timestamp. Never paraphrase it and never re-derive its numbers.

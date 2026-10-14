@@ -296,7 +296,7 @@ CHECK     is the model string present in the SDK's prompt-cache table? Both coun
 SYMPTOM   a leaf specialist is made the OWNER of a task that requires running a solver
 CAUSE     the request used the specialist's vocabulary ("optimize", "calibrate", "learn") and nothing in the
           catalogue said that class cannot execute.
-CHECK     a class with no delegate tool and no HPC tools cannot own an execution task. Ask what has to be
+CHECK     a class with no delegate tool and no simulation environment cannot own a solver task. Ask what has to be
           EXECUTED to produce the answer.                                            (ref #205, #216)
 
 SYMPTOM   a detector's own test suite passes while the detector is broken

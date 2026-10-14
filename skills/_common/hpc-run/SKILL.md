@@ -11,22 +11,25 @@ version: 1.1.0
 ---
 # hpc-run — submit + monitor + retrieve, for any compute, on the active site
 
-Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill handles WHERE/HOW.
+Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill handles WHERE/HOW. How big and in
+what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hpc-scale-up`.
 
 ## Inputs (the science agent supplies)
 - **payload** — the commands to run, e.g. `python train.py --config ...` (gpu-train), or the OpenFOAM sequence
   `decomposePar; srun -n N <solver> -parallel; reconstructPar` (cpu-parallel).
 - **resource** — nodes, GPUs-or-ranks, walltime.
-- **job kind** — `gpu-train | cpu-parallel` (from `hpc-site-profile`).
+- **job kind** — `gpu-train | cpu-train | cpu-parallel` (from `hpc-site-profile`).
 
 ## Steps
 1. **Resolve the site profile** (skill `hpc-site-profile`) → backend, account, partition, modules, launcher, scratch.
 2. **Write the batch script** for that site + job kind:
-   - `#SBATCH` from the resolved profile (account, partition/constraint, nodes, gpus/ranks, time) — VERBATIM from
-     `hpc_user_info` (the worker sees this as hpc_hpc_user_info) where it gives them.
-   - env/module lines from the profile (gpu-train: `module load pytorch` + the venv/conda; cpu-parallel: the OF-10
-     source + `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
-   - the launcher from the profile (`srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
+   - `#SBATCH` from the resolved profile (account, partition/constraint, nodes, gpus/ranks, time) — the account the
+     task names for this job kind, else `hpc_user_info`'s (an agent with more than one MCP server sees
+     `hpc_hpc_user_info`).
+   - env/module lines from the profile (gpu-train: `module load pytorch` + the venv/conda; cpu-train: the
+     venv/conda, threads = cores, no MPI launcher; cpu-parallel: the OF-10 source +
+     `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
+   - the launcher from the profile (e.g. `srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
 3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
 5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs
@@ -40,8 +43,8 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
 ## Guardrails
 - **Always sbatch, never synchronous.** A multi-minute in-turn run hits the ~900 s SSH/API stall AND the SDK
   stuck-detector — the run dies with the traceback lost. Submit + poll, every time.
-- **Right-size the request.** GPU-train: 1 node + only the GPUs the model needs (don't over-request). CFD:
-  ~10k cells/rank (over-decomposition is slower).
+- **Right-size the request.** GPU-train: only the GPUs the model needs (don't over-request); more than one node
+  only after measured scaling (skill `hpc-scale-up`). CFD: ~10k cells/rank (over-decomposition is slower).
 - **cpu-parallel: dry-run the decomposition first** (`decomposePar` + a 1-step solve) — a serial dry-run misses
   parallel/cyclic failures.
 - **Size the wall limit to the MEASURED work**, not to a habit. Estimate = units x measured per-unit cost

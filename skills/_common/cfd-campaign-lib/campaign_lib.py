@@ -1428,12 +1428,21 @@ def handoff_path(study_root, hid, kind):
     return Path(study_root) / "handoffs" / f"{hid}.{kind}.json"
 
 
+HANDOFF_KINDS = ("design", "advice", "implement")
+# Identity classes a handoff can address. The responder records its reads under this exact role, so a misspelt
+# target ("ParameterTuningAgent") could never be answered. Literature goes through the coadvisor, not a handoff.
+HANDOFF_IDENTITIES = ("cfd_scientist_agent", "machine_learning_agent", "parameter_tuning_agent", "data_analysis_agent")
+
+
 def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, inputs, deliverable,
-                          from_issue=None, tracking_issue=None):
+                          from_issue=None, tracking_issue=None, kind="design"):
     """Write handoffs/<hid>.request.json (§5) with requested_at from the clock.
 
-    A design consult (to parameter_tuning_agent) must carry the MEASURED baseline in inputs.baseline and is refused
+    kind: `design` (default) — a contract the requester will run a campaign or train from; `advice` — a complete
+    written answer (or a contract); `implement` — a self-contained, solver-free piece the helper runs itself.
+    A DESIGN consult to parameter_tuning_agent must carry the MEASURED baseline in inputs.baseline and is refused
     before phases/baseline_result.json exists (HANDOFFSEQ): the order is enforced here, not by a typed time.
+    Advice and implementation requests (e.g. the ML agent asking the tuner) carry no CFD baseline.
     An existing request is never overwritten; use a new id."""
     p = handoff_path(study_root, hid, "request")
     if p.exists():
@@ -1443,7 +1452,12 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
             raise CampaignError(f"handoff request needs {k}")
     if not isinstance(inputs, dict) or not inputs:
         raise CampaignError("handoff request needs a non-empty inputs mapping (the measured facts the helper designs against)")
-    if to_identity_class == "parameter_tuning_agent":
+    if kind not in HANDOFF_KINDS:
+        raise CampaignError(f"handoff kind must be one of {HANDOFF_KINDS} (got {kind!r})")
+    if to_identity_class not in HANDOFF_IDENTITIES:
+        raise CampaignError(f"--to must be an identity class, one of {HANDOFF_IDENTITIES} (got {to_identity_class!r}); "
+                            f"a literature question goes to the coadvisor in plain words")
+    if to_identity_class == "parameter_tuning_agent" and kind == "design":
         if not isinstance(inputs.get("baseline"), dict) or not inputs["baseline"]:
             raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5)")
         if not phase_result_path(study_root, "baseline").is_file():
@@ -1486,13 +1500,22 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
     doc = {"schema": SCHEMA_VERSION, "id": hid, "status": "requested", "from": str(frm), "from_issue": from_issue,
            "to_identity_class": str(to_identity_class), "tracking_issue": tracking_issue, "question": str(question),
-           "inputs": inputs, "deliverable": str(deliverable), "requested_at": _utcnow()}
+           "inputs": inputs, "deliverable": str(deliverable), "kind": kind, "requested_at": _utcnow()}
     return _write_json_atomic(p, doc)
 
 
-def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None):
-    """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` needs the contract path;
-    `NEEDS_INFO` (a request without the measured facts, or sent before the baseline) needs the `missing` list."""
+def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None,
+                           manifest=None, outputs=None):
+    """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` names what it delivers, by the
+    request's kind: a `design` request (or one with no kind) needs the contract path; an `advice` request needs the
+    contract or a `note` linking the complete written answer; an `implement` request needs the helper's own `manifest`
+    and its `outputs`. `NEEDS_INFO` needs the `missing` list.
+
+    The response also CARRIES the responder's skill reads (`skills_read`): the rows of this study's skills_read.json
+    whose role is the request's to_identity_class, recorded in the responder's own checkout. The requester never copies
+    that file (two copies overwrite each other); mark_handoff_consumed adds the carried rows to the requester's record,
+    where its gate (SKILLREAD) checks them. An answered design or advice response is refused without one; an
+    implemented piece's reads live in the helper's own study, under its own gate."""
     req = handoff_path(study_root, hid, "request")
     if not req.is_file():
         raise CampaignError(f"no request {req} to answer")
@@ -1500,25 +1523,73 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
         raise CampaignError("response status must be answered, NEEDS_INFO, declined or blocked")
     if status == "NEEDS_INFO" and not missing:
         raise CampaignError("a NEEDS_INFO response must list what is missing")
-    if status == "answered" and not str(contract or "").strip():
-        raise CampaignError("an answered handoff must name the contract it delivers")
+    reqd = _json_or_none(req)
+    if not isinstance(reqd, dict):
+        raise CampaignError(f"{req} is not a JSON object — cannot answer it")
+    rkind = reqd.get("kind") or "design"
+    if rkind not in HANDOFF_KINDS:
+        raise CampaignError(f"{req} has kind {rkind!r}; it must be one of {HANDOFF_KINDS}")
+    reader = str(reqd.get("to_identity_class") or "").strip()
+    # the helper's OWN reads: its role, recorded here (`via` marks a row an earlier consumption relayed in)
+    carried = [r for r in _skills_read_for_update(study_root)["read"]
+               if isinstance(r, dict) and reader and r.get("role") == reader and r.get("name") and r.get("sha256")
+               and not r.get("via")]
+    outs = [str(o) for o in (outputs if isinstance(outputs, (list, tuple)) else [outputs]) if str(o or "").strip()] \
+        if outputs else []
+    if status == "answered":
+        if rkind == "design" and not str(contract or "").strip():
+            raise CampaignError("an answered design consult must name the contract it delivers")
+        if rkind == "advice" and not (str(contract or "").strip() or str(note or "").strip()):
+            raise CampaignError("an answered advice request names its contract, or links the complete written answer (note)")
+        if rkind == "implement" and not (str(manifest or "").strip() and outs):
+            raise CampaignError("an answered implementation names the helper's own manifest and its outputs")
+        if rkind in ("design", "advice") and not carried:
+            raise CampaignError(f"record the skills you opened for this answer first (campaign_lib.py record_skill_read "
+                                f"{study_root} <SKILL.md> [...] --role {reader or '<your role>'}): the response carries "
+                                f"them to the requester, whose gate checks them")
     if not str(by or "").strip():
         raise CampaignError("handoff response needs `by`")
-    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "contract": contract, "pr": pr,
-           "answered_at": _utcnow()}
+    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "kind": rkind, "contract": contract,
+           "pr": pr, "answered_at": _utcnow()}
+    if manifest:
+        doc["manifest"] = str(manifest)
+    if outs:
+        doc["outputs"] = outs
     if note:
         doc["note"] = str(note)
     if missing:
         doc["missing"] = list(missing) if isinstance(missing, (list, tuple)) else [str(missing)]
+    if carried:
+        doc["skills_read"] = carried
     return _write_json_atomic(handoff_path(study_root, hid, "response"), doc)
 
 
 def mark_handoff_consumed(study_root, hid, *, by):
-    """Set the request's status to consumed (after its contract passes its check), stamped from the clock."""
+    """Set the request's status to consumed (after its contract passes its check), stamped from the clock, and add
+    the skill reads its response carries (the addressed role's only) to this study's skills_read.json, once each
+    (tagged `via: <hid>`); upload that file to STUDY_ROOT again. Refused until the answered response is here: fetch it
+    from the helper's pull request first. Never copy the responder's own skills_read.json."""
     req = handoff_path(study_root, hid, "request")
     if not req.is_file():
         raise CampaignError(f"no request {req}")
-    d = json.loads(req.read_text())
+    d = _json_or_none(req)
+    if not isinstance(d, dict):
+        raise CampaignError(f"{req} is not a JSON object")
+    rp = handoff_path(study_root, hid, "response")
+    resp = _json_or_none(rp)
+    if not isinstance(resp, dict) or resp.get("status") != "answered":
+        raise CampaignError(f"no answered response at {rp} — fetch it from the helper's pull request first (it carries "
+                            f"the helper's skill reads); a NEEDS_INFO, declined or blocked response is not consumed")
+    reader = str(d.get("to_identity_class") or "").strip()
+    carried = [r for r in (resp.get("skills_read") or []) if isinstance(r, dict) and r.get("name")
+               and r.get("sha256") and r.get("role") and r.get("role") == reader]
+    if carried:
+        sr = _skills_read_for_update(study_root)
+        have = {(r.get("name"), r.get("role"), r.get("sha256")) for r in sr["read"] if isinstance(r, dict)}
+        new = [dict(r, via=hid) for r in carried if (r["name"], r["role"], r["sha256"]) not in have]
+        if new:
+            sr["read"].extend(new)
+            _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, sr)
     d["status"], d["consumed_at"], d["consumed_by"] = "consumed", _utcnow(), str(by)
     return _write_json_atomic(req, d)
 
@@ -1940,9 +2011,9 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
     if not name:
         raise CampaignError(f"record_skill_read: cannot derive a skill name from {sp} — pass the SKILL.md "
                             f"inside its own directory, so the name is the directory")
-    doc = read_skills_read(study_root) or {"schema": SCHEMA_VERSION, "read": []}
+    doc = _skills_read_for_update(study_root)
     for r in doc["read"]:
-        if r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip():
+        if isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip():
             return doc
     entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
     if note:
@@ -1966,6 +2037,22 @@ def record_skill_reads(study_root, skill_paths, *, role, note=None):
     doc = None
     for x in paths:
         doc = record_skill_read(study_root, x, role=role, note=note)
+    return doc
+
+
+def _skills_read_for_update(study_root):
+    """The study's skills_read.json for a writer: a fresh record when absent; REFUSED when present but unreadable
+    (a merge-conflicted or truncated file), because rebuilding it would silently drop the reads already in it."""
+    q = Path(study_root) / SKILLS_READ_FILE
+    if not q.is_file():
+        return {"schema": SCHEMA_VERSION, "read": []}
+    try:
+        doc = json.loads(q.read_text())
+    except Exception as e:  # noqa: BLE001
+        raise CampaignError(f"{q} is not valid JSON ({e}) — repair it (resolve any merge conflict) before recording reads")
+    if not isinstance(doc, dict) or not isinstance(doc.get("read", []), list):
+        raise CampaignError(f"{q} must be an object with a `read` list — repair it before recording reads")
+    doc.setdefault("read", [])
     return doc
 
 
@@ -4056,17 +4143,110 @@ def _selftest():
         check("... but not claiming a finer mesh it does not have",
               raises(lambda: _req("h-007", inp={**inputs, "mesh": dict(_tm, finer="finer")})))
         (root / "run_manifest.json").unlink()
-        check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
+        check("an answered response must name its contract",
+              raises_msg(lambda: write_handoff_response(root, "h-001", by="tuner"), "must name the contract"))
         check("a NEEDS_INFO response must list what is missing",
               raises(lambda: write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO")))
         ni = json.loads(Path(write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO",
                                                     missing=["solve time"])).read_text())
         check("NEEDS_INFO response records what is missing", ni["status"] == "NEEDS_INFO" and ni["missing"] == ["solve time"], ni)
-        rp = write_handoff_response(root, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
-        check("response stamped answered_at", json.loads(Path(rp).read_text())["answered_at"] >= hreq["requested_at"])
+        # the helper answers in ITS OWN checkout's copy of the study; its skill reads travel inside the response
+        _hc = Path(tempfile.mkdtemp()) / "study"
+        (_hc / "handoffs").mkdir(parents=True)
+        shutil.copy(hp, _hc / "handoffs" / "h-001.request.json")
+        _sk = Path(tempfile.mkdtemp()) / "opt-problem-triage" / "SKILL.md"
+        _sk.parent.mkdir()
+        _sk.write_text("triage")
+        _ans = lambda: write_handoff_response(_hc, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
+        check("an answered design consult is refused before the helper recorded a skill read",
+              raises_msg(_ans, "record the skills you opened"))
+        record_skill_read(_hc, _sk, role="cfd_scientist_agent")
+        check("... and a read by another role is not the helper's", raises_msg(_ans, "record the skills you opened"))
+        record_skill_read(_hc, _sk, role="parameter_tuning_agent")
+        rp = _ans()
+        _rd = json.loads(Path(rp).read_text())
+        check("the response carries the helper's own reads, and only those",
+              [(r["role"], r["name"]) for r in _rd.get("skills_read") or []] == [("parameter_tuning_agent", "opt-problem-triage")], _rd)
+        check("response stamped answered_at", _rd["answered_at"] >= hreq["requested_at"])
+        check("consuming is refused while only a NEEDS_INFO response is here",
+              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "no answered response"))
+        shutil.copy(rp, root / "handoffs" / "h-001.response.json")      # fetched from the helper's PR; its skills_read.json is not
+        record_skill_read(root, _sk, role="cfd_scientist_agent")
         mark_handoff_consumed(root, "h-001", by="lead")
         check("request marked consumed", json.loads(Path(hp).read_text())["status"] == "consumed")
+        _sr = read_skills_read(root)["read"]
+        check("consuming adds the carried reads to the requester's record and keeps its own",
+              [r["role"] for r in _sr if r.get("via") == "h-001"] == ["parameter_tuning_agent"]
+              and any(r["role"] == "cfd_scientist_agent" and not r.get("via") for r in _sr), _sr)
+        mark_handoff_consumed(root, "h-001", by="lead")
+        check("... once: consuming again adds nothing", len(read_skills_read(root)["read"]) == len(_sr))
+        # a helper whose copy of the study already holds relayed rows (`via`) must still record its OWN reads
+        _hc2 = Path(tempfile.mkdtemp()) / "study"
+        (_hc2 / "handoffs").mkdir(parents=True)
+        shutil.copy(hp, _hc2 / "handoffs" / "h-001.request.json")
+        shutil.copy(root / SKILLS_READ_FILE, _hc2 / SKILLS_READ_FILE)
+        check("relayed reads (`via`) do not count as the helper's own reads for a new answer",
+              raises_msg(lambda: write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json"), "record the skills you opened"))
+        # a hand-edited response cannot inject reads for another role
+        _fake = dict(_rd, skills_read=_rd["skills_read"] + [dict(_rd["skills_read"][0], role="cfd_worker", sha256="f" * 64)])
+        (root / "handoffs" / "h-001.response.json").write_text(json.dumps(_fake))
+        mark_handoff_consumed(root, "h-001", by="lead")
+        check("consuming adds only the addressed role's carried reads",
+              not any(r["role"] == "cfd_worker" for r in read_skills_read(root)["read"]))
+        # a corrupt skills_read.json is refused, never rebuilt from scratch (that would drop the reads in it)
+        _good = (root / SKILLS_READ_FILE).read_text()
+        (root / SKILLS_READ_FILE).write_text("<<<<<<< HEAD\n" + _good)
+        check("consuming refuses a corrupt skills_read.json and leaves it as it was",
+              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "not valid JSON")
+              and (root / SKILLS_READ_FILE).read_text().startswith("<<<<<<<"))
+        check("record_skill_read refuses a corrupt skills_read.json too",
+              raises_msg(lambda: record_skill_read(root, _sk, role="cfd_judge"), "not valid JSON"))
+        (root / SKILLS_READ_FILE).write_text("[]")
+        check("a skills_read.json that is valid JSON but not an object with a `read` list is refused, not a crash",
+              raises_msg(lambda: record_skill_read(root, _sk, role="cfd_judge"), "must be an object"))
+        (root / SKILLS_READ_FILE).write_text(_good)
+        check("a request to a name that is not an identity class is refused (its reads could never match)",
+              raises_msg(lambda: write_handoff_request(_hc2, "h-009", frm="lead", to_identity_class="ParameterTuningAgent",
+                                                       question="q", inputs={"x": 1}, deliverable="advice", kind="advice"),
+                         "identity class"))
+        # a request written before kinds existed (no `kind` key) is a design consult; an unknown kind is refused
+        _lg = Path(tempfile.mkdtemp()) / "study"
+        (_lg / "handoffs").mkdir(parents=True)
+        _legacy = {k: v for k, v in hreq.items() if k != "kind"}
+        (_lg / "handoffs" / "h-001.request.json").write_text(json.dumps(_legacy))
+        check("a request written before kinds existed reads as a design consult",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", note="n"), "must name the contract"))
+        (_lg / "handoffs" / "h-001.request.json").write_text(json.dumps(dict(_legacy, kind="Design")))
+        check("an unknown kind in a request is refused when answering",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", contract="c.json"), "must be one of"))
+        (_lg / "handoffs" / "h-001.request.json").write_text("{not json")
+        check("an unparsable request is refused with a library error, not a crash",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", contract="c.json"), "not a JSON object"))
         check("malformed handoff id refused", raises(lambda: handoff_path(root, "h1", "request")))
+        # the ML agent owning a combined task asks the tuner: no CFD baseline, no contract required for advice
+        _ml = root / "ml_owned"; _ml.mkdir()
+        _adv = lambda hid, k: write_handoff_request(_ml, hid, frm="machine_learning_agent", to_identity_class="parameter_tuning_agent",
+                                                    question="which search on this surrogate?", inputs={"surrogate": "model.pt"},
+                                                    deliverable="advice", kind=k)
+        check("a DESIGN consult to the tuner from a study with no baseline is still refused", raises(lambda: _adv("h-001", "design")))
+        check("an ADVICE request to the tuner needs no CFD baseline", Path(_adv("h-002", "advice")).is_file())
+        check("an IMPLEMENT request to the tuner needs no CFD baseline", Path(_adv("h-003", "implement")).is_file())
+        check("an unknown handoff kind is refused", raises(lambda: _adv("h-004", "chat")))
+        check("answered advice with neither contract nor written-answer link is refused",
+              raises_msg(lambda: write_handoff_response(_ml, "h-002", by="tuner"), "complete written answer"))
+        check("answered advice is refused before the helper recorded a skill read",
+              raises_msg(lambda: write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer"),
+                         "record the skills you opened"))
+        check("answered implementation without manifest and outputs is refused",
+              raises(lambda: write_handoff_response(_ml, "h-003", by="tuner", outputs=["x.json"])))
+        _ri = json.loads(Path(write_handoff_response(_ml, "h-003", by="tuner", manifest="opt_manifest.json",
+                                                     outputs=["results/best.json", "results/trace.jsonl"])).read_text())
+        check("answered implementation names manifest and outputs (its reads live in the helper's own study)",
+              _ri["kind"] == "implement" and _ri["manifest"] == "opt_manifest.json" and len(_ri["outputs"]) == 2
+              and "skills_read" not in _ri, _ri)
+        record_skill_read(_ml, _sk, role="parameter_tuning_agent")
+        _ra = json.loads(Path(write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer")).read_text())
+        check("answered advice links the written answer", _ra["kind"] == "advice" and _ra["note"] == "https://example/answer", _ra)
 
         db = root / "results_db.jsonl"
         contract_c = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
@@ -4188,6 +4368,16 @@ if __name__ == "__main__":
         def _int(k):
             v = _o(k)
             return int(v) if v is not None else None
+
+        def _list(k):   # every value after k up to the next --flag, space- or comma-separated
+            if k not in _a:
+                return []
+            vals = []
+            for t in _a[_a.index(k) + 1:]:
+                if t.startswith("--"):
+                    break
+                vals += [x.strip() for x in t.split(",") if x.strip()]
+            return vals
         try:
             cmd, root, arg = sys.argv[1], sys.argv[2], sys.argv[3]
             if cmd == "advance-state":
@@ -4200,15 +4390,24 @@ if __name__ == "__main__":
                     raise CampaignError("--inputs <inputs.json> is required (the measured facts)")
                 out = write_handoff_request(root, arg, frm=_o("--from"), to_identity_class=_o("--to"), question=_o("--question"),
                                             inputs=_json_arg(_o("--inputs")), deliverable=_o("--deliverable"),
-                                            from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"))
+                                            from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"),
+                                            kind=_o("--kind") or "design")
                 print(f"wrote {out}")
             elif cmd == "handoff-response":
                 out = write_handoff_response(root, arg, by=_o("--by"), status=_o("--status") or "answered",
                                              contract=_o("--contract"), pr=_o("--pr"), note=_o("--note"),
-                                             missing=(_o("--missing") or "").split(",") if _o("--missing") else None)
-                print(f"wrote {out}")
+                                             missing=_list("--missing") or None,
+                                             manifest=_o("--manifest"),
+                                             outputs=_list("--outputs") or None)
+                _nc = len(json.loads(Path(out).read_text()).get("skills_read") or [])
+                print(f"wrote {out}" + (f" (carries {_nc} skill read(s) of yours to the requester)" if _nc else ""))
             elif cmd == "handoff-consumed":
+                _n0 = len((read_skills_read(root) or {}).get("read") or [])
                 print(f"wrote {mark_handoff_consumed(root, arg, by=_o('--by'))}")
+                _n1 = len((read_skills_read(root) or {}).get("read") or [])
+                if _n1 > _n0:
+                    print(f"added {_n1 - _n0} skill read(s) carried by the response to {SKILLS_READ_FILE}: "
+                          f"upload it to STUDY_ROOT again")
             elif cmd == "record-phase":
                 c = json.loads(Path(_o("--contract")).read_text()) if _o("--contract") else None
                 ex = _json_arg(_o("--extra")) if _o("--extra") else None

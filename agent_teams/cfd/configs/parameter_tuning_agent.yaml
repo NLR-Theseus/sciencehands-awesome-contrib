@@ -25,34 +25,53 @@ consult_on: any parameter fitting or tuning work even when it looks small---quas
   successive-halving multi-fidelity schedules; Pareto methods for multiple objectives
 known_limitations: >
   Does not learn a model FORM from data --- that is machine_learning_agent. When another identity owns
-  the task it is a CONSULTED ADVISER. When it is the owner and no solver is needed (the objective is
-  cheap code it can run), it implements the search end to end in its own sandbox. It has no `delegate`
-  tool, no HPC/Slurm access and no simulation environment, so it CANNOT OWN a task whose deliverable
+  the task it is either a CONSULTED ADVISER (runs nothing) or IMPLEMENTS a self-contained, solver-free piece
+  it was handed (e.g. a design search on a trained surrogate for machine_learning_agent). It OWNS
+  optimization-only tasks, including a search that uses a surrogate inside its method; a task that also needs a
+  learned model as a deliverable in its own right (or real ML work) is owned by machine_learning_agent, which
+  brings this class in. When it is the owner and no solver is needed (the objective is code it can run),
+  it implements the search end to end: in its own sandbox for small work,
+  and on the HPC system the task names for anything bigger (its own hpc tools; independent trials as job
+  arrays). It has no `delegate` tool and no simulation environment, so it CANNOT OWN a task whose deliverable
   requires running a solver. A CFD
   calibration, coefficient search or parametric campaign must be owned by cfd_scientist_agent ---
   which runs the cases and consults THIS class for how the search is shaped (method,
-  identifiability, screening, multi-fidelity schedule, objective). Handing such a task to this
-  class directly strands it: it can design the optimization and cannot run one evaluation. The
+  identifiability, screening, multi-fidelity schedule, objective), or hands it a solver-free piece of the search. Handing such a task to this
+  class directly strands it: it can design the optimization and cannot run one solver evaluation. The
   words "optimize", "calibrate" or "tune" in a request are therefore NOT a reason to make this
   class the owner; ask what has to be EXECUTED to produce the answer, and give ownership to the
-  class that can execute it.
+  class that can execute it. If the task itself names who leads or who does which part, that assignment
+  wins --- except that this class can never run a solver.
 
 # --- capability overlay ---
 # Prompt ARM — see cfd_scientist_agent.yaml for the comparison discipline. `.aa` is the full procedural
 # prompt; `.ba` keeps conduct and contracts and moves every step's procedure to the skill named at that step.
 prompt: identity_classes/parameter_tuning_agent.aa.j2
 
-# A Parameter Tuning Agent is a leaf specialist: it reads, synthesizes, and writes a report.
+# A Parameter Tuning Agent is a leaf specialist: it shapes a search (consulted) or runs one (owner).
 # It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
 # inappropriate for this task and a hang risk while their MCP servers start). It keeps
-# `terminal` (git/ls) and `file_editor` (write the report).
+# `terminal` and `file_editor`, plus its own hpc server (below).
 openhands_tools:
   - name: terminal
   - name: file_editor
 # Optional (examples): further customize this class.
 
 skills_dir: skills/optimizer   # or [] for no skills
-# mcpServers:
-#   lit_search: { command: ..., args: [...], tools: {...} }
+
+# Its own HPC tools. The engine merges this server onto the profile's (cosolver, odr), so the tool names carry
+# the prefix (hpc_slurm_command, hpc_hpc_user_info, ...). As owner, or implementing a piece, it runs training,
+# search and data work bigger than the sandbox on the system the task names (skill hpc-scale-up); consulted,
+# the tools are read-only. Same server and {package_root} workaround as cfd_scientist_agent.yaml (explained in cfd.yaml).
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      set -a && source /run/secrets/secrets.env && set +a
+      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
+  timeout: 60
+mcpServers:
+  hpc: *hpc_docker
 # model                 - working-agent LiteLLM alias
 # condenser_model       - summarizing-condenser LiteLLM alias

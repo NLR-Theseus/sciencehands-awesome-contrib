@@ -15,11 +15,11 @@ version: 1.0.0
 ---
 # ml-structure-discovery — the deliverable is an expression, and an expression is validated by being used
 
-**Scope.** The model FORM is the unknown. If the form is known and its coefficients are not, that is a
-calibration — hand it to the `optimizer` agent (`ml-problem-triage` §D). If you want accurate predictions and
-do not need the expression itself, that is the ordinary ladder in `ml-method-select`, where interpretability
-is a selection criterion rather than the goal. Discovery costs far more than either, and its output has to be
-defended as science, not merely as accuracy.
+**Scope.** The model FORM is the unknown. If the form is known and its coefficients are not, that is a calibration
+— `parameter_tuning_agent`'s (`ml-problem-triage` §D). If you want accurate predictions and do not need the
+expression itself, that is the ordinary ladder in `ml-method-select`, where interpretability is a selection
+criterion rather than the goal. Discovery costs far more than either, and its output has to be defended as science,
+not merely as accuracy.
 
 ## 1 — Confirm the form is really what is missing
 Three readings of "find a model for this", and they lead to different agents:

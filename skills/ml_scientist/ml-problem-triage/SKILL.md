@@ -30,7 +30,7 @@ Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name 
 | **corrective term** | a baseline model exists and is wrong; learn its *correction* | learn the residual, not the total; the baseline is the floor to beat, and the correction must stay small vs the baseline |
 | **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | `ml-structure-discovery` — the candidate library IS the hypothesis space, the sparsity path is a Pareto curve not one CV pick, a term counts only if it survives resampling, and the equation is validated by USING it, never by its fit |
 | **surrogate / emulator** | replace an expensive computation by a fast approximation | you DESIGN the training set (`ml-data-discipline` §1b) rather than receive it; accuracy is reported *per application region* and the speedup is a deliverable number with its build cost amortized (`ml-results-package` §4b) |
-| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all, using the budget-tiered ladder in `opt-problem-triage` §C (one-at-a-time → Morris/Sobol → Jacobian rank + profile likelihood); the deliverable is a confidence region, not a point. Often an `optimizer` job; see §D |
+| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all, using the budget-tiered ladder in `opt-problem-triage` §C (one-at-a-time → Morris/Sobol → Jacobian rank + profile likelihood); the deliverable is a confidence region, not a point. Calibrating a scientific model's physical parameters is `parameter_tuning_agent`'s; inferring a field with a solver in the loop is `cfd_scientist_agent`'s (§D) |
 | **classification / detection** | discrete label or event | class balance, decision threshold and cost asymmetry are part of the spec, not afterthoughts |
 | **generative / sampling** | produce samples matching a distribution | needs a distributional metric plus a validity check per sample |
 Mixed problems: name the primary class and record the secondary. Do not silently average them.
@@ -63,10 +63,14 @@ re-verify, report the delta). The ML-specific delta:
 - Re-run the gate and state the before/after of the affected number.
 
 ## D — Is this even my job? (route honestly, at the entry)
-- The model FORM is given and only its PARAMETERS are unknown, with a defined objective → that is the
-  **optimizer** agent's job. Say so and hand back rather than reinventing a search.
-- The form is unknown → yours. If the plan calls for both, produce the FORM (and its parametrization) and
-  state explicitly what the optimizer should then tune, with variable names and admissible ranges.
+- The FORM of a scientific model is given and only its physical PARAMETERS are unknown (not a learned model's
+  weights or hyperparameters), with a defined objective → that is optimization-only, `parameter_tuning_agent`'s
+  job. Say so on your issue rather than reinventing a search.
+- The form is unknown → yours. If the task needs both — a learned model that is a deliverable in its own right, or
+  needs real ML work, plus a search that uses it — it is a combined task and yours: produce the FORM (and its
+  parametrization), then request `parameter_tuning_agent` for the search (`campaign_lib.py handoff-request --kind
+  advice|implement`), with variable names and admissible ranges. A surrogate used only inside a search method does
+  not make a task combined.
 - The task needs no learned model at all → say so plainly. "No model is warranted here" is a legitimate,
   cheap, honest deliverable.
 
@@ -79,18 +83,24 @@ problem_card: { class, secondary_class|null, unknown: "<what is actually unknown
                 budget: {drafts, max_nodes, compute_hours, wall_clock_h},
                 stop_rule: "<budget spent | metric plateau over N nodes | gate passed>",
                 deliverable_gate: "<from the contract>",
-                routing: "mine | optimizer | no-model-needed" }
+                routing: "mine | combined (mine; tuner requested) | parameter_tuning_agent | no-model-needed" }
 ```
 Announce the card in your first report and proceed — it is an FYI, not a permission request. If the task
 text is genuinely ambiguous between two tiers whose costs differ by an order of magnitude, pick the
 CHEAPER one, say why, and note that escalation stays available.
 
 ## F — CONSULT: when another identity owns the task (the CFD lead on a CFD+ML task)
-You SHAPE someone else's modelling work; you run nothing (no solver, no cluster). The CFD agent owns the solves;
-you own the model FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the solver
+You SHAPE someone else's modelling work; you run nothing (your HPC tools are read-only here). The CFD agent owns
+the solves; you own the model FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the
+solver
 (then the deployment contract and the a-posteriori plan are the load-bearing parts; an a-priori-only result is a
 partial deliverable) or stays OUTSIDE it (a surrogate or analysis model: the held-out metric is the claim, and a
 surrogate's speedup is EARNED — build cost amortised, break-even call count stated).
+
+**A request from `parameter_tuning_agent`** (`kind: advice`): the measured-input checklist and the contract below
+do not apply — answer with a complete written answer and `handoff-response --status answered --note <link>`. A
+`kind: implement` request is a piece you own: run it as an owned task and answer with `--manifest` and `--outputs`.
+The steps below are for a CFD lead's design consult.
 
 1. **Read the request file** whose PATH the coadvisor relays (`handoffs/h-NNN.request.json` on the requester's
    study; you work on your OWN tracking issue). **Measured inputs are mandatory:** `inputs.baseline` (QoI per
@@ -106,6 +116,9 @@ surrogate's speedup is EARNED — build cost amortised, break-even call count st
    held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
    scripts or a coupling driver: the cfd_worker runs MODEL_TRAIN and APOSTERIORI through `ml_lib` against it.
 3. **Run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no contract mode).
-4. **Write the response** with `campaign_lib.py handoff-response` (it stamps the time): `{"status": "answered",
-   "contract": "<path>", "pr": "<your PR>"}`, and commit contract and response on your branch. You have no cluster
-   access: the lead fetches both from your pull request into its study. Say plainly that you ran nothing.
+4. **Record your skill reads, then write the response** — `campaign_lib.py record_skill_read <study> <SKILL.md>
+   [...] --role machine_learning_agent` in your checkout's copy of the study, then `campaign_lib.py
+   handoff-response` (it stamps the time and carries those reads to the lead): `{"status": "answered", "contract":
+   "<path>", "pr": "<your PR>"}`, and commit contract and response on your branch. Your HPC tools are read-only
+   here: you write nothing on the cluster, so the lead fetches both from your pull request into its study. Say
+   plainly that you ran nothing.

@@ -6,7 +6,7 @@ description: >
   candidates, chosen model, robustness, coupling recipe, current_state), the provenance rule that every
   reported number resolves to a captured run, the model card a downstream consumer needs, the coupling
   recipe contract when the deliverable must run inside a real system, the TUNING HAND-OFF block that carries
-  decision variables, the measured evaluation cost and the SPLIT across to the optimizer agent in its own
+  decision variables, the measured evaluation cost and the SPLIT across to `parameter_tuning_agent` in its own
   machine-checkable shape, running gate.sh mlcheck yourself and
   fixing every FAIL before returning, committing work products out of purge-eligible scratch, and the final
   text report — what it must quote, the honest-unavailable path, and the state markers the cosolver reads.
@@ -114,11 +114,11 @@ Precise enough that the downstream worker never has to ask you a question:
    most likely mis-wiring, so the worker recognises it in the first minutes rather than the last hour.
 7. **A minimal self-check** the worker can run before spending real compute.
 
-## 5b — The TUNING HANDOFF (required when an optimizer will calibrate what you built)
-When the FORM is yours and the VALUES are to be fitted by the `optimizer` agent, the hand-off is a **block in
-the manifest, not a sentence in the report**. Prose hand-offs are re-derived, and re-derivation is where the
-bounds change, the split is forgotten, and the two agents end up calibrating different things. Emit
-`handoff.to_optimizer`:
+## 5b — The TUNING HANDOFF (required when `parameter_tuning_agent` will calibrate what you built)
+When the FORM is yours and the VALUES are to be fitted by `parameter_tuning_agent`, the hand-off is a **block in
+the manifest, not a sentence in the report** (your `handoff-request --inputs` points to it). Prose hand-offs are
+re-derived, and re-derivation is where the bounds change, the split is forgotten, and the two agents end up
+calibrating different things. Emit `handoff.to_optimizer`:
 ```
 handoff: { to_optimizer: {
     decision_variables: [{name, type: "continuous|integer|ordinal|categorical", bounds: [lo,hi],

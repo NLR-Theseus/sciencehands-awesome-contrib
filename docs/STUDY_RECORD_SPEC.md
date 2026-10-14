@@ -338,6 +338,9 @@ in context. So the study declares and records reads:
   `skills_read.json` is uploaded to the cluster STUDY_ROOT once, where gates read it next to the manifest. The reader
   id is the canonical one (`campaign_lib.KNOWN_READER_ROLES`). Idempotent per (name, role, sha256); a changed skill is
   a new read.
+- **Carried** from a consulted identity in its handoff response (§5): it records its reads in its own checkout's copy
+  of the study, `handoff-response` copies them into the response, and `handoff-consumed` adds them to the requester's
+  file (`via: h-NNN`). The responder's `skills_read.json` itself is never copied: two copies overwrite each other.
 - **Gated** by `SKILLREAD` (unmet entries FAIL) and `PLANSKILLS` (WARN when nothing is declared).
 - It records that a reader opened a file at a content hash. That is compliance, not comprehension.
 
@@ -389,10 +392,29 @@ Rules, enforced by `campaign_lib`:
 ```
 
 Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor to open one
-and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A specialist has no cluster access, so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. Write all three with `campaign_lib.py handoff-request`,
+and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A consulted specialist's HPC tools are read-only — it writes nothing on the cluster — so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. The response carries the responder's skill reads (§3.2): an answered design or advice consult is refused without one, and `handoff-consumed` adds them to the requester's `skills_read.json`, which the requester uploads again. Write all three with `campaign_lib.py handoff-request`,
 `handoff-response` and `handoff-consumed`: they stamp the times from the clock (never type one; the example times
 above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the lead checks the roster
 for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
+
+**Kinds** (`handoff-request --kind`). `design` (the default) is everything above: a contract the requester will run
+a campaign or train from. `advice` is answered with a contract or a complete written answer (`handoff-response
+--note <link to the answer>`). `implement` asks the helper to run a self-contained, solver-free piece with its own
+tools, in its own area; it is answered with `--manifest` (the helper's own manifest, whose shipped gate must PASS)
+and `--outputs`. A request between the two specialists (e.g. `machine_learning_agent` owning a combined task asking
+`parameter_tuning_agent`) is `advice` or `implement` and carries no CFD baseline; the library refuses only a DESIGN
+consult to the tuner before the baseline. A piece the CFD lead will deploy in the solver or confirm on production
+needs the specialist's contract first (`ml_lib` refuses an a-posteriori record, and `tuning_lib.confirm` a
+confirmation, without one): the lead requests the design consult, then the piece with `--kind implement` against
+that contract. On the answer it checks the helper's gate verdict (`ml_verdict.json` / `opt_verdict.json`, all
+PASS), verifies the outputs, copies the ones later phases read unchanged into its study (e.g. the trained model and
+`ml/dataset.meta.json`, which the a-posteriori check reads), marks the request consumed, and records the piece as
+the phase it replaces with `campaign_lib.py phase-result` (`producer`, `by`, `manifest`, `outputs`). A piece the
+lead only analyses needs no contract. (`HANDOFFSEQ` checks design consults only; this path is prompt-level.) A
+specialist that asked the other consumes the answer the same way: it takes only the response and the files it names
+from the helper's pull request — never the helper's `skills_read.json`, never a merge of its branch — and runs
+`handoff-consumed`. A `NEEDS_INFO` response is never consumed: the requester sends the missing facts in a new
+request (next id), because a request is a record and the helper checks its contract against it.
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
