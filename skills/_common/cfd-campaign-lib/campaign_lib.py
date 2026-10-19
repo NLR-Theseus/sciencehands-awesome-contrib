@@ -1429,9 +1429,16 @@ def handoff_path(study_root, hid, kind):
 
 
 HANDOFF_KINDS = ("design", "advice", "implement")
-# Identity classes a handoff can address. The responder records its reads under this exact role, so a misspelt
-# target ("ParameterTuningAgent") could never be answered. Literature goes through the coadvisor, not a handoff.
-HANDOFF_IDENTITIES = ("cfd_scientist_agent", "machine_learning_agent", "parameter_tuning_agent", "data_analysis_agent")
+# A handoff addresses an identity CLASS of whatever team the task uses (cfd_scientist_agent, machine_learning_agent,
+# materials_discovery_agent, chemist, ...): lowercase snake or kebab case, the convention every team uses (the engine
+# also allows capitals), never a session or display name. The
+# responder records its reads under this exact role, so a malformed target ("ParameterTuningAgent") could never be
+# answered. Literature questions go to the coadvisor in plain words, not a handoff.
+_IDENTITY_CLASS = re.compile(r"[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*")
+# A typo guard, never a restriction: a class CLOSE to one of these but not equal is refused as a likely misspelling
+# (a misspelt tuner would also skip the design consult's baseline check); any other class is accepted as written.
+_KNOWN_CLASSES = ("cfd_scientist_agent", "machine_learning_agent", "parameter_tuning_agent", "data_analysis_agent")
+_SUBAGENT_ROLES = ("cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge")   # delegated by their lead, no session
 
 
 def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, inputs, deliverable,
@@ -1439,7 +1446,8 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
     """Write handoffs/<hid>.request.json (§5) with requested_at from the clock.
 
     kind: `design` (default) — a contract the requester will run a campaign or train from; `advice` — a complete
-    written answer (or a contract); `implement` — a self-contained, solver-free piece the helper runs itself.
+    written answer (or a contract); `implement` — a self-contained piece the helper runs itself, with its own
+    tools (solver-free for a specialist; the CFD lead runs simulations).
     A DESIGN consult to parameter_tuning_agent must carry the MEASURED baseline in inputs.baseline and is refused
     before phases/baseline_result.json exists (HANDOFFSEQ): the order is enforced here, not by a typed time.
     Advice and implementation requests (e.g. the ML agent asking the tuner) carry no CFD baseline.
@@ -1454,12 +1462,25 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
         raise CampaignError("handoff request needs a non-empty inputs mapping (the measured facts the helper designs against)")
     if kind not in HANDOFF_KINDS:
         raise CampaignError(f"handoff kind must be one of {HANDOFF_KINDS} (got {kind!r})")
-    if to_identity_class not in HANDOFF_IDENTITIES:
-        raise CampaignError(f"--to must be an identity class, one of {HANDOFF_IDENTITIES} (got {to_identity_class!r}); "
-                            f"a literature question goes to the coadvisor in plain words")
+    if to_identity_class == "literature_agent":
+        raise CampaignError("a literature question goes to the coadvisor in plain words (message_coadvisor; cosolver_message_coadvisor where "
+                            "tools carry the server prefix): literature_agent "
+                            "answers with a report, not a handoff response")
+    if not isinstance(to_identity_class, str) or not _IDENTITY_CLASS.fullmatch(to_identity_class):
+        raise CampaignError(f"--to must be an identity class as the team's roster names it, e.g. machine_learning_agent "
+                            f"(got {to_identity_class!r}); a literature question goes to the coadvisor in plain words")
+    if to_identity_class in _SUBAGENT_ROLES:
+        raise CampaignError(f"{to_identity_class} is a sub-agent its lead delegates to, not a session a handoff can reach: "
+                            "address its lead")
+    import difflib
+    _near = difflib.get_close_matches(to_identity_class, _KNOWN_CLASSES, n=1, cutoff=0.85)
+    if _near and _near[0] != to_identity_class:
+        raise CampaignError(f"--to {to_identity_class!r} looks like a misspelling of {_near[0]!r}; any other class the "
+                            "team names is accepted as written")
     if to_identity_class == "parameter_tuning_agent" and kind == "design":
         if not isinstance(inputs.get("baseline"), dict) or not inputs["baseline"]:
-            raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5)")
+            raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5); "
+                                 "a request that is not a CFD design consult is --kind advice or --kind implement")
         if not phase_result_path(study_root, "baseline").is_file():
             raise CampaignError("design consult requested before the baseline is measured: phases/baseline_result.json "
                                 "is missing (§5, gate row HANDOFFSEQ) — measure the baseline first")
@@ -1815,19 +1836,372 @@ def lockbox_record(study_root, purpose, cases, by, phase):
     return doc
 
 
-def lockbox_violations(doc, db_rows):
-    """DB rows that touched a test case outside the allowed phases: [{eval_id, phase, case_dir, test_case}]."""
+def _lockbox_hit(test_case, case_dir, eval_id, study_root=None):
+    """A held-out case name matches a row only as a whole token (between characters that are not letters or digits),
+    in its eval id or its case directory taken relative to the study root: `Re1800` is not `Re180`, and a study folder
+    named after a case is not a hit."""
+    cd = str(case_dir or "")
+    if study_root is not None and cd and os.path.isabs(cd):
+        rel = os.path.relpath(cd, os.path.abspath(str(study_root)))
+        if not rel.startswith(".."):
+            cd = rel
+    return re.search(r"(?<![A-Za-z0-9])" + re.escape(str(test_case)) + r"(?![A-Za-z0-9])", f"{cd} {eval_id or ''}") is not None
+
+
+def lockbox_violations(doc, db_rows, study_root=None):
+    """DB rows that touched a test case outside the allowed phases: [{eval_id, phase, case_dir, test_case}]. Names match
+    as whole tokens (_lockbox_hit); pass `study_root` so the study's own folder never matches."""
     if not isinstance(doc, dict):
         return []
     tests = [str(t) for t in (doc.get("test_cases") or [])]
     allowed = set(doc.get("allowed_phases") or [])
     out = []
     for r in db_rows:
-        hay = f"{r.get('case_dir', '')} {r.get('eval_id', '')}"
         for t in tests:
-            if t and t in hay and r.get("phase") not in allowed:
+            if t and r.get("phase") not in allowed and _lockbox_hit(t, r.get("case_dir"), r.get("eval_id"), study_root):
                 out.append({"eval_id": r.get("eval_id"), "phase": r.get("phase"), "case_dir": r.get("case_dir"), "test_case": t})
     return out
+
+
+def lockbox_acknowledge(study_root, eval_ids, *, link, by):
+    """Record the user's decision to accept rows that touched a held-out case (`link`: their comment). Mid-run those rows
+    then stop halting the driver (HEALTHLOCKBOX WARN); they stay violations at the end (gate CAMPLOCKBOX, judge_checks),
+    so the report discloses them. Returns the updated document."""
+    doc = lockbox_read(study_root)
+    if not isinstance(doc, dict):
+        raise CampaignError(f"no {LOCKBOX_FILE} in {study_root}")
+    ids = sorted({str(e).strip() for e in (eval_ids or []) if str(e).strip()})
+    if not ids:
+        raise CampaignError("name the eval_id(s) the user accepted")
+    if not re.match(r"https?://\S+$", str(link or "").strip()):
+        raise CampaignError("the link must be the URL of the user's comment accepting these rows")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    doc.setdefault("acknowledged", []).append({"when": _utcnow(), "eval_ids": ids, "link": str(link).strip(), "by": str(by)})
+    _write_json_atomic(Path(study_root) / LOCKBOX_FILE, doc)
+    return doc
+
+
+APPROVALS_FILE = "approvals.json"
+
+
+def record_approval(study_root, approval_id, *, by, link=None, skipped=None):
+    """Record the go-ahead for an approval point the task named (the manifest's plan.team.approvals[].id): `link` to the
+    owner's go-ahead comment, or `skipped` with why the guarded step never ran. Kept in approvals.json, outside the
+    manifest, so recording one never makes the analyst's or judge's verdicts stale. Append-only; the deliverable gate
+    (TEAMAPPROVAL) checks every approval before posting."""
+    aid = str(approval_id or "").strip()
+    if not aid:
+        raise CampaignError("an approval id is required (plan.team.approvals[].id, e.g. A1)")
+    if (link is None) == (skipped is None):
+        raise CampaignError("give exactly one of --link <the owner's go-ahead comment> or --skipped <why the guarded step "
+                            "never ran>")
+    if link is not None and not re.match(r"https?://\S+$", str(link).strip()):
+        raise CampaignError("--link must be the URL of the owner's go-ahead comment")
+    if skipped is not None and not str(skipped).strip():
+        raise CampaignError("--skipped needs the reason")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    man = _json_or_none(Path(study_root) / "run_manifest.json")
+    plan = man.get("plan") if isinstance(man, dict) and isinstance(man.get("plan"), dict) else {}
+    team = plan.get("team") if isinstance(plan.get("team"), dict) else {}
+    apps = team.get("approvals")
+    if isinstance(apps, list) and apps:
+        known = [str(a.get("id")) for a in apps if isinstance(a, dict) and a.get("id")]
+        if aid not in known:
+            raise CampaignError(f"approval {aid!r} is not in the manifest's plan.team.approvals (ids: {known})")
+    p = Path(study_root) / APPROVALS_FILE
+    doc = _json_or_none(p)
+    if doc == "INVALID":
+        raise CampaignError(f"{p} is not valid JSON")
+    doc = doc if isinstance(doc, dict) else {"schema": SCHEMA_VERSION, "approvals": []}
+    if any(isinstance(a, dict) and str(a.get("id")) == aid for a in doc.get("approvals") or []):
+        raise CampaignError(f"approval {aid!r} is already recorded in {p}: a record is not rewritten")
+    entry = {"id": aid, "by": str(by), "recorded_at": _utcnow()}
+    entry.update({"link": str(link).strip()} if link is not None else {"skipped": str(skipped).strip()})
+    doc.setdefault("approvals", []).append(entry)
+    return _write_json_atomic(p, doc)
+
+
+# ----------------------------------------------------------------------------- campaign health while it runs
+HEALTH_ROWS = ("HEALTHRECORDS", "HEALTHANCHOR", "HEALTHLOCKBOX", "HEALTHFAILURES", "HEALTHBOUNDS", "HEALTHFIDELITY")
+_AUTO_BOUNDS_DECISIONS = ("reported_not_widened", "none_needed")   # what record_phase_from_db writes by itself
+_HEALTH_NOISE = 1e-3   # a relative difference below 0.1 % between two confirmed points is treated as noise
+
+
+def _health_phase_name(r):
+    ph, g = r.get("phase"), r.get("generation")
+    if ph == "optimize" and isinstance(g, int) and not isinstance(g, bool):
+        return f"optimize_gen{g:02d}"
+    return None if ph == "anchor" else ph
+
+
+def _health_same_params(a, b):
+    if not isinstance(a, dict) or not isinstance(b, dict) or set(a) != set(b):
+        return False
+    for k in a:
+        x, y = a[k], b[k]
+        if _is_finite(x) and _is_finite(y):
+            if abs(float(x) - float(y)) > 1e-9 * max(1.0, abs(float(x)), abs(float(y))):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+def campaign_health(study_root, contract=None):
+    """The running campaign's health: what no stop rule watches, read from the records alone.
+
+    Reads results_db.jsonl, phases/, lockbox.json and the design contract (`contract` as a mapping or a path; by default
+    contracts/design.contract.json, else the manifest's plan.campaign). Stop rules decide when the search is done; these
+    rows say whether it is still sound. Returns {"rows": [{"id", "status": "PASS"|"WARN"|"FAIL"|"N/A", "detail"}],
+    "fail": [ids], "warn": [ids], "halt": bool, "checked_at"}, one row per HEALTH_ROWS id in that order. A FAIL means
+    more evaluations would only spend the budget (`tuning_lib.drive` ends its stretch on one); a WARN is for the
+    study's owner to act on through the contract's protocols and the usual rules for asking. Rows:
+      HEALTHRECORDS  FAIL: a DB row unreadable, or wrong in a scientific key (the provenance keys are bookkeeping).
+                     WARN: a phase file missing or without rows, or a declared screen absent from the DB while the
+                     search runs (the end-of-campaign gate FAILs a gap)
+      HEALTHANCHOR   FAIL: the anchor failed, or screen or search rows exist with no anchor at all. WARN: an anchor
+                     row with no recorded verdict
+      HEALTHLOCKBOX  FAIL: a DB row touched a held-out case outside the allowed phases, or contacts exceed the budget.
+                     WARN: such rows the user accepted (lockbox_acknowledge: the report discloses them)
+      HEALTHFAILURES WARN: half or more of the latest generation failed or was infeasible, or that rate reached 20 %
+                     and more than twice the earlier rate (above all while the incumbent improves)
+      HEALTHBOUNDS   WARN: the incumbent sits within near_bound_frac of a bound with no decision beyond the library's
+                     automatic record (the end gate accepts that record; mid-run is the moment to decide)
+      HEALTHFIDELITY WARN: among the points confirmed at the target fidelity, the search fidelity's best is beaten there
+                     by another confirmed point (beyond 0.1 %): the fidelities disagree near the optimum
+    It never raises on a bad record: a record it cannot read is itself a row."""
+    root = Path(study_root)
+    out = []
+
+    def add(rid, status, detail):
+        out.append({"id": rid, "status": status, "detail": str(detail)})
+
+    man = _json_or_none(root / "run_manifest.json")
+    man = man if isinstance(man, dict) else {}
+    c = contract
+    if c is None or isinstance(c, (str, Path)):
+        c = _json_or_none(Path(c) if c is not None else root / "contracts" / "design.contract.json")
+        if c is None and contract is None:      # no contract file: the plan's copy of it
+            c = (man.get("plan") or {}).get("campaign") if isinstance(man.get("plan"), dict) else None
+    c = c if isinstance(c, dict) else {}
+    opt = c.get("optimizer") if isinstance(c.get("optimizer"), dict) else {}
+    sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
+    dbp = root / "results_db.jsonl"
+    rows, bad = [], []
+    if dbp.is_file():
+        try:
+            lines = [ln for ln in dbp.read_text().splitlines() if ln.strip()]
+        except (OSError, ValueError) as e:
+            lines, bad = [], [f"unreadable: {e}"]
+        for i, ln in enumerate(lines, 1):
+            try:
+                r = json.loads(ln)
+                if isinstance(r, dict):           # provenance is bookkeeping (db_append fills it): never a halt
+                    r = dict(r)
+                    for k, v in _DB_PROVENANCE_DEFAULTS.items():
+                        if r.get(k) is None:
+                            r[k] = v
+                    if not r.get("ts"):
+                        r["ts"] = "unknown"
+                rows.append(validate_db_row(r))
+            except (ValueError, CampaignError) as e:
+                bad.append(f"line {i}: {e}")
+
+    # HEALTHRECORDS
+    if bad:
+        add("HEALTHRECORDS", "FAIL", f"results_db.jsonl has {len(bad)} unreadable or non-§4 row(s): {bad[:2]} — the "
+                                     "incumbent cannot be trusted until it is repaired, and the DB is append-only, so a "
+                                     "repair is the user's decision: ask")
+    elif not rows:
+        add("HEALTHRECORDS", "N/A", "no evaluations in results_db.jsonl yet")
+    else:
+        need = sorted({n for n in (_health_phase_name(r) for r in rows) if n})
+        missing = [n for n in need if not phase_result_path(root, n).is_file()]
+        orphan = []
+        for pp in sorted((root / "phases").glob("*_result.json")):
+            n = pp.name[:-len("_result.json")]
+            m = re.fullmatch(r"optimize_gen(\d+)", n)
+            if m:
+                has = any(r.get("phase") == "optimize" and r.get("generation") == int(m.group(1)) for r in rows)
+            elif n in ("screen", "confirm", "confirm_periodic", "aposteriori"):
+                has = any(r.get("phase") == n for r in rows)
+            else:
+                continue
+            if not has:
+                orphan.append(n)
+        prob = []
+        if missing:
+            prob.append(f"phase file(s) missing for executed phase(s) {missing[:4]} (campaign_lib.py record-phase "
+                        "writes one from the DB)")
+        if orphan:
+            prob.append(f"phase file(s) with no DB rows: {orphan[:4]}")
+        if c.get("screen") and any(r.get("phase") == "optimize" for r in rows) \
+                and not any(r.get("phase") == "screen" for r in rows):
+            prob.append("the contract declares a screen but the search runs with no phase='screen' rows in the DB "
+                        "(#208: the screen never entered the results)")
+        add("HEALTHRECORDS", "WARN" if prob else "PASS",
+            "; ".join(prob) + " — write the record now; the end-of-campaign gate FAILs a gap" if prob
+            else f"{len(rows)} rows; every executed phase has its file: {need}")
+
+    # HEALTHANCHOR
+    anc = c.get("anchor") if isinstance(c.get("anchor"), dict) else None
+    searched = [r for r in rows if r.get("phase") in ("screen", "optimize")]
+    if not anc:
+        add("HEALTHANCHOR", "N/A", "the contract declares no anchor")
+    else:
+        ad = _json_or_none(phase_result_path(root, "anchor"))
+        ap, src = (ad.get("anchor_pass") if isinstance(ad, dict) else None), "phases/anchor_result.json"
+        if ap is None:                         # a study that recorded it only in the manifest
+            cr = man.get("campaign_result") if isinstance(man.get("campaign_result"), dict) else {}
+            ar = cr.get("anchor_result") if isinstance(cr.get("anchor_result"), dict) else {}
+            ap, src = ar.get("anchor_pass"), "campaign_result.anchor_result"
+        if ap is True:
+            add("HEALTHANCHOR", "PASS", f"anchor passed ({src})")
+        elif ap is False:
+            add("HEALTHANCHOR", "FAIL", f"the anchor FAILED ({src}): the evaluator does not reproduce the known answer, "
+                                    "so every later number is suspect — fix the evaluator, then anchor-check")
+        elif any(r.get("phase") == "anchor" for r in rows):
+            add("HEALTHANCHOR", "WARN", "an anchor row is in the DB but no phases/anchor_result.json judges it against the "
+                                    "contract's expected value: tuning_lib.py anchor-check records the verdict")
+        elif searched:
+            add("HEALTHANCHOR", "FAIL", f"{len(searched)} screen or search row(s) but no recorded anchor result: the "
+                                    "evaluator was never shown to reproduce a known answer (tuning_lib.py anchor-check)")
+        else:
+            add("HEALTHANCHOR", "N/A", "anchor not run yet (it runs before the screen)")
+
+    # HEALTHLOCKBOX
+    lbp = root / LOCKBOX_FILE
+    if not lbp.is_file():
+        add("HEALTHLOCKBOX", "N/A", "no lockbox.json: no held-out cases declared")
+    else:
+        lb = _json_or_none(lbp)
+        if not isinstance(lb, dict):
+            add("HEALTHLOCKBOX", "FAIL", "lockbox.json is not a JSON object")
+        else:
+            viol = lockbox_violations(lb, rows, study_root=root)
+            acc = {}
+            for a in lb.get("acknowledged") or []:
+                if isinstance(a, dict):
+                    for e in a.get("eval_ids") or []:
+                        acc[str(e)] = a.get("link")
+            new = [v for v in viol if str(v["eval_id"]) not in acc]
+            n, mx = len(lb.get("contacts") or []), lb.get("max_contacts")
+            prob = []
+            if _is_num(mx) and n > mx:
+                prob.append(f"{n} held-out contacts recorded, budget {mx}")
+            if new:
+                prob.append(f"{len(new)} DB row(s) touched a held-out case outside {sorted(lb.get('allowed_phases') or [])}: "
+                            f"{[v['eval_id'] for v in new[:3]]}")
+            if prob:
+                add("HEALTHLOCKBOX", "FAIL", "; ".join(prob) + " — parameters chosen with any sight of the held-out cases are "
+                    "not a result: stop and ask the user; if they accept the rows, record their decision with "
+                    "campaign_lib.py lockbox-acknowledge")
+            elif viol:
+                add("HEALTHLOCKBOX", "WARN", f"{len(viol)} row(s) on held-out cases, accepted by the user "
+                    f"({sorted({str(acc[str(v['eval_id'])]) for v in viol})[:2]}): disclose them in the report")
+            else:
+                add("HEALTHLOCKBOX", "PASS", f"{n} of {mx} held-out contacts; no row touched a held-out case outside the "
+                                         "allowed phases")
+
+    # HEALTHFAILURES
+    def _nfail(rs):
+        return sum(1 for r in rs if r.get("feasible") is not True)
+    gens = sorted({r["generation"] for r in rows if r.get("phase") == "optimize"
+                   and isinstance(r.get("generation"), int) and not isinstance(r.get("generation"), bool)})
+    if not gens:
+        scr = [r for r in rows if r.get("phase") == "screen"]
+        if not scr:
+            add("HEALTHFAILURES", "N/A", "no screen or search rows yet")
+        else:
+            k = _nfail(scr)
+            add("HEALTHFAILURES", "WARN" if k / len(scr) >= 0.2 else "PASS",
+                f"screen: {k} of {len(scr)} evaluations failed or infeasible" + (" — find out why before the search "
+                "starts: a search over a region the evaluator cannot handle learns its failures" if k / len(scr) >= 0.2
+                else ""))
+    else:
+        last = gens[-1]
+        cur = [r for r in rows if r.get("phase") == "optimize" and r.get("generation") == last]
+        prev = [r for r in rows if r.get("phase") == "screen"
+                or (r.get("phase") == "optimize" and r.get("generation") in gens[:-1])]
+        k = _nfail(cur)
+        f_cur, f_prev = k / len(cur), (_nfail(prev) / len(prev) if prev else 0.0)
+        inc_b, inc_n = incumbent(prev, sf), incumbent(rows, sf)
+        improved = inc_n is not None and (inc_b is None or inc_n["objective"] < inc_b["objective"])
+        bad_rate = f_cur >= 0.5 or (f_cur >= 0.2 and f_cur > 2 * f_prev)
+        msg = f"generation {last}: {k} of {len(cur)} evaluations failed or infeasible (earlier {100 * f_prev:.0f}%)"
+        if bad_rate and improved:
+            add("HEALTHFAILURES", "WARN", msg + f" while the incumbent improved to {inc_n['objective']:.6g} — the failures "
+                "may sit exactly where the search is heading: read the failed cases' logs before the next stretch")
+        elif bad_rate:
+            add("HEALTHFAILURES", "WARN", msg + " — read the failed cases' logs before the next stretch")
+        else:
+            add("HEALTHFAILURES", "PASS", msg)
+
+    # HEALTHBOUNDS
+    params = c.get("parameters") if isinstance(c.get("parameters"), dict) else {}
+    bp = c.get("bounds_protocol") if isinstance(c.get("bounds_protocol"), dict) else {}
+    nbf = bp.get("near_bound_frac")
+    if not rows or not params or not (_is_finite(nbf) and 0 <= nbf < 0.5):
+        add("HEALTHBOUNDS", "N/A", "no rows yet, or no parameter bounds and bounds_protocol.near_bound_frac in the contract")
+    else:
+        try:
+            hits = []
+            for fid in [f for f in dict.fromkeys((sf, tf)) if f] or [None]:
+                inc = incumbent(rows, fid)
+                near = bound_report([inc], params, nbf) if inc is not None else []
+                if near:
+                    hits.append(f"{inc['eval_id']} at {fid}: {near[0]['near']}")
+        except CampaignError as e:
+            add("HEALTHBOUNDS", "WARN", f"bounds not checked: {e}")
+        else:
+            decided = []
+            for pp in sorted((root / "phases").glob("*_result.json")):
+                pd = _json_or_none(pp)
+                bd = pd.get("bounds_decision") if isinstance(pd, dict) else None
+                if bd is not None and not (isinstance(bd, dict) and bd.get("decision") in _AUTO_BOUNDS_DECISIONS):
+                    decided.append(pp.name)
+            if not hits:
+                add("HEALTHBOUNDS", "PASS", f"incumbent(s) interior: no parameter within {nbf:g} of a bound")
+            elif decided:
+                add("HEALTHBOUNDS", "PASS", f"incumbent near a bound ({hits[:2]}) with a recorded bounds decision in {decided[:2]}")
+            else:
+                add("HEALTHBOUNDS", "WARN", f"incumbent near a bound: {hits[:2]} — the optimum may lie outside the box. The "
+                    f"contract's bounds_protocol: {bp.get('action')!r}. Decide now, not after the budget is spent: a widening "
+                    "is a recorded bounds_decision, and bounds the task fixed change only with its owner's approval (the "
+                    "end gate accepts the library's report-not-widen record)")
+
+    # HEALTHFIDELITY
+    if not (sf and tf and sf != tf):
+        add("HEALTHFIDELITY", "N/A", "a single-fidelity search: nothing to compare")
+    else:
+        pts = []                               # one per confirmed point: (eval_id at sf, sf value, tf value, params)
+        for r in rows:
+            if r.get("fidelity") != tf or r.get("phase") not in ("confirm_periodic", "confirm") \
+                    or not _is_finite(r.get("objective")):
+                continue
+            twin = next((s for s in rows if s.get("fidelity") == sf and _is_finite(s.get("objective"))
+                         and _health_same_params(s.get("params"), r.get("params"))), None)
+            if twin is not None:
+                pts = [p for p in pts if not _health_same_params(p[3], r.get("params"))]   # a re-confirmation: the latest
+                pts.append((twin["eval_id"], float(twin["objective"]), float(r["objective"]), r.get("params")))
+        if len(pts) < 2:
+            add("HEALTHFIDELITY", "N/A", f"{len(pts)} point(s) confirmed at {tf} so far; the check needs two")
+        else:
+            bs = min(pts, key=lambda p: p[1])
+            bt = min(pts, key=lambda p: p[2])
+            if bt is not bs and bt[2] < bs[2] - _HEALTH_NOISE * abs(bs[2]):
+                add("HEALTHFIDELITY", "WARN", f"{bs[0]}, the best of the confirmed points at {sf} ({bs[1]:.6g}), is beaten at "
+                    f"{tf} by {bt[0]} ({bt[2]:.6g} < {bs[2]:.6g}): the fidelities disagree near the optimum, so the search "
+                    f"may be improving the cheap fidelity's error rather than the answer — settle it (e.g. confirm more "
+                    f"candidates at {tf}) before the next stretch")
+            else:
+                add("HEALTHFIDELITY", "PASS", f"of {len(pts)} points confirmed at {tf}, the best at {sf} ({bs[0]}) is also "
+                                           "the best there")
+    fail = [r["id"] for r in out if r["status"] == "FAIL"]
+    warn = [r["id"] for r in out if r["status"] == "WARN"]
+    return {"rows": out, "fail": fail, "warn": warn, "halt": bool(fail), "checked_at": _utcnow()}
 
 
 # ----------------------------------------------------------------------------- §5 job scripts from SITE FACTS
@@ -2013,7 +2387,8 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
                             f"inside its own directory, so the name is the directory")
     doc = _skills_read_for_update(study_root)
     for r in doc["read"]:
-        if isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip():
+        if (isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip()
+                and not r.get("via")):     # a row relayed in by handoff-consumed is not this reader's own record
             return doc
     entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
     if note:
@@ -2652,7 +3027,7 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     lb = _json_or_none(root / LOCKBOX_FILE)
     if isinstance(lb, dict):
         n = len(lb.get("contacts") or []); mx = lb.get("max_contacts")
-        viol = lockbox_violations(lb, rows)
+        viol = lockbox_violations(lb, rows, study_root=root)
         ok = (mx is None or n <= mx) and not viol
         add("lockbox", "PASS" if ok else "FAIL", found={"contacts": n, "violations": viol[:5]}, claimed=mx,
             detail="test-set contacts within budget; no DB row touched a test case outside the allowed phases" if ok else
@@ -4187,6 +4562,10 @@ def _selftest():
         shutil.copy(root / SKILLS_READ_FILE, _hc2 / SKILLS_READ_FILE)
         check("relayed reads (`via`) do not count as the helper's own reads for a new answer",
               raises_msg(lambda: write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json"), "record the skills you opened"))
+        record_skill_read(_hc2, _sk, role="parameter_tuning_agent")      # same skill, same hash, as a relayed row
+        _rc = json.loads(Path(write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json")).read_text())
+        check("a re-consult: the helper's own read of a skill already relayed in is recorded and carried",
+              [(r["role"], r.get("via")) for r in _rc.get("skills_read") or []] == [("parameter_tuning_agent", None)], _rc)
         # a hand-edited response cannot inject reads for another role
         _fake = dict(_rd, skills_read=_rd["skills_read"] + [dict(_rd["skills_read"][0], role="cfd_worker", sha256="f" * 64)])
         (root / "handoffs" / "h-001.response.json").write_text(json.dumps(_fake))
@@ -4205,6 +4584,17 @@ def _selftest():
         check("a skills_read.json that is valid JSON but not an object with a `read` list is refused, not a crash",
               raises_msg(lambda: record_skill_read(root, _sk, role="cfd_judge"), "must be an object"))
         (root / SKILLS_READ_FILE).write_text(_good)
+        check("another team's identity class (e.g. materials_discovery_agent) can be asked for advice",
+              Path(write_handoff_request(_hc2, "h-008", frm="lead", to_identity_class="materials_discovery_agent",
+                                         question="q", inputs={"x": 1}, deliverable="advice", kind="advice")).is_file())
+        check("single-word or hyphenated identity classes the engine allows (chemist, materials-discovery-agent) are accepted",
+              all(Path(write_handoff_request(_hc2, hid, frm="lead", to_identity_class=c, question="q", inputs={"x": 1},
+                                             deliverable="advice", kind="advice")).is_file()
+                  for hid, c in (("h-010", "chemist"), ("h-011", "materials-discovery-agent"))))
+        check("literature_agent is refused: a literature question goes to the coadvisor in plain words",
+              raises_msg(lambda: write_handoff_request(_hc2, "h-012", frm="lead", to_identity_class="literature_agent",
+                                                       question="q", inputs={"x": 1}, deliverable="advice", kind="advice"),
+                         "coadvisor"))
         check("a request to a name that is not an identity class is refused (its reads could never match)",
               raises_msg(lambda: write_handoff_request(_hc2, "h-009", frm="lead", to_identity_class="ParameterTuningAgent",
                                                        question="q", inputs={"x": 1}, deliverable="advice", kind="advice"),
@@ -4281,6 +4671,158 @@ def _selftest():
         check("later windows unchanged: compare with everything before the window",
               "window_baseline" not in stall2 and stall2.get("window_generations") == [1, 2, 3], stall2)
 
+    # campaign_health: the campaign checked WHILE it runs (records, anchor, held-out, failures, bounds, fidelity)
+        hr = root / "health"
+        hr.mkdir()
+        hdb = hr / "results_db.jsonl"
+        hc = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
+              "bounds_protocol": {"near_bound_frac": 0.05, "action": "report; widen only with a recorded decision"},
+              "anchor": {"expected": 1.0, "tol_frac": 0.02}, "screen": {"method": "lhs"},
+              "optimizer": {"screen_fidelity": "coarse", "target_fidelity": "fine"}}
+        st_ = lambda h: {r["id"]: r["status"] for r in h["rows"]}  # noqa: E731
+        h0 = campaign_health(hr, contract=hc)
+        check("health of an empty study: nothing to judge, no halt",
+              st_(h0)["HEALTHRECORDS"] == "N/A" and st_(h0)["HEALTHANCHOR"] == "N/A" and not h0["halt"], h0)
+        for i, (a_, f_) in enumerate(((0.5, 1.0), (0.3, 0.9), (0.7, 0.95), (0.4, 0.92))):
+            db_append(hdb, _row(f"sc{i}", "screen", None, f_, {"a": a_, "b": 0.5}))
+        h1 = campaign_health(hr, contract=hc)
+        check("screen rows with no anchor at all -> ANCHOR FAIL and halt; the missing screen file is a WARN",
+              st_(h1)["HEALTHANCHOR"] == "FAIL" and st_(h1)["HEALTHRECORDS"] == "WARN" and h1["halt"], h1)
+        hr3 = root / "health3"
+        hr3.mkdir()
+        db_append(hr3 / "results_db.jsonl", _row("anchor_nominal", "anchor", None, 1.0, {"a": 0.5, "b": 0.5}))
+        db_append(hr3 / "results_db.jsonl", _row("sc0", "screen", None, 0.9, {"a": 0.4, "b": 0.5}))
+        h6 = campaign_health(hr3, contract=hc)
+        check("an anchor row with no recorded verdict -> ANCHOR WARN, no halt",
+              st_(h6)["HEALTHANCHOR"] == "WARN" and not h6["halt"], h6)
+        write_phase_result(hr, "anchor", {"producer": "w", "anchor_pass": True, "tol_frac": 0.02})
+        record_phase_from_db(hr, "screen", producer="w", contract=hc)
+        h2 = campaign_health(hr, contract=hc)
+        check("anchor passed and the screen recorded -> no halt; interior incumbent; fidelity check waits for two confirmations",
+              st_(h2)["HEALTHANCHOR"] == "PASS" and st_(h2)["HEALTHRECORDS"] == "PASS" and st_(h2)["HEALTHBOUNDS"] == "PASS"
+              and st_(h2)["HEALTHFIDELITY"] == "N/A" and not h2["halt"], h2)
+        g1 = [_row("o1a", "optimize", 1, 0.85, {"a": 0.99, "b": 0.5}), _row("o1b", "optimize", 1, 0.95, {"a": 0.2, "b": 0.5})]
+        g1 += [dict(_row(f"o1f{i}", "optimize", 1, None, {"a": 0.1 * i, "b": 0.6}), feasible=False, status="failed")
+               for i in (1, 2)]
+        for r_ in g1:
+            db_append(hdb, r_)
+        record_phase_from_db(hr, "optimize", producer="w", generation=1, contract=hc)
+        h3 = campaign_health(hr, contract=hc)
+        _d3 = {r["id"]: r["detail"] for r in h3["rows"]}
+        check("failures rising (0% -> 50%) while the incumbent improves -> FAILURES WARN, not a halt",
+              st_(h3)["HEALTHFAILURES"] == "WARN" and "improved" in _d3["HEALTHFAILURES"] and not h3["halt"], h3)
+        check("incumbent on a bound with only the library's automatic record -> BOUNDS WARN",
+              st_(h3)["HEALTHBOUNDS"] == "WARN" and "bounds_protocol" in _d3["HEALTHBOUNDS"], h3)
+        write_phase_result(hr, "bounds_widening", {"producer": "lead", "bounds_decision": {"decision": "widened", "a": [0.0, 1.5]}})
+        check("a recorded bounds decision settles BOUNDS", st_(campaign_health(hr, contract=hc))["HEALTHBOUNDS"] == "PASS")
+        db_append(hdb, _row("c1", "confirm_periodic", None, 1.00, {"a": 0.3, "b": 0.5}, fid="fine"))
+        db_append(hdb, _row("c2", "confirm_periodic", None, 1.10, {"a": 0.99, "b": 0.5}, fid="fine"))
+        record_phase_from_db(hr, "confirm_periodic", producer="w", contract=hc)
+        h4 = campaign_health(hr, contract=hc)
+        check("the search-fidelity winner is worse at the target fidelity -> FIDELITY WARN, not a halt",
+              st_(h4)["HEALTHFIDELITY"] == "WARN" and not h4["halt"], h4)
+        hr2 = root / "health2"
+        hr2.mkdir()
+        hc2 = dict(hc, anchor=None)
+        for r_ in (_row("sc0", "screen", None, 0.9, {"a": 0.5, "b": 0.5}), _row("sc1", "screen", None, 0.8, {"a": 0.4, "b": 0.5}),
+                   _row("cT", "confirm_periodic", None, 0.95, {"a": 0.5, "b": 0.5}, fid="fine"),
+                   _row("cU", "confirm_periodic", None, 0.90, {"a": 0.4, "b": 0.5}, fid="fine")):
+            db_append(hr2 / "results_db.jsonl", r_)
+        for ph_ in ("screen", "confirm_periodic"):
+            record_phase_from_db(hr2, ph_, producer="w")
+        check("the ranking holds at the target fidelity -> FIDELITY PASS",
+              st_(campaign_health(hr2, contract=hc2))["HEALTHFIDELITY"] == "PASS")
+        lockbox_init(hr2, 1, test_cases=["caseT"], allowed_phases=("final",))
+        db_append(hr2 / "results_db.jsonl", dict(_row("sc2", "screen", None, 0.7, {"a": 0.45, "b": 0.5}), case_dir="runs/caseT/sc2"))
+        record_phase_from_db(hr2, "screen", producer="w")
+        h5 = campaign_health(hr2, contract=hc2)
+        check("a screen row on a held-out case -> LOCKBOX FAIL and halt", st_(h5)["HEALTHLOCKBOX"] == "FAIL" and h5["halt"], h5)
+        with (hr2 / "results_db.jsonl").open("a") as f_:
+            f_.write('{"eval_id": "junk"}\n')
+        check("a non-§4 DB row -> RECORDS FAIL, never an exception",
+              st_(campaign_health(hr2, contract=hc2))["HEALTHRECORDS"] == "FAIL")
+
+    # review fixes: provenance-only gaps never halt; top-k confirmation; manifest anchor and contract; failures incl.
+        # infeasible; held-out rows matched as whole tokens and accepted by the user; approvals outside the manifest
+        hr4 = root / "health4"
+        hr4.mkdir()
+        with (hr4 / "results_db.jsonl").open("a") as f_:   # ml_lib.aposteriori_record writes case_dir null
+            f_.write(json.dumps(dict(_row("aposteriori_c1_00", "aposteriori", None, 0.5, {"a": 0.5, "b": 0.5}), case_dir=None)) + "\n")
+        h7 = campaign_health(hr4, contract=hc2)
+        check("a row missing only provenance (case_dir null) is not a RECORDS FAIL", st_(h7)["HEALTHRECORDS"] != "FAIL"
+              and not h7["halt"], h7)
+        hr5 = root / "health5"
+        hr5.mkdir()
+        _tk = (("A", 0.40, 0.80, 1.20), ("B", 0.45, 0.85, 1.00), ("C", 0.55, 0.90, 1.05))
+        for e_, a_, s_, t_ in _tk:
+            db_append(hr5 / "results_db.jsonl", _row(f"o_{e_}", "optimize", 0, s_, {"a": a_, "b": 0.5}))
+        for e_, a_, s_, t_ in _tk:              # confirm(): the incumbent first, then the runners-up
+            db_append(hr5 / "results_db.jsonl", _row(f"cf_{e_}", "confirm", None, t_, {"a": a_, "b": 0.5}, fid="fine"))
+        h8 = campaign_health(hr5, contract=hc2)
+        check("a top-k confirmation whose runner-up beats the search's best at the target -> FIDELITY WARN",
+              st_(h8)["HEALTHFIDELITY"] == "WARN" and "o_A" in [r for r in h8["rows"] if r["id"] == "HEALTHFIDELITY"][0]["detail"], h8)
+        (hr5 / "run_manifest.json").write_text(json.dumps({"campaign_result": {"anchor_result": {"anchor_pass": True}}}))
+        check("an anchor recorded only in the manifest's campaign_result counts",
+              st_(campaign_health(hr5, contract=hc))["HEALTHANCHOR"] == "PASS")
+        (hr5 / "run_manifest.json").write_text(json.dumps({"plan": {"campaign": hc}}))
+        check("with no contract file, the manifest's plan.campaign is the contract (its anchor is required)",
+              st_(campaign_health(hr5))["HEALTHANCHOR"] == "FAIL")
+        write_phase_result(hr5, "anchor", {"producer": "w", "anchor_pass": False, "tol_frac": 0.02})
+        h10 = campaign_health(hr5, contract=hc)
+        check("a FAILED anchor -> ANCHOR FAIL and halt", st_(h10)["HEALTHANCHOR"] == "FAIL" and h10["halt"], h10)
+        hr6 = root / "health6"
+        hr6.mkdir()
+        db_append(hr6 / "results_db.jsonl", _row("s0", "screen", None, 0.9, {"a": 0.5, "b": 0.5}))
+        for i in range(4):
+            db_append(hr6 / "results_db.jsonl", dict(_row(f"g0_{i}", "optimize", 0, 0.95, {"a": 0.1 * i + 0.1, "b": 0.5}),
+                                                     feasible=False))
+        check("infeasible rows count as failures (4 of 4) -> FAILURES WARN",
+              st_(campaign_health(hr6, contract=hc2))["HEALTHFAILURES"] == "WARN")
+        _lbd = {"test_cases": ["Re180"], "allowed_phases": ["final"]}
+        check("held-out names match whole tokens only (Re180 is not Re1800; the study's own folder never matches)",
+              not lockbox_violations(_lbd, [{"eval_id": "g1", "phase": "optimize", "case_dir": "runs/Re1800"}])
+              and len(lockbox_violations(_lbd, [{"eval_id": "g1", "phase": "optimize", "case_dir": "runs/Re180/g1"}])) == 1
+              and not lockbox_violations({"test_cases": ["AR_1_Ret_180"], "allowed_phases": ["final"]},
+                                         [{"eval_id": "g1", "phase": "optimize",
+                                           "case_dir": str(root / "AR_1_Ret_180_study" / "runs" / "g1")}],
+                                         study_root=root / "AR_1_Ret_180_study"))
+        hr7 = root / "health7"
+        hr7.mkdir()
+        db_append(hr7 / "results_db.jsonl", dict(_row("sc0", "screen", None, 0.8, {"a": 0.4, "b": 0.5}), case_dir="runs/caseT/sc0"))
+        record_phase_from_db(hr7, "screen", producer="w")
+        lockbox_init(hr7, 1, test_cases=["caseT"], allowed_phases=("final",))
+        check("a held-out row halts until the user's acceptance is recorded", campaign_health(hr7, contract=hc2)["halt"] is True)
+        check("lockbox_acknowledge needs the link to the user's decision",
+              raises(lambda: lockbox_acknowledge(hr7, ["sc0"], link="ok", by="lead")))
+        lockbox_acknowledge(hr7, ["sc0"], link="https://github.com/o/r/issues/1#issuecomment-1", by="lead")
+        h9 = campaign_health(hr7, contract=hc2)
+        check("an accepted held-out row is a WARN to disclose, no longer a halt",
+              st_(h9)["HEALTHLOCKBOX"] == "WARN" and not h9["halt"], h9)
+        check("one row per HEALTH_ROWS id, in order", [r["id"] for r in h9["rows"]] == list(HEALTH_ROWS), h9)
+        _lb7 = lockbox_read(hr7)
+        _lb7["contacts"] = [{}, {}]
+        _write_json_atomic(hr7 / LOCKBOX_FILE, _lb7)
+        check("held-out contacts beyond the budget -> LOCKBOX FAIL", st_(campaign_health(hr7, contract=hc2))["HEALTHLOCKBOX"] == "FAIL")
+        ar_ = root / "approvals"
+        ar_.mkdir()
+        (ar_ / "run_manifest.json").write_text(json.dumps({"plan": {"team": {"approvals": [
+            {"id": "A1", "point": "before the campaign", "owner": "@pi", "before_step": "SCREEN"}]}}}))
+        check("record_approval refuses an id the plan does not name",
+              raises(lambda: record_approval(ar_, "A9", by="lead", link="https://x.org/1")))
+        check("record_approval needs a URL, not a word", raises(lambda: record_approval(ar_, "A1", by="lead", link="yes")))
+        check("record_approval takes exactly one of link and skipped", raises(lambda: record_approval(ar_, "A1", by="lead")))
+        record_approval(ar_, "A1", by="lead", link="https://github.com/o/r/issues/2#issuecomment-9")
+        _ap = json.loads((ar_ / APPROVALS_FILE).read_text())
+        check("the go-ahead is recorded outside the manifest", _ap["approvals"][0]["id"] == "A1"
+              and _ap["approvals"][0]["link"].startswith("https://"), _ap)
+        check("a recorded approval is not rewritten", raises(lambda: record_approval(ar_, "A1", by="lead", skipped="x")))
+        check("a misspelt class is refused as a likely misspelling",
+              raises(lambda: write_handoff_request(ar_, "h-001", frm="lead", to_identity_class="parameter_tunning_agent",
+                                                   question="q", inputs={"x": 1}, deliverable="d", kind="advice")))
+        check("a CFD sub-agent is not a handoff target",
+              raises(lambda: write_handoff_request(ar_, "h-001", frm="lead", to_identity_class="cfd_worker",
+                                                   question="q", inputs={"x": 1}, deliverable="d", kind="advice")))
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -4341,6 +4883,19 @@ if __name__ == "__main__":
         _d = read_skills_read(sys.argv[2])
         print(json.dumps(_d, indent=1) if _d else "no skills_read.json")
         sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("campaign-health", "campaign_health"):
+        # python campaign_lib.py campaign-health <study_root> [--contract <design.contract.json>] [--json]
+        #   -> exit 1 when a row FAILs (the driver ends its stretch on one), else 0
+        _a = sys.argv[2:]
+        _h = campaign_health(_a[0], contract=_a[_a.index("--contract") + 1] if "--contract" in _a else None)
+        if "--json" in _a:
+            print(json.dumps(_h))
+        else:
+            for _r in _h["rows"]:
+                print(f"  {_r['status']:4s} {_r['id']:15s} {_r['detail'][:160]}")
+            print(f"campaign_health: {len(_h['fail'])} FAIL, {len(_h['warn'])} WARN"
+                  + (" -> fix the FAIL rows before more evaluations" if _h["halt"] else ""))
+        sys.exit(1 if _h["halt"] else 0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-record", "lockbox_record"):
         # python campaign_lib.py lockbox-record <study_root> --purpose "..." --by <who> --phase <phase> --cases a,b
         a = sys.argv[2:]
@@ -4352,7 +4907,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
     _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase",
-                    "phase-result", "require-phase", "lockbox-init")
+                    "phase-result", "require-phase", "lockbox-init", "record-approval", "lockbox-acknowledge")
 
     def _json_arg(v):
         """A JSON argument given inline ('{...}') or as a file path."""
@@ -4388,6 +4943,9 @@ if __name__ == "__main__":
             elif cmd == "handoff-request":
                 if not _o("--inputs"):
                     raise CampaignError("--inputs <inputs.json> is required (the measured facts)")
+                if _int("--from-issue") is None:
+                    raise CampaignError("--from-issue <your issue number> is required: the helper's notice names it so the "
+                                        "coadvisor can wake you on that issue")
                 out = write_handoff_request(root, arg, frm=_o("--from"), to_identity_class=_o("--to"), question=_o("--question"),
                                             inputs=_json_arg(_o("--inputs")), deliverable=_o("--deliverable"),
                                             from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"),
@@ -4425,6 +4983,11 @@ if __name__ == "__main__":
                 doc_p = lockbox_init(root, int(arg), test_cases=[t for t in (_o("--test-cases") or "").split(",") if t],
                                      allowed_phases=tuple(x for x in (_o("--allowed-phases") or "baseline_check,final").split(",") if x))
                 print(f"wrote {doc_p}")
+            elif cmd == "record-approval":   # record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>
+                print(f"wrote {record_approval(root, arg, by=_o('--by'), link=_o('--link'), skipped=_o('--skipped'))}")
+            elif cmd == "lockbox-acknowledge":   # lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <url> --by <you>
+                _d = lockbox_acknowledge(root, [x for x in arg.split(",") if x.strip()], link=_o("--link"), by=_o("--by"))
+                print(f"recorded the user's acceptance ({len(_d['acknowledged'])} acknowledgement(s) in {LOCKBOX_FILE})")
         except (CampaignError, OSError, ValueError) as e:
             print(f"ERROR: {e}", file=sys.stderr)
             sys.exit(2)

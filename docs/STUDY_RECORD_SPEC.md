@@ -27,6 +27,7 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── issue.md                       the issue text VERBATIM, saved by the lead at INTAKE (what the judge judges against)
 ├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
+├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── verdicts/                      one file per review role (§3)
@@ -119,14 +120,15 @@ from the clock and appends the history entry; the example times below are illust
 | `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
 | `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
 | `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
-| `NEEDS_INFO` | lead | any `must_ask` non-empty | question posted; wait |
+| `NEEDS_INFO` | lead | any `must_ask` non-empty, or the next step is one an approval point in `plan.team` guards | the question (or what is to be approved) posted, tagging its owner; wait; a go-ahead is recorded with `campaign_lib.py record-approval` (approvals.json) |
 | `DONE` | lead | posted and no open items | STATE |
 
 ### 2.2 The turn rule (lead identity)
 
 ```
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
-2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db)
+2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
+   point in plan.team that guards the next state: approvals.json)
 3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
 4. write phase/verdict/handoff files the transition produces
 5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
@@ -293,10 +295,15 @@ card as a candidate library primitive, and a human promotes it.
 **`lockbox.json`** (next to the manifest; test-set discipline): `{"schema": 1, "max_contacts": 2, "test_cases": ["..."],
 "allowed_phases": ["baseline_check", "final"], "contacts": [{"when": "2026-10-05T21:15:00Z", "purpose": "stock-SST
 baseline pipeline check", "by": "operator", "phase": "baseline_check", "cases": ["..."]}]}`. Created once with
-`campaign_lib.lockbox_init`; every test-set contact is appended with `lockbox_record` BEFORE the run (`tuning_lib.py final-eval` records its own), which refuses a
-contact beyond the budget or outside an allowed phase (the lead stops; it does not record and continue). The runner's
-`lockbox` check and gate row `CAMPLOCKBOX` FAIL when contacts exceed `max_contacts` or when any results-DB row touched a
-test case (by `case_dir` or `eval_id`) in a phase that is not allowed. The limit is the study's, not a fixed number.
+`campaign_lib.lockbox_init`; every test-set contact is appended with `lockbox_record` BEFORE the run
+(`tuning_lib.py final-eval` records its own), which refuses a contact beyond the budget or outside an allowed phase
+(the lead stops; it does not record and continue). The runner's `lockbox` check and gate row `CAMPLOCKBOX` FAIL
+when contacts exceed `max_contacts` or when any results-DB row touched a test case (by `case_dir` or `eval_id`) in
+a phase that is not allowed. The limit is the study's, not a fixed number. Names match as whole tokens (`Re180` is
+not `Re1800`, and the study's own folder never matches). Rows the user accepts are recorded with `campaign_lib.py
+lockbox-acknowledge <study_root> <eval_ids> --link <their comment> --by <who>` (`acknowledged` in the file):
+mid-run they stop halting the driver (HEALTHLOCKBOX WARN); at the end they still FAIL `lockbox` and `CAMPLOCKBOX`,
+so the report discloses them.
 
 **The generation driver (§4b, `campaign_lib.run_generation`).** One generation is one Slurm job array: stage the
 candidates (`warm_start_case` copies the validated case and its converged solution and sets `startFrom latestTime`,
@@ -307,10 +314,12 @@ submit and after harvest. A call after an interruption waits on the SAME job ins
 generation returns at once. The caller is `tuning_lib.drive` (CLI `tuning_lib.py drive`, run as one batch job per
 stretch, written by `drive-script`): a due periodic confirmation, then ask, `run_generation`, tell, the stop rules
 and `phases/optimize_genNN_result.json`, repeated until a stop rule fires, the stretch limit or the deadline; it
-writes `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` | `pending`, and `next`).
-The study's evaluator module (`tools/evaluator.py`: `stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`,
-`POST_CMD` or `score(case_dir)`) is the only study-specific part. `tuning_lib.py confirm` runs the incumbent once at
-another fidelity (`confirm`, `final_check`).
+writes `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` | `pending` | `halted`,
+`health` and `next`). After each generation and confirmation it runs `campaign_lib.campaign_health` (the HEALTH
+rows, §8), and a FAIL row ends the stretch as `halted` before another evaluation. The study's evaluator module
+(`tools/evaluator.py`: `stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `score(case_dir)`)
+is the only study-specific part. `tuning_lib.py confirm` runs the incumbent once at another fidelity (`confirm`,
+`final_check`).
 
 **`verdicts/run_card.json`.** The judge's cross-run learning capture (what worked, the failure-to-fix trail, confirmed
 anchors with definitions, guidance received, caveats, a curation stub, nominated scripts). It is a separate file: the
@@ -391,30 +400,33 @@ Rules, enforced by `campaign_lib`:
 }
 ```
 
-Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor to open one
-and to set `tracking_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A consulted specialist's HPC tools are read-only — it writes nothing on the cluster — so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. The response carries the responder's skill reads (§3.2): an answered design or advice consult is refused without one, and `handoff-consumed` adds them to the requester's `skills_read.json`, which the requester uploads again. Write all three with `campaign_lib.py handoff-request`,
+Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor, with `message_coadvisor` (`cosolver_message_coadvisor` where tools carry the server prefix; an agent's own comments wake no session), to open one and send the requester the link, giving its own issue's link and human owner (the `Assigned to:` line of its task, else the person who asked it; the coadvisor confirms a human owner before delegating work an agent asked for, and the helper waits for that owner's go-ahead), and posts the same ask on its issue tagging the owner; the request records `from_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A consulted specialist's HPC tools are read-only — it writes nothing on the cluster — so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. The response carries the responder's skill reads (§3.2): an answered design or advice consult is refused without one, and `handoff-consumed` adds them to the requester's `skills_read.json`, which the requester uploads again. Write all three with `campaign_lib.py handoff-request`,
 `handoff-response` and `handoff-consumed`: they stamp the times from the clock (never type one; the example times
-above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the lead checks the roster
-for an active session on `tracking_issue`; if none exists within one turn, it asks the coadvisor to fix routing.
+above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the requester looks for the helper's first comment on its tracking issue (or the coadvisor's reply); if neither appears by its next turn, it asks the coadvisor once more, then says so on its issue, tagging the owner. When its pull request is up, the helper tells the coadvisor (`message_coadvisor`) that the request from `from_issue` is answered or needs information, with the pull request's link, so the coadvisor can tell the requester (`message_cosolver`).
 
 **Kinds** (`handoff-request --kind`). `design` (the default) is everything above: a contract the requester will run
 a campaign or train from. `advice` is answered with a contract or a complete written answer (`handoff-response
---note <link to the answer>`). `implement` asks the helper to run a self-contained, solver-free piece with its own
-tools, in its own area; it is answered with `--manifest` (the helper's own manifest, whose shipped gate must PASS)
-and `--outputs`. A request between the two specialists (e.g. `machine_learning_agent` owning a combined task asking
-`parameter_tuning_agent`) is `advice` or `implement` and carries no CFD baseline; the library refuses only a DESIGN
-consult to the tuner before the baseline. A piece the CFD lead will deploy in the solver or confirm on production
-needs the specialist's contract first (`ml_lib` refuses an a-posteriori record, and `tuning_lib.confirm` a
-confirmation, without one): the lead requests the design consult, then the piece with `--kind implement` against
-that contract. On the answer it checks the helper's gate verdict (`ml_verdict.json` / `opt_verdict.json`, all
-PASS), verifies the outputs, copies the ones later phases read unchanged into its study (e.g. the trained model and
-`ml/dataset.meta.json`, which the a-posteriori check reads), marks the request consumed, and records the piece as
-the phase it replaces with `campaign_lib.py phase-result` (`producer`, `by`, `manifest`, `outputs`). A piece the
-lead only analyses needs no contract. (`HANDOFFSEQ` checks design consults only; this path is prompt-level.) A
-specialist that asked the other consumes the answer the same way: it takes only the response and the files it names
-from the helper's pull request — never the helper's `skills_read.json`, never a merge of its branch — and runs
-`handoff-consumed`. A `NEEDS_INFO` response is never consumed: the requester sends the missing facts in a new
-request (next id), because a request is a record and the helper checks its contract against it.
+--note <link to the answer>`). `implement` asks the helper to run a self-contained piece with its own tools, in its
+own area (solver-free when the helper is a specialist); it is answered with `--manifest` (the helper's own
+manifest, whose shipped gate must PASS; for the CFD lead, its judge's verdict) and `--outputs`. A request between
+the two specialists (e.g. `machine_learning_agent` owning a combined task asking `parameter_tuning_agent`) is
+`advice` or `implement` and carries no CFD baseline; the library refuses only a DESIGN consult to the tuner before
+the baseline. Any identity on the team can be asked, the CFD lead included: a specialist owning a task that needs
+new simulation results asks `cfd_scientist_agent` with `--kind implement`; the lead runs them as a study of its
+own, through its own sub-agents and gates, and answers with its `run_manifest.json` (judge verdict PASS or
+PASS_WITH_LIMITATIONS) and the outputs; its `advice` answer carries its skill reads like any other. A piece the CFD
+lead will deploy in the solver or confirm on production needs the specialist's contract first (`ml_lib` refuses an
+a-posteriori record, and `tuning_lib.confirm` a confirmation, without one): the lead requests the design consult,
+then the piece with `--kind implement` against that contract. On the answer it checks the helper's gate verdict
+(`ml_verdict.json` / `opt_verdict.json`, all PASS), verifies the outputs, copies the ones later phases read
+unchanged into its study (e.g. the trained model and `ml/dataset.meta.json`, which the a-posteriori check reads),
+marks the request consumed, and records the piece as the phase it replaces with `campaign_lib.py phase-result`
+(`producer`, `by`, `manifest`, `outputs`). A piece the lead only analyses needs no contract. (`HANDOFFSEQ` checks
+design consults only; this path is prompt-level.) A specialist that asked the other consumes the answer the same
+way: it takes only the response and the files it names from the helper's pull request — never the helper's
+`skills_read.json`, never a merge of its branch — and runs `handoff-consumed`. A `NEEDS_INFO` response is never
+consumed: the requester sends the missing facts in a new request (next id), because a request is a record and the
+helper checks its contract against it.
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
@@ -522,10 +534,22 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
 | campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` is recorded but no `results_db` row runs `campaign_result.best` on it (WARN when the change there is at or above min(tolerance, claimed improvement / 10)) |
 | campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
+| campaigncheck --running | `HEALTHRECORDS` | a results-DB row is unreadable or wrong in a scientific key (WARN: a phase file missing or without rows, or a declared screen absent from the DB while the search runs) |
+| campaigncheck --running | `HEALTHANCHOR` | the contract's anchor FAILED, or screen or search rows exist with no anchor at all (WARN: an anchor row with no recorded verdict) |
+| campaigncheck --running | `HEALTHLOCKBOX` | as `CAMPLOCKBOX`, while the campaign runs (WARN for rows the user accepted: `lockbox-acknowledge`) |
+| campaigncheck --running | `HEALTHFAILURES` | never; WARN when half or more of the latest generation failed or was infeasible, or that rate reached 20 % and more than twice the earlier rate (or the screen's reached 20 %) |
+| campaigncheck --running | `HEALTHBOUNDS` | never; WARN when the incumbent sits within `near_bound_frac` of a bound with no decision beyond the library's automatic record |
+| campaigncheck --running | `HEALTHFIDELITY` | never; WARN when, among the points confirmed at the target fidelity, the search fidelity's best is beaten there by another (by more than 0.1 %) |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale; a `PASS_WITH_LIMITATIONS` without `limitations[]`, or (with the posted text) a limitation id not disclosed in it |
+| deliverable | `TEAMAPPROVAL` | in the run with the posted text, an approval point the task named (`plan.team.approvals[].id`) has no go-ahead in `approvals.json` (`record-approval`: the owner's comment link, or why the step never ran); INFO in earlier runs; no row when the task named none |
 | deliverable | `DESIGNREVIEW` | (campaign) `verdicts/design_review.json` is REVISE, not `stage: design`, written by the lead, or reviewed another contract than `contracts/design.contract.json`; WARN when absent |
 | deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, a flipped verdict on unchanged inputs without `change_reason`, or a verdict that does not follow its `axes` (§3.1); WARN when the runner file is absent |
 | reportcheck | `IDENTCLAIM` | prose claims more jointly-identifiable parameters than `identifiability_verdict.json` modelled |
+
+The HEALTH rows are `campaign_lib.campaign_health` (CLI `campaign-health`): the driver records them in
+`optimizer/drive_report.json` after each generation and ends its stretch on a FAIL, because more evaluations would
+only spend the budget. They are read, not posted: the study's owner (the lead, or a specialist owning the study)
+reads them before the next stretch and when asked.
 
 Existing rows are unchanged. A gate that cannot find `STATE.json` says so and continues; STATE is for agents,
 gates read the artifacts directly.

@@ -33,7 +33,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 |---|---|---|
 | `case` | <case_dir> <model> | CASE, MODEL, LIBS, THERMOMODEL, TRANSPORTMODEL, VISCMODEL, RESIDCTRL, PATCHBC, QOIPATCH, CYCLIC, WALLPATCH, SAMPLEFMT, CPKEYS, FOAMHEADER, CHURN |
 | `plancheck` | <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | PLAN, PLANJSON, PLANMODE, PLANENV, PLANEXEC, PLANOFVER, ENVDECL, OVERLAYPROV, PLANSKILLS, PLANASK, PLANPHYS, PLANEXPECT, PLANACCEPT, CAMPBLOCK, CAMPPARAM, CAMPOBJ, CAMPFAIL, CAMPSPLIT, CAMPIDENT, CAMPBUDGET, CAMPSUITE, CAMPANCHOR, TOOLS, CAMPCONTRACT, MESHFID, CAMPSTOPFID, HANDOFFSEQ |
-| `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX |
+| `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX |
 | `litcheck` | <literature.json> | LIT, LITJSON, LITAVAIL, LITFORM, LITTIER, LITCITE, LITVERIFIED, LITREF, LITEMPTY |
 | `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
 | `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] | MESH, MESHCELLS, MESHILLEGAL, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
@@ -51,7 +51,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `magnitude` | <model_csv>... [reference_csv] | MAGNITUDE |
 | `meshindep` | <tol%> <coarse> <medium> [fine] | MESHINDEP |
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
-| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
+| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
 | `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |

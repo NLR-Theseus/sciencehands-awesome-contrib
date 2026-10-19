@@ -1263,6 +1263,9 @@ def _next_step(contract, status, root=None):
     opt = contract.get("optimizer") or {}
     sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
     cf = (contract.get("confirmation") or {}).get("fidelity")
+    if status == "halted":
+        return ("fix what `health` names as FAIL (`campaign_lib.py campaign-health <study_root>` prints the rows), then "
+                "drive again: it checks again before it runs a generation")
     if status != "stopped":
         return "drive again: the state and the checkpoint resume where this call stopped"
     if root is not None and _manifest_mesh(root):
@@ -1277,6 +1280,28 @@ def _next_step(contract, status, root=None):
     return "; then ".join(steps) if steps else "CONFIRM as the contract's confirmation block says"
 
 
+def _health(cl, root, contract):
+    """campaign_lib.campaign_health after a generation, or None when the staged campaign_lib predates it. A crash in
+    the check is reported in the result, never fatal to the campaign."""
+    fn = getattr(cl, "campaign_health", None)
+    if fn is None:
+        return None
+    try:
+        return fn(root, contract=contract)
+    except Exception as e:                # noqa: BLE001
+        return {"rows": [], "fail": [], "warn": ["HEALTHERROR"], "halt": False, "error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def _in_flight(cl, root):
+    """A batch whose job was submitted and not yet harvested (campaign_lib's checkpoint): a halt waits until it is in."""
+    fn = getattr(cl, "checkpoint_read", None)
+    try:
+        ck = fn(root) if fn else None
+    except Exception:                     # noqa: BLE001 - an unreadable checkpoint is not a batch in flight
+        return False
+    return isinstance(ck, dict) and ck.get("status") == "submitted"
+
+
 def _cl_required(what):
     cl = _campaign_lib()
     if cl is None or not hasattr(cl, "run_generation") or not hasattr(cl, "record_phase_from_db"):
@@ -1287,7 +1312,7 @@ def _cl_required(what):
 def _design_review_gate(cl, root, contract, allow_unreviewed=False):
     """The design that spends must be the reviewed one (spec §3.1, state DESIGN_REVIEWED): a stale or unclosed review
     refuses; so does a missing one when the study has a contract file, unless `allow_unreviewed` (a study that predates
-    the review). Returns (status, detail)."""
+    the review, or an owner study with no judge: a specialist owning a solver-free task). Returns (status, detail)."""
     if not hasattr(cl, "design_review_problems"):
         return "WARN", "not checked (campaign_lib without design_review_problems)"
     cpath = Path(contract) if isinstance(contract, (str, Path)) else Path(root) / "contracts" / "design.contract.json"
@@ -1296,7 +1321,8 @@ def _design_review_gate(cl, root, contract, allow_unreviewed=False):
         raise TuningError(f"design review: {dt} — re-run the judge's design review on the current contract first")
     if st == "WARN" and cpath.is_file() and "no verdicts/design_review.json" in dt and not allow_unreviewed:
         raise TuningError("no design review: the campaign design must be reviewed against the issue before it spends "
-                          "(DESIGN_REVIEWED; the judge's design review). For a study that predates the review, pass "
+                          "(DESIGN_REVIEWED; the judge's design review). For a study that predates the review, or an owner study with no "
+                          "judge (a specialist owning a solver-free task), post the design on your issue for its owner, then pass "
                           "--allow-unreviewed-design and say so in the report")
     return st, dt
 
@@ -1305,8 +1331,11 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
           max_generations=None, deadline_s=None, producer="cfd_worker", submit_fn=None, poll_fn=None, sleep_fn=None,
           interval_s=60, clock=None, allow_unreviewed=False):
     """Run optimizer generations as code until a stop rule fires, `max_generations` ran in this call, or `deadline_s`
-    passes. Writes optimizer/drive_report.json and returns it: status stopped | stretch_done | deadline | pending,
-    the generations run, the confirmations, the stop, the incumbents and the next step. Call it again to continue.
+    passes. Writes optimizer/drive_report.json and returns it: status stopped | stretch_done | deadline | pending |
+    halted, the generations run, the confirmations, the stop, the incumbents, `health` and the next step. Call it again
+    to continue. `health` is campaign_lib.campaign_health, run after each generation and confirmation: a FAIL row
+    (unreadable records, no anchor, a held-out case touched) ends the stretch as `halted` before another evaluation,
+    because more evaluations would only spend the budget; WARN rows are for the owner to act on.
     `submit_fn`, `poll_fn`, `sleep_fn` and `clock` are injected by tests; on a cluster they are sbatch, sacct, sleep."""
     import time as _time
     clock = clock or _time.time
@@ -1537,7 +1566,12 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
     prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
     remaining = lambda: None if deadline_s is None else deadline_s - (clock() - t0)  # noqa: E731
     status, ran = None, 0
+    health = _health(cl, root, c)
     while True:
+        if health and health.get("halt") and not state["pending"] and not _in_flight(cl, root):
+            # a FAIL row: more evaluations would only spend the budget (a batch already in flight is harvested first)
+            status = "halted"
+            break
         if state.get("stop_reason"):
             status = "stopped"
             break
@@ -1566,6 +1600,7 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
                     state["stop_reason"] = _stop_text(sc)
                     save_state(state, sp)
                     last = sc
+                health = _health(cl, root, c)
                 continue
         if max_generations is not None and ran >= int(max_generations):
             status = "stretch_done"
@@ -1588,12 +1623,16 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
                                       "improved": h["improved"], "stop_action": last["action"],
                                       "stop_rule": last.get("rule_id")})
         ran += 1
+        health = _health(cl, root, c)
+        if health is not None:
+            report["generations"][-1]["health"] = {"fail": health["fail"], "warn": health["warn"]}
     rows = read()
     if state.get("stop_reason"):
         report["stop"] = ({k: last.get(k) for k in ("rule_id", "reason", "provisional", "action")}
                           if last and last.get("stop") else {"reason": state["stop_reason"]})
     report.update({"status": status, "ended_at": _now(), "generations_run": ran,
                    "generations_total": int(state["generation"]),
+                   "health": _health(cl, root, c),
                    "incumbent": {str(sf): _row_summary(incumbent(rows, sf)),
                                  **({str(tf): _row_summary(incumbent(rows, tf))} if tf and tf != sf else {})},
                    "next": _next_step(c, status, root)})
@@ -2859,6 +2898,25 @@ def _selftest():
         rs = drive(ds_s, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=1, **hooks)
         check(rs["status"] == "stretch_done" and rs["generations_run"] == 1,
               "a screen with many failed points does not stop the optimizer before generation 0 (only a met TARGET does)")
+        # campaign health rides along: each generation carries its rows; a FAIL row ends the stretch before it spends
+        ds_h = new_study("drive_h")
+        rh = drive(ds_h, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=1, **hooks)
+        check(rh["status"] == "stretch_done" and isinstance(rh.get("health"), dict) and not rh["health"]["halt"]
+              and "health" in rh["generations"][-1], "a sound stretch carries its health rows and runs")
+        (ds_h / "lockbox.json").write_text(json.dumps({"schema": 1, "max_contacts": 1, "test_cases": ["anchor_nominal"],
+                                                        "allowed_phases": ["final"], "contacts": []}))
+        n_rows_h = len(db_rows(ds_h / "results_db.jsonl"))
+        rh2 = drive(ds_h, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks)
+        check(rh2["status"] == "halted" and rh2["generations_run"] == 0 and "HEALTHLOCKBOX" in rh2["health"]["fail"]
+              and len(db_rows(ds_h / "results_db.jsonl")) == n_rows_h and "health" in rh2["next"],
+              "a FAIL health row (a held-out case touched) halts the driver before it spends another evaluation")
+        ds_h3 = new_study("drive_h3")
+        (ds_h3 / "lockbox.json").write_text(json.dumps({"schema": 1, "max_contacts": 1, "test_cases": ["optimize_gen01_00"],
+                                                         "allowed_phases": ["final"], "contacts": []}))
+        rh3 = drive(ds_h3, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=4, **hooks)
+        check(rh3["status"] == "halted" and rh3["generations_run"] == 2
+              and rh3["generations"][-1]["health"]["fail"] == ["HEALTHLOCKBOX"],
+              "a FAIL that appears after a generation ends the stretch there: the next generation is not run")
         # the lock is atomic, owned by a token, and released only by its owner; a dead holder's lock is taken over
         lp = td / "lk" / "drive.lock"
         lk = _take_lock(lp, 60)

@@ -49,10 +49,18 @@ LIBS = [
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
             ("lockbox-status <study_root>", "print lockbox.json"),
+            ("record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>",
+             "record the go-ahead for an approval point the task named (plan.team.approvals[].id) in approvals.json, outside "
+             "the manifest; the deliverable gate's TEAMAPPROVAL checks every one before posting"),
+            ("lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <the user's comment> --by <you>",
+             "record the user's acceptance of rows that touched a held-out case: mid-run they stop halting the driver; "
+             "the end gate still reports them"),
+            ("campaign-health <study_root> [--contract <design.contract.json>] [--json]",
+             "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity); exit 1 on a FAIL row"),
             ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
              "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
-            ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> [--kind design|advice|implement] [--from-issue <n>] [--tracking-issue <n>]",
-             "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a solver-free piece the helper runs; a design consult to the tuner is refused before the baseline phase exists"),
+            ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
+             "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists"),
             ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
              "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; it carries your recorded skill reads (role = the request's --to) to the requester, and an answered design or advice is refused without one"),
             ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check (refused until the answered response is in your checkout); adds the skill reads its response carries to your skills_read.json (upload it again)"),
@@ -126,7 +134,7 @@ LIBS = [
             ("drive <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> [--verdict <v.json>] [--baseline <b.json>] "
              "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>]",
              "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
-             "optimizer/drive_report.json"),
+             "optimizer/drive_report.json with `health` (campaign_lib.campaign_health); a FAIL row ends the stretch as halted"),
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
              "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
@@ -155,14 +163,19 @@ LIBS = [
   `evaluator.stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `evaluator.score(case_dir)`,
   optional `evaluator.array_kwargs(fidelity)`) is written once in the evaluator-build phase. Then `drive-script` writes the batch script,
   submit it, wait for it, and read `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
-  `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
+  `pending` | `halted`, the generations, the confirmations, the stop, `health` and `next`). `health` is
+  `campaign_lib.campaign_health` after each generation: a FAIL row (unreadable records, no anchor, a held-out case
+  touched) halts the stretch before another evaluation; WARN rows (a record gap, rising failures, the incumbent at a
+  bound, the target fidelity not keeping the search's ranking) are for the owner to act on before the next stretch.
+  `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.
 - **The screen:** `anchor-check` first (a failed anchor stops everything after it); then `screen` writes the design;
   `run-points --design <it> --phase screen` runs it as one array (repeat
   with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
-  predates the review passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
+  predates the review, or an owner study with no judge (a specialist owning a solver-free task, after posting the design on its issue for
+  its owner), passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
   while the previous version's batch is still running, and a design whose point names already have results with other
   values is refused: a re-screen is `screen --id-prefix s2`, `run-points`, then `identify --id-prefix s2`.
 - **A batch you cancelled:** `scancel <job>`, then `abandon-batch <study_root> --reason "..."`; the next call re-runs

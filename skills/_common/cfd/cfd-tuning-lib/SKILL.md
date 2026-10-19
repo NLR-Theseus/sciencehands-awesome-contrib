@@ -52,7 +52,8 @@ python3 $T bounds   --contract $C --db $DB                                      
 # the normal path for the generations: ONE driver job per stretch (ask/run/tell/stop/phase files as code)
 python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimizer/drive.sh \
         --contract $C --evaluator tools/evaluator.py --verdict identifiability_verdict.json --baseline handoffs/h-001.request.json
-#   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, next)
+#   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, health, next);
+#      `halted` = a FAIL row in `health` (campaign_lib.campaign_health) to fix before the next stretch
 python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>
 ```
 `ask` is idempotent while a generation is pending: a worker that crashed after submitting gets the SAME

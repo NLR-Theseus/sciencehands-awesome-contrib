@@ -201,13 +201,15 @@ to GitHub.
    cheaper one; `--phase final_check` once on the mesh finer than production); last, `campaign-result` writes the
    manifest's `campaign_result` — never type it; held-out cases, when the study has them: `final-eval` once (it
    records the lockbox contact first). The driver and run-points refuse a design the judge has not reviewed.
-   **Wait without a tight poll:** `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60;
-   done'; echo wait_rc=$?; date -u"`, repeated (the tool stops a command at 300 s; `wait_rc=124` = still running); or
-   call `run-points` / `confirm` again with `--deadline-min 4` until `done`. Then read the result: a driver's
-   `optimizer/drive_report.json` (`running` after its job left the queue = it died: read `optimizer/drive_<id>.out`;
-   `error` carries the message; `stretch_done`/`stopped` → report; `pending`/`deadline` → submit again if the
-   delegation has time). One driver at a time (it holds `optimizer/drive.lock`). You do not hand-roll the optimizer,
-   the stop logic or the bound report; `ask`/`tell`/`stop`/`bounds` by hand are for debugging a failed driver run.
+   **Wait without a tight poll:** `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do
+   sleep 60; done'; echo wait_rc=$?; date -u"`, repeated (the tool stops a command at 300 s; `wait_rc=124` = still
+   running); or call `run-points` / `confirm` again with `--deadline-min 4` until `done`. Then read the result: a
+   driver's `optimizer/drive_report.json` (`running` after its job left the queue = it died: read
+   `optimizer/drive_<id>.out`; `error` carries the message; `stretch_done`/`stopped` → report; `halted` → report
+   the FAIL rows in its `health` and do not submit again in this delegation; `pending`/`deadline` → submit again if
+   the delegation has time; report every WARN row in `health` too). One driver at a time (it holds
+   `optimizer/drive.lock`). You do not hand-roll the optimizer, the stop logic or the bound report;
+   `ask`/`tell`/`stop`/`bounds` by hand are for debugging a failed driver run.
 6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return** — `campaign_lib.py record-phase
    <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra '<json>'|<file>]` writes it
    from the DB rows with the bounds decision; add anchor, next_inputs and cost through --extra — `schema: 1, phase,

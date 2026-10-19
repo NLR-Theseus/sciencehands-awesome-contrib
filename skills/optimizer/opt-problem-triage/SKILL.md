@@ -23,8 +23,8 @@ run; the library runs it.
 
 ## A — What KIND of optimization is this?
 **Is this even my job?** If the model FORM itself is unknown (not just its parameter values), that is
-`machine_learning_agent`'s — say so on your issue (a combined task is the ML agent's). You tune a GIVEN
-parametrization.
+`machine_learning_agent`'s (a combined task is the ML agent's): unless the task's team assigns it to you, ask the
+coadvisor (your prompt's "Reaching other agents") to give it to that class. You tune a GIVEN parametrization.
 
 | Mode | Signature | What changes |
 |---|---|---|
@@ -110,8 +110,8 @@ problem_card: { mode: "TUNE|CALIBRATE|DESIGN|RESUME|REVISE",
                 stop_rule: "<criterion, not an iteration count>",
                 deliverable_gate: "<from the contract>" }
 ```
-Announce the card and proceed — FYI, not a permission request. If two method classes are defensible and a
-short probe (a few dozen cheap evaluations each) would decide between them, **run the probe**; do not ask.
+Record the card and proceed — not a permission request. If two method classes are defensible and a short probe (a
+few dozen cheap evaluations each) would decide between them, **run the probe**; do not ask.
 
 ## The MODE card — classify before anything is spent
 
@@ -119,7 +119,9 @@ Key the decision on **what is unknown and what is provided** (a verifiable path,
 on the topic's name. The mode decides the budget, the method family and what "done" means.
 
 The shapes:
-- **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path.
+- **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path. A learned
+  model's hyperparameters are `machine_learning_agent`'s (it tunes them itself) unless the task assigns them to
+  you.
 - **MODE C — CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
   problem). → **identifiability comes first**: screen each variable's sensitivity and fix the ones the
   data cannot constrain at their cited values, saying so. Use the budget-tiered ladder in
@@ -133,12 +135,17 @@ The shapes:
   **Never restart a search you have already paid for.**
 - **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see skill `cfd-revise-from-feedback`.
 - **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself (typically
-  a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is shaped). Your HPC
-  tools are read-only here: read the owner's files, submit no job, write nothing on the cluster. (A `kind: advice`
-  request from `machine_learning_agent` is answered with a complete written answer and `handoff-response --status
-  answered --note <link>`; a `kind: implement` request is a piece you own, answered with `--manifest` and
-  `--outputs`. What follows is for a CFD lead's campaign.) Return a report whose payload is DIRECTLY
-  USABLE — prose a caller cannot transcribe into a plan is a consult that achieved nothing:
+  a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is shaped). Consulted
+  for advice or a design, your HPC tools are read-only: read the owner's files, submit no job, write nothing on the
+  cluster (an `implement` request is a piece you own). (Decide by the request's `kind`, not by who sent it — any
+  identity may ask: a `kind: advice` request is answered with a complete written answer and `handoff-response
+  --status answered --note <link>`; a `kind: implement` request is a piece you own, answered with `--manifest` and
+  `--outputs`. What follows is a `kind: design` consult; the worked case is a CFD lead's campaign (for a requester
+  from another domain, ask for the equivalent measured inputs). Whatever the kind, once your answer is up, tell the
+  coadvisor (`message_coadvisor`; `cosolver_message_coadvisor` where tools carry the server prefix) that h-NNN is
+  answered, with the link and the requester's issue (#<the request's `from_issue`>), so it can wake the requester
+  there: an agent's own comments wake no agent.) Return a report whose payload is DIRECTLY USABLE — prose a caller
+  cannot transcribe into a plan is a consult that achieved nothing:
   * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
     evaluation and the failure rate they reported (`opt-method-select`).
   * `identifiability` — the rung to reach FIRST and whether it must precede the main campaign

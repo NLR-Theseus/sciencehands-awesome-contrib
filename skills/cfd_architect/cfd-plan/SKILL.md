@@ -26,12 +26,16 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
 
 ## Ordered workflow (do in order; each step fills a plan block, using the named skill)
 
-1. **Normalize the task.** Extract the physical spec VERBATIM (geometry, operating point, models requested,
-   QoI, reference, deliverable) directly here — record it AS THE TASK PHRASED IT, never your own mapping/
-   interpretation (mapping a model name / picking a reference is later, grounded work — not this step). Record
-   the task text verbatim. Ambiguous on a load-bearing item → note it for `must_ask`. → `plan.request_summary`,
-   `plan.task_verbatim`. (This is the architect's only intake step; authoring the OpenFOAM case from the spec is
-   the worker's `cfd-requirements`/`cfd-foamagent` job, not the architect's.)
+1. **Normalize the task.** Extract the physical spec VERBATIM (geometry, operating point, models requested, QoI,
+   reference, deliverable) directly here — record it AS THE TASK PHRASED IT, never your own mapping/interpretation
+   (mapping a model name / picking a reference is later, grounded work — not this step). Record the task text
+   verbatim. Ambiguous on a load-bearing item → note it for `must_ask`. → `plan.request_summary`,
+   `plan.task_verbatim`. If the task names its team (who leads, who does which part, the human owners, how to
+   approach the work, or points where someone must approve before it goes on), record that part verbatim too, with
+   each approval point, its owner and the step it guards → `plan.team`, each approval with an id (A1, A2, ...): the
+   lead stops before that step until the owner's go-ahead and records it with `campaign_lib.py record-approval`
+   (approvals.json, outside the manifest). (This is the architect's only intake step; authoring the OpenFOAM case
+   from the spec is the worker's `cfd-requirements`/`cfd-foamagent` job, not the architect's.)
 2. **Environment & service recon** (skill `cfd-site-recon`). Probe the ACTIVE site + services; never reason
    them. → `plan.environment`.
 3. **MODE classification.** Keyed on what is PROVIDED (a path you verified with `ls`), not the case name:
@@ -94,6 +98,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
   "mode": "A | B | C",
   "request_summary": "...",
   "task_verbatim": "...",                       // the delegated text, unaltered
+  "team": {"verbatim": "...",                  // only when the task names its team (step 1)
+     "approvals": [{"id": "A1", "point": "...", "owner": "@...", "before_step": "BUILD"}] },  // go-aheads: approvals.json
   "environment": {                              // job 1 — READ, never reasoned (cfd-site-recon)
      "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",

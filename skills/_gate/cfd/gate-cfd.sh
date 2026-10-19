@@ -29,6 +29,7 @@
 #   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
 #   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ (architect)
 #   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl (worker/judge)
+#   gate.sh campaigncheck <manifest.json> --running   # WHILE the campaign runs: campaign_lib.campaign_health rows HEALTH* (records, anchor, held-out, failures, bounds, fidelity) (lead/worker/judge)
 #   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ (analyst self-runs; cosolver re-runs)
 #   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
 #   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
@@ -760,11 +761,42 @@ PY
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
 }
 
+_campaigncheck_running() { # campaigncheck --running: the campaign WHILE it runs. The end-of-campaign rows need a
+  # campaign_result and stop at CAMPRESULT without one; these are campaign_lib.campaign_health's rows (records, anchor,
+  # held-out, failures, bounds, fidelity) for the study next to the manifest, the same rows the driver writes into
+  # optimizer/drive_report.json after each generation. args: <manifest.json>
+  local M="$1" lib hjson
+  echo "### gate.sh campaigncheck --running: $M"
+  [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
+  lib="$(_find_lib campaign_lib.py "$M")"
+  if [ -z "$lib" ]; then
+    row HEALTH FAIL "campaign_lib.py not found next to the gate, in tools/ or the skills tree: the running campaign was NOT checked"
+    return 0
+  fi
+  hjson="$(python3 "$lib" campaign-health "$(dirname "$M")" --json 2>&1)"
+  local out; out=$(py - "$hjson" <<'PY'
+import sys, json
+lines = [l for l in sys.argv[1].splitlines() if l.strip()]
+try:
+    d = json.loads(lines[-1])
+except Exception:
+    said = (lines[-1] if lines else "no output")[:160]
+    print(f"HEALTH|FAIL|campaign-health returned no rows ({said}): the running campaign was NOT checked — a campaign_lib.py "
+          "older than campaign-health (e.g. a stale copy in the study's tools/)? Restage tools/campaign_lib.py from the skills tree")
+    sys.exit(0)
+for r in d.get("rows") or []:
+    print(f"{r.get('id')}|{r.get('status')}|{str(r.get('detail')).replace(chr(10), ' ')}")
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
 check_campaigncheck() { # CAMPAIGN result gate: the campaign's own provenance. plancheck gates the PLAN
   # (bounds sourced, failure_policy declared, anchor DECLARED); this gates what actually HAPPENED: the anchor was
   # RUN and passed, generations were recorded, the failure rate is reported, and the test set was evaluated at most
   # once. "I checked the anchor" in prose is not a record. args: <manifest.json>
   local M="$1"
+  if [ "${2:-}" = "--running" ]; then _campaigncheck_running "$M"; return $?; fi
   echo "### gate.sh campaigncheck: $M"
   [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
   local out; out=$(py - "$M" <<'PY'
@@ -999,7 +1031,13 @@ else:
         except Exception as e: _lb=None; emit("CAMPLOCKBOX", False, f"lockbox.json not valid JSON: {e}")
         if isinstance(_lb, dict):
             _n=len(_lb.get("contacts") or []); _mx=_lb.get("max_contacts"); _tests=[str(t) for t in (_lb.get("test_cases") or [])]; _allowed=set(_lb.get("allowed_phases") or [])
-            _viol=[(r.get("eval_id"), r.get("phase"), t) for r in _rows for t in _tests if t and t in f"{r.get('case_dir','')} {r.get('eval_id','')}" and r.get("phase") not in _allowed]
+            def _lb_hit(t, r):   # a whole token; the case dir relative to the study (campaign_lib._lockbox_hit)
+                cd=str(r.get('case_dir') or '')
+                if cd and os.path.isabs(cd):
+                    rel=os.path.relpath(cd, _base)
+                    if not rel.startswith('..'): cd=rel
+                return re.search(r"(?<![A-Za-z0-9])"+re.escape(t)+r"(?![A-Za-z0-9])", f"{cd} {r.get('eval_id') or ''}") is not None
+            _viol=[(r.get("eval_id"), r.get("phase"), t) for r in _rows for t in _tests if t and r.get("phase") not in _allowed and _lb_hit(t, r)]
             _pr=[]
             if _mx is not None and _n>_mx: _pr.append(f"{_n} test-set contacts recorded, budget {_mx}")
             if _viol: _pr.append(f"{len(_viol)} DB row(s) touched a test case outside allowed phases {sorted(_allowed)}: {_viol[:3]}")
@@ -1858,6 +1896,28 @@ def _provenance_rows(d):
             if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
                 _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
         emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
+    # --- TEAMAPPROVAL: every approval point the task named (plan.team.approvals[].id, recorded by the architect) has its
+    # go-ahead in approvals.json (campaign_lib.py record-approval: the link to the owner's comment, or why the guarded
+    # step never ran). Kept out of the manifest, so recording one never makes a verdict stale. The run with the posted
+    # text (before posting) FAILs on an open one; earlier runs (analyst, judge) show how many are still open.
+    _team=(d.get("plan") or {}).get("team")
+    _apps=_team.get("approvals") if isinstance(_team,dict) else None
+    if _apps is not None and _apps!=[]:      # no approval point named by the task: nothing to check, no row
+        if not isinstance(_apps,list) or not all(isinstance(a,dict) and str(a.get("id") or "").strip() for a in _apps):
+            emit("TEAMAPPROVAL", False, "plan.team.approvals must be a list of {id, point, owner, before_step} objects, each with an id (A1, A2, ...)")
+        else:
+            _apf=os.path.join(_base,"approvals.json"); _apd=None
+            if os.path.isfile(_apf):
+                try: _apd=json.load(open(_apf))
+                except Exception: _apd="INVALID"
+            if _apd=="INVALID" or (_apd is not None and not isinstance(_apd,dict)):
+                emit("TEAMAPPROVAL", False, "approvals.json is not a JSON object — write it only with campaign_lib.py record-approval")
+            else:
+                _rec={str(a.get("id")) for a in ((_apd or {}).get("approvals") or []) if isinstance(a,dict) and (str(a.get("link") or "").startswith(("http://","https://")) or str(a.get("skipped") or "").strip())}
+                _miss=[f"{a['id']} ({str(a.get('point') or '')[:60]})" for a in _apps if str(a["id"]) not in _rec]
+                if not _miss: emit("TEAMAPPROVAL", True, f"all {len(_apps)} approval point(s) the task named have a recorded go-ahead (approvals.json)")
+                elif _posted: emit("TEAMAPPROVAL", False, f"approval point(s) with no recorded go-ahead: {_miss[:4]} — the task said these steps wait for their owner: record the link to the owner's go-ahead comment with campaign_lib.py record-approval (or --skipped with why the step never ran); if a step ran without it, say so in the report and ask the owner")
+                else: out.append(("TEAMAPPROVAL", "INFO", f"{len(_apps)-len(_miss)} of {len(_apps)} approval point(s) recorded; still open: {_miss[:4]} — each needs its go-ahead in approvals.json before posting (the run with the posted text FAILs without it)"))
     return out
 def _verdict_rows(is_campaign):
     out = []
@@ -2906,7 +2966,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

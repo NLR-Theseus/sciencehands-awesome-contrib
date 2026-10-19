@@ -155,11 +155,15 @@ judge checks prose identifiability claims against.
 - One phase per delegation (an optimizer stretch, one driver job, is one phase); the result file is written
   BEFORE the sub-agent returns.
 - Every evaluation of every phase is a DB row; private CSVs and per-generation manifests are not the record.
-- Consult transport: a helper identity needs ITS OWN tracking issue (the engine routes one cosolver per issue).
-  The requester asks the coadvisor to open it and set `tracking_issue`; the coadvisor relays the request file's
-  PATH, never its content; the requester checks the roster for a session on that issue within one turn and
-  asks the coadvisor to fix routing if none exists. The requester consumes only a contract that passes
-  `gate.sh contractcheck`, then sets the request `status: consumed`.
+- Consult transport: a helper identity needs ITS OWN tracking issue (the engine routes one cosolver per issue). The
+  requester asks the coadvisor (with `message_coadvisor`, `cosolver_message_coadvisor` where tools carry the server
+  prefix; an agent's own comments wake no session) to open it and send the requester the link, giving its issue's
+  link and human owner (the `Assigned to:` line of its task, else the person who asked it), posts the same ask on
+  its issue tagging that owner (the helper waits for the owner's go-ahead), and records `from_issue` in the
+  request; the coadvisor relays the request file's PATH, never its content. With no helper comment by its next
+  turn, the requester asks once more, then tells the owner on its issue. The helper tells the coadvisor when its
+  pull request is up, naming the request's `from_issue` and the pull request. The requester consumes only a
+  contract that passes `gate.sh contractcheck`, then sets the request `status: consumed`.
 - CAMPAIGN_PLANNED is promoted FROM the contract (plancheck `CAMPCONTRACT` diffs plan against contract).
 - Measured numbers come from a tool or a file (`sha256sum`, `campaign_lib.read_db`, `gate.sh render`), never
   from memory or a re-typed chat value.
@@ -169,8 +173,9 @@ judge checks prose identifiability claims against.
 The rows and exactly when each FAILs are in `STUDY_RECORD_SPEC.md` §8 (the one place they are defined), and every
 gate mode with the rows it emits is in `USAGE.md` here. By gate: plancheck — TOOLS, CAMPCONTRACT, MESHFID,
 CAMPSTOPFID, HANDOFFSEQ; meshdepth — MESHDEPTH, MESHRATIO, MESHTOL, MESHQTY, MESHPROD, MESHSPOT; campaigncheck —
-CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX; deliverable — VERDICTS, JUDGECHECKS, DESIGNREVIEW, POSTED;
-reportcheck — IDENTCLAIM.
+CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX; campaigncheck --running (while the campaign runs) —
+HEALTHRECORDS, HEALTHANCHOR, HEALTHLOCKBOX, HEALTHFAILURES, HEALTHBOUNDS, HEALTHFIDELITY; deliverable —
+TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, POSTED; reportcheck — IDENTCLAIM.
 
 A gate that cannot find `STATE.json` says so and continues; STATE is for agents, gates read the artifacts directly.
 

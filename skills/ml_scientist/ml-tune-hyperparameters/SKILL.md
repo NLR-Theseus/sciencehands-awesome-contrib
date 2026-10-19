@@ -25,8 +25,9 @@ Both of these are "optimization"; they are not the same job.
 | the model FORM itself | you, via `ml-tree-search` |
 
 Inside a combined task you own, request `parameter_tuning_agent` for that search (your prompt's "When you need
-help"); an optimization-only task is its own, so say so on your issue. Do not silently take a physical-parameter
-search on, and do not hand over an ordinary learning-rate sweep either.
+help"); an optimization-only task is its own: unless the task's team assigns it to you, ask the coadvisor to give
+it to that class. Do not silently take a physical-parameter search on, and do not hand over an ordinary
+learning-rate sweep either.
 
 ## 2 — Do you need to tune at all? (usually less than you think)
 - **Tier 0 (implement a cited method): do not tune.** Use the paper's reported settings. Deviating from them
@@ -83,12 +84,13 @@ use to claim generalization.
 - Stop on the declared rule: trials exhausted, or no improvement beyond the seed spread over a stated window.
 
 ## 7 — When it stops being hyperparameter tuning
-It is `parameter_tuning_agent`'s search when: the parameters are physical rather than fitting knobs; the
-objective is a real-system quantity rather than a validation metric; the space needs constraint handling beyond
-simple bounds; or the job needs far more evaluations than your node budget can hold. Inside a combined task you
-own, request it (`handoff-request --kind advice|implement`; your prompt's "When you need help"); an
-optimization-only task is its own, so say so on your issue. Either way give the variable names, ranges, the
-objective, and what you already measured — that is a clean hand-off, not a punt.
+It is `parameter_tuning_agent`'s search when: the parameters are physical rather than fitting knobs; the objective
+is a real-system quantity rather than a validation metric; the space needs constraint handling beyond simple
+bounds; or the job needs far more evaluations than your node budget can hold. Inside a combined task you own,
+request it (`handoff-request --kind advice|implement --from-issue <your issue number>`; your prompt's "When you
+need help"); an optimization-only task is its own: unless the task's team assigns it to you, ask the coadvisor to
+give it to that class. Either way give the variable names, ranges, the objective, and what you already measured —
+that is a clean hand-off, not a punt.
 
 ## 8 — A gain inside the noise is not a gain
 Compare the tuned score against the untuned default **and** against the seed spread (`ml-robustness` §1). If

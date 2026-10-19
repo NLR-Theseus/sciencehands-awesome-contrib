@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 367),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 401),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 201),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 204),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -195,8 +195,8 @@ class SpecialistClusterAccess(unittest.TestCase):
         for role in self.ROLES:
             aa = (self.TEAM / "identity_classes" / f"{role}.aa.j2").read_text()
             ba = (self.TEAM / "identity_classes" / f"{role}.ba.j2").read_text()
-            for start, end in (("**WHEN TO ASK THE USER.**", "Milestones are reported, not asked."),
-                               ("**HOW TO ASK.**", "--note <comment link>`.")):
+            for start, end in (("**WHEN TO ASK THE USER.**", "Milestones are recorded in your files, not asked or posted."),
+                               ("**HOW TO ASK.**", "so it can relay the question.")):
                 with self.subTest(role=role, block=start):
                     self.assertEqual(block(aa, start, end), block(ba, start, end))
 
@@ -207,7 +207,8 @@ class SpecialistClusterAccess(unittest.TestCase):
                        r"take account/partition/scratch VERBATIM|You do not tune a scientific model's physical parameters|"
                        r"see `<REVISION_TASKS>` below|Often an `optimizer` job|your prompt's §1|fitted by the `optimizer` agent|"
                        r"no contract is involved, so `contractcheck` does not apply|`optimizer` agent|"
-                       r"across to the optimizer agent", re.I)
+                       r"across to the optimizer agent|in a comment on your issue, to delegate|confirm from the roster|"
+                       r"set `tracking_issue`|consult's session has usually ended|coadvisor's next comment|the next comment re-invokes", re.I)
 
     def test_no_stale_cluster_or_contract_wording(self):
         files = [*sorted((self.TEAM / "identity_classes").glob("machine_learning_agent.*.j2")),
@@ -244,9 +245,32 @@ class SpecialistClusterAccess(unittest.TestCase):
                                "When you need help, ask for it", "WHEN TO ASK THE USER", "HOW TO ASK",
                                # asking the other specialist closes the loop: push the request, take only the response
                                # and the files it names from the helper's PR, then consume it (its reads land with it)
-                               "commit and push it", "never a merge of its branch", "handoff-consumed"):
+                               "commit and push it", "never a merge of its branch", "handoff-consumed",
+                               # requests and notices go through the coadvisor's tool: an agent's comment wakes nobody
+                               "cosolver_message_coadvisor", "--from-issue", "message_cosolver", "tagging that owner",
+                               "Reaching other agents", "Assigned to:"):
                     with self.subTest(role=role, arm=arm, needle=needle):
                         self.assertIn(needle, text)
+
+    def test_task_team_and_any_helper_in_both_arms(self):
+        # the task's problem statement names the team, the approach and its approval points: every agent follows it
+        # and records it (spec-ledger team rows; the architect's plan.team). Any identity can be asked, the lead too.
+        for arm in ("aa", "ba"):
+            for role in self.ROLES:
+                text = " ".join((self.TEAM / "identity_classes" / f"{role}.{arm}.j2").read_text().split())
+                for needle in ("names its team", "approval point", "spec-ledger", "simulation owner", "--to <class>",
+                               "a simulation owner's judge"):
+                    with self.subTest(role=role, arm=arm, needle=needle):
+                        self.assertIn(needle, text)
+            lead = " ".join((self.TEAM / "identity_classes" / f"cfd_scientist_agent.{arm}.j2").read_text().split())
+            for needle in ("plan.team", "approval point", "record-approval", "When another identity asks you", "never over a gate",
+                           "--manifest <your manifest's path in your pull request>", "--role cfd_scientist_agent"):
+                with self.subTest(role="cfd_scientist_agent", arm=arm, needle=needle):
+                    self.assertIn(needle, lead)
+        for skill in ("ml_scientist/ml-spec-ledger", "optimizer/opt-spec-ledger", "cfd_architect/cfd-plan"):
+            text = " ".join((REPO / "skills" / skill / "SKILL.md").read_text().split())
+            with self.subTest(skill=skill):
+                self.assertIn("plan.team" if "cfd-plan" in skill else "team.approval.<point>", text)
 
     def test_consult_reads_travel_with_the_response_in_both_arms(self):
         # #243: the consulted tuner's reads never reached the lead's skills_read.json, so SKILLREAD failed on the
@@ -271,6 +295,11 @@ class SpecialistClusterAccess(unittest.TestCase):
                 self.assertIn("`--kind implement` against that contract", text)
                 self.assertIn("ml/dataset.meta.json", text)
                 self.assertIn("A NEEDS_INFO response is not consumed", text)
+                self.assertIn("cosolver_message_coadvisor", text)   # the roster cannot show a new session within a turn
+                self.assertNotIn("roster", text)
+                for needle in ("--from-issue", "message_cosolver", "tagging that owner"):
+                    self.assertIn(needle, text)
+                self.assertNotIn("usually ended", text)
 
     def test_handoff_response_keeps_every_output(self):
         # `--outputs a b` used to record only `a` (exit 0); space- and comma-separated lists now both keep every value
@@ -278,7 +307,7 @@ class SpecialistClusterAccess(unittest.TestCase):
             study = Path(t) / "study"; study.mkdir(); inp = Path(t) / "in.json"; inp.write_text('{"cases": ["c1"]}')
             rc, out = _run([sys.executable, str(CAMPAIGN_LIB), "handoff-request", str(study), "h-001", "--from", "lead",
                             "--to", "machine_learning_agent", "--question", "train", "--inputs", str(inp),
-                            "--deliverable", "piece", "--kind", "implement"])
+                            "--deliverable", "piece", "--kind", "implement", "--from-issue", "7"])
             self.assertEqual(rc, 0, out)
             for args, want in ((["--outputs", "a.json", "b.json", "c.json"], ["a.json", "b.json", "c.json"]),
                                (["--outputs", "a.json,b.json"], ["a.json", "b.json"])):
@@ -737,6 +766,95 @@ class MeshRule(unittest.TestCase):
         self.assertEqual(row[0], "N/A", out)
 
 
+class RunningCampaignCheck(unittest.TestCase):
+    """`gate.sh campaigncheck <manifest> --running` checks a campaign WHILE it runs (#228/#231: the end-of-campaign mode
+    stops at CAMPRESULT without a campaign_result, so nothing checked a campaign that ran for hours). Its rows are
+    campaign_lib.campaign_health's, the same the driver writes into drive_report.json after each generation."""
+
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
+
+    def setUp(self):
+        self.td = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    @staticmethod
+    def _row(eid, phase, gen, obj, params, fid="coarse", **kw):
+        r = {"eval_id": eid, "phase": phase, "generation": gen, "fidelity": fid, "params": params, "objective": obj,
+             "feasible": obj is not None, "status": "converged" if obj is not None else "failed", "job_id": None,
+             "wall_s": 1.0, "case_dir": eid, "ts": "2026-01-01T00:00:00Z"}
+        r.update(kw)
+        return r
+
+    def _study(self):
+        d = self.td / "s"
+        for sub in ("contracts", "phases"):
+            (d / sub).mkdir(parents=True, exist_ok=True)
+        (d / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E"}}))       # no campaign_result yet
+        (d / "contracts" / "design.contract.json").write_text(json.dumps({
+            "parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
+            "bounds_protocol": {"near_bound_frac": 0.05, "action": "report; widen only with a recorded bounds_decision"},
+            "anchor": {"expected": 1.0, "tol_frac": 0.02}, "screen": {"method": "lhs"},
+            "optimizer": {"screen_fidelity": "coarse", "target_fidelity": "coarse"}}))
+        db = [self._row("anchor_nominal", "anchor", None, 1.0, {"a": 0.5, "b": 0.5}),
+              self._row("sc0", "screen", None, 0.9, {"a": 0.4, "b": 0.5}),
+              self._row("o0a", "optimize", 0, 0.8, {"a": 0.99, "b": 0.5})]       # the incumbent sits on a's upper bound
+        (d / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db))
+        for ph, extra in (("anchor", {"anchor_pass": True, "tol_frac": 0.02}), ("screen", {}), ("optimize_gen00", {})):
+            (d / "phases" / f"{ph}_result.json").write_text(json.dumps(dict({"phase": ph, "producer": "w"}, **extra)))
+        return d
+
+    def _gate(self, man, *extra):
+        p = subprocess.run(["bash", str(self.GATE), "campaigncheck", str(man), *extra], capture_output=True, text=True)
+        rows = {}
+        for l in p.stdout.splitlines():
+            m = re.match(r"^  (\S+)\s+(PASS|FAIL|WARN|N/A|INFO)\s?(.*)$", l)
+            if m:
+                rows[m.group(1)] = (m.group(2), m.group(3))
+        return p.returncode, rows, p.stdout
+
+    def test_running_mode_checks_a_campaign_with_no_result_yet(self):
+        d = self._study()
+        rc, rows, out = self._gate(d / "run_manifest.json")
+        self.assertEqual(rows.get("CAMPRESULT", ("?",))[0], "FAIL", out)        # the end-of-campaign mode is unchanged
+        rc, rows, out = self._gate(d / "run_manifest.json", "--running")
+        self.assertNotIn("CAMPRESULT", rows, out)
+        for rid, want in (("HEALTHRECORDS", "PASS"), ("HEALTHANCHOR", "PASS"), ("HEALTHLOCKBOX", "N/A"),
+                          ("HEALTHBOUNDS", "WARN"), ("HEALTHFIDELITY", "N/A")):
+            with self.subTest(row=rid):
+                self.assertEqual(rows.get(rid, ("missing",))[0], want, out)
+        self.assertEqual(rc, 0, out)                                                  # warnings do not fail the gate
+
+    def test_running_mode_names_a_stale_library(self):
+        d = self._study()
+        (d / "tools").mkdir()
+        (d / "tools" / "campaign_lib.py").write_text("import sys\nprint('ERROR: unknown command', file=sys.stderr)\nsys.exit(2)\n")
+        rc, rows, out = self._gate(d / "run_manifest.json", "--running")
+        self.assertEqual(rows.get("HEALTH", ("missing",))[0], "FAIL", out)
+        self.assertIn("Restage tools/campaign_lib.py", out)
+
+    def test_lead_and_worker_read_the_health_rows(self):
+        # pull, not push: the lead reads `health` before the next stretch (and when asked); nothing is posted
+        team = REPO / "agent_teams" / "cfd"
+        for arm in ("aa", "ba"):
+            lead = " ".join((team / "identity_classes" / f"cfd_scientist_agent.{arm}.j2").read_text().split())
+            for needle in ("`health`", "`halted`", "campaigncheck <manifest> --running", "bounds_protocol"):
+                with self.subTest(arm=arm, needle=needle):
+                    self.assertIn(needle, lead)
+        worker = " ".join((team / "prompts" / "cfd_worker_system_prompt.aa.j2").read_text().split())
+        self.assertIn("`halted` → report the FAIL rows", worker)
+
+    def test_running_mode_fails_on_a_touched_held_out_case(self):
+        d = self._study()
+        (d / "lockbox.json").write_text(json.dumps({"schema": 1, "max_contacts": 1, "test_cases": ["sc0"],
+                                                    "allowed_phases": ["final"], "contacts": []}))
+        rc, rows, out = self._gate(d / "run_manifest.json", "--running")
+        self.assertEqual(rows.get("HEALTHLOCKBOX", ("missing",))[0], "FAIL", out)
+        self.assertEqual(rc, 1, out)
+
+
 class NonCampaignDeliverable(unittest.TestCase):
     def test_judge_rules_hold_on_a_single_case_study(self):
         import hashlib
@@ -752,6 +870,31 @@ class NonCampaignDeliverable(unittest.TestCase):
         out = subprocess.run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(man)], capture_output=True, text=True).stdout
         self.assertRegex(out, r"(?m)^  JUDGECHECKS\s+FAIL")              # a PASS over a FAILed recompute, without a campaign
         self.assertNotIn("DESIGNREVIEW", out)
+
+    def test_team_approvals_need_the_go_ahead_link(self):
+        # an approval point the task named is closed by its go-ahead in approvals.json (campaign_lib.py record-approval),
+        # outside the manifest so no verdict goes stale; only the run with the posted text FAILs on an open one
+        ap = {"id": "A1", "point": "before the production campaign", "owner": "@pi", "before_step": "SCREEN"}
+
+        def gate(plan, approvals=None, posted=False):
+            with tempfile.TemporaryDirectory() as td_:
+                td = Path(td_)
+                man = td / "run_manifest.json"
+                man.write_text(json.dumps({"plan": plan, "models": {}}))
+                if approvals is not None:
+                    (td / "approvals.json").write_text(json.dumps({"schema": 1, "approvals": approvals}))
+                args = ["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(man)]
+                if posted:
+                    (td / "post.md").write_text("Result.\n")
+                    args.append(str(td / "post.md"))
+                return subprocess.run(args, capture_output=True, text=True).stdout
+        team = {"mode": "C", "team": {"verbatim": "...", "approvals": [ap]}}
+        self.assertRegex(gate(team), r"(?m)^  TEAMAPPROVAL\s+INFO.*still open")        # the analyst's and judge's runs
+        self.assertRegex(gate(team, posted=True), r"(?m)^  TEAMAPPROVAL\s+FAIL.*A1")   # the run before posting
+        self.assertRegex(gate(team, [{"id": "A1", "link": "yes"}], posted=True), r"(?m)^  TEAMAPPROVAL\s+FAIL")
+        self.assertRegex(gate(team, [{"id": "A1", "link": "https://x.org/c/1", "by": "lead"}], posted=True),
+                         r"(?m)^  TEAMAPPROVAL\s+PASS")
+        self.assertNotIn("TEAMAPPROVAL", gate({"mode": "C"}))      # the task named no approval point
 
     def test_posted_text_argument_on_a_single_case_study(self):
         td = Path(tempfile.mkdtemp())

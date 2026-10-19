@@ -10,8 +10,8 @@ description: >
   so a reviewer sees which knobs were the user's, and defines the deviation protocol — build the spec, state
   a concern with evidence, never substitute silently. Draws the boundary that a specification binds design
   choices but can never waive an integrity rule.
-triggers: ["/ml-spec-ledger", "requirements ledger", "the task said", "use these settings", "hidden layers", "activation function", "did I follow the spec", "given vs chosen", "deviation", "specified architecture", "who wins", "precedence"]
-version: 1.1.0
+triggers: ["/ml-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "hidden layers", "activation function", "did I follow the spec", "given vs chosen", "deviation", "specified architecture", "who wins", "precedence"]
+version: 1.2.0
 ---
 # ml-spec-ledger — the task's words are the contract; your defaults fill only what it left open
 
@@ -36,6 +36,19 @@ interpretation into the ledger defeats the entire check: if the task says "two h
 "a small MLP", nothing can later detect that you built three. Put your interpretation in the *realization*
 column, where it is visible and reviewable, and keep the task's words in the requirement column.
 An item the task did not mention does not go in the ledger — it is yours (§4).
+
+**The team is part of the spec.** When the task says who is on its team, who leads, who does which part, who
+the human owners are, how to approach the work, or where someone must approve before it goes on, each of those
+is a row too, quoted verbatim: `team.lead`, `team.role.<identity class>`, `team.owner`, `team.approach`,
+`team.approval.<point>`. They are realized by following them: a role row's artifact is the handoff or issue
+that carried the role out, an approval row's is the link to the owner's go-ahead comment. Before a step an
+approval point guards, post what is to be approved on your issue, tagging that owner, and wait for the
+go-ahead; never start the step on silence. A role the task gives you that you cannot do (e.g. running a solver
+yourself) is reported to the owner at once with what you propose (e.g. asking the team's simulation owner for
+those runs) and recorded `not_met` with its deviation until the owner decides; never quietly handed to someone
+else. Reach a person the team names on your issue, tagging them, and an agent through the coadvisor; a class
+the team names that the coadvisor cannot reach is a question for the coadvisor and the owner, never a silent
+fallback to a default.
 
 ## 2 — PRECEDENCE when sources disagree (record the level that supplied each row)
 1. **An explicit instruction in the task/issue, or a human review comment** — highest.

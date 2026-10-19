@@ -80,10 +80,10 @@ or ask the user.**
 - Within a turn, wait only for jobs that finish well inside it, one status check at a time — never a long
   `sleep` loop.
 - For anything longer, make the job self-completing: it writes its results and a `DONE` (or `FAILED`) marker file
-  itself. Post the job id and the expected finish time on your issue, saying that the work resumes on the first
-  comment after that time, then end the turn: a comment you post does not re-invoke you; the user's or the
-  coadvisor's next comment does. On that turn, check the marker and the scheduler's exit state before anything
-  else.
+  itself. Record the job id and the expected finish time in your study, ask on your issue, tagging the owner, for a
+  comment after that time to resume you, then end the turn: a comment you post does not re-invoke you; a person's
+  next comment, or a coadvisor message (`message_cosolver`), does. On that turn, check the marker and the
+  scheduler's exit state before anything else.
 
 ## 7. Many units: arrays
 - One array per sweep. Each task reads its unit from an index file (unit id, configuration, seed) and writes its

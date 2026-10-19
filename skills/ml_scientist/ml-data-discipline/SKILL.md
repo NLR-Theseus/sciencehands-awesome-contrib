@@ -190,9 +190,10 @@ an admissible entry only with a stated reason; it is never left blank.
 - **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
   / the existing physical or empirical model). Report it beside every model score, always. A model that does
   not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
-- **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the
-  split structure**. It must collapse to chance. If it does not, the pipeline is reading the answer from
-  somewhere — find the leak before trusting anything else.
+- **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the split
+  structure**. It must collapse to chance (or record `{"status": "not_applicable", "reason"}` when there is no
+  target to shuffle, e.g. an unsupervised task). If it does not, the pipeline is reading the answer from somewhere
+  — find the leak before trusting anything else.
 - **Adversarial validation** (run it whenever the partitions are supposed to differ — split by group, time,
   site, subject, campaign, or any held-out regime). Label train rows 0 and held-out rows 1, fit a cheap
   classifier on the FEATURES ONLY, and score it by cross-validation. Interpret the AUC, do not threshold it:
@@ -207,7 +208,8 @@ an admissible entry only with a stated reason; it is never left blank.
   The cost is a few minutes, it needs no labels, and it converts "I hope the split generalizes" into a
   measured statement. Record `adversarial_validation: {auc, top_features, run_log}` — or
   `{"status":"not_applicable","reason":...}` when the split is a plain random one and no shift is claimed.
-All three go in the manifest with their run logs. They are the ML analogue of a known-answer test.
+All three go in the manifest with their run logs, or as a recorded `not_applicable` with its reason. They are the
+ML analogue of a known-answer test.
 
 ## 7 — Determinism and provenance
 Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
@@ -228,7 +230,7 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
         upstream_transforms: ["<applied before you received the data; null if raw>"],
         readiness: {features_present: true|false, units_reconciled: true|false,
                     unit_count_matches_contract: true|false, parse_failures: <n>},
-        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log},
+        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log} | {status: "not_applicable", reason},
                    adversarial_validation: {auc, top_features, run_log} | {status:"not_applicable", reason}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }

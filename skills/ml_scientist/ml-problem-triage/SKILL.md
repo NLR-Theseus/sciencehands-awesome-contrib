@@ -65,12 +65,13 @@ re-verify, report the delta). The ML-specific delta:
 ## D — Is this even my job? (route honestly, at the entry)
 - The FORM of a scientific model is given and only its physical PARAMETERS are unknown (not a learned model's
   weights or hyperparameters), with a defined objective → that is optimization-only, `parameter_tuning_agent`'s
-  job. Say so on your issue rather than reinventing a search.
+  job: unless the task's team assigns it to you, ask the coadvisor (your prompt's "Reaching other agents") to give
+  it to that class rather than reinventing a search.
 - The form is unknown → yours. If the task needs both — a learned model that is a deliverable in its own right, or
   needs real ML work, plus a search that uses it — it is a combined task and yours: produce the FORM (and its
   parametrization), then request `parameter_tuning_agent` for the search (`campaign_lib.py handoff-request --kind
-  advice|implement`), with variable names and admissible ranges. A surrogate used only inside a search method does
-  not make a task combined.
+  advice|implement --from-issue <your issue number>`), with variable names and admissible ranges. A surrogate used
+  only inside a search method does not make a task combined.
 - The task needs no learned model at all → say so plainly. "No model is warranted here" is a legitimate,
   cheap, honest deliverable.
 
@@ -85,22 +86,27 @@ problem_card: { class, secondary_class|null, unknown: "<what is actually unknown
                 deliverable_gate: "<from the contract>",
                 routing: "mine | combined (mine; tuner requested) | parameter_tuning_agent | no-model-needed" }
 ```
-Announce the card in your first report and proceed — it is an FYI, not a permission request. If the task
-text is genuinely ambiguous between two tiers whose costs differ by an order of magnitude, pick the
-CHEAPER one, say why, and note that escalation stays available.
+Record the card in your manifest and proceed — it is not a permission request. If the task text is genuinely
+ambiguous between two tiers whose costs differ by an order of magnitude, pick the CHEAPER one, say why, and note
+that escalation stays available.
 
-## F — CONSULT: when another identity owns the task (the CFD lead on a CFD+ML task)
-You SHAPE someone else's modelling work; you run nothing (your HPC tools are read-only here). The CFD agent owns
-the solves; you own the model FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the
-solver
-(then the deployment contract and the a-posteriori plan are the load-bearing parts; an a-priori-only result is a
-partial deliverable) or stays OUTSIDE it (a surrogate or analysis model: the held-out metric is the claim, and a
-surrogate's speedup is EARNED — build cost amortised, break-even call count stated).
+## F — CONSULT: when another identity owns the task (worked case: the CFD lead on a CFD+ML task)
+Consulted for advice or a design, you SHAPE someone else's modelling work and run nothing (your HPC tools are
+read-only); an `implement` request is a piece you own (below). The CFD agent owns the solves; you own the model
+FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the solver (then the deployment
+contract and the a-posteriori plan are the load-bearing parts; an a-priori-only result is a partial deliverable) or
+stays OUTSIDE it (a surrogate or analysis model: the held-out metric is the claim, and a surrogate's speedup is
+EARNED — build cost amortised, break-even call count stated).
 
-**A request from `parameter_tuning_agent`** (`kind: advice`): the measured-input checklist and the contract below
-do not apply — answer with a complete written answer and `handoff-response --status answered --note <link>`. A
-`kind: implement` request is a piece you own: run it as an owned task and answer with `--manifest` and `--outputs`.
-The steps below are for a CFD lead's design consult.
+**Decide by the request's `kind`, not by who sent it** (any identity may ask): a `kind: advice` request is answered
+with a complete written answer and `handoff-response --status answered --note <link>` (the measured-input checklist
+and the contract below do not apply); a `kind: implement` request is a piece you own: run it as an owned task and
+answer with `--manifest` and `--outputs`. The steps below are a `kind: design` consult (worked case: a CFD lead's,
+and steps 1-4 are the CFD procedure; for a requester from another domain, ask for the equivalent measured inputs
+and answer in writing, or with that team's contract library). Whatever the kind, once your answer is up (pull
+request or comment), tell the coadvisor (`message_coadvisor`; `cosolver_message_coadvisor` where tools carry the
+server prefix) that h-NNN is answered, with the link and the requester's issue (#<the request's `from_issue`>), so
+it can wake the requester there: an agent's own comments wake no agent.
 
 1. **Read the request file** whose PATH the coadvisor relays (`handoffs/h-NNN.request.json` on the requester's
    study; you work on your OWN tracking issue). **Measured inputs are mandatory:** `inputs.baseline` (QoI per
