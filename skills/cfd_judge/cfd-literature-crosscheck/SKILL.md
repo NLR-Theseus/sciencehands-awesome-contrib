@@ -11,11 +11,13 @@ description: >
   legitimately disagree, so a recalled "expected value" is not evidence; (4) REFERENCE SENSITIVITY — if
   the "best model" flips under a plausible alternative reference, the conclusion is fragile → caveat.
   Applies to hill, airfoil, BFS, hump, channel — any benchmark; NEVER hardcode a case's numbers.
+triggers: ["/cfd-literature-crosscheck", "cross-check the literature", "is the reference right", "reference disagrees", "published value", "literature value", "wrong reference", "mislabelled reference", "reference sensitivity", "like-with-like"]
+version: 1.0.0
 ---
 
 # cfd-literature-crosscheck — is the reference RIGHT and COMPARABLE, not just internally consistent?
 
-## Why this exists (the #100 gap)
+## Why this exists
 A deliverable can pass converged / qoicheck / refcheck AND the judge's own recompute — all INTERNALLY
 consistent — and still be wrong or fragile because its REFERENCE isn't the right one, isn't comparable
 to the models, or is one of several disagreeing references. `gate.sh refcheck` checks the reference
@@ -33,7 +35,7 @@ models must match on EVERY one. A mismatch on any axis ⇒ not comparable ⇒ bl
 ### 2. VERIFY BY RE-FETCH, NOT RECALL (the decider)
 For a benchmark with public machine-readable data:
 1. RE-FETCH the SAME source the reference claims — `curl -fsSL <url> | …` on the login node via
-   `nersc_slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
+   `slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
 2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, so it lands comparably.
 3. COMPARE your re-fetched + recomputed value to the reference the pipeline used. A material mismatch ⇒
    the pipeline's reference is wrong / mismatched ⇒ blocker `REFVALUE`.
@@ -56,11 +58,23 @@ conclusion FLIPS under a plausible alternative same-Re / same-geometry reference
 spread exceeds the gap between models — the conclusion is FRAGILE and MUST be stated as a caveat. An
 unqualified "model X is best" on a within-reference-spread margin is over-claiming.
 
-**SENSITIVITY via the `literature.json` dossier (from cfd_literature).** When a result CONTRADICTS the plan's
+**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier). When a result CONTRADICTS the plan's
 grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
 RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
 sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
-**caveat**. You do NOT run the literature tool yourself (that is cfd_literature's job) — you re-fetch + recompute.
+**caveat**. The review itself is the `literature_agent`'s; you re-fetch + recompute.
+
+**GAP SEARCH — deep research, at most ONCE per review.** Read the review first. When a check needs a fact the
+review does not give (a published calibrated value for a coefficient, the improvement a comparable study reports,
+where a reference dataset comes from), run `odr_conduct_deep_research` once for that one question: a narrow
+`query` naming the case, Re and quantity, with `num_sections: 1`, `max_researcher_iterations: 2` (NOT 1: the
+planning step counts as one, and at 1 the search never runs and the report cites nothing),
+`max_concurrent_research_units: 1`, `max_react_tool_calls: 6`. A report that cites no URL found nothing: treat it
+as a failed search. Save its text under a heading for this review in
+`verdicts/literature_gap.md` and cite it in the verdict. Its numbers are LEADS, not evidence: a value that decides
+a check is re-fetched from the cited source (§2), or it stays a question. If the call errors or finds nothing, do
+not retry — the gap is a question in the verdict. Never a second search in the same review, and never a search
+in place of reading the review.
 Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers

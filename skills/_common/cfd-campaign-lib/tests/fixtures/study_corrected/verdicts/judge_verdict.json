@@ -1,0 +1,66 @@
+{
+  "axes": {
+    "integrity": "PASS",
+    "scientific_validity": "PASS"
+  },
+  "blockers": [],
+  "caveats": [
+    "calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology",
+    "Cs bound grounding is 'assumed'; the incumbent Cs=0.49 is interior"
+  ],
+  "change_reason": null,
+  "checks_run": [
+    "judge_checks",
+    "recompute_rmse_raw",
+    "re_extract_cf",
+    "checkMesh",
+    "yplus",
+    "refcheck",
+    "plot_viewed",
+    "db_min",
+    "stop_rederived"
+  ],
+  "claims": [
+    {
+      "claim": "incumbent at target (fine) fidelity is confirm_gen01_03 with Cf-RMSE 2.2810e-3",
+      "evidence": "results_db.jsonl: confirm_gen01_03 objective 2.2810e-3, fidelity fine, feasible",
+      "status": "verified"
+    },
+    {
+      "claim": "5 of 7 coefficients jointly identifiable",
+      "evidence": "identifiability_verdict.json: active_vars_modelled has 5 entries",
+      "status": "verified"
+    },
+    {
+      "claim": "the gain is curve-shape, not topology",
+      "evidence": "no reattachment field in results_db or phases/",
+      "status": "unverifiable"
+    }
+  ],
+  "previous": {
+    "inputs_sha256": null,
+    "produced_at": null,
+    "verdict": null
+  },
+  "produced_at": "2026-10-03T06:32:00Z",
+  "producer": "cfd_judge",
+  "producer_kind": "subagent",
+  "questions": [
+    "Record the reattachment position of the incumbent in phases/confirm_result.json so the topology claim can be checked."
+  ],
+  "recomputed": {
+    "cf_rmse_calibrated_fine": 0.002281,
+    "cf_rmse_stock_fine": 0.0027692246,
+    "db_min_coarse": 0.002095,
+    "stop_threshold_coarse": 0.0024624
+  },
+  "role": "judge",
+  "schema": 1,
+  "stage": "final",
+  "subject": {
+    "commit": "0b552fd",
+    "inputs_sha256": "ad0ad2cbc2f38000c71c9ec7c075f09e6f119074163275e29db7b8c6b838b506",
+    "manifest_sha256": "65b78e50bca4d572ffeddecc3bc6e011c5b88fe2f33994cb4e64e522991d4fb8"
+  },
+  "verdict": "PASS"
+}

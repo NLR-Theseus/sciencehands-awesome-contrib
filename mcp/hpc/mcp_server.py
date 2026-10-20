@@ -12,7 +12,16 @@ Backend selection:
                           HPC_SCRATCH — scratch root (e.g. /anvil/scratch/<user>).
 
 Slurm #SBATCH defaults (both backends), from secrets.env:
-  NERSC_ACCOUNT / NERSC_PARTITION / NERSC_CONSTRAINT (blank to omit) / NERSC_QOS.
+  NERSC_ACCOUNT / NERSC_PARTITION / NERSC_CONSTRAINT / NERSC_QOS — every one
+  defaults to blank, and a blank value is omitted from the directives. (The old
+  NERSC-only defaults partition=regular / constraint=cpu made every sbatch fail
+  on Anvil.) Set the ones the target site needs.
+
+Login-node command budget: HPC_CMD_TIMEOUT seconds (default 300). On the SSH
+backend every command runs under `timeout --kill-after=10 <t> bash -lc ...` so
+a command that outlives the budget is killed ON the login node (rc=124) rather
+than left behind as an orphan. Filesystem-wide `find /`, `find ~` and
+`find $HOME` are refused before they are sent.
 
 The tool NAMES are unchanged across backends so skills/prompts need no edits.
 """
@@ -25,6 +34,7 @@ import certifi
 
 import logging
 import os
+import re
 import shlex
 from pathlib import Path
 from typing import Annotated, Any, Dict, Optional, Tuple
@@ -40,14 +50,31 @@ logger = logging.getLogger(__name__)
 mcp = FastMCP("hpc", mask_error_details=False)
 parent_dir = Path(__file__).resolve().parent
 
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "")
+    if not raw.strip():
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        logger.warning("ignoring non-integer %s=%r; using %d", name, raw, default)
+        return default
+
+
 _BACKEND = os.getenv("HPC_BACKEND", "sfapi").lower()
 _DEFAULT_SYSTEM = os.getenv("SFAPI_SYSTEM", "perlmutter")
 
-# Slurm job defaults — set via NERSC_ACCOUNT / NERSC_PARTITION / etc. in secrets.env
+# Slurm job defaults — set via NERSC_ACCOUNT / NERSC_PARTITION / etc. in secrets.env.
+# All blank by default: a blank value is omitted from the #SBATCH directives, and the
+# old NERSC-only fallbacks (partition=regular, constraint=cpu) are invalid on Anvil.
 _DEFAULT_ACCOUNT    = os.getenv("NERSC_ACCOUNT", "")
-_DEFAULT_PARTITION  = os.getenv("NERSC_PARTITION", "regular")
-_DEFAULT_CONSTRAINT = os.getenv("NERSC_CONSTRAINT", "cpu")
+_DEFAULT_PARTITION  = os.getenv("NERSC_PARTITION", "")
+_DEFAULT_CONSTRAINT = os.getenv("NERSC_CONSTRAINT", "")
 _DEFAULT_QOS        = os.getenv("NERSC_QOS", "")
+
+# Login-node command budget (seconds) for slurm_command and the internal probes.
+_CMD_TIMEOUT        = _env_int("HPC_CMD_TIMEOUT", 300)
 
 # --- SSH backend config ---
 _SSH_HOST         = os.getenv("SSH_HOST", "")
@@ -55,6 +82,38 @@ _SSH_USER         = os.getenv("SSH_USER", "")
 _SSH_KEY_PATH     = os.path.expanduser(os.getenv("SSH_KEY_PATH", "/work/ssh/id_rsa"))
 _SSH_KNOWN_HOSTS  = os.getenv("SSH_KNOWN_HOSTS", "")
 _HPC_SCRATCH      = os.getenv("HPC_SCRATCH", "")
+
+# Refuse a filesystem-wide `find` before it reaches the login node: `find /`, `find ~`
+# and `find $HOME` walk millions of inodes, hang the login node, and are exactly what the
+# command timeout otherwise has to kill. Matches `find` at the start of a word followed by
+# a path rooted at /, ~ or $HOME (optionally quoted).
+_FIND_GUARD = re.compile(
+    r"(?:^|(?<=[\s;&|(`{]))find\s+[\"']?(?P<path>(?:/|~|\$HOME\b|\$\{HOME\})[^\s\"';&|)]*)")
+# Depth decides: a shallow root (/, /home, /anvil/scratch/<user>, ~, ~/x) is refused because walking it
+# hangs the login node for the whole command timeout and leaves an orphan; a study-level directory
+# (4+ absolute components, e.g. /anvil/scratch/<user>/<study>, or 2+ components under ~) is allowed.
+_FIND_MIN_DEPTH = 4
+_FIND_MIN_HOME_DEPTH = 2
+_FIND_REFUSAL = (
+    "Refused: `{match}` would walk a filesystem root or your home directory on the login node "
+    "and hang it (path depth {depth} < {need}). Do not locate binaries, cases or data with a "
+    "rooted find: take tool paths from plan.environment.tools (recorded by cfd-site-recon from "
+    "hpc_user_info, `command -v` and `module avail`), and search inside a known study directory "
+    "(`find /anvil/scratch/<user>/<study> ...` or `cd <dir> && find . ...`)."
+)
+
+
+def _refuse_reason(command: str) -> Optional[str]:
+    """Return a human-readable refusal for commands that must never be sent, else None."""
+    for match in _FIND_GUARD.finditer(command):
+        path = match.group("path")
+        home_rooted = path.startswith(("~", "$HOME", "${HOME}"))
+        rest = re.sub(r"^(?:~|\$\{HOME\}|\$HOME)", "", path) if home_rooted else path
+        depth = len([c for c in rest.split("/") if c])
+        need = _FIND_MIN_HOME_DEPTH if home_rooted else _FIND_MIN_DEPTH
+        if depth < need:
+            return _FIND_REFUSAL.format(match=match.group(0).strip(), depth=depth, need=need)
+    return None
 
 def _setup_corporate_ssl() -> None:
     """Merge the corporate CA into the trust store used by httpx/sfapi_client.
@@ -144,12 +203,20 @@ def _ssh_client():
     return cli
 
 
-def _ssh_exec_sync(command: str, timeout: int = 900) -> Tuple[str, str, int]:
+def _ssh_exec_sync(command: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
     # Run under a login shell so the cluster's OpenFOAM env (sourced in .bashrc) is present.
+    # Wrap in coreutils `timeout` so a command that outlives the budget is killed ON the login
+    # node (SIGTERM, then SIGKILL 10 s later) instead of becoming an orphan when paramiko gives
+    # up on the channel. A timed-out command returns rc=124 with whatever output it produced.
+    if timeout is None:
+        timeout = _CMD_TIMEOUT
+    timeout = int(timeout)
     cli = _ssh_client()
     try:
-        full = "bash -lc " + shlex.quote(command)
-        _in, out, err = cli.exec_command(full, timeout=timeout)
+        full = f"timeout --kill-after=10 {timeout} bash -lc " + shlex.quote(command)
+        # The channel budget is slightly longer than the remote one so the remote `timeout`
+        # fires first and reports rc=124 cleanly rather than the channel timing out.
+        _in, out, err = cli.exec_command(full, timeout=timeout + 15)
         so = out.read().decode("utf-8", errors="replace")
         se = err.read().decode("utf-8", errors="replace")
         rc = out.channel.recv_exit_status()
@@ -185,8 +252,8 @@ def _ssh_get_sync(remote_path: str) -> bytes:
         cli.close()
 
 
-async def _ssh_exec(command: str, timeout: int = 900) -> Tuple[str, str, int]:
-    return await asyncio.to_thread(_ssh_exec_sync, command, timeout)
+async def _ssh_exec(command: str, timeout: Optional[int] = None) -> Tuple[str, str, int]:
+    return await asyncio.to_thread(_ssh_exec_sync, command, _CMD_TIMEOUT if timeout is None else timeout)
 
 
 # =========================================================================
@@ -194,6 +261,9 @@ async def _ssh_exec(command: str, timeout: int = 900) -> Tuple[str, str, int]:
 # =========================================================================
 async def _op_run(command: str, system: str) -> Tuple[str, int]:
     """Run a shell command on a login node. Returns (stdout+stderr-merged, return_code)."""
+    reason = _refuse_reason(command)
+    if reason:
+        raise RuntimeError(reason)
     if _BACKEND == "ssh":
         so, se, rc = await _ssh_exec(command)
         merged = so + (("\n" + se) if se.strip() else "")
@@ -251,7 +321,8 @@ async def hpc_user_info(
                 env[k] = v
         scratch = await _op_scratch(system)
         sbatch_note = (
-            f"#SBATCH --account={_DEFAULT_ACCOUNT} #SBATCH --partition={_DEFAULT_PARTITION}"
+            f"#SBATCH --account={_DEFAULT_ACCOUNT}"
+            + (f" #SBATCH --partition={_DEFAULT_PARTITION}" if _DEFAULT_PARTITION else "")
             + (f" #SBATCH --constraint={_DEFAULT_CONSTRAINT}" if _DEFAULT_CONSTRAINT else "")
             + (f" #SBATCH --qos={_DEFAULT_QOS}" if _DEFAULT_QOS else "")
         )
@@ -262,12 +333,14 @@ async def hpc_user_info(
             "user": env.get("USER", ""),
             "scratch": scratch,
             "account": _DEFAULT_ACCOUNT,
-            "partition": _DEFAULT_PARTITION,
+            **({"partition": _DEFAULT_PARTITION} if _DEFAULT_PARTITION else {}),
             **({"constraint": _DEFAULT_CONSTRAINT} if _DEFAULT_CONSTRAINT else {}),
             **({"qos": _DEFAULT_QOS} if _DEFAULT_QOS else {}),
             "slurm_defaults_note": (
-                "Use account/partition"
+                "Use account"
+                + ("/partition" if _DEFAULT_PARTITION else "")
                 + ("/constraint" if _DEFAULT_CONSTRAINT else "")
+                + ("/qos" if _DEFAULT_QOS else "")
                 + " above in every job script's #SBATCH directives. "
                 "Do NOT add directives that are absent from this response. Example: " + sbatch_note
             ),
@@ -469,8 +542,14 @@ async def slurm_command(
 ) -> Dict[str, Any]:
     """Execute a shell command on an HPC login node. Use for Slurm management
     (squeue/scancel/sacct/scontrol/sinfo), reading job output, and OpenFOAM
-    postprocessing. Avoid long-running commands; login-node time is limited.
+    postprocessing. Avoid long-running commands; login-node time is limited and
+    the command is killed after HPC_CMD_TIMEOUT seconds (default 300, rc=124).
+    Filesystem-wide `find /`, `find ~` and `find $HOME` are refused.
     """
+    reason = _refuse_reason(command)
+    if reason:
+        logger.warning("slurm_command refused: %s", command)
+        return {"success": False, "stdout": reason, "return_code": 126, "refused": True}
     try:
         out, rc = await _op_run(command, system)
         return {"success": rc == 0, "stdout": out, "return_code": rc}
@@ -497,8 +576,9 @@ def main():
     _setup_corporate_ssl()
     # env may only be populated after loading secrets — refresh backend globals
     global _BACKEND, _SSH_HOST, _SSH_USER, _SSH_KEY_PATH, _SSH_KNOWN_HOSTS, _HPC_SCRATCH
-    global _DEFAULT_ACCOUNT, _DEFAULT_PARTITION, _DEFAULT_CONSTRAINT, _DEFAULT_QOS
+    global _DEFAULT_ACCOUNT, _DEFAULT_PARTITION, _DEFAULT_CONSTRAINT, _DEFAULT_QOS, _CMD_TIMEOUT
     _BACKEND = os.getenv("HPC_BACKEND", _BACKEND).lower()
+    _CMD_TIMEOUT = _env_int("HPC_CMD_TIMEOUT", _CMD_TIMEOUT)
     _SSH_HOST = os.getenv("SSH_HOST", _SSH_HOST)
     _SSH_USER = os.getenv("SSH_USER", _SSH_USER)
     _SSH_KEY_PATH = os.path.expanduser(os.getenv("SSH_KEY_PATH", _SSH_KEY_PATH))
@@ -508,7 +588,10 @@ def main():
     _DEFAULT_PARTITION = os.getenv("NERSC_PARTITION", _DEFAULT_PARTITION)
     _DEFAULT_CONSTRAINT = os.getenv("NERSC_CONSTRAINT", _DEFAULT_CONSTRAINT)
     _DEFAULT_QOS = os.getenv("NERSC_QOS", _DEFAULT_QOS)
-    logger.info("HPC MCP backend=%s host=%s", _BACKEND, _SSH_HOST or _DEFAULT_SYSTEM)
+    logger.info(
+        "HPC MCP backend=%s host=%s cmd_timeout=%ss partition=%r constraint=%r",
+        _BACKEND, _SSH_HOST or _DEFAULT_SYSTEM, _CMD_TIMEOUT, _DEFAULT_PARTITION, _DEFAULT_CONSTRAINT,
+    )
 
     if args.http:
         mcp.run(transport="http", host="127.0.0.1", port=args.port)

@@ -44,8 +44,8 @@ See `../README.md` for the canonical operating contract. The rules most relevant
   a task into multiple cases on its own.
 - **Tools.** This skill authors a text requirement; it does not run OpenFOAM. Downstream,
   case generation is FoamAgent MCP (`foam_agent_plan`, `foam_agent_input_writer`) and
-  execution is NERSC MCP (`nersc_nersc_write_file`, `nersc_slurm_submit`,
-  `nersc_slurm_status`, `nersc_slurm_command`) — parallel-on-Perlmutter by default.
+  execution is NERSC MCP (`hpc_hpc_write_file`, `hpc_slurm_submit`,
+  `hpc_slurm_status`, `hpc_slurm_command`) — parallel-on-Perlmutter by default.
 - **Report, don't publish.** Return the requirement text plus a short validation summary
   to the cosolver. Do NOT post to GitHub and do NOT auto-invoke the next skill.
 - **Stateless.** No `state.json`, `checkpoints/`, `requirements_done.json`, or

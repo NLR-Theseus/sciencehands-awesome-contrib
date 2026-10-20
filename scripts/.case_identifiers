@@ -1,0 +1,13 @@
+# Identifiers of SPECIFIC past runs. check_skill_loading.py reports any of these on the general skill surface,
+# INSIDE code fences too (unlike the number patterns, a literal run identifier has no innocent reading). The
+# casebook, the examples pack and references/ fixtures are exempt: holding cases is their job.
+# One per line. Add a run's study id, eval ids, Slurm job ids and commit hashes when it is written up.
+pehill_issue208
+morris_06
+quadRecTail
+21023190
+21023317
+21023449
+21023831
+21023947
+0b552fd

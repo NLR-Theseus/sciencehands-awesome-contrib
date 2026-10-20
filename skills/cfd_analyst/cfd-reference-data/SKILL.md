@@ -12,7 +12,7 @@ description: >
   run gate.sh qoicheck, return a cited CSV. If NO trusted source can be fetched or derived, STOP
   (failed / NEEDS_INFO) — NEVER invent numbers or digitize a plot by eye.
 triggers: ["/cfd-reference-data", "reference data", "DNS reference", "LES reference", "compare to reference", "vs DNS", "vs LES", "trusted source", "validation reference", "benchmark data", "Cf reference", "Cp reference", "reynolds stress reference", "velocity profile reference", "tke reference", "force coefficient reference", "reattachment reference", "get the reference"]
-source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands; new for the #56 gap)
+source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands)
 version: 1.0.0
 ---
 # CFD Reference Data (reference-first, citation-honest acquisition)
@@ -30,13 +30,13 @@ reference's Re / geometry / **convention** (normalization + reference velocity +
 `expected_values` give the cited, quoted TARGET values and — critically — **the metric the study actually
 reports**. Use it two ways: (1) normalize the fetched reference to the dossier's stated convention so you compare
 **like-with-like** (the wrong-ruler trap); (2) confirm you are answering the **requested PRIMARY metric**, not
-silently substituting a secondary one — this is the #57 drift, where a reattachment "win" buried a *worse*
+silently substituting a secondary one — this is the drift, where a reattachment "win" buried a *worse*
 Cf-RMSE that the task actually asked for. The dossier does not replace fetching the real machine-readable
 reference (below) — it tells you WHICH reference, in WHICH convention, and WHAT value to expect. If the dossier
 is `unavailable`, proceed with the source ladder as before.
 
 ## The bug this skill exists to kill (read this)
-Issue #56 asked for exactly this comparison (periodic-hill Re=5600 Cf: base SA / k-epsilon / k-omega
+A task asked for exactly this comparison (periodic-hill Re=5600 Cf: base SA / k-epsilon / k-omega
 vs an LES/DNS reference). The run never reached the reference step (it churned and timed out earlier),
 but the reference step had **no home**: reference handling existed only as scattered *negative* rules
 ("never fabricate reference data", "don't draw a fake DNS line" in `../cfd-viz`) with **no positive
@@ -47,7 +47,7 @@ validation plot into a fabrication. This skill replaces "don't fabricate (but no
 **concrete source ladder + login-node fetch + cited normalization**, and a hard **STOP** when none of
 them yield a real machine-readable curve.
 
-## Multi-zone / multi-variable reference files — split by ZONE, pick columns by NAME (the #15/#16 trap)
+## Multi-zone / multi-variable reference files — split by ZONE, pick columns by NAME
 Many trusted references (NASA TMR, ERCOFTAC, CFL3D/FUN3D exports) are **Tecplot** files: a
 `VARIABLES = "col1","col2",…` header followed by one or MORE `ZONE T="<label>"` blocks — **each ZONE is
 a different condition** (angle of attack, x-station, Re). **INSPECT the header FIRST** (grep for
@@ -56,7 +56,7 @@ a different condition** (angle of attack, x-station, Re). **INSPECT the header F
    its LABEL, never by position/order, and **never a whole-file / cross-zone min/max/mean** (that mixes
    conditions into one meaningless number).
 2. **Select the comparison columns by VARIABLE NAME, never by position** — two files for the SAME case
-   can have different column orders/counts (see #16), so a fixed column index silently swaps axes or
+   can have different column orders/counts (see the casebook), so a fixed column index silently swaps axes or
    plots the wrong quantity.
 3. **Record which ZONE label + which named columns you used** in your report and the manifest
    (`reference.zone`, `reference.columns`) so the judge can verify the selection matched the condition.
@@ -81,16 +81,16 @@ See your cfd_analyst operating contract (system prompt); the rules most relevant
   file path on `$SCRATCH`, the normalization formula used, the number of reference points, and the
   provenance/`status`). Never post to GitHub and never auto-invoke `../cfd-viz` / `../cfd-stats`.
 - **Tools = NERSC MCP + FoamAgent MCP only.** Download/normalize happen ON Perlmutter via
-  `nersc_slurm_command` (login-node `curl` — the login node HAS outbound internet) and short staged
-  scripts written with `nersc_nersc_write_file`; pull a small artifact back for inspection with
-  `nersc_nersc_download_file` if needed. **`nersc_nersc_download_file` / `nersc_nersc_upload_file`
+  `slurm_command` (login-node `curl` — the login node HAS outbound internet) and short staged
+  scripts written with `hpc_write_file`; pull a small artifact back for inspection with
+  `hpc_download_file` if needed. **`hpc_download_file` / `hpc_upload_file`
   copy between Perlmutter and the local container — they CANNOT fetch from a URL; NEVER use them to
-  acquire a reference from the internet.** Use `nersc_slurm_command` + `curl`, exactly as
+  acquire a reference from the internet.** Use `slurm_command` + `curl`, exactly as
   `../cfd-initial-mesh` acquires a mesh.
 - **HPC file transfer = the MCP tools ONLY — NEVER hand-roll `scp`/`ssh`/`rsync`.** Moving a file
-  between the HPC and the local container is ALWAYS `nersc_nersc_download_file` / `nersc_nersc_upload_file`.
+  between the HPC and the local container is ALWAYS `hpc_download_file` / `hpc_upload_file`.
   The SSH host/user/key/passphrase live ONLY inside the MCP (from the run's secrets); a hand-rolled
-  `scp user@host:…` **guesses the login and fails** (the #15/#16 retrieval stall). If a transfer "fails
+  `scp user@host:…` **guesses the login and fails** (retrieval stall). If a transfer "fails
   with permission denied", you are shelling out — STOP and call the MCP tool, which already holds the
   right credentials (it is the same backend that submitted the job).
 - **Verify binaries at runtime** (`command -v curl`, `command -v python3`) before promising them;
@@ -134,7 +134,7 @@ definition or normalization, say so (NEEDS_INFO) rather than guess.
 
 | Quantity (symbol) | What it is | Common validation examples | Reference acquisition mode | Normalization (dimensionless form) | Degeneracy signature (what a BAD reference looks like) |
 |---|---|---|---|---|---|
-| **Skin friction Cf** | wall-tangential viscous shear / dynamic pressure | periodic hill, NASA hump, flat plate, backward-facing step (BFS) | **DERIVE — the HARD case.** DNS ships mean fields, not a Cf column → compute `τ_w = ν·∂U_t/∂n` on the **true local wall normal** (§B2). If a wall `wallShearStress`/`Cf` line file IS shipped, use it directly. | `Cf = 2·τ_w,kin/Ubar²` (kinematic, no ρ) | >5% **exact 0.0** faces (vertical-FD collapse on sloped walls — the #71 bug); never changes sign on a known-separated flow |
+| **Skin friction Cf** | wall-tangential viscous shear / dynamic pressure | periodic hill, NASA hump, flat plate, backward-facing step (BFS) | **DERIVE — the HARD case.** DNS ships mean fields, not a Cf column → compute `τ_w = ν·∂U_t/∂n` on the **true local wall normal** (§B2). If a wall `wallShearStress`/`Cf` line file IS shipped, use it directly. | `Cf = 2·τ_w,kin/Ubar²` (kinematic, no ρ) | >5% **exact 0.0** faces (vertical-FD collapse on sloped walls — the bug); never changes sign on a known-separated flow |
 | **Pressure coeff Cp** | (p−p∞)/dynamic pressure on a wall/surface | airfoils, NASA hump, hill, cylinders/bluff bodies | **Direct or easy-derive.** DNS/exp usually tabulate wall Cp or wall p directly; if only mean-p field, read wall p and apply the formula (no gradient → robust). | `Cp = (p−pInf)/(0.5·ρ·Uref²)`; sign = sign(p−pInf) | constant column, all-zero, or wrong datum pInf |
 | **Force/moment coeffs Cd, Cl, Cm** | integrated surface force(/moment) / dyn.pressure·A(·l) | airfoils, cylinders, vehicles, buildings | **Reference:** direct scalar(s) cited from the exp/DNS paper or NASA-TMR table (a handful of numbers, not a curve). **Run value:** extract from the case's `forceCoeffs.dat` with `postprocess_lib.py forces <dir> <coeff>` / `extract_forces` — OF-10 Foundation columns are `Time Cm Cd Cl Cl(f) Cl(r)` (**Cm is col 1, Cd col 2 — parse by header, never by position**). For an **UNSTEADY** run report the **stationary time-average** (`gate.sh stationary`), NOT the last instantaneous value. | `Cd=Fd/(0.5·ρ·U²·A)`, `Cm` adds `·l`; **2D: A includes the span** | wrong sign (dir-vector), missing span factor, Cm-vs-Cd column swap, reporting a last-instant value for an oscillating run, no cited source |
 | **Mean-velocity profile ⟨U⟩** | mean streamwise (and cross) velocity at x-stations | channel, hill, BFS, TBL, jet, mixing layer | **DIRECT — EASY + ROBUST.** DNS ships the mean-U field; sample it at the requested stations. No gradient, no sign trap. | `U/Ubar` or `U/Uinf` or `U+ = U/u_τ`; `y/h` or `y+` | constant/all-zero profile; wrong station x; wrong inner-scale u_τ |
@@ -149,7 +149,7 @@ definition or normalization, say so (NEEDS_INFO) rather than guess.
 
 ## When to Use This Skill
 Use when the delegated task requires a **trusted external reference** to validate a run against:
-- "plot Cf at the lower wall vs an LES/DNS reference from a trusted source" (the #56 task).
+- "plot Cf at the lower wall vs an LES/DNS reference from a trusted source".
 - "compare the reattachment length / Cp / mean-U profile to DNS/experiment".
 - "compute the Cf RMSE of each model vs the DNS table" (acquire + normalize the table; `../cfd-stats`
   / `../cfd-stats` compute the RMSE).
@@ -222,7 +222,7 @@ If `case`, `qoi`, `Re`, or the normalization scale is missing and undeducible �
 run.** Walk the ladder top-down; take the highest-trust source that ships (or lets you derive) the QoI
 as numbers. Record the **real** URL/DOI now — it goes in the report verbatim and is NEVER invented.
 
-### Periodic hill (the #56 case) — Cf / Cp / mean-U vs DNS/LES
+### Periodic hill — Cf / Cp / mean-U vs DNS/LES
 
 1. **para-database — periodic-hill DNS (Re=5600), the PRIMARY for Re=5600.**
    `https://github.com/xiaoh/para-database-for-PIML` → `pehill-5-cases-DNS/case_1p0/` (α=1.0 is the
@@ -239,7 +239,7 @@ as numbers. Record the **real** URL/DOI now — it goes in the report verbatim a
      mean field") with the cited formula — this is a *derivation from real fetched data*, which is
      allowed; **eyeballing a printed Cf plot is NOT.** ⚠️ **The derive MUST use the wall-NORMAL gradient
      along the curved wall (`τ_w = ν · ∂U_t/∂n` on the true local normal `n̂`), NOT a vertical/global-axis
-     `dU/dy` FD — that collapses to ~0 on the sloped hill faces (the #71 DNS bug: 206/512 points exactly
+     `dU/dy` FD — that collapses to ~0 on the sloped hill faces (the DNS bug: 206/512 points exactly
      0.0). Use the SAME declared normalization as the CFD QoI (kinematic; see `cfd-postprocess`'s one-rule),
      and run `gate.sh qoicheck` on the derived reference CSV — a degenerate/all-zero series FAILs.** If
      neither the wall data nor the near-wall mean field can be fetched, this rung FAILS → go to rung 2.
@@ -287,7 +287,7 @@ is **incomplete** and must not be handed downstream.
 # SECTION B — normalize the reference to the run's EXACT non-dimensional QoI (cited formula)
 
 A reference is only comparable if it is the **same quantity on the same axes** as the RANS output. Do
-the normalization on Perlmutter (short `python3` step via a `nersc_nersc_write_file`d script), citing
+the normalization on Perlmutter (short `python3` step via a `hpc_write_file`d script), citing
 the formula in the report. Two paths depending on what rung A returned:
 
 ### B1 — the source already tabulates the QoI (ideal)
@@ -312,7 +312,7 @@ notable such case).
 **The general method (geometry-agnostic — works for ANY wall: BFS floor/step, airfoil surface, hump,
 hill, channel):** `Cf = 2·ν·(dU_t/dn)|wall / Ubar²`, i.e. the **wall-NORMAL** velocity gradient projected
 on the **local wall tangent** — never a global-axis `dU/dy` (that collapses to ~0 wherever the wall is
-inclined: the #83/#87 26%-zeros bug). Three case-specific pieces you MUST adapt per geometry/dataset,
+inclined: the 26%-zeros bug). Three case-specific pieces you MUST adapt per geometry/dataset,
 always by INSPECTING the file first (columns, grid type, where the wall is) — never assume a layout:
 1. **Parse** the field (structured/unstructured, Cartesian/body-fitted, .dat/.vtr/plot3d).
 2. **Locate the wall** (periodic hill: masked→fluid transition; BFS: the step face + floor; airfoil: the
@@ -325,7 +325,7 @@ coverage, 0 exact-zeros, a robust `Cf=0` reattachment crossing, passes `gate.sh 
 validated fixture numbers (points, reattachment, |Cf|max) live in ONE place —
 `cfd-examples/references/periodic_hill.md` — re-verify them at run time; never grade a run against them.
 ⚠️ The derived **Cf MAGNITUDE is stencil-sensitive and may be UNDER-RESOLVED** — a coarse near-wall
-gradient under-estimates it (in #100 the derived DNS Cf came out ~4× too weak): TRUST the
+gradient under-estimates it (in one case the derived DNS Cf came out ~4× too weak): TRUST the
 crossing/reattachment, but treat the derived MAGNITUDE as provisional and test its sensitivity to the
 near-wall point count. For a DIFFERENT case,
 keep the wall-normal PRINCIPLE and the `gate.sh qoicheck` finish, but rewrite steps 1–3 for that
@@ -408,7 +408,7 @@ normalization. `../cfd-viz` overlays it as-is; `../cfd-stats` interpolates for t
 
 ## Procedure (end to end)
 1. **Resolve inputs** (case, QoI, Re, normalization scales) from the task + the run's case dict
-   (`nersc_slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; the
+   (`slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; the
    `meanVelocityForce` `Ubar`; `h` from the geometry). Missing + undeducible → **NEEDS_INFO**.
 2. **Pick the rung** (Section A) that MATCHES Re + geometry + QoI; record the URL/DOI verbatim.
 3. **Fetch on the login node** (`command -v curl` first; login node has internet — mirror
@@ -424,7 +424,7 @@ normalization. `../cfd-viz` overlays it as-is; `../cfd-stats` interpolates for t
    ```
    **VERIFY it landed** (`ls -l`, non-empty) before anything else. If the fetch genuinely fails
    (`ls` shows nothing), drop to the next rung; if ALL rungs fail, **STOP** (`reference_acquire_failed.json`).
-4. **Normalize** (Section B) with a short `nersc_nersc_write_file`d `python3` script → a cited
+4. **Normalize** (Section B) with a short `hpc_write_file`d `python3` script → a cited
    `$D/reference_<qoi>.csv` (e.g. `x_over_h,Cf`). Cite the source file + formula in a header comment.
 5. **Sanity-check** (B3); flag anything odd honestly (never adjust the numbers).
 6. **Report** (below) and hand the CSV path back — do NOT plot, do NOT compute the RMSE, do NOT chain.
@@ -450,7 +450,7 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
 - **Acquire machine-readable → derive from machine-readable → else FAIL.** A reference you cannot fetch
   as a real file, or derive from a real fetched DNS/LES field with a cited formula, is a **FAIL**. There
   is **no** admissible "digitize the plot by eye", "read the value off the figure", or "hard-code a
-  plausible array" path — those are fabrication, full stop (this is the #56 gap).
+  plausible array" path — those are fabrication, full stop (this is the gap).
 - **Never invent data / sources / citations.** The URL/DOI + author/year is fetched and cited verbatim.
   Never fabricate a reference value, a citation, a DOI, or a point that is not in (or derived from) the
   real fetched file. If it can't be obtained, write `reference_acquire_failed.json` — never a fake number.
@@ -460,7 +460,7 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
   — never silently relabel it.
 - **Same quantity, same axes.** Normalize with the run's OWN `Ubar`/`rho`/`h` and the cited formula
   `Cf = tau_w/(0.5*rho*Ubar^2)`; an axis or `U_ref` mismatch is a silent error — check it, don't hide it.
-- **Login-node curl only for fetching; `nersc_nersc_download_file`/`upload_file` CANNOT fetch a URL.**
+- **Login-node curl only for fetching; `hpc_download_file`/`upload_file` CANNOT fetch a URL.**
   Verify `command -v curl`/`python3` at runtime; redirect the benign cray-mpich reload notice.
 - **Never edit files outside `$SCRATCH/reference/...`**, never hand-write a NERSC path with local
   `file_editor`/`terminal`, never touch the case's `polyMesh` or fields — this skill only writes the
@@ -470,7 +470,7 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
 
 ## Stateless re-entry
 If a Slurm/login step was involved, return any `job_id` and support "collect the reference for job
-`<id>`": re-attach via `nersc_slurm_command` (re-`ls` the `$SCRATCH/reference/...` dir, re-read the
+`<id>`": re-attach via `slurm_command` (re-`ls` the `$SCRATCH/reference/...` dir, re-read the
 CSV), then produce the report. Continuity is the fetched CSV path + the GitHub issue — never an on-disk
 `state.json`/checkpoint.
 

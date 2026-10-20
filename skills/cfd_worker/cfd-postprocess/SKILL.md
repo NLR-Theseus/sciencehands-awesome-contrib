@@ -12,7 +12,7 @@ description: >
   into a signed Cf(x), locates separation/reattachment as Cf=0 crossings, and hands cfd-stats a
   clean CSV. The cosolver delegates this when a task needs Cf/Cp/y+/forces extracted or plotted.
 triggers: ["/cfd-postprocess", "extract cf", "skin friction", "pressure coefficient", "cp plot", "cf plot", "wall shear stress", "y+", "yplus", "force coefficients", "cd cl", "reattachment", "separation point", "wall quantity", "postprocess"]
-source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands; new for the #71 post-processing gap)
+source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands; new for the post-processing gap)
 version: 1.0.0
 ---
 
@@ -20,7 +20,7 @@ version: 1.0.0
 
 ## The bug this skill exists to kill (read this)
 
-Issue #71 produced a *complete, confident, and WRONG* Cf plot: all three RANS curves put their
+produced a *complete, confident, and WRONG* Cf plot: all three RANS curves put their
 **strongest NEGATIVE Cf on the windward hill face**, where attached accelerating flow demands the
 **strongest POSITIVE** Cf. Two compounding errors, one class — **geometry-blind wall-shear extraction**:
 
@@ -35,28 +35,28 @@ Both are invisible on a flat, x-aligned wall and only bite on curved/inclined wa
 they survived to a published plot. This skill makes the extraction **frame-correct and sign-correct
 by construction**, and generalizes the discipline to Cp, y+, forces, and beyond.
 
-## The #114 bug: NEVER author the extraction — ALWAYS call the tested lib (read this too)
+## The bug: NEVER author the extraction — ALWAYS call the tested lib (read this too)
 
-Issue #114 shipped a **garbage sawtooth Cf plot** (the RANS curves were a growing zigzag; the DNS was
+shipped a **garbage sawtooth Cf plot** (the RANS curves were a growing zigzag; the DNS was
 smooth) with confabulated, unstable reattachments. Root cause: an agent **bypassed `postprocess_lib`
 and wrote its own `extract_cf.py`** that (a) read `wallShearStress`'s **`internalField`** — which is
 ~0/uniform, because wall shear lives on the **BOUNDARY**, not the interior — and (b) hand-rolled the
 polyMesh face parse, collapsing ~55% of the points to `x=0`. Result: a checkerboard profile that passed
 every OTHER gate (non-degenerate, both signs, magnitude OK) yet was physically meaningless. Verified
 fix: reading the wall **boundary** field with the same tangent projection gave smooth profiles and real
-reattachments (DNS 4.47, k-ε 6.57, SA 7.29, k-ω 7.68 — all over-predicting the bubble, as RANS should).
+reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts is a finding, not an expectation).
 
 **The rules (both mechanical now):**
 1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv]` —
    it reads columns by header, applies the tangent + into-domain sign flip, and sorts by x. If you find
    yourself parsing `polyMesh/faces`/`points` or reading `internalField` by hand, **STOP** — that is the
-   #114 bug.
+   That bug.
 2. **Sample the wall PATCH, not the interior.** The `wall.xy` you feed it must come from a `sampledSurface`
    of **`type patch; patches (bottomWall); interpolate false;`** on `wallShearStress` — patch/boundary
    values, never an interpolated internal-field sample (that also gives a constant/garbage Cf).
 3. **`gate.sh qoicheck` now has a SMOOTHNESS net** (`QOISMOOTH`): a Cf with >30% of points as local extrema
    FAILs as a sawtooth/broken-extraction. A physical wall Cf reverses only a few times. This catches the
-   #114 class mechanically — do not try to "smooth past" it; fix the extraction to use the wall patch.
+   That class mechanically — do not try to "smooth past" it; fix the extraction to use the wall patch.
 
 ## Operating rules (cfd_worker)
 
@@ -66,7 +66,7 @@ reattachments (DNS 4.47, k-ε 6.57, SA 7.29, k-ω 7.68 — all over-predicting t
   used, separation/reattachment if asked, self-check verdict) to the cosolver. Do NOT post to
   GitHub, do NOT auto-chain into cfd-viz/cfd-stats — the cosolver orchestrates.
 - **Run where the data is.** All extraction runs on Perlmutter via the NERSC MCP
-  (`nersc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
+  (`hpc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
   Never hand-write NERSC files with local `file_editor`/`terminal`.
 - **Never invent data.** Cite the real field path. If a field/patch is missing or degenerate, say so
   (status failed) — never a fabricated number. A wrong-but-well-formed number is the failure mode
@@ -170,7 +170,7 @@ Its streamwise component is **negative for attached forward flow**. For each sam
 **Diagnose by LOCATION (the honesty check):** Cf<0 *only* inside recirculation = **physical** (keep
 it — it marks separation & reattachment). Cf<0 *everywhere including clearly attached flow* =
 **convention artifact** → you projected on −flowDir or dropped the leading minus; fix it. **Never
-`mag()`** — it destroys the sign and the separation/reattachment information.
+`mag`** — it destroys the sign and the separation/reattachment information.
 
 **Derived metrics:** separation `x_sep` = first `+→−` crossing; reattachment `x_reatt` = the `−→+`
 crossing that ends the main bubble (interpolate the zero between bracketing faces; ignore tiny
@@ -245,7 +245,7 @@ forceCoeffs1
   explicitly; `K = ΔP/(0.5·ρ·V_ref²)` with stated `V_ref`.
 - **Wall heat flux q_w / Nusselt Nu** (thermal only): `wallHeatFlux` FO. **SECOND genuine hidden
   sign — undocumented AND version-dependent** (the convention CHANGED at the OF-9 refactor;
-  current org-v12/ESI `-q()` ⇒ **positive = into the wall**). **Verify the sign from the release's
+  current org-v12/ESI `-q` ⇒ **positive = into the wall**). **Verify the sign from the release's
   `wallHeatFlux.C` or a known hot/cold case; subtract `qr` consistently.** `Nu = |q_w|·L/(k·(T_w−T_ref))`.
   **Gate on solver type**: incompressible solvers have no thermophysical model → the stock FO is
   invalid (needs ρ0/Cp0/Pr/Prt or a purpose-built utility).
@@ -262,7 +262,7 @@ cosolver) and hold for any QoI/geometry:
 
 1. **Non-degenerate.** Not all-zero, not constant, no NaN/inf; row count ≈ wall face count; x spans
    the full patch. A silent all-zero/constant wall series = wrong patch / wrong time / FO didn't run
-   = **FAIL**, not a datum. (This alone would have caught #71's 206/512 all-zero DNS derivation.)
+   = **FAIL**, not a datum. (This alone would have caught 's 206/512 all-zero DNS derivation.)
 2. **Declared-sign present & applied.** The CSV header states the OF convention, the analysis
    convention, and the reconciliation step used; a signed QoI on a case *known a priori to separate*
    that never changes sign is a smell — inspect.
@@ -292,7 +292,7 @@ keywords/output were confirmed by a Perlmutter run before this skill was trusted
 ## Anti-patterns (do NOT do these)
 
 - Read the sign off `wallShearStress_x` (or any single global component) on a non-flat wall.
-- Drop the **leading minus** in `tau_t = −(w·t̂)` (⇒ attached reads negative — the #71 bug).
+- Drop the **leading minus** in `tau_t = −(w·t̂)` (⇒ attached reads negative — the bug).
 - `mag(wallShearStress)` "to avoid the sign problem" (destroys separation/reattachment).
 - `surfaceFormat csv` for a `surfaces` FO (OF-10: use `raw`); a `patch`-typed wall (silently skipped).
 - Bare `postProcess -func wallShearStress`/`yPlus` (fails — needs `<solver> -postProcess`).

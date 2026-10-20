@@ -66,10 +66,43 @@ for k, used in spent.items():
     cap = budget.get(k)
     if cap is not None and num(used) and num(cap) and used > cap:
         fails.append(f"budget exceeded: {k} {used} > cap {cap}")
+# A declared gradient must have been VERIFIED. Keyed on the card's own `gradients` field, so a
+# derivative-free run is asked for nothing. A wrong adjoint does not crash — it converges cleanly
+# to the wrong place, which is why this is presence-required rather than advisory.
+grad = str(card.get("gradients") or "none").strip().lower()
+if grad not in ("none", "", "null"):
+    meth = m.get("method")
+    gc = (meth.get("gradient_check") if isinstance(meth, dict) else None) or m.get("gradient_check")
+    if not has(gc):
+        fails.append(f"problem_card.gradients='{grad}' but no gradient_check recorded (opt-method-select 3b) — run the finite-difference/Taylor sweep, or record {{\"status\":\"not_applicable\",\"reason\":...}}")
+
 if not has(m.get("current_state")):
     warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
 if not has(m.get("stop_reason")):
     warns.append("no stop_reason recorded — which rule actually ended the search?")
+
+# 1b) OBJECTIVE construction, when the objective is built from more than one quantity. Structure only:
+# an unnormalized sum of quantities in different units optimizes whichever has the largest numbers, and
+# it does so with a clean trace and a convergent search. Single-quantity objectives are asked nothing.
+obj = as_dict(m.get("objective"), "objective")
+qs = obj.get("quantities") if isinstance(obj.get("quantities"), list) else None
+if qs and len(qs) > 1:
+    for q in qs:
+        if not isinstance(q, dict):
+            fails.append("objective.quantities entries must be named blocks, not bare values")
+            continue
+        nm = q.get("name") or "<unnamed>"
+        if not has(q.get("name")):
+            fails.append("an objective.quantities entry has no name")
+        nz = q.get("normalization")
+        if not has(nz):
+            fails.append(f"objective quantity '{nm}' has no declared normalization (opt-objective-design 3) — summed raw, the largest-magnitude quantity is the only one being fitted")
+        elif not isinstance(nz, dict):
+            fails.append(f"objective quantity '{nm}' normalization must be a block with {{kind, value, source}} (opt-objective-design 10), not a bare value")
+        elif not has(nz.get("source")):
+            fails.append(f"objective quantity '{nm}' normalization has no source — a scale chosen silently is an undeclared weighting")
+    if not has(obj.get("failure_policy")):
+        fails.append("multi-quantity objective with no failure_policy (opt-objective-design 7) — what a failed unit contributes to the aggregate must be stated, or the aggregate is partly meaningless")
 
 # 2) the trace exists on disk (provenance for every objective value).
 tp = m.get("trace_path")
@@ -186,7 +219,7 @@ else:
     elif has(params) and not isinstance(params, dict):
         warns.append("chosen.params is not a name->value mapping — bounds self-consistency cannot be checked")
     if not has(chosen.get("robustness")):
-        warns.append("no robustness block (opt-robustness) — without the repeat spread, a claimed improvement may be noise")
+        fails.append("no robustness block (opt-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     else:
         rb = chosen.get("robustness")
         if isinstance(rb, dict):
@@ -233,6 +266,44 @@ else:
     else:
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
 
+# --- SKILLREAD / OVERLAYPROV: the study-record rows the CFD gate also runs (gate-cfd.sh _provenance_rows, plancheck);
+# same rules there; this block is byte-identical in gate-ml.sh and gate-opt.sh (tests/test_offline_suites.py checks it).
+# Declared -> OPENED: each skill in skills_required must appear in skills_read.json
+# next to this manifest (written by campaign_lib.py record_skill_read). `role:name` must be opened by THAT reader, a
+# bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _obj(x): return x if isinstance(x, dict) else {}
+_sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
+if not isinstance(_sqr, list):
+    fails.append("SKILLREAD: skills_required must be a list of `role:name` or `name` entries"); _sqr = []
+_sqr = [str(x) for x in _sqr]
+_srp = os.path.join(_base, "skills_read.json"); _srd = None
+if os.path.isfile(_srp):
+    try: _srd = json.load(open(_srp))
+    except Exception: _srd = "INVALID"
+if not _sqr:
+    warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
+elif _srd is None:
+    fails.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, never injected")
+elif not isinstance(_srd, dict):
+    fails.append("SKILLREAD: skills_read.json is not valid JSON")
+else:
+    _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
+    _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
+    _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
+    if _unread:
+        fails.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]))
+_ovp = os.path.join(_base, "provenance", "overlay.json")
+if not os.path.isfile(_ovp):
+    warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
+else:
+    try:
+        _ov = json.load(open(_ovp)); _of = _obj(_ov).get("files")
+        if not (isinstance(_of, dict) and _of and _obj(_ov).get("variation_id")):
+            fails.append("OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes")
+    except Exception as e:
+        fails.append(f"OVERLAYPROV: provenance/overlay.json not valid JSON: {e}")
+
 verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "opt_verdict.json")
 try:
@@ -273,6 +344,7 @@ selftest() {
            "constraints":["bounds"],"validation":{"aposteriori":"not_applicable"}},
  "chosen":{"params":{"a":$4},"constraints":{"bounds":"within, none active"},
            "held_out":{"conditions":"c3","objective":0.25,"eval_log":"$d/e2.log"},
+           "robustness":{"repeats":{"n":3,"objective_spread":0.004,"spread_sources":"noise"}},
            "aposteriori":{"status":"not_applicable"}}}
 JSON
   }
@@ -293,6 +365,50 @@ JSON
   _mk "$d/e.json" "objective_plateau" 0.01 2.0
   if optcheck "$d/e.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a best value absent from the trace was allowed to PASS"; rc=1; fi
 
+  # (4b) a DECLARED gradient with no verification -> must FAIL
+  python3 - "$d/b.json" "$d/g1.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["problem_card"]={"gradients":"adjoint"}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if optcheck "$d/g1.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a declared adjoint with no gradient_check was allowed to PASS"; rc=1; fi
+
+  # (4c) same manifest with the check recorded -> must PASS (and gradients:none must stay unburdened)
+  python3 - "$d/b.json" "$d/g2.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["problem_card"]={"gradients":"adjoint"}
+m["method"]={"name":"L-BFGS-B","library":"scipy","gradient_check":
+             {"points":3,"directions":["coord","random"],"min_rel_error":2e-7,"observed_rate":1.98}}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  optcheck "$d/g2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a verified gradient manifest did not PASS"; rc=1; }
+
+  # (4d) multi-quantity objective with an un-normalized quantity -> must FAIL
+  python3 - "$d/b.json" "$d/o1.json" "$d/o2.json" <<'PYX'
+import json,sys,copy
+m=json.load(open(sys.argv[1]))
+bad=copy.deepcopy(m); bad["objective"]={"quantities":[
+  {"name":"pressure","normalization":{"kind":"rms","value":12.0,"source":"ref:dataset"}},
+  {"name":"velocity"}], "failure_policy":{"mode":"exclude"}}
+json.dump(bad,open(sys.argv[2],"w"))
+good=copy.deepcopy(bad)
+good["objective"]["quantities"][1]["normalization"]={"kind":"uncertainty","value":0.3,"source":"ref:dataset"}
+json.dump(good,open(sys.argv[3],"w"))
+PYX
+  if optcheck "$d/o1.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an un-normalized quantity in a multi-quantity objective was allowed to PASS"; rc=1; fi
+
+  # (4e) the same objective with every quantity normalized and sourced -> must PASS
+  optcheck "$d/o2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a fully declared multi-quantity objective did not PASS"; rc=1; }
+
+  # (4f) a bare-string normalization (no {kind,value,source} block) -> must FAIL
+  python3 - "$d/o2.json" "$d/o5.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["objective"]["quantities"][1]["normalization"]="rms"
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if optcheck "$d/o5.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a bare-string normalization was allowed to PASS"; rc=1; fi
+
   # (5) chosen value outside its own declared bounds -> must FAIL
   _mk "$d/f.json" "objective_plateau" 0.2 9.0
   if optcheck "$d/f.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an out-of-bounds chosen value was allowed to PASS"; rc=1; fi
@@ -305,8 +421,30 @@ m=json.load(open(sys.argv[1])); m["problem_card"]={"objectives":2}; json.dump(m,
 PYX
   if optcheck "$d/g.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: multiple objectives with no declared trade-off were allowed to PASS"; rc=1; fi
 
+  # (12) STUDY-RECORD rows shared with the CFD gate. Each FAIL case must fail ON ITS ROW: a crash or an unrelated
+  # FAIL also exits nonzero, and a test that accepts any nonzero exit passes for the wrong reason.
+  _fails_with() { # _fails_with <manifest> <needle> <what>
+    local o; if o="$(optcheck "$1" 2>&1)"; then echo "SELFTEST FAIL: $3 was allowed to PASS"; rc=1
+    elif ! printf '%s\n' "$o" | grep -qF -- "$2"; then echo "SELFTEST FAIL: $3 failed, but not on '$2'"; rc=1; fi
+  }
+  mkdir -p "$d/sr/provenance"
+  python3 - "$d/b.json" "$d/sr/m.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["skills_required"]=["parameter_tuning_agent:opt-search-loop"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _fails_with "$d/sr/m.json" "SKILLREAD: 1 skill(s) declared but no skills_read.json" "a declared skill with no read record"
+  printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"optimizer","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  _fails_with "$d/sr/m.json" "opened only by: optimizer" "a skill opened only under a misspelled role"
+  printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"parameter_tuning_agent","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a declared skill opened by its own role did not PASS"; rc=1; }
+  echo '{}' > "$d/sr/provenance/overlay.json"
+  _fails_with "$d/sr/m.json" "OVERLAYPROV: provenance/overlay.json lacks" "an overlay record with no hashes"
+  echo '{"variation_id":"V","files":{"a.j2":"0"}}' > "$d/sr/provenance/overlay.json"
+  optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a complete overlay record did not PASS"; rc=1; }
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 6 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 16 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

@@ -11,12 +11,15 @@ description: >
   network, and a single hopeful draft where the model itself is the research question. Domain-agnostic;
   reads only the domain contract.
 triggers: ["/ml-problem-triage", "what kind of problem", "how much search", "implementation or discovery", "size the effort", "search budget", "problem card", "is this a surrogate", "should I search"]
-version: 1.0.0
+version: 1.2.0
 ---
 # ml-problem-triage — decide what the problem IS, then how much effort it is worth
 
 Two orthogonal questions, answered BEFORE any code, both recorded in `ml_manifest.json.problem_card`.
 Getting either wrong is expensive in opposite directions.
+
+**The split, the fit and the metric are library calls** (skill `cfd-ml-lib`, see `ml-train-loop`): triage decides
+WHAT to build; the library builds it.
 
 ## A — What KIND of problem is this? (sets the METHOD CLASS)
 Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name exactly one primary class:
@@ -25,9 +28,9 @@ Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name 
 |---|---|---|
 | **prediction** | map given inputs → a target, plentiful labelled examples | standard supervised ladder; split discipline dominates |
 | **corrective term** | a baseline model exists and is wrong; learn its *correction* | learn the residual, not the total; the baseline is the floor to beat, and the correction must stay small vs the baseline |
-| **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | sparse/symbolic/dictionary methods first; interpretability and parsimony are part of the deliverable |
-| **surrogate / emulator** | replace an expensive computation by a fast approximation | accuracy must be reported *per application domain*; the cost saving is a deliverable number |
-| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all (this may be an `optimizer` job; see §D) |
+| **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | `ml-structure-discovery` — the candidate library IS the hypothesis space, the sparsity path is a Pareto curve not one CV pick, a term counts only if it survives resampling, and the equation is validated by USING it, never by its fit |
+| **surrogate / emulator** | replace an expensive computation by a fast approximation | you DESIGN the training set (`ml-data-discipline` §1b) rather than receive it; accuracy is reported *per application region* and the speedup is a deliverable number with its build cost amortized (`ml-results-package` §4b) |
+| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all, using the budget-tiered ladder in `opt-problem-triage` §C (one-at-a-time → Morris/Sobol → Jacobian rank + profile likelihood); the deliverable is a confidence region, not a point. Often an `optimizer` job; see §D |
 | **classification / detection** | discrete label or event | class balance, decision threshold and cost asymmetry are part of the spec, not afterthoughts |
 | **generative / sampling** | produce samples matching a distribution | needs a distributional metric plus a validity check per sample |
 Mixed problems: name the primary class and record the secondary. Do not silently average them.
@@ -81,3 +84,28 @@ problem_card: { class, secondary_class|null, unknown: "<what is actually unknown
 Announce the card in your first report and proceed — it is an FYI, not a permission request. If the task
 text is genuinely ambiguous between two tiers whose costs differ by an order of magnitude, pick the
 CHEAPER one, say why, and note that escalation stays available.
+
+## F — CONSULT: when another identity owns the task (the CFD lead on a CFD+ML task)
+You SHAPE someone else's modelling work; you run nothing (no solver, no cluster). The CFD agent owns the solves;
+you own the model FORM and how it is learned and validated. Ask FIRST whether the model goes INSIDE the solver
+(then the deployment contract and the a-posteriori plan are the load-bearing parts; an a-priori-only result is a
+partial deliverable) or stays OUTSIDE it (a surrogate or analysis model: the held-out metric is the claim, and a
+surrogate's speedup is EARNED — build cost amortised, break-even call count stated).
+
+1. **Read the request file** whose PATH the coadvisor relays (`handoffs/h-NNN.request.json` on the requester's
+   study; you work on your OWN tracking issue). **Measured inputs are mandatory:** `inputs.baseline` (QoI per
+   fidelity, solve time, `cores_per_case`), the dataset inventory (cases, fields, fidelity), the candidate
+   held-out case ids, `target`, the manifest path. Anything missing, or a request sent before
+   `phases/baseline_result.json` exists: answer `{"status": "NEEDS_INFO", "missing": [...]}` naming EVERY missing
+   field — never a contract built on guessed data.
+2. **Write `contracts/model.contract.json` with `ml_lib.write_model_contract(...)`** (skill `cfd-ml-lib`; §6 of
+   the study-record spec): `features` (each computable at the point of use IN THE SOLVER — a feature the solver
+   cannot evaluate makes the model undeployable), `targets`, `train_test_split` naming the held-out cases BY ID
+   (split by flow, never by cell), `model_form` with the strong simple baseline it must beat, `training`,
+   `deployment` (inputs, outputs, units, any back-transform, realizability constraints), `aposteriori` (which
+   held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
+   scripts or a coupling driver: the cfd_worker runs MODEL_TRAIN and APOSTERIORI through `ml_lib` against it.
+3. **Run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no contract mode).
+4. **Write the response** with `campaign_lib.py handoff-response` (it stamps the time): `{"status": "answered",
+   "contract": "<path>", "pr": "<your PR>"}`, and commit contract and response on your branch. You have no cluster
+   access: the lead fetches both from your pull request into its study. Say plainly that you ran nothing.

@@ -6,11 +6,13 @@ description: >
   missingness, duplicates, provenance), choosing the split along the real unit of independence
   (group/entity, time, condition, spatial block — not random rows), LOCKING the test partition, fitting
   every transform inside the fold, and the eight leakage modes that make scientific ML results
-  irreproducible. Ships two cheap controls that catch most of them in minutes: a trivial baseline that
-  every model must beat, and a shuffled-target control that must collapse to chance. Records a data card
-  in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
-triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline"]
-version: 1.1.0
+  irreproducible. Ships three cheap controls that catch most of them in minutes: a trivial baseline that
+  every model must beat, a shuffled-target control that must collapse to chance, and adversarial validation
+  that measures how far the held-out partition is shifted from the training one. Records a data card
+  in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence
+  units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
+version: 1.5.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
 
@@ -29,6 +31,52 @@ length distribution, encoding, truncation policy, duplicated documents; for sign
 alignment, baseline drift. Also estimate **label noise** by hand-checking a small random sample: an accuracy
 ceiling set by wrong labels is not a modelling problem, and finding it early saves the whole budget. Compare ranges against
 the contract's `data_domains` — if the file does not cover the stated application domain, say so NOW.
+**If the data arrives already prepared by another agent or another step, read its data card FIRST and
+inventory AGAINST it** rather than re-deriving from scratch: what was joined, what was imputed or dropped,
+what units were converted, what rows were filtered out and why. Record these as `upstream_transforms` in
+your own data card. This matters twice over: a transform already applied upstream must not be applied again
+inside the fold, and an upstream transform you do not know about is indistinguishable from leakage — a
+filter applied to the pooled data before you ever saw it leaks just as effectively as one you fit yourself.
+If prepared data arrives with no card, inventory it as raw and record that the provenance of its
+preparation is unknown.
+
+**READINESS IS AN ASSERTION, NOT AN OBSERVATION — check it before the first fit.** Every feature the
+contract names exists; units reconcile with the contract; the row/unit count matches what the contract
+declared; no records failed to parse; the identifier/grouping column is present and non-degenerate. Any
+mismatch STOPS and is reported with the specific gap — you cannot model data you have not established you
+have. A silently truncated join, a merge that dropped half the units, or a column that arrived empty all
+produce a model that trains cleanly and means nothing.
+
+## 1b — When you GENERATE the data (surrogate / emulator tasks)
+If the training set does not exist yet and you are choosing where to sample — building an emulator for an
+expensive computation, or any task where a query is a run rather than a record — the leakage machinery below
+mostly does not apply, and a different failure takes its place: **coverage**. Nothing warns you about a
+region you never sampled; the model simply interpolates confidently through it.
+
+- **Design the inputs, do not sweep them.** A full-factorial grid spends its budget on corners and gives poor
+  coverage per point in more than two or three dimensions; a one-variable-at-a-time sweep explores a cross
+  and sees no interaction at all. Use a **space-filling design** — Latin hypercube or low-discrepancy — over
+  the input domain, in the transformed space where each variable is natural. This is the same design the
+  optimizer uses before an adaptive method (`opt-method-select` §2).
+- **Cover the APPLICATION domain, not the convenient one.** The design's bounds are a commitment: everything
+  outside them is extrapolation for the life of the surrogate, and a surrogate extrapolates silently and
+  smoothly. Record the sampled box, and record it again in the model card.
+- **Refine adaptively where it is worth it.** After a first batch, add points where the error or the
+  predictive variance is largest, or near a boundary the model must resolve, rather than uniformly. Record
+  each batch separately — the design is then a sequence, and the sequence is provenance.
+- **The held-out set is drawn, not split off.** Take fresh samples from the same design distribution rather
+  than holding back points from the training batch: a held-out subset of a space-filling design sits in the
+  gaps of its own training set and flatters the model. Where a sequential design was used, held-out points
+  must not have been chosen by the refinement criterion, which would select exactly the easy regions.
+- **The generator is part of the provenance.** Record the code version, settings, tolerances and seeds of
+  whatever produced each sample. A surrogate is only as trustworthy as the runs beneath it, and a solver
+  setting changed mid-campaign makes the dataset inhomogeneous in a way no metric reveals.
+- **Deterministic does not mean exact.** Simulation output carries discretization and tolerance error. When
+  it is comparable to the surrogate error you are chasing, it is the floor on what the surrogate can mean.
+
+Record `generated_data: {design, bounds, batches: [{n, criterion, run_log}], generator: {code, version,
+settings, seeds}, heldout: {drawn_how, n}, generator_error_floor}`. The split fields below then describe the
+held-out DRAW rather than a partition.
 
 ## 2 — SPLIT along the real unit of independence
 Ask: *what varies independently in this science?* Split on THAT — which is sometimes the row itself.
@@ -115,7 +163,8 @@ Scaling, centring, imputation, outlier removal, feature selection, dimensionalit
 re-balancing, target transforms, tokenizer/vocabulary construction, and any threshold chosen from data
 must be fit on the TRAINING fold only and applied to validation/test. Fitting them on the pooled data is
 the most frequent single leak, and it silently improves every number downstream. Use a pipeline object so
-this cannot be forgotten between nodes.
+this cannot be forgotten between nodes. This section fixes WHERE a transform is fitted; WHICH transform
+to use, and the target-transform bias that survives a perfect split, are `ml-feature-representation`.
 
 ## 5 — The eight leakage modes (check each, record the verdict)
 1. **No genuine test set** — the reported score comes from data the model saw.
@@ -137,14 +186,28 @@ this cannot be forgotten between nodes.
 Record `leakage_checks` as one entry per mode: `pass | fail+fix | not_applicable+reason`. "Not assessed" is
 an admissible entry only with a stated reason; it is never left blank.
 
-## 6 — Two cheap controls that catch most of §5 (run them; they cost minutes)
+## 6 — Three cheap controls that catch most of §5 (run them; they cost minutes)
 - **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
   / the existing physical or empirical model). Report it beside every model score, always. A model that does
   not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
 - **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the
   split structure**. It must collapse to chance. If it does not, the pipeline is reading the answer from
   somewhere — find the leak before trusting anything else.
-Both go in the manifest with their run logs. They are the ML analogue of a known-answer test.
+- **Adversarial validation** (run it whenever the partitions are supposed to differ — split by group, time,
+  site, subject, campaign, or any held-out regime). Label train rows 0 and held-out rows 1, fit a cheap
+  classifier on the FEATURES ONLY, and score it by cross-validation. Interpret the AUC, do not threshold it:
+  - **≈0.5** — the partitions are exchangeable. Expect held-out performance close to validation.
+  - **clearly above chance** — there is a real distribution shift between them. That is not automatically a
+    defect: a deliberate group/time/regime split *should* be separable, and the AUC is then telling you the
+    size of the extrapolation your deliverable number is claimed under. Say so in the report, and expect the
+    held-out score to be worse than validation.
+  - **≈1.0 with one or two features carrying it** — usually an artefact, not physics: an id, a file order, a
+    batch or acquisition marker, a column that encodes the partition. Inspect the classifier's top features
+    and remove the marker before trusting any score.
+  The cost is a few minutes, it needs no labels, and it converts "I hope the split generalizes" into a
+  measured statement. Record `adversarial_validation: {auc, top_features, run_log}` — or
+  `{"status":"not_applicable","reason":...}` when the split is a plain random one and no shift is claimed.
+All three go in the manifest with their run logs. They are the ML analogue of a known-answer test.
 
 ## 7 — Determinism and provenance
 Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
@@ -162,7 +225,11 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
                  selection_split: "<the partition the SEARCH selects on, e.g. val>",
                  deliverable_split: "<the partition the DELIVERABLE is claimed on — must differ>" },
         transforms: ["<fit inside fold>"], leakage_checks: {<mode>: "<verdict>"},
-        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log}},
+        upstream_transforms: ["<applied before you received the data; null if raw>"],
+        readiness: {features_present: true|false, units_reconciled: true|false,
+                    unit_count_matches_contract: true|false, parse_failures: <n>},
+        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log},
+                   adversarial_validation: {auc, top_features, run_log} | {status:"not_applicable", reason}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }
 ```

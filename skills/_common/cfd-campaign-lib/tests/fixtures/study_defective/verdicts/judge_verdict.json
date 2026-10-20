@@ -1,0 +1,18 @@
+{
+  "blockers": [],
+  "caveats": [],
+  "checks_run": [
+    "refcheck",
+    "plot_viewed"
+  ],
+  "produced_at": "2026-10-03T06:32:00Z",
+  "producer": "CFDScientistAgent",
+  "producer_kind": "cosolver",
+  "role": "judge",
+  "schema": 1,
+  "subject": {
+    "commit": "0b552fd",
+    "manifest_sha256": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+  },
+  "verdict": "PASS"
+}

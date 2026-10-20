@@ -4,7 +4,7 @@ description: >
   The plan_verifier's spine: in ONE bounded pass, independently verify a task's PLAN before any compute is
   spent, and emit a machine-readable verdict. Domain-agnostic (ML / optimization / CFD / any combination): the
   method knowledge is DATA the verifier grounds from the canonical source into a method_contract; the checks are
-  universal. Runs AFTER cfd_literature + cfd_architect (and before the domain workers). Three checks — GROUNDING
+  universal. Runs AFTER the literature review + cfd_architect (and before the domain workers). Three checks — GROUNDING
   (is the cited source real and does the dossier capture the method's DEFINING form + hard constraints),
   FIDELITY (does the plan build that method or a look-alike), COHERENCE (validity-based acceptance? derisk the
   unknown first?). Output: plan_verdict.json (PASS | REVISE | BLOCK + required_fixes). NOT a planner, NOT an
@@ -25,7 +25,7 @@ architect's lane; you list the required fix and hand it back.
 **Knowledge is DATA you ground; verification is what you do.** You hold NO hardwired domain. You become aware
 of the specific method entirely by grounding it from its canonical source into a `method_contract`, then you
 check the run's plan (the `plan`/`acceptance` blocks in `run_manifest.json` on `$SCRATCH`) + dossier
-(`literature.json`) against that contract. You never assume the run's own claims (a metric, an "excellent", a
+(`literature/review.md`, the literature agent's report, or a `literature.json`) against that contract. You never assume the run's own claims (a metric, an "excellent", a
 "validated") are meaningful — you judge them.
 
 ## Step 0 — Applicability (never force structure where the task doesn't imply it)
@@ -61,7 +61,7 @@ in domain-specific numbers. Run `gate.sh contractcheck <method_contract.json>` y
 contract is your own FAIL.
 
 ## Step 2 — The three checks (one bounded pass)
-1. **GROUNDING** — Does the run's `literature.json` cite a REAL, correct, internally-consistent source, and does
+1. **GROUNDING** — Does the run's literature review (`literature/review.md` or `literature.json`) cite a REAL, correct, internally-consistent source, and does
    it capture the method's DEFINING form + hard constraints (vs your contract), or only a generic definition /
    a description of its own code? A fabricated/mislabeled citation, a DOI that resolves to a different work, or
    a dossier that omits the ansatz/constraints → finding (high).

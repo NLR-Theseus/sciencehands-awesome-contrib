@@ -32,9 +32,9 @@ obeys the operating contract below. Each `SKILL.md` restates the relevant rules 
    the case; `foam_agent_run` → `foam_agent_review` → `foam_agent_apply_fixes` is FoamAgent's own OF-10
    error-correction loop — use `review`/`apply_fixes` to **repair a case whose run FAILED**, but the
    RUN itself is **yours on NERSC** (not `foam_agent_run`, which is in-container/serial);
-   `foam_agent_visualization` for figures (we usually use `cfd-viz`). Execution → NERSC MCP (`nersc_nersc_write_file`,
-   `nersc_nersc_upload_file` / `nersc_nersc_download_file` for file transfer,
-   `nersc_nersc_user_info`, `nersc_slurm_submit`, `nersc_slurm_status`, `nersc_slurm_command`).
+   `foam_agent_visualization` for figures (we usually use `cfd-viz`). Execution → NERSC MCP (`hpc_hpc_write_file`,
+   `hpc_hpc_upload_file` / `hpc_hpc_download_file` for file transfer,
+   `hpc_hpc_user_info`, `hpc_slurm_submit`, `hpc_slurm_status`, `hpc_slurm_command`).
    **Parallel-on-Perlmutter is
    the default** (`decomposePar` + `runParallel`, `numberOfSubdomains == --ntasks == srun -n N`).
    **Verify binaries at runtime** (`command -v <tool>`) before promising them; never hand-write
@@ -75,4 +75,4 @@ obeys the operating contract below. Each `SKILL.md` restates the relevant rules 
 | **cfd-efficient-parallel** | Right-size MPI ranks to the mesh (**~10k cells/rank**), serial floor for tiny meshes, never over-request cores; enforces `numberOfSubdomains == --ntasks == srun -n N`. |
 | **cfd-viz** | Diagnostic figures + physics read for the report (interpret mode; no paper mode). |
 | **cfd-reference-data** | Reference-first, citation-honest acquisition of a trusted, machine-readable DNS/LES/experiment reference for a validation QoI (para-database DNS / ERCOFTAC-Breuer / NASA-TMR), normalized to the run's Cf/Cp with a cited formula — or **fail honestly**, never fabricate/eyeball. Wired into worker workflow step 6 for compare-vs-reference tasks. |
-| **cfd-postprocess** | Extract an **accurate, correctly-SIGNED** wall/surface QoI (Cf, Cp, y+, Cd/Cl/Cm; ext: ΔP/K, Nu, U-profiles) from the run's own OF-10 output. ONE rule: **FO-first** (built-in function object, read the wall boundaryField/`surfaces` sample, never hand-diff cell centres) · declare the OF convention+units · **reconcile the sign ONLY where genuinely ambiguous** (Cf's into-domain normal → `Cf=−2(w·t̂)/Ubar²`; q_w thermal) identity elsewhere · **one declared normalization shared with the reference**. Turns wallShearStress into a signed Cf(x) + separation/reattachment crossings; hands cfd-stats a clean CSV. Kills the #71 wall-frame/sign bug. |
+| **cfd-postprocess** | Extract an **accurate, correctly-SIGNED** wall/surface QoI (Cf, Cp, y+, Cd/Cl/Cm; ext: ΔP/K, Nu, U-profiles) from the run's own OF-10 output. ONE rule: **FO-first** (built-in function object, read the wall boundaryField/`surfaces` sample, never hand-diff cell centres) · declare the OF convention+units · **reconcile the sign ONLY where genuinely ambiguous** (Cf's into-domain normal → `Cf=−2(w·t̂)/Ubar²`; q_w thermal) identity elsewhere · **one declared normalization shared with the reference**. Turns wallShearStress into a signed Cf(x) + separation/reattachment crossings; hands cfd-stats a clean CSV. Kills the wall-frame/sign bug. |

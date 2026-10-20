@@ -1,0 +1,187 @@
+// Provenance: /anvil/scratch/x-rpathak/closure_challenge/step2_full_model/fvOptions_template, September 2026
+// (Yang replication), audited by the operator. Tested on OpenFOAM-10 on the hill.
+//
+// x7 CORRECTED 2026-10-08. The original form was
+//     denom_diff = max(lam1 - lam2, 1e-12);  x7 = min(max(0.5*(1 + (lam1+lam2)/denom_diff), 0), 1);
+// Because lam1,lam2 >= 0 and the denominator is FLOORED at +1e-12, that ratio is always >= 1 (or enormous
+// when lam2 >= lam1), so the outer min() pinned x7 at exactly 1.0 in 100% of cells -- measured, not inferred.
+// x0 is also identically 1, so columns 0 and 7 were the same column: for each of the 5 tensor bases only
+// (C[i][0] + C[i][7]) was identifiable, i.e. FIVE exactly-flat directions in the 40-dimensional space.
+// CONSEQUENCE FOR THE RECORD: the September results were produced with those five directions degenerate, so
+// their coefficients are NOT comparable term-by-term with any produced after this fix; only the objective is.
+// The diagnostic featureCalc.C already carried the corrected form, so the instrument disagreed with its own
+// subject and could never reveal this. Any feature expression duplicated across these two files is a repeat
+// of that failure -- run `python3 check_feature_parity.py` after touching either.
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  10                                    |
+|   \\  /    A nd           | Web:      www.OpenFOAM.org                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      fvOptions;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+momentumSource
+{
+    type            meanVelocityForce;
+    selectionMode   all;
+
+    fields      (U);
+    Ubar        (0.72 0 0);
+}
+
+yangFullModel
+{
+    type            coded;
+    selectionMode   all;
+    field           U;
+
+    codeInclude
+    #{
+        #include "fvCFD.H"
+        #include "symmTensor.H"
+        #include "wallDist.H"
+    #};
+
+    codeCorrect
+    #{
+    #};
+
+    codeAddSup
+    #{
+        const volScalarField& k = mesh().lookupObject<volScalarField>("k");
+        const volScalarField& omega = mesh().lookupObject<volScalarField>("omega");
+        const volVectorField& U = mesh().lookupObject<volVectorField>("U");
+        const volScalarField& nut = mesh().lookupObject<volScalarField>("nut");
+
+        const dictionary& physicalProperties = mesh().lookupObject<IOdictionary>("physicalProperties");
+        const dimensionedScalar nu("nu", dimViscosity, physicalProperties);
+
+        const wallDist& wd = wallDist::New(mesh());
+        const volScalarField& d = wd.y();
+        const volVectorField& wallN = wd.n();
+
+        volVectorField gradD(fvc::grad(d));
+        volScalarField magGradD(mag(gradD));
+
+        const scalar betaStar = 0.09;
+        volScalarField denom_bo(max(betaStar * omega, dimensionedScalar("small_bo", dimless/dimTime, 1e-12)));
+
+        volTensorField gradU(fvc::grad(U));
+        volSymmTensorField S(symm(gradU));
+        volTensorField Omega(0.5*(gradU - gradU.T()));
+
+        volSymmTensorField s(S / denom_bo);
+        volTensorField w(Omega / denom_bo);
+
+        // Basis Pope tensors
+        volSymmTensorField T1(s);
+        volTensorField sw(s & w);
+        volTensorField ws(w & s);
+        volSymmTensorField T2(symm(sw - ws));
+        volSymmTensorField ss(symm(s & s));
+        volScalarField tr_ss(tr(ss));
+        volSymmTensorField T3(ss - (1.0/3.0)*tr_ss*symmTensor::I);
+
+        // Wall dyad Tw
+        volVectorField n_unit(wallN / max(mag(wallN), dimensionedScalar("small_n", dimless, 1e-12)));
+        volSymmTensorField Tw(symm(n_unit * n_unit) - (1.0/3.0)*symmTensor::I);
+
+        // Normalized That_1..3, That_w by Frobenius norm
+        volSymmTensorField That_1(T1 / max(mag(T1), dimensionedScalar("small_T1", dimless, 1e-12)));
+        volSymmTensorField That_2(T2 / max(mag(T2), dimensionedScalar("small_T2", dimless, 1e-12)));
+        volSymmTensorField That_3(T3 / max(mag(T3), dimensionedScalar("small_T3", dimless, 1e-12)));
+        volSymmTensorField That_w(Tw / max(mag(Tw), dimensionedScalar("small_Tw", dimless, 1e-12)));
+
+        // Boussinesq anisotropy: b_bouss = -nu_t * S / k (regularized with eps=1e-10)
+        volSymmTensorField b_bouss(-nut * S / max(k, dimensionedScalar("k_eps", k.dimensions(), 1e-10)));
+
+        // Invariants and 8 bounded features x_0..x_7
+        volScalarField lam1(max(tr(s & s), dimensionedScalar("lam1_min", dimless, 0.0)));
+        volScalarField lam2(max(-tr(w & w), dimensionedScalar("lam2_min", dimless, 0.0)));
+
+        volScalarField x0(1.0 + 0.0*lam1);
+        volScalarField x1(lam1 / (1.0 + lam1));
+        volScalarField x2(lam2 / (1.0 + lam2));
+
+        volScalarField sqrtK(sqrt(max(k, dimensionedScalar("k_min", k.dimensions(), 1e-12))));
+        volScalarField x3(min(sqrtK * d / (50.0 * nu), dimensionedScalar("two", dimless, 2.0)) / 2.0);
+
+        volScalarField x4(nut / (nut + nu));
+
+        volScalarField magS(mag(S));
+        volScalarField x5(magS / (magS + denom_bo));
+
+        volScalarField x6(min(magGradD, dimensionedScalar("one", dimless, 1.0)));
+
+        // x7 is naturally in [0,1] because lam1,lam2 >= 0 by their own clamps above: (lam1-lam2)/(lam1+lam2)
+        // is in [-1,1], so NO outer clamp is needed. An outer clamp here would hide a degenerate feature
+        // rather than prevent one -- see the provenance note at the top of this file.
+        volScalarField x7(0.5*(1.0 + (lam1 - lam2)/(lam1 + lam2 + dimensionedScalar("eps_x7", dimless, 1e-12))));
+
+        // 40 coefficients C[5][8]: {0: bouss, 1: That1, 2: That2, 3: That3, 4: That_w}
+        scalar C[5][8];
+        for (int i = 0; i < 5; ++i)
+        {
+            for (int j = 0; j < 8; ++j)
+            {
+                C[i][j] = 0.0;
+            }
+        }
+        COEFF_INSERT_POINT
+
+        volScalarField g0(C[0][0]*x0 + C[0][1]*x1 + C[0][2]*x2 + C[0][3]*x3 + C[0][4]*x4 + C[0][5]*x5 + C[0][6]*x6 + C[0][7]*x7);
+        volScalarField g1(C[1][0]*x0 + C[1][1]*x1 + C[1][2]*x2 + C[1][3]*x3 + C[1][4]*x4 + C[1][5]*x5 + C[1][6]*x6 + C[1][7]*x7);
+        volScalarField g2(C[2][0]*x0 + C[2][1]*x1 + C[2][2]*x2 + C[2][3]*x3 + C[2][4]*x4 + C[2][5]*x5 + C[2][6]*x6 + C[2][7]*x7);
+        volScalarField g3(C[3][0]*x0 + C[3][1]*x1 + C[3][2]*x2 + C[3][3]*x3 + C[3][4]*x4 + C[3][5]*x5 + C[3][6]*x6 + C[3][7]*x7);
+        volScalarField gw(C[4][0]*x0 + C[4][1]*x1 + C[4][2]*x2 + C[4][3]*x3 + C[4][4]*x4 + C[4][5]*x5 + C[4][6]*x6 + C[4][7]*x7);
+
+        // Shrinkage gate sigma(x) on non-equilibrium ratio P / epsilon
+        volScalarField P(2.0 * nut * (S && S));
+        volScalarField epsTurb(betaStar * k * omega);
+        volScalarField r(P / max(epsTurb, dimensionedScalar("eps_floor", epsTurb.dimensions(), 1e-12)));
+
+        const scalar slope = 2.0;
+        const scalar etaGate = 2.0;
+        volScalarField sigma(1.0 / (1.0 + exp(-min(max(slope * (etaGate - r), -50.0), 50.0))));
+
+        // Total anisotropy tensor b
+        volSymmTensorField b(sigma * (g0*b_bouss + g1*That_1 + g2*That_2 + g3*That_3 + gw*That_w));
+
+        // Trace enforcement: tr(b) = 0
+        volScalarField trace_b(tr(b));
+        b -= (1.0/3.0)*trace_b*symmTensor::I;
+
+        // Realizability cap: ||b||_F <= 0.7
+        volScalarField magB(mag(b));
+        forAll(b, cellI)
+        {
+            if (magB[cellI] > 0.7)
+            {
+                b[cellI] *= (0.7 / magB[cellI]);
+            }
+        }
+
+        // Reynolds stress correction: tau^Delta = 2 * k * b
+        volSymmTensorField tauDelta(2.0 * k * b);
+
+        // Momentum explicit source term: S_U = -div(2 k b) on RHS
+        volVectorField src(-fvc::div(tauDelta));
+
+        eqn += src;
+
+        volScalarField magSrc(mag(src));
+        scalar meanMagSrc = magSrc.weightedAverage(mesh().V()).value();
+        Info<< "YangFullModel active: mean mag(src)=" << meanMagSrc
+            << ", max ||b||=" << gMax(magB) << endl;
+    #};
+}
+
+// ************************************************************************* //

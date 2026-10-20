@@ -4,13 +4,21 @@ shared: &shared
   # Optional LiteLLM aliases. Identity classes may override either field.
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
+  model: litellm_proxy/us.anthropic.claude-sonnet-5
+  condenser_model: litellm_proxy/us.anthropic.claude-haiku-4-5-20251001-v1:0
+
+  # ENGINE prompt files (they live in sciencehands/agents/prompts/, not in this repo). The names must match
+  # the engine checkout this overlay is installed into: engine main d0a44400 ships the un-suffixed names;
+  # upstream's later engine renames them to *.aa.j2 (contrib fba9705 followed that rename). A mismatch
+  # crashes EVERY cosolver at start (FileNotFoundError in the agent server, issue #225). When the engine
+  # is updated past the rename, switch these five names to the .aa.j2 form.
   system_prompt:
-    filename: system_prompt.aa.j2
+    filename: system_prompt.j2
     kwargs:
-      coding_filename: coding.aa.j2
-      github_research_filename: github_research.aa.j2
-      version_control_filename: version_control.aa.j2
-      communication_filename: communication.aa.j2
+      coding_filename: coding.j2
+      github_research_filename: github_research.j2
+      version_control_filename: version_control.j2
+      communication_filename: communication.j2
   skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal
@@ -45,7 +53,10 @@ odr_docker: &odr_docker
   args:
   - -lc
   - >-
+    
+    export OPENAI_API_KEY=sk-1234 && export OPENAI_BASE_URL=http://172.17.0.1:4000 &&
     cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
+
   timeout: 300
 
 odr_no_docker: &odr_no_docker
@@ -60,8 +71,22 @@ hpc_docker: &hpc_docker
   command: bash
   args:
     - -lc
+    # WORKAROUND: {package_root} resolves to the bind-mount of the sciencehands
+    # PACKAGE dir (/workspace/sciencehands_overlay), but the installer places MCP
+    # servers with mcp_root: "sibling" — thes_mcp/ lands BESIDE sciencehands/, so
+    # {package_root}/thes_mcp/... does not exist in the container. The subprocess
+    # died instantly, create_mcp_tools failed, and because agent _initialize
+    # collects it via future.result() the whole sub-agent aborted: cfd_architect /
+    # cfd_analyst / cfd_judge (hpc is their ONLY MCP) could not spawn at all,
+    # while cfd_worker started silently with ZERO hpc tools because its healthy
+    # foam_agent server masked the failure. /tmp/sciencehands is the image's baked
+    # copy of the repo (docker/Dockerfile: COPY . /tmp/sciencehands), verified
+    # byte-identical to the installed server. NOTE: this path is BAKED, not
+    # bind-mounted — editing the HPC MCP now needs an image rebuild to take.
+    # Revert to {package_root} once the engine mounts the parent or installs
+    # thes_mcp inside the package dir.
     - >-
-      cd /workspace && /agent-server/.venv/bin/python -u {package_root}/thes_mcp/third_party/hpc/mcp_server.py
+      cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
   timeout: 60
 
 hpc_no_docker: &hpc_no_docker
@@ -87,6 +112,8 @@ default:
   <<: *shared
   mcpServers:
     cosolver: *cosolver_docker
+    odr: *odr_docker
+
 
 default_no_docker:  # coordinator profile
   <<: *shared
@@ -131,4 +158,7 @@ cosolver_subagents:
     system_prompt: cfd_judge_system_prompt.aa.j2
     mcpServers:
       hpc: *hpc_docker
+      # deep research for ONE gap per review that the literature review leaves open (skill cfd-literature-crosscheck);
+      # the same server the cosolver profile gives every identity, started in the same container
+      odr: *odr_docker
     skills_dir: skills/cfd_judge

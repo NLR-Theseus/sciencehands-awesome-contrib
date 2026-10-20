@@ -8,9 +8,9 @@ description: >
   returns a text report. The cosolver delegates this when the GitHub issue
   names a concrete case or a bounded parameter set to run and measure — NOT
   an open-ended "explore" (that adaptive loop stays with the cosolver).
-triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "collect results for job"]
+triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "sweep", "enumerated points", "bounded sweep", "collect results for job"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-experiment  (adapted for ScienceHands)
-version: 1.0.0
+version: 1.1.0
 ---
 
 # cfd-experiment
@@ -29,19 +29,33 @@ See `../README.md` for the canonical operating contract. The rules that matter m
   invent extra variants, extend the sweep, decide the next experiment, or "continue
   automatically." If the task does not pin down the SWEEP list (which parameters, which
   values, the baseline case, and the QoI), return **NEEDS_INFO** to the cosolver — never guess.
+- **A PASS needs a possible FAIL.** Before reporting any check as passed, state the outcome that would
+  have constituted failure. If no realistic outcome could have failed, the check is not evidence.
+- **Never seed a reproduction with the artifact it reproduces.** Re-deriving a published or shipped result
+  means starting from the same initial state the original started from — not from the original's answer.
+  In OpenFOAM terms: a reproduction canary runs `startFrom startTime`; `startFrom latestTime` on a shipped
+  converged field is a **fixed-point stability check** and must be reported under that separate, weaker
+  name. The same rule holds wherever a prior answer could be used as a starting point.
+- **Agreement that beats the original is a warning, not a triumph.** A reproduction error orders of
+  magnitude below what the original author reported means the test was weakened, not that fidelity
+  improved. Re-examine what was actually measured before reporting it.
 - **Multiplicity = single OR one Slurm array.** One case → one job. A *defined* sweep of N
   specs → generate all N cases and submit **ONE Slurm array** (`--array=0-(N-1)`, one
   submission), monitor the array, collect all. Do NOT run an open-ended adaptive loop
   (each case chosen from the last result) — that is the cosolver's job.
 - **Tools = FoamAgent + NERSC MCP.** Case generation → `foam_agent_plan`,
-  `foam_agent_input_writer`. Execution → `nersc_nersc_write_file` (stage the case dir +
-  the sbatch array script), `nersc_slurm_submit`, `nersc_slurm_status` (poll),
-  `nersc_slurm_command` (log tails / postProcessing). NO local `./Allrun`,
+  `foam_agent_input_writer`. Execution → `hpc_hpc_write_file` (stage the case dir +
+  the sbatch array script), `hpc_slurm_submit`, `hpc_slurm_status` (poll),
+  `hpc_slurm_command` (log tails / postProcessing). NO local `./Allrun`,
   `subprocess.run`, `&`-sharding, or native Bash-on-local execution.
 - **Parallel-on-Perlmutter is the default.** Each case runs `decomposePar` + `runParallel`;
   `numberOfSubdomains == --ntasks == srun -n N`. Serial only if the case is tiny.
 - **Verify binaries at runtime.** `command -v <solver>`, `command -v decomposePar` etc. via
-  `nersc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
+  `hpc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
+- **A sweep is recorded in the study** (state SWEEP): write `phases/sweep_result.json` with
+  `campaign_lib.py phase-result <STUDY_ROOT> sweep --json '{"producer": "cfd_worker", "points": [...]}'` (or
+  `write_phase_result`) — `producer` is required; each point's values, case dir, job id, QoI and gate status —
+  before the text report.
 - **Report, don't publish.** Return a TEXT report (status, solver, convergence/residuals, key
   QoIs, wall time, cores, **Slurm job_id**, log tails on failure). Do NOT post to GitHub — the
   cosolver does. Do NOT auto-invoke viz / interpret / paper. Always return the **job_id** and
@@ -160,10 +174,10 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
 
 ### Step 3 — Stage on NERSC + verify binaries
 
-1. Stage every case directory to NERSC with `nersc_nersc_write_file` (the case files and, for a
+1. Stage every case directory to NERSC with `hpc_hpc_write_file` (the case files and, for a
    sweep, all N case dirs). Do NOT use local `file_editor`/`terminal` — those hit the local
    machine, not Perlmutter.
-2. **Verify the toolchain at runtime** before submitting, via `nersc_slurm_command`:
+2. **Verify the toolchain at runtime** before submitting, via `hpc_slurm_command`:
    `command -v <solver>`, `command -v decomposePar`, `command -v runParallel` (and any mesh
    converter the case needs). If a required binary is missing, report it — do NOT assume it exists.
 
@@ -173,9 +187,9 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
    `numberOfSubdomains`** (`<solver> -parallel` via the site launcher — `srun -n N` / `mpirun -np N`,
    NOT a serial run). It surfaces setup FATALs (bare-word `libs`, missing `pRefCell`, a FO on a
    non-existent patch, a BC mismatch) AND the **parallel-path** FATALs a serial run cannot see — a
-   malformed `decomposeParDict` (the #161 `FOAM FATAL IO ERROR`→`MPI_Abort`), a cyclic-in-parallel
+   malformed `decomposeParDict` (the `FOAM FATAL IO ERROR`→`MPI_Abort`), a cyclic-in-parallel
    mismatch, or a Pstream/dummy-library FATAL — for the cost of one step instead of a full parallel
-   array. **A serial dry-run never runs `decomposePar`, so it MISSES exactly those (the #161 net).**
+   array. **A serial dry-run never runs `decomposePar`, so it MISSES exactly those.**
    This is the `cfd-case-setup` completeness gate (that skill's Step 12) — invoke it, do not re-derive it.
    - **Single case:** dry-run THAT case.
    - **Defined sweep / multi-case → dry-run at least ONE representative case FIRST.** Every variant
@@ -215,12 +229,12 @@ Parallel-on-Perlmutter is the default: each case runs `decomposePar` then the so
 `runParallel`, with `numberOfSubdomains == srun -n N == --ntasks`.
 
 - **Single case:** write one sbatch script (staging → `blockMesh`/mesh prep → `decomposePar` →
-  `runParallel <solver>` → reconstruct/post) via `nersc_nersc_write_file`, submit with
-  `nersc_slurm_submit`. Record the **job_id**.
+  `runParallel <solver>` → reconstruct/post) via `hpc_hpc_write_file`, submit with
+  `hpc_slurm_submit`. Record the **job_id**.
 - **Defined sweep of N specs → ONE Slurm array.** Write a single sbatch script with
   `#SBATCH --array=0-(N-1)`. The script maps `$SLURM_ARRAY_TASK_ID` → the spec's case dir (e.g.
   an indexed list of case-dir paths), then runs the same per-case body inside that dir. Submit
-  **once** with `nersc_slurm_submit`; you get **one array job_id**. Do NOT submit N separate jobs
+  **once** with `hpc_slurm_submit`; you get **one array job_id**. Do NOT submit N separate jobs
   and do NOT shard with `&`. Read the application name from each `controlDict` at runtime — do not
   hard-code the solver.
 
@@ -243,10 +257,10 @@ runParallel "$app"                        # writes log.$app; srun -n == numberOf
 
 ### Step 5 — Monitor the job / array
 
-Poll with `nersc_slurm_status` on the job_id until the job (or all array tasks) leave the queue.
+Poll with `hpc_slurm_status` on the job_id until the job (or all array tasks) leave the queue.
 
 - **Do not declare timeout prematurely.** Steady RANS may take 30–120 min; transient hours.
-- Tail progress with `nersc_slurm_command` on `log.<solver>` periodically. Declare a stall only
+- Tail progress with `hpc_slurm_command` on `log.<solver>` periodically. Declare a stall only
   when the log mtime is older than ~10 minutes **AND** no new `Time =` line has been written.
 - Because you are ephemeral and the array outlives this invocation, it is legitimate to return the
   **job_id** now and let the cosolver re-enter later with "collect results for job `<id>`" — the
@@ -254,7 +268,7 @@ Poll with `nersc_slurm_status` on the job_id until the job (or all array tasks) 
 
 ### Step 6 — Run-validity + honest status check (per case)
 
-For each case (each array task), inspect the logs via `nersc_slurm_command` (`tail`, `grep`):
+For each case (each array task), inspect the logs via `hpc_slurm_command` (`tail`, `grep`):
 
 - If any `log.*` contains **`FOAM FATAL ERROR`** or **`FOAM FATAL IO ERROR`**, that case is
   **NOT** a success — set `status: failed` and capture the FATAL block with ~10 lines of context.
@@ -277,7 +291,7 @@ the cosolver decide a revision. If `patch_target = harness`, a bounded correctiv
 If a case failure looks numerical (`divergence`, `oom`, `bc` with a timestep clue), apply
 **conservative CFL tuning** before giving up:
 
-1. In `<case_dir>/system/controlDict` (edit **only** inside the case dir, via `nersc_nersc_write_file`):
+1. In `<case_dir>/system/controlDict` (edit **only** inside the case dir, via `hpc_hpc_write_file`):
    - `adjustTimeStep yes;`
    - `maxCo` between `0.5` and `1.0` (start at 0.7)
    - `maxDeltaT` bounded (e.g. ≤ initial deltaT × 10)
@@ -298,7 +312,7 @@ never a fake number.
 ### Step 8 — Extract the QoI + assemble the report
 
 For each finished, valid case, extract the **named** QoI from `log.<solver>` / `postProcessing/`
-via `nersc_slurm_command` (e.g. wall-shear/Cf from a `wallShearStress` function object, drag/lift
+via `hpc_slurm_command` (e.g. wall-shear/Cf from a `wallShearStress` function object, drag/lift
 from `forceCoeffs`, evaporation K from the droplet mass history, residual plateau / QoI drift for
 convergence). Use the QoI the task named — do NOT substitute a different metric.
 
@@ -314,7 +328,7 @@ decides the next step; do NOT auto-invoke viz / interpret / paper.
 ## Re-entry: "collect results for job `<id>`"
 
 If the task is a re-entry with a `job_id`:
-1. `nersc_slurm_status` on the job_id — confirm it (and all array tasks) completed.
+1. `hpc_slurm_status` on the job_id — confirm it (and all array tasks) completed.
 2. Locate each case dir (from the job's staging paths / array index map).
 3. Run Steps 6–8 (validity check → QoI extraction → report) against the finished outputs.
 4. Return the report with the same `job_id`. Continuity is the job_id + the issue, not on-disk state.
@@ -349,3 +363,37 @@ a-priori checks): run **directly on the login node, serial, detached**
 the log/flag. Reserve `sbatch`/parallel for production-scale runs. Measured: identical information at
 ~1 min/cycle vs 15–40 min/cycle through the queue. This does NOT relax the never-synchronous-compute
 rule — the detach pattern is what preserves it.
+
+## Bounded sweep (this skill) vs iterative CAMPAIGN (`cfd-evaluator-build`)
+Both this skill and `cfd-evaluator-build` answer to "parameter sweep", so pick deliberately:
+
+| The task | Route |
+|---|---|
+| an **enumerated** list of values decided up front (e.g. SA `Cb1` over {0.128, 0.135, 0.142}) | **this skill** — one array, dry-run gated, report the N results |
+| an **iterative** search where the next points depend on the last results (calibration, optimisation, "find the best coefficients") | **`cfd-evaluator-build`** + `cfd-campaign-lib`, planned as **MODE E** by `cfd-campaign-design` |
+
+The distinction is whether the point list is **fixed before you start**. A bounded sweep is one array and done; a
+calibration is generations, and running generations through this skill means re-deriving the loop each time and
+spending an agent turn per case, which is what makes a long campaign unaffordable.
+
+If the task says *calibrate*, *optimise*, *find the best*, or implies more evaluations than you can enumerate,
+it is MODE E — say so and let the architect plan it, rather than starting an open-ended sweep here.
+
+## Where RAS model coefficients live — change them WITHOUT recompiling
+A turbulence model's constants (SA `Cb1`, `Cb2`, `sigmaNut`, `kappa`, `Cw2`, `Cv1`; kOmegaSST `a1`, `betaStar`, …)
+are **runtime-read dictionary entries**, not compiled constants. In OpenFOAM-10 they are optional entries in the
+RAS model's coefficient dictionary inside `constant/momentumTransport`, looked up with a
+`lookupOrDefault`-style read — so **adding an entry overrides the compiled default with no `wmake`**.
+
+This matters enormously for a sweep or a campaign: recompiling per evaluation costs minutes each and would
+dominate the whole budget. **Never reach for `cfd-code-modify` just to change a model constant** — that skill is
+for changing the model's *equations*, not its numbers.
+
+**VERIFY it took effect, do not assume.** The exact key name and nesting vary between OpenFOAM versions and
+models, and a mis-named entry is silently IGNORED — the solver runs happily with the compiled default and you
+get a sweep in which nothing actually changed. So before the full set:
+1. write the entry, run **one** short case at a clearly off-nominal value,
+2. confirm the QoI MOVED relative to the baseline (and/or that the solver echoes the value in its header),
+3. only then stage the rest.
+A sweep whose parameter never reached the solver is the most expensive kind of null result, because every case
+converges cleanly and the numbers all look reasonable.

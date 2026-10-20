@@ -48,17 +48,24 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
 5. **Regime + modeling strategy** (skill `cfd-physics-modeling`). Re/Ma/Pr; steady/unsteady; incompressible
    (Ma<0.3)/compressible; wall-resolved (y+≈1)/wall-functions (y+ 30-300); turbulence family matched to the
    physics AND the reference, with its known limitation stated. → `plan.physics_and_modeling`.
-6. **Expected answer** (the `literature.json` dossier from cfd_literature + skill `cfd-case-knowledge`). The
-   grounded, cited ballpark + qualitative behavior; or "exploratory" if none is groundable. **FIRST read
-   `literature.json`** (cfd_literature already sized + ran the scan): its `expected_values` (each cited +
+6. **Expected answer** (the literature review + skill `cfd-case-knowledge`). The grounded, cited ballpark +
+   qualitative behavior; or "exploratory" if none is groundable. **FIRST read the literature review** the lead
+   gave you (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier): its expected
+   values, reported improvements and settings — in a `literature.json`, its `expected_values` (each cited +
    convention-tagged), `methods.reported_improvement`, and `conditions_enforcement` ARE your grounded anchors —
    carry them into `plan.expected_behavior` WITH their citation + convention (never strip the convention — that
    is the wrong-ruler trap). For anything the dossier lists under `gaps`, or if it is `unavailable`, ground from
    `cfd-case-knowledge` / your own knowledge or mark `must_verify` / `must_ask` — never a recalled number. You do
-   NOT call the literature tool yourself; that is cfd_literature's job. → `plan.expected_behavior`.
+   NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
 7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
    convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
-   mesh-independence required? Pre-warn the known-hard part. → `plan.numerics_strategy`.
+   pre-warn the known-hard part. **Mesh plan** (skill `cfd-mesh-independence`, the workflow every CFD task
+   follows): the source class (supplied / trusted / recreated from cited mesh statistics / built from scratch);
+   the refinement study for anything not trusted (ratio ≥ 1.3 per direction, starting resolutions); the
+   tolerance = min(2%, the improvement to be claimed / 10); the quantities tracked on every mesh (the optimized
+   quantity, when there is one, AND a physical QoI); and the rule that the coarser mesh of the passing pair
+   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh (a trusted mesh or suite has no finer mesh, so no final check).
+   → `plan.numerics_strategy`.
 8. **Measurement + like-with-like protocol.** Per QoI: patch/line, method, normalization, matched to the
    reference's DEFINITION and Re/Ma. → the per-entry fields of `plan.acceptance_criteria`.
 9. **Anticipated failure modes** (skill `cfd-case-knowledge`). This case's likely gotchas + the fix, cited. →
@@ -70,8 +77,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
     `plan.environment.{site,launcher,scratch,verified_by}`, model/wall at
     `plan.physics_and_modeling.{turbulence,wall_treatment}`, and the acceptance criteria in the top-level
     `acceptance` array. **Do NOT nest these under improvised sub-objects** (e.g. a `regime` blob) — the content
-    being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the #150
-    schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
+    being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
     plan was handed off anyway). **The `acceptance` array is MANDATORY and must be non-empty** — it is what the
     judge recomputes against; a plan with no acceptance criteria is useless.
     Then run `bash $SCRATCH/gate.sh plancheck <manifest.json>` and **iterate until it is ALL-PASS.** You may
@@ -92,7 +98,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
      "services_up": {"foamagent": true, "litellm": true},
-     "verified_by": ["nersc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
+     "verified_by": ["hpc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
   "case_selection": {                           // MODE A only (cfd-case-knowledge)
      "nearest_validated_case": "periodic-hill-Re5600",
      "match_level": "high|medium|low|none", "use_scope": "...",
@@ -105,8 +111,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
   "physics_and_modeling": {                     // job 5 (cfd-physics-modeling)
      "Re": 5600, "Ma": 0.0, "Pr": null, "regime": "steady incompressible, separated",
      "wall_treatment": "resolved (y+~1)", "turbulence": "kEpsilon",
-     "model_rationale": "matches reference; NOTE: kEpsilon under-predicts separation -> expect over-long bubble",
-     "grounded_by": "reference setup + [[periodic-hill-of10-recipe]]" },
+     "model_rationale": "matches the reference setup; how it over- or under-predicts is a finding to report, not an expectation",
+     "grounded_by": "reference setup + cfd-examples/cases/periodic_hill_re5600_sa/README.md" },
   "expected_behavior": {                        // job 6 (cfd-case-knowledge) — GROUNDED or "exploratory"
      // 'expected' is a GROUNDED value from cfd-case-knowledge (cited + re-verified), NEVER a guessed number;
      // omit the anchor entirely if no groundable value exists (set exploratory:true).
@@ -117,11 +123,16 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "init": "potentialFoam", "schemes": "bounded Gauss linearUpwind grad(U)", 
      "relaxation": {"U":0.5,"p":0.3,"turb":0.5}, "ramp": "first-order 500 it -> second-order",
      "convergence_target": "residuals >=3 orders AND QoI drift <2% over >=5 samples",
-     "iteration_budget": "~3000-5000", "mesh_independence_required": false,
+     "iteration_budget": "~3000-5000",
+     "mesh_plan": {"source_class": "supplied | trusted | recreated-from-literature | built",
+                   "refinement_study": true, "ratio_per_direction": 1.4, "tolerance_pct": 2.0,
+                   "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],   // binding NAMES: the mesh
+                   // levels' qoi keys and, for the optimized one, the contract's objective.quantity and its definition
+                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh (none for a trusted mesh)"},
      "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
-     {"risk":"multi-block Plot3D wall merged to internal","trigger":"backstep .nmf one-to-one at y=0",
-      "mitigation":"createPatch from topoSet faceSet; verify viscous_solid is a boundary","source":"[[trial-2026-08-03-outcomes]]"} ],
+     {"risk":"Cf normalized by a nominal velocity, not the measured U_ref","trigger":"inlet freestream != 1 (precursor inflow)",
+      "mitigation":"normalize Cf and Cp by U_ref measured at x/H=-4","source":"casebook: Measurement"} ],
   "sizing": {"cells_estimate": 80000, "ranks": 8, "wall_time": "00:30:00", "queue": "shared"},   // job 10
   "deliverable_spec": {                         // job 10
      "plots": ["Cf(x/H) SA+kEps vs DNS","Cp(x/H)"], "format": "png committed to branch",

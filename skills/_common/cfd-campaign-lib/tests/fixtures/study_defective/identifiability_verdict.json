@@ -1,0 +1,32 @@
+{
+  "individual": {
+    "ranked": [
+      "Cb1",
+      "Cb2",
+      "Cs",
+      "Cv1",
+      "Cw2",
+      "Cw3",
+      "sigmaNut"
+    ]
+  },
+  "joint_identifiability": {
+    "active_vars_modelled": [
+      "Cb1",
+      "Cb2",
+      "Cv1",
+      "Cs",
+      "Cw2"
+    ],
+    "condition_number": 2100.0,
+    "fixed_at_nominal": [
+      "sigmaNut",
+      "Cw3"
+    ],
+    "min_points_per_param": 5
+  },
+  "method": "morris_mu_star + hessian_active_set",
+  "produced_at": "2026-10-03T01:58:00Z",
+  "producer": "cfd_worker",
+  "schema": 1
+}

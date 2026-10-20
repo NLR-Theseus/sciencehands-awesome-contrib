@@ -1,0 +1,2 @@
+// fixture stub: only the application entry is read by the gate
+application simpleFoam;

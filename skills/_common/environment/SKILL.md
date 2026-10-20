@@ -1,0 +1,153 @@
+---
+name: environment
+description: >
+  Use this when code cannot run for an environment reason — an import fails, a package is missing, a version
+  conflicts, or you are about to run on a cluster for the first time and do not know what it provides. Covers
+  the probe order (which interpreter am I on, what does the site already provide, is it already importable),
+  how to provision what is genuinely absent (pinned, into the study's own venv, once at stage time, never
+  inside a job-array task), what to record so the run is reproducible, and when to stop and ask instead of
+  improvising a substitute. The architect declares the environment contract at plan time; whoever executes
+  realises it and records what actually happened, so the two can be compared. Scope is narrow on purpose:
+  can the code RUN. It says nothing about whether the physics is right.
+triggers: ["/environment", "ImportError", "ModuleNotFoundError", "no module named", "pip install", "module load", "module avail", "package missing", "environment conflict", "version conflict", "which python", "provision environment", "venv", "dependency"]
+version: 1.0.0
+---
+# cfd-environment — make the code able to run, and record how
+
+**Scope: can the code RUN.** Interpreter, packages, paths, permissions. Nothing about whether a result is
+correct — that is the worker's and judge's business. Success here is binary and testable: an import either
+works or it does not.
+
+## The one rule
+
+> **Find out what is already provided before you install anything.**
+
+On a **cluster** that means `module avail` first: clusters ship curated scientific builds, so installing
+first wastes the attempt, can conflict with what the site already has, and on a restricted site is not an
+option at all. Checking costs one command.
+
+In an **agent container** there is usually no module system, so the answer is shorter — import it, and if it
+is absent, install it pinned. The rule is the same; only step 2 of the probe differs.
+
+## The two environments you will meet
+
+| | where | provision how | lives how long |
+|---|---|---|---|
+| **agent container** | planning, analysis, model fitting, search | `pip`, pinned; no module system | ephemeral — it goes away, so a pin in the manifest is the only record |
+| **cluster** | the solves | `module` first, then a per-study venv | shared — what you install can affect other people |
+
+Both need the same contract (§DECLARE / §RESOLVE). They differ in the mechanism and in the blast radius: a
+mistake in a container costs you a re-install; a mistake on a cluster can change someone else's run.
+
+---
+
+## PROBE — the order is the content
+
+Run these in order and record each answer. Skipping step 1 makes every later diagnosis unreliable.
+
+1. **Which interpreter am I on?** `python3 -V` and its path. A site's *default* python is often years older
+   than its newest module, and most current wheels will not build for it. A "version conflict" that is
+   really a stale interpreter is the most common wasted repair.
+2. **Is there a module system, and what does it provide?** `module -t avail python` (or `module av`). If it
+   answers, prefer the site's build — zero install, no risk to other users, works even where installing is
+   forbidden. If there is no module system (an agent container), skip to 3.
+3. **Is it already importable?** `python3 -c "import X; print(X.__version__)"`. Record the **version**, not
+   just success — too old is a different fault from absent.
+4. **Only now consider installing.**
+
+---
+
+## PROVISION — five rules
+
+1. **`module` before `pip`, wherever a module system exists.** In a container there is none, so pip it is —
+   pinned, and recorded.
+2. **On a cluster, install into a venv inside the STUDY's own directory. Never `pip install --user`.**
+   `--user` writes to `$HOME`, shared by every job that account runs — one study silently changes another's
+   environment and neither is reproducible. A per-study venv affects nobody and is disposable. In a container
+   the environment is already private and ephemeral, so install directly — but still pin, because the record
+   outlives the container.
+3. **(Cluster) Resolve ONCE, at stage time. Never inside a job-array task.** Even where compute nodes reach the
+   network, N tasks means N downloads, a race on shared `site-packages`, and a release landing mid-campaign
+   gives task 1 and task N different versions — a confound inside your own data.
+4. **(Cluster) Build the venv once per study, not per generation, and use `--no-cache-dir`.** A venv is thousands of
+   small files on a parallel filesystem; the file-count quota is a real campaign killer.
+5. **Pin every version**, and write what was actually resolved into the manifest. "Installed the latest" is
+   not a record.
+
+---
+
+## DECLARE — architect, at plan time
+
+Write `plan.environment` before anything runs:
+
+```json
+{"interpreter": {"module": "<module or none>", "version": "<x.y.z>"},
+ "required": [{"package": "<name>", "version": "<pin>", "reason": "<what needs it>"}],
+ "fallback_policy": "ask | self_coded_with_known_answer_test"}
+```
+
+This is an **intent**, not a discovery. If you do not know what the site provides, say so in
+`inventory.must_ask` rather than guess — a plan naming a module the site lacks sends the worker into a
+repair loop it cannot win.
+
+## RESOLVE — whoever executes, at run time
+
+Probe and record in one call — do not hand-author this JSON:
+
+```
+python3 <tools>/campaign_lib.py resolve_env <STUDY_ROOT> <manifest.json>
+```
+
+`resolve_environment(study_root, plan.environment)` probes each declared package, buckets it as
+`provided_by_site` or `unavailable`, records the interpreter **actually running** (not the one asked for), and
+writes the file. It deliberately **does not install**: installing is a state change with a blast radius — a
+cluster venv is shared, and `--user` is shared by every job that account runs — so it stays an explicit act
+by whoever is accountable for the machine, who then appends to `installed`.
+
+The record's shape:
+
+```json
+{"interpreter": {"module": "...", "version": "...", "path": "..."},
+ "provided_by_site": [{"package": "scipy", "version": "...", "via": "module <name>"}],
+ "installed":        [{"package": "...", "version": "...", "via": "pip", "venv": "<study>/.venv"}],
+ "unavailable":      [{"package": "...", "reason": "...", "action": "asked | self_coded"}]}
+```
+
+**A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why.
+The gate compares the two; an unexplained divergence FAILs.
+
+### Choosing an implementation, declared structurally
+
+```json
+"implementation": {"method": "module",     "module": "<name>", "provides": ["<pkg> <ver>"]}
+"implementation": {"method": "library",    "library": "<pkg>==<ver>", "source": "pip"}
+"implementation": {"method": "self_coded", "reason": "<no library implements this method>",
+                   "known_answer_test": {"path": "...", "result": "PASS, N cases"}}
+```
+
+`self_coded` needs **both** a reason and a passing known-answer test — a hand-written routine without one
+is an untested result, whatever the prose says. And "no library covers this case" means *no library
+implements this method*, **not** *it is not installed here*: an `ImportError` is a provisioning problem, not
+a licence to write your own.
+
+---
+
+## When to stop and ask
+
+> **Would a different answer change the number I report, or only how long it takes me to get it?**
+
+* **Stop and ask:** the site cannot provide a package and no library substitute exists; the available version
+  cannot produce the declared method; provisioning needs a privilege this account does not have.
+* **Declare and continue:** a newer minor version than planned; an optional convenience package absent.
+  Record the delta and carry on.
+
+**Never improvise a substitute mid-campaign.** On a restricted site the right outcome is a clear *"this
+site does not provide X and I cannot install it"*. That is what makes this portable: the **contract** is the
+same on every site; only the resolution mechanism differs.
+
+## Related
+
+`cfd-hpc-site` (partitions, accounts, the OpenFOAM source — this skill owns the *interpreter and packages*,
+not the queue) · `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a symptom
+you have seen before) · `opt-method-select` / `ml-method-select` (the use-a-tested-library rule this
+provisions for)

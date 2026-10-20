@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import importlib.util
 import subprocess
 import shutil
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -40,6 +43,73 @@ class ScienceHandsUnpackTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("cfd-case-setup", completed.stdout)
         self.assertNotIn("./unpack.sh", (REPO_ROOT / "README.md").read_text())
+
+    def test_installed_config_names_the_installed_identity_prompt(self) -> None:
+        # The engine loads the prompt the installed config names; only the prompt the variation chose is copied.
+        # Both arms of the aa/ba comparison must install a config whose `prompt:` exists on disk.
+        for variation, lead_prompt in (("SH_CFD_TEAM_0", "cfd_scientist_agent.aa.j2"),
+                                       ("SH_CFD_TEAM_0_BA", "cfd_scientist_agent.ba.j2")):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                done = self._run("--team", "cfd", "--variation", variation, "--sciencehands-root", str(target))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                cfg_dir = target / "agents" / "config" / "cosolver"
+                prompt_root = target / "agents" / "prompts" / "cosolver"
+                checked = 0
+                for cfg in sorted(cfg_dir.glob("*.yaml")):
+                    named = [l.split(":", 1)[1].strip() for l in cfg.read_text().splitlines() if l.startswith("prompt:")]
+                    if not named:
+                        continue
+                    self.assertEqual(len(named), 1, f"{cfg.name} has {len(named)} prompt lines")
+                    self.assertTrue((prompt_root / named[0]).is_file(), f"{cfg.name} names {named[0]}, which was not installed")
+                    checked += 1
+                self.assertGreaterEqual(checked, 4)
+                self.assertIn(lead_prompt, (cfg_dir / "cfd_scientist_agent.yaml").read_text())
+                self.assertTrue((cfg_dir / "literature_agent.yaml").is_file())          # both full arms carry it
+                import yaml
+                role = yaml.safe_load((cfg_dir / "cfd.yaml").read_text())
+                judge = next(a for a in role["cosolver_subagents"] if a["name"] == "cfd_judge")
+                self.assertEqual(set(judge["mcpServers"]), {"hpc", "odr"})            # the judge's gap search
+                self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
+                self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
+
+    def test_subagent_prompts_name_tools_for_their_server_count(self) -> None:
+        # With one MCP server a sub-agent's tools keep their bare names; with two or more, fastmcp prefixes each with its
+        # server's name (hpc_slurm_command, odr_conduct_deep_research). A prompt that teaches the wrong form sends every
+        # tool call to a name that does not exist.
+        import yaml
+        role = yaml.safe_load((REPO_ROOT / "agent_teams" / "cfd" / "configs" / "cfd.yaml").read_text())
+        for sub in role["cosolver_subagents"]:
+            with self.subTest(sub["name"]):
+                text = (REPO_ROOT / "agent_teams" / "cfd" / "prompts" / sub["system_prompt"]).read_text()
+                if len(sub.get("mcpServers") or {}) >= 2:
+                    self.assertNotIn("(one MCP server)", text)
+                    self.assertIn("`hpc_slurm_command`", text)
+                else:
+                    self.assertNotIn("two MCP servers", text)
+
+    def test_cfd_literature_agent_is_the_default_teams_unchanged(self) -> None:
+        # The CFD team includes the default team's Literature Agent as-is. The installer reads only the team's own
+        # directory, so the two files are copies; this keeps them from drifting apart.
+        for rel in ("configs/literature_agent.yaml", "identity_classes/literature_agent.aa.j2"):
+            with self.subTest(rel):
+                self.assertEqual((REPO_ROOT / "agent_teams" / "cfd" / rel).read_bytes(),
+                                 (REPO_ROOT / "agent_teams" / "default" / rel).read_bytes())
+
+    def test_overlay_manifest_records_the_hash_of_each_installed_prompt(self) -> None:
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            done = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA", "--sciencehands-root", str(target))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            ov = json.loads((target / "skills" / "OVERLAY_MANIFEST.json").read_text())
+            self.assertEqual(ov["variation_id"], "SH_CFD_TEAM_0_BA")
+            lead = "agents/prompts/cosolver/identity_classes/cfd_scientist_agent.ba.j2"
+            self.assertEqual(ov["files"][lead], hashlib.sha256((target / lead).read_bytes()).hexdigest())
+            self.assertIn("skills/cfd_worker/cfd-case-setup/SKILL.md", ov["files"])
+            restored = self._run("--restore", "--sciencehands-root", str(target))
+            self.assertEqual(restored.returncode, 0, restored.stderr)
+            self.assertFalse((target / "skills" / "OVERLAY_MANIFEST.json").exists())
 
     def _target(self, root: Path) -> Path:
         target = root / "sciencehands"
@@ -294,6 +364,121 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             self.assertFalse((config_dir / "cfd_scientist_agent.yaml").exists())
             self.assertFalse((target / OWNERSHIP_FILE).exists())
             self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+
+    # -- SKILL.md description length gate -------------------------------------
+    def _skills_copy_with_probe_skill(self, root: Path, description_length: int) -> tuple[Path, Path]:
+        """Copy skills/ into `root` and add a cfd_worker skill whose folded `>`
+        description parses to exactly `description_length` characters."""
+        skills_copy = root / "skills-copy"
+        shutil.copytree(REPO_ROOT / "skills", skills_copy)
+        probe = skills_copy / "cfd_worker" / "zz-description-probe"
+        probe.mkdir()
+        # YAML folds the wrapped lines back into single spaces and keeps one
+        # trailing newline, so the parsed string is body + "\n".
+        body = ("abcd " * (description_length // 5 + 1))[: description_length - 1]
+        folded = "\n".join("  " + line for line in textwrap.wrap(body, 70))
+        (probe / "SKILL.md").write_text(
+            "---\n"
+            "name: zz-description-probe\n"
+            f"description: >\n{folded}\n"
+            'triggers: ["/zz-description-probe"]\n'
+            "version: 0.0.1\n"
+            "---\n\n# zz-description-probe\n",
+            encoding="utf-8",
+        )
+        return skills_copy, probe / "SKILL.md"
+
+    def test_skill_description_over_1024_characters_is_rejected(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy, probe_md = self._skills_copy_with_probe_skill(root, 1100)
+            self.assertEqual(len(module._skill_description(probe_md)), 1100)
+
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+
+            message = str(context.exception)
+            self.assertIn("exceeds 1024 characters (1100)", message)
+            self.assertIn("zz-description-probe", message)
+            # Nothing was installed: the gate runs while staging.
+            self.assertFalse((target / "skills" / "cfd_worker").exists())
+            self.assertFalse((target / OWNERSHIP_FILE).exists())
+
+    def test_skill_description_over_900_characters_installs_with_warning(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy, probe_md = self._skills_copy_with_probe_skill(root, 950)
+            self.assertEqual(len(module._skill_description(probe_md)), 950)
+
+            stderr = io.StringIO()
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                    module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+
+            warning = stderr.getvalue()
+            self.assertIn("WARNING", warning)
+            self.assertIn("950 characters", warning)
+            self.assertIn("zz-description-probe", warning)
+            self.assertTrue(
+                (target / "skills" / "cfd_worker" / "zz-description-probe" / "SKILL.md").is_file()
+            )
+
+    # -- shared skills in a team sub-folder (skills/_common/cfd/, skills/_gate/cfd/) -----
+    def test_team_subfolder_skills_install_and_leftover_folders_are_ignored(self) -> None:
+        # After a move, git leaves an old skill folder behind when it still holds an ignored __pycache__/. Such a
+        # folder has no SKILL.md: it must neither install as a skill nor collide with another leftover.
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            for old in ("cfd-old-lib-a", "cfd-old-lib-b"):
+                (skills_copy / "_common" / old / "__pycache__").mkdir(parents=True)
+                (skills_copy / "_common" / old / "__pycache__" / "x.cpython-312.pyc").write_bytes(b"\0")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            worker = target / "skills" / "cfd_worker"
+            self.assertTrue((worker / "cfd-tuning-lib" / "SKILL.md").is_file())     # from skills/_common/cfd/
+            self.assertTrue((worker / "cfd-campaign-lib" / "SKILL.md").is_file())   # from skills/_common/
+            self.assertFalse((worker / "__pycache__").exists())
+            self.assertFalse((worker / "cfd-old-lib-a").exists())
+
+    def test_gate_script_in_two_places_is_rejected(self) -> None:
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            shutil.copy2(skills_copy / "_gate" / "cfd" / "gate-cfd.sh", skills_copy / "_gate" / "gate-cfd.sh")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            self.assertIn("gate script in two places", str(context.exception))
+
+    def test_duplicate_shared_skill_name_is_rejected(self) -> None:
+        # Packs receive shared skills by name, so the same name at the top level and in a team sub-folder is refused.
+        module = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            target = self._target(root).resolve()
+            skills_copy = root / "skills-copy"
+            shutil.copytree(REPO_ROOT / "skills", skills_copy)
+            shutil.copytree(skills_copy / "_common" / "environment", skills_copy / "_common" / "cfd" / "environment")
+            with mock.patch.object(module, "SKILLS_ROOT", skills_copy):
+                with self.assertRaises(module.UnpackError) as context:
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        module.install("cfd", "SH_CFD_TEAM_0", target, "copy")
+            self.assertIn("two shared skills named 'environment'", str(context.exception))
 
 
 if __name__ == "__main__":

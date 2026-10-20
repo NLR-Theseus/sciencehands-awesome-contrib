@@ -2,22 +2,30 @@
 name: ml-train-loop
 description: >
   Make ONE fit converge and be diagnosable, for the ML Scientist agent — distinct from choosing which
-  hyperparameters to search. Selects the training optimizer by problem shape (adaptive first-order for
-  minibatch deep nets, quasi-Newton for small full-batch smooth problems, momentum SGD for large-batch
-  perceptual training, a dedicated solver for convex objectives), sets the learning rate, warmup, decay and
-  gradient clipping that actually decide whether a fit works, and applies the ML analogue of a dual
-  convergence gate: the training loss AND the validation metric must both plateau over a stated window, and
-  an epoch count is never convergence. Carries the diagnostic signatures — overfitting, underfitting,
-  divergence and NaN, chance-level plateau, oscillation — with the cause each points to, plus determinism,
-  checkpointing and the rule that a failed fit is never evidence about the model class. Domain-agnostic.
-triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau"]
-version: 1.0.0
+  hyperparameters to search. Picks the training optimizer by problem shape (adaptive first-order,
+  quasi-Newton, momentum SGD, or a dedicated convex solver) plus the learning rate, warmup, decay and
+  gradient clipping that decide whether a fit works. Dual convergence gate: training loss AND
+  validation metric must both plateau over a stated window; an epoch count is never convergence.
+  Diagnostic signatures (overfitting, underfitting, divergence/NaN, chance-level plateau, oscillation)
+  and their causes. COMPOSITE losses: declared terms with units, per-term logging, dominant-term
+  diagnostic, balancing at initialization, held-out residual. Plus determinism, checkpointing, and the
+  rule that a failed fit is never evidence about the model class. Domain-agnostic.
+triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau", "composite loss", "loss weights", "physics informed", "collocation points", "residual term"]
+version: 1.2.0
 ---
 # ml-train-loop — one fit, converged, diagnosed, and honestly reported
 
 Scope: making a **single** training run work. Which knobs to *search* is `ml-tune-hyperparameters`; which
 model FORM to try is `ml-tree-search`. This is the craft in between, and it is where most "the model doesn't
 work" reports actually originate.
+
+## The computation is a library call — skill `cfd-ml-lib`
+Dataset building with an enforced held-out split, training, evaluation with paired bootstrap intervals, field
+reading and invariant features, deploy tables and the model contract are implemented and tested in
+`ml_lib.py` (skill `cfd-ml-lib`; the listing gives its directory). CALL it wherever it fits the task: its split
+REFUSES a test id in train, and a hand-rolled split does not. Open that skill before the first fit and record
+the read. If the task needs something the library lacks, say so, write only the missing piece, and record it as
+a `self_coded` implementation with a reason and a passing known-answer test.
 
 ## 1 — Choose the training optimizer by problem shape
 > **If the task SPECIFIED the optimizer, use it — this table does not apply** (`ml-spec-ledger` §3). If the
@@ -52,15 +60,57 @@ Weight decay, dropout, and early stopping are all *selection pressure*. **Early 
 partition you watch to choose the stopping point is a selection split, never the deliverable partition
 (`ml-tune-hyperparameters` §5). Record the chosen epoch and what it was chosen on.
 
+## 3b — When the loss is a SUM of terms (composite objectives)
+Many scientific fits minimize several things at once: a data-fit term plus one or more residual, constraint,
+boundary, conservation, smoothness or regularization terms. The moment the loss has more than one term, the
+total stops being diagnostic — it can fall steadily while one term never moves at all — and the weights stop
+being hyperparameters in the ordinary sense.
+
+- **Declare every term, its weight, and its UNITS.** Terms of different physical quantities are not
+  commensurable; a weight is a unit conversion *and* a statement of priority, and treating it as a tuning
+  knob hides both. Write down what each term is for and what would be lost if it were dropped.
+- **Log every term SEPARATELY, every epoch — unweighted value and weighted contribution.** This is not
+  optional and it costs nothing. A composite loss logged only as its total is a number you cannot diagnose,
+  cannot debug, and cannot defend; the per-term curves are the first thing anyone reviewing the fit will
+  ask for.
+- **The dominant-term diagnostic.** At the first epoch and again at convergence, print each term's *share*
+  of the total. Two readings matter:
+  - one term holds almost all of the total throughout → the model is fitting that term and the others are
+    decorative. You are entitled to claim only what the dominant term measures, whatever the loss was called.
+  - a term's share is ≈0 from the very first epoch → its weight is too small for it to be in the loss at
+    all. Reporting it as a term of the objective is then untrue.
+- **Balance at initialization, then choose deliberately.** Set the weights so the terms' contributions are
+  comparable at the *start* (normalize each by its value at initialization), then move them for a stated
+  reason. Record the final weights as chosen quantities with that reason — never as inherited defaults.
+  Adaptive schemes (gradient-norm balancing, learned/uncertainty weighting) are legitimate, but log the
+  weight trajectory: an adaptive weight makes the objective itself move, so "the loss went down" no longer
+  carries its usual meaning and cannot be used as the convergence signal on its own.
+- **A term that never descends is a failed fit, even when the total descends.** Apply §4's plateau test
+  per term, not only to the total.
+- **The validation signal is the residual on points NOT used in training.** Where a term is evaluated on
+  sampled points (collocation, quadrature, boundary or interior samples), draw a fresh independent set and
+  report the term there. The training residual on the same points is a fit statistic, not evidence of
+  generalization — and where the term has no labels, this held-out residual is the only generalization
+  evidence that exists.
+- **The composite loss is never the deliverable metric.** It is training machinery in arbitrary mixed units.
+  The deliverable is the task quantity on the task's partition (`ml-evaluate`); a report that leads with the
+  total loss is reporting the tool, not the result.
+
+Record `loss_terms: [{name, weight, units, initial_share, final_share, converged: bool}]` and, where
+sampled points are involved, `heldout_residual: {points_n, value, run_log}`.
+
 ## 4 — IS THE FIT CONVERGED? The dual gate
 A fit is converged **iff both** hold, each over a stated window:
 1. the **training loss** has plateaued — its relative change is below a declared tolerance, and
 2. the **validation metric** has plateaued (or has begun to worsen, which is the stopping point, not
    convergence of the loss).
+For a composite loss, both tests are applied **per term** as well as to the total (§3b) — a plateaued total
+can hide a term that never descended.
+
 **An epoch count is not convergence.** "Trained for 200 epochs" is a budget statement; if the loss was still
-descending, the run is **undertrained** and must be reported that way, not as a converged result. Record which
-criterion was met and its measured value — the same discipline the optimizer agent applies to a search, and
-for the same reason: a number from an unconverged run says nothing about the model.
+descending, the run is **undertrained** and must be reported that way, not as a converged result. Record
+which criterion was met and its measured value — the same discipline the optimizer agent applies to a
+search, and for the same reason: a number from an unconverged run says nothing about the model.
 
 ## 5 — Diagnostic signatures (read the curves before changing anything)
 | What you see | What it means | First move |
@@ -71,6 +121,7 @@ for the same reason: a number from an unconverged run says nothing about the mod
 | stuck at chance / at the mean | labels misaligned with inputs, dead units, rate far too low, or a broken target transform | verify one batch by hand — inputs and targets side by side |
 | validation *better* than training | leakage, or a regularizer active only in training (this one is benign) | check which, and say so |
 | loss falls then jumps permanently | a single bad batch or an unstable step | clipping, and inspect the offending batch |
+| total loss ↓ but one term flat | a **composite-loss imbalance** — that term is not being optimized (§3b) | read the per-term shares; re-balance at initialization, do not just train longer |
 Verify one batch by hand — inputs, targets, shapes, units, and one prediction — before spending a long run.
 It costs a minute and catches the errors no amount of tuning will fix.
 
@@ -86,6 +137,20 @@ the model class is unsuitable. Never report it as the model's performance, never
 (`ml-compare-models` §6), and never quietly drop it — record `status: did_not_converge` with the diagnosis and
 what you tried.
 
+## 7b — Before a SWEEP or campaign: verify the configuration once, cheaply
+A sweep multiplies one configuration by many fits; verify it before the multiplication.
+- **Feasibility.** Run one fit for every distinct family in the pool (each split type, dataset, task
+  variant). Every one must return a *measured* score. If a failed fit yields a sentinel or penalty default,
+  assert the sentinel count is zero — an aggregate built from sentinels is finite, plausible, and
+  meaningless. Any sentinel here is a STOP, not a baseline to train around.
+- **Variability.** Print min/mean/max of every input feature over >=2 dissimilar units. A feature that is
+  constant or pinned at a bound cannot be learned from; it consumes capacity and contributes nothing.
+- **Proxy validity.** If the sweep ranks candidates at reduced cost (subsample, short schedule, small
+  resolution), confirm the proxy preserves candidate ORDER against the full setting before trusting it
+  (`ml-evaluate`).
+- **During the sweep:** track the failure rate per unit. A unit failing on every configuration is a setup
+  defect, not exploration — its share of the objective is silently absent until fixed.
+
 ## 8 — Emit (into `ml_manifest.json.training`)
 ```
 training: { optimizer, settings: {lr, schedule, warmup, clip, weight_decay, batch_size},
@@ -93,6 +158,8 @@ training: { optimizer, settings: {lr, schedule, warmup, clip, weight_decay, batc
             epochs_run, stopped_by: "<criterion, not a count>",
             convergence: {loss_plateau: {met, window, value},
                           val_plateau:  {met, window, value}},
+            loss_terms: [{name, weight, units, initial_share, final_share, converged}] | null,
+            heldout_residual: {points_n, value, run_log} | null,
             curves_path, seeds: [...], checkpoints_path,
             status: "converged | undertrained | did_not_converge",
             diagnosis: "<if not converged: the signature and what was tried>" }

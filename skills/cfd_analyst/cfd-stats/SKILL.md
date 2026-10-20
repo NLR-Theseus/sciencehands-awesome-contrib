@@ -29,8 +29,8 @@ See your cfd_analyst operating contract (system prompt). The rules most relevant
   it can't be read from the case, return **NEEDS_INFO** to the cosolver.
 - **Data comes from the NERSC-read log/postProcessing of the ONE run.** You do not read local
   case files. Pull the text with the NERSC MCP —
-  `nersc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
-  `nersc_slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
+  `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
+  `slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
   function-object table — then feed that text to the snippet. (Execution / case generation are
   other skills' jobs; this one is pure post-hoc numerics.)
 - **Report, don't publish.** Emit the small JSON result **into your text report** to the cosolver
@@ -69,9 +69,9 @@ next-experiment choice are the cosolver's call.
 
 ## Inputs (per pattern)
 Each pattern declares its own inputs. Most take one of:
-- The **text of `log.<solver>`** (obtained via `nersc_slurm_command` `tail`/`cat` on
+- The **text of `log.<solver>`** (obtained via `slurm_command` `tail`/`cat` on
   `$SCRATCH/<case>/log.<solver>`) for residual / time-series extraction.
-- The **text of a `postProcessing/<functionObject>/<time>/<file>` table** (`nersc_slurm_command`
+- The **text of a `postProcessing/<functionObject>/<time>/<file>` table** (`slurm_command`
   `cat`) for a QoI history.
 - A **task-supplied reference value** (`K_ref`, a DNS/correlation number) — cited from the real
   source in the task; never invented.
@@ -82,7 +82,7 @@ and run it with Bash. Emit the resulting JSON in your report.
 ## Procedure
 1. Confirm the task actually asks for a convergence verdict or a QoI; if the QoI/reference/threshold
    is unspecified and unreadable, return **NEEDS_INFO** instead of guessing.
-2. Fetch the needed text off NERSC with `nersc_slurm_command` (solver log tail/`cat`, or the
+2. Fetch the needed text off NERSC with `slurm_command` (solver log tail/`cat`, or the
    `postProcessing` table `cat`) and save it to a scratch file.
 3. Pick the matching pattern(s) below, drop the snippet into one Python script pointed at the
    scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports.
@@ -100,7 +100,7 @@ a transient case).
 
 **Source:** the solver log — lines like
 `DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0123, Final residual = 1.2e-9`.
-Get it with `nersc_slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save to
+Get it with `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save to
 `LOG_TXT` below.
 
 **Snippet:**
@@ -111,14 +111,14 @@ from pathlib import Path
 log = Path("<LOG_TXT>").read_text(errors="replace")   # NERSC-fetched log.<solver> text
 fields = ["Ux", "Uy", "p", "k", "epsilon", "omega"]
 hist = {f: [] for f in fields}
-for line in log.splitlines():
+for line in log.splitlines:
     m = re.search(r"Solving for (\w+),.*Final residual = ([-+0-9.eE]+)", line)
     if m and m.group(1) in hist:
         hist[m.group(1)].append(float(m.group(2)))
 
 # Plateau test: last 10% of samples have (max-min)/max < 5%
 plateau = {}
-for f, vals in hist.items():
+for f, vals in hist.items:
     if len(vals) < 50:
         plateau[f] = {"converged": False, "reason": "too few samples", "n_samples": len(vals)}
         continue
@@ -144,7 +144,7 @@ samples ⇒ not enough to judge; report `converged: false, reason: too few sampl
 shouldn't drift more than tolerance.
 
 **Source:** a QoI history — e.g. a `postProcessing/<fo>/<time>/<file>` table fetched with
-`nersc_slurm_command("cat ...")`, or a two-column `t,q` extracted from the log.
+`slurm_command("cat ...")`, or a two-column `t,q` extracted from the log.
 
 **Snippet:**
 ```python
@@ -164,7 +164,7 @@ print(json.dumps({"drift_last_10pct": float(drift),
 
 **Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** — QoI-plateau last-5
 drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
-5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the #100 k-ε case: real drift 2.24%).
+5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24%).
 Measure max−min over ≥5 samples (endpoints alone miss non-monotonic drift).
 
 ---
@@ -227,7 +227,7 @@ even when a later bubble happens to be wider, and NOT the windward-foot secondar
 canonical implementation — `cfd-postprocess-lib` — and every model AND the reference must use it, so the
 numbers are uniform and comparable:
 ```bash
-LIB=$(find /workspace/skills -name postprocess_lib.py | head -1)
+LIB=<the cfd-postprocess-lib skill directory>/postprocess_lib.py   # the available-skills listing gives its path
 python "$LIB" reattach <model_cf_csv> 0.5        # -> reatt=<x_r>  crossings=[(x,dir)...]
 ```
 or in-process:
@@ -237,8 +237,7 @@ import postprocess_lib as L
 x, cf = np.loadtxt("<model_cf_csv>", delimiter=",", comments="#", unpack=True)
 print("reatt =", L.main_reattachment(x, cf, sep_hint=0.5), " crossings =", L.all_crossings(x, cf))
 ```
-Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson from
-#98:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
+Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
 EXTRACTION that misread the sampler columns — not from the crossing pick (on a correctly-extracted curve
 widest-bubble and separation-anchored agree). So extract Cf AND compute reattachment with the SAME tested
 library; do not hand-write either. (Our past per-model reattachments for this case are the regression
@@ -271,7 +270,7 @@ L2_rel = float(sqrt(trapz((qm-qr)**2, yc) / (trapz(qr**2, yc) + 1e-30)))  # norm
 peak_m = float(np.max(np.abs(qm))); y_peak_m = float(yc[np.argmax(np.abs(qm))])
 peak_r = float(np.max(np.abs(qr))); y_peak_r = float(yc[np.argmax(np.abs(qr))])
 ```
-Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag()` a signed stress like
+Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag` a signed stress like
 ⟨u'v'⟩** — its sign carries the physics (do the RMSE on the signed values). For multi-station profiles,
 tabulate per station.
 

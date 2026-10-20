@@ -5,7 +5,7 @@ description: >
   because auto/blockMesh meshes are frequently poor — or geometrically WRONG — on the first try.
   Given a delegated CFD task, identify the case + turbulence physics, select a real mesh source
   (NASA TMR / ERCOFTAC / GitHub / OpenFOAM tutorials), download it ON Perlmutter (fetch-in-container +
-  nersc_nersc_upload_file/download_file), convert with the correct OpenFOAM converter, verify with
+  hpc_hpc_upload_file/download_file), convert with the correct OpenFOAM converter, verify with
   checkMesh + a y+ estimate, and hand the mesh to FoamAgent so it writes ONLY the dictionaries whose
   boundaryField entries match the mesh's ACTUAL patches. If acquisition fails, BUILD a genuine
   blockMeshDict for the real geometry from a cited reference — NEVER a flat/placeholder rectangle —
@@ -31,14 +31,14 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   toolchain is not guaranteed. Redirect the benign cray-mpich "reloaded with a version change" notice
   (`module load ... 2>/dev/null`) so a harmless stderr line is not misread as a failure.
 - **Tools = NERSC MCP + FoamAgent MCP only.** Download/convert/verify happen ON Perlmutter via
-  `nersc_slurm_command` and staged scripts written with `nersc_nersc_write_file`; a refinement family
-  that needs compute is submitted with `nersc_slurm_submit` (ONE Slurm array) and polled with
-  `nersc_slurm_status`; case dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
+  `hpc_slurm_command` and staged scripts written with `hpc_hpc_write_file`; a refinement family
+  that needs compute is submitted with `hpc_slurm_submit` (ONE Slurm array) and polled with
+  `hpc_slurm_status`; case dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
   Do NOT use local Read/Write/Bash, `./Allrun`, `subprocess.run`, or `file_editor`/`terminal` on
   NERSC paths (those hit the local machine).
 - **Parallel-on-Perlmutter is the default** for anything that submits compute; but mesh acquisition
   (curl/convert/checkMesh) is typically a short login/interactive step — no open-ended loop. If a
-  refinement family needs compute, submit **ONE Slurm array** (`nersc_slurm_submit`, `--array=0-N`),
+  refinement family needs compute, submit **ONE Slurm array** (`hpc_slurm_submit`, `--array=0-N`),
   never a serial per-level loop. When any solve IS submitted from here, **size the decomposition per
   `../cfd-efficient-parallel`** (default **~10k cells/rank**): keep a **serial floor** — do NOT
   `decomposePar` a trivially small mesh (run it on one rank); **never over-request** more ranks than
@@ -51,8 +51,9 @@ See `../README.md` for the canonical operating contract; the rules most relevant
 - **Acquire real → build real → else FAIL. Never a wrong-geometry mesh.** This is the load-bearing
   rule of this skill (see the T1 bug below): a mesh that is the wrong shape makes every downstream
   QoI meaningless. A flat rectangle for a hill/step/airfoil case is a **FAIL**, not a fallback.
-- **A TRUSTED acquired mesh is LOCKED — correct around it, NEVER replace it (the #103 fix).** Once a mesh
-  is acquired from a trusted source (para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes
+- **A TRUSTED acquired mesh is LOCKED — correct around it, NEVER replace it.** Once a mesh
+  is acquired from a trusted source (supplied with the task / para-database / NASA-TMR / ERCOFTAC /
+  closure-challenge / the grid of a cited JFM or AIAA study) and passes
   the geometry gate, TRUST it: any cyclic / OF-version / patch / BC problem is fixed **IN PLACE** (step
   6b), not by rebuilding. You may NOT abandon a good acquired mesh and build a replacement to dodge a
   fixable error — if an in-place repair truly can't be made, return NEEDS_INFO, never a rebuild.
@@ -60,7 +61,7 @@ See `../README.md` for the canonical operating contract; the rules most relevant
 ## The bug this skill exists to kill (read this)
 On a live periodic-hill Re=5600 run, the real mesh download (`grid.p3d`) failed and the worker
 **silently fell back to FoamAgent's flat-box `blockMeshDict`** — a plain rectangle
-(9.0 × 3.035 × 0.1, `edges ();`, **no hill**). `checkMesh` said `Mesh OK.`, the solve "converged,"
+(9.0 × 3.035 × 0.1, `edges ;`, **no hill**). `checkMesh` said `Mesh OK.`, the solve "converged,"
 and the reattachment QoI was reported — but it was measured on a **flat channel with no separation**,
 so the number was physically meaningless. `Mesh OK` proves topology, **not geometry**. This skill
 replaces that silent flat-box fallback with: build the *real* geometry from a cited reference, or
@@ -123,7 +124,8 @@ building one yourself is the LAST resort (step 5); FAIL before running a wrong-g
    gives a mesh at a path (a ready `constant/polyMesh` in a repo/HPC dir, or a grid file to convert at a
    named location), that IS the mesh: stage it to `$SCRATCH` (a ready polyMesh → copy directly, step 3
    path (0); a grid file → convert per step 4), then prove it with `bash $SCRATCH/gate.sh meshcheck
-   <case>`. Do NOT download a different grid or build a `blockMeshDict` when a mesh was provided — that
+   <case>`, and check its statistics (cell count, first-cell height, stretching) against what the task or its
+   source states. Do NOT download a different grid or build a `blockMeshDict` when a mesh was provided — that
    silently swaps the geometry the task asked for. (In MODE A the mesh comes with the copied base case —
    `cfd-adapt-case` — and is reused as-is.) Only fall to the sources below when NO mesh is provided (MODE C).
 1. **NASA Turbulence Modeling Resource** (`https://turbmodels.larc.nasa.gov`) — canonical RANS V&V
@@ -140,12 +142,18 @@ building one yourself is the LAST resort (step 5); FAIL before running a wrong-g
    ~15k cells; correct `cyclic`/`wall`/`empty` patches). **VERIFIED on Perlmutter:** `case_1p0`
    downloads onto `$SCRATCH` and passes the geometry gate as a real hill (bottomWall y-extent = h,
    domain 9h × 3.036h) — this is the mesh the T1 run should have used.
-4. **Other maintained tutorials / GitHub cases** — a reputable repo with the geometry's mesh or a
+4. **The mesh a published study used** — a JFM or AIAA paper (or the database it deposited) that gives
+   the grid itself; cite the paper and the file. This counts as a trusted source.
+   **Other maintained tutorials / GitHub cases** — a reputable repo with the geometry's mesh or a
    mesh generator; cite the exact repo + commit/path. Also the closest `$FOAM_TUTORIALS` case (verify
    `echo $FOAM_TUTORIALS` at runtime — **OF-10 on Perlmutter has NO periodic-hill tutorial**, so do
    not assume one exists).
-5. **LAST RESORT — build a genuine `blockMeshDict` yourself** (step 5), only if 1–4 all fail, and only
-   from a cited real geometry profile — never a flat placeholder.
+5. **Recreate the literature's mesh** (step 5) when no grid file can be obtained: build it from the
+   published mesh statistics (cell/node counts per direction, first-cell height, stretching, block layout)
+   of a cited study of this geometry, so the result is comparable to that study.
+   **LAST RESORT — build a genuine `blockMeshDict` from scratch** (step 5), only if no mesh statistics are
+   published, and only from a cited real geometry profile — never a flat placeholder. A recreated or
+   from-scratch mesh is self-built: it needs the full refinement study (`cfd-mesh-independence`).
 6. **Else FAIL** (`status: failed / NEEDS_INFO`). A wrong-geometry mesh is never acceptable.
 
 Record the **real** source URL/path now — it goes in the report verbatim and is never invented.
@@ -153,36 +161,36 @@ Record the **real** source URL/path now — it goes in the report verbatim and i
 ### 3. Acquire the mesh → stage into `$SCRATCH`
 **Perlmutter login nodes DO have outbound internet** (VERIFIED: `raw.githubusercontent.com` and
 `turbmodels.larc.nasa.gov` are reachable), so the way to fetch a mesh onto Perlmutter is a direct
-on-cluster **`curl` run via `nersc_slurm_command`**.
-> ⚠️ **Tool direction (this bit a prior run):** `nersc_nersc_download_file` copies a file **FROM
+on-cluster **`curl` run via `hpc_slurm_command`**.
+> ⚠️ **Tool direction (this bit a prior run):** `hpc_hpc_download_file` copies a file **FROM
 > Perlmutter TO the local container** — it **CANNOT fetch from the internet**. **NEVER** use it (or
-> `nersc_nersc_upload_file`) to *acquire* a mesh from a URL. Use `nersc_slurm_command` + `curl`.
-> `nersc_nersc_download_file` is only for pulling a file back off Perlmutter for local inspection.
+> `hpc_hpc_upload_file`) to *acquire* a mesh from a URL. Use `hpc_slurm_command` + `curl`.
+> `hpc_hpc_download_file` is only for pulling a file back off Perlmutter for local inspection.
 
-**VERIFY the download landed before doing anything else** (also via `nersc_slurm_command`):
+**VERIFY the download landed before doing anything else** (also via `hpc_slurm_command`):
 `ls -l "$D/constant/polyMesh" && wc -l "$D/constant/polyMesh/owner"` — proceed only if it lists the
 expected non-empty files. **You may take the BUILD path (step 5) ONLY after an `ls` of the download
 target has shown the download genuinely FAILED** — never build first and claim the mesh was acquired.
 
 **(0) BEST — the source already ships an OpenFOAM `constant/polyMesh`** (MIT closure-challenge,
 para-database). Download the polyMesh files directly — **no converter needed** — then jump to the
-GEOMETRY GATE (step 6). VERIFIED recipe (periodic hill, α=1.0), run via `nersc_slurm_command`:
+GEOMETRY GATE (step 6). VERIFIED recipe (periodic hill, α=1.0), run via `hpc_slurm_command`:
 ```bash
 BASE=https://raw.githubusercontent.com/xiaoh/para-database-for-PIML/master/pehill-5-cases-OpenFOAM/case_1p0
 D=$SCRATCH/mesh/periodicHill; mkdir -p "$D/constant/polyMesh"; cd "$D/constant/polyMesh"
 for f in boundary faces owner neighbour points; do curl -fsSL -o "$f" "$BASE/constant/polyMesh/$f"; done
 # -> real ~15k-cell hill; patches bottomWall/topWall=wall, inlet/outlet=cyclic, defaultFaces=empty
 ```
-(Container-fetch equivalent: download each file in the container, then `nersc_nersc_upload_file` it to
+(Container-fetch equivalent: download each file in the container, then `hpc_hpc_upload_file` it to
 `$SCRATCH/mesh/<case>/constant/polyMesh/`.)
 
 **(a) A raw grid file to convert** (NASA TMR Plot3D, Gmsh, Fluent, …): fetch it (on-cluster curl OR
-in-container + `nersc_nersc_upload_file`), then convert in step 4. Always CITE the real URL.
+in-container + `hpc_hpc_upload_file`), then convert in step 4. Always CITE the real URL.
 ```bash
 command -v curl || command -v wget
 curl -fL -o "$SCRATCH/mesh/<case>/grid.p3d" "<REAL_SOURCE_URL>" && file "$SCRATCH/mesh/<case>/grid.p3d"
 ```
-Use `nersc_nersc_download_file` to pull a converted mesh / `checkMesh` output back for inspection.
+Use `hpc_hpc_download_file` to pull a converted mesh / `checkMesh` output back for inspection.
 
 **On acquisition failure — DO NOT flatten.** If neither path yields the real grid, you have exactly
 two admissible moves: **(step 5) build a genuine `blockMeshDict` for the real geometry from a cited
@@ -229,17 +237,16 @@ head -2 grid_file          # line 1 = nBlocks; line 2 = per-block dims
   `meshes/naca0012_225x65_polyMesh.tar.gz` from the run repo
   (`https://github.com/rabipathak9/sciencehands-cfd-demo/blob/main/meshes/naca0012_225x65_polyMesh.tar.gz` —
   curl the API contents endpoint with `$GH_TOKEN`, `tar xzf` into `constant/`). It is the PROVEN mesh
-  (Cp = CFL3D SST ±1% at α=10°, Re=6e6; **sane aspect ratio**; patches `airfoil`/`farfield`/`front`/`back`).
+  (Cp = CFL3D SST ±1% at α=10°, Re=6e6; patches `airfoil`/`farfield`/`front`/`back`).
   Extract it and author `0/`+`system/` for the case (Re=6e6/α=10°/M=0.15: U∞=(51.121,0,9.012), ν=8.65e-6).
-  **If you MUST convert a raw Plot3D grid instead:** in `plot3dToFoam -2D <thickness>` the `<thickness>` is the
-  SPANWISE extrusion depth — it MUST be THIN relative to the near-wall cell, **never `1`**. `-2D 1` on the fine
-  `n0012_449-129` grid (y+≪1, wall-normal ~1e-8) produced a **3×10⁷ aspect ratio → SA divergence/FPE (#159)** that
-  no scheme/relaxation/potentialFoam change could rescue. Use a thin depth (~the smallest in-plane spacing, e.g.
-  `-2D 0.001`), then **MANDATORY `gate.sh meshcheck <case>`** — Max aspect ratio ≪ 1e6 or the run WILL diverge.
-  (Do NOT feed the `.p3d`; the `.p2d` gives clean `empty` front/back for a 2D run.)
-- **Driver–Seegmiller backstep** — `backstep5_2levdn_2d.xyz` is 2D:
-  `plot3dToFoam -noBlank -2D 0.1 backstep5_2levdn_2d.xyz` → **79,872 cells** (128×128 + 48×128 +
-  192×224 + 64×224, the 4 blocks) merged, no illegal cells.
+  **If you MUST convert a raw Plot3D grid instead:** use the 2D `.p2d`/`.p2dfmt` (not the `.p3d`) with
+  `plot3dToFoam -2D <span>`, set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>`**. A very
+  large Max aspect ratio is normal for a wall-resolved airfoil grid (y⁺≪1 cells) and is a WARN, not a defect —
+  read the Tier-1/non-orth/skew rows (`cfd-error-triage`). An earlier note blamed `-2D 1` for an SA divergence; a
+  mesh with the same aspect ratio converges, so that was not the cause.
+- **Driver–Seegmiller backstep** — `backstep5_2levdn.p2dfmt` is 2D (older copies are named `…_2d.xyz`):
+  `plot3dToFoam -noBlank -2D 0.1 <file>` → **79,872 cells** (128×128 + 48×128 + 192×224 + 64×224, the 4 blocks
+  joined), no illegal cells. Name its patches from the `.nmf` (`cfd-examples/mesh/plot3d_convert.md`).
 
 #### 4b. Converted grid has ONE `defaultFaces` patch → SPLIT into named patches by location (VERIFIED)
 `plot3dToFoam` puts **every** boundary face into a single `defaultFaces` patch — the run cannot apply
@@ -251,8 +258,10 @@ plot3dToFoam **cannot read the `.nmf`**, so map its BC types onto patches **by g
 - the **thin (2-plane) direction** faces → `type empty` (2D) — e.g. `frontAndBack`, `backPlane`;
 - min-x / farfield → `inlet` (patch); max-x → `outlet` (patch); solid surfaces → `wall`
   (`lowerWall`/`upperWall`); symmetry planes → `symmetry`.
-The backstep run that worked ended with **9 named patches** (`inlet outlet upperWall lowerWall
-frontAndBack backPlane …`) — that is the target, not a lone `defaultFaces`.
+The target: every `.nmf` boundary face in a named patch and `defaultFaces` empty. For the TMR step that means inlet,
+outlet, the upstream symmetry segment, the floor and top walls of every block, the step face and the front/back
+`empty` planes. Find the floor from the mesh, not by assuming y=0: a box at an assumed wall coordinate catches internal faces
+and leaves no floor patch (casebook: search "not an external face").
 
 **Do not proceed on an unverified conversion — run the checkMesh PREFLIGHT GATE (step 6 / `gate.sh
 meshcheck`): cell count ≈ Σ(iᵢ-1)(jᵢ-1)(kᵢ-1) over the blocks, ZERO illegal cells, and the expected
@@ -260,16 +269,20 @@ named patches present.** Cells ≪ header-product, illegal cells > 0, or a lone 
 conversion is WRONG (usually the `-2D`/`-noBlank` flag) — fix the flag and reconvert; never submit it.
 
 ### 5. Acquisition genuinely FAILED → BUILD a genuine `blockMeshDict` for the REAL geometry
-**⛔ ENTRY GUARD (the #103 fix — read before entering this step).** Enter step 5 ONLY when step 3's `ls`
+**⛔ ENTRY GUARD (read before entering this step).** Enter step 5 ONLY when step 3's `ls`
 showed the download did NOT land (no grid on disk). **A mesh that WAS acquired from a trusted source
-(para-database / NASA-TMR / ERCOFTAC / closure-challenge) and passes the geometry gate is TRUSTED and
-LOCKED** — a cyclic / OF-version / patch / BC error on it is a **REPAIR task (step 6b, corrected IN
+(supplied / para-database / NASA-TMR / ERCOFTAC / closure-challenge / a cited JFM or AIAA study's grid) and
+passes the geometry gate is TRUSTED and LOCKED** — a cyclic / OF-version / patch / BC error on it is a **REPAIR task (step 6b, corrected IN
 PLACE), NEVER a rebuild trigger.** Do NOT abandon a good acquired mesh and build a replacement to dodge a
-*fixable* error — in #103 the worker churned the cyclic separation, then built a **FLAT box** and lost
+*fixable* error — in one case the worker churned the cyclic separation, then built a **FLAT box** and lost
 the hill entirely (the exact anti-pattern). If the in-place repair (6b) genuinely cannot be made within
 its bounded attempts, return **NEEDS_INFO** — do NOT fall back to building. Otherwise (a genuine
 acquisition failure): the goal is a mesh that is **demonstrably the intended shape**, authored from a
-**cited reference**, never a flat placeholder.
+**cited reference**, never a flat placeholder. **Resolution first from the literature:** when a cited study
+of this geometry publishes its mesh statistics (cells per direction, first-cell height, stretching, block
+layout), reproduce them, so the starting mesh is comparable to that study; size from scratch
+(`cfd-mesh-quality`) only when none are published. Either way the mesh is self-built and goes through the
+refinement study in `cfd-mesh-independence`.
 
 **5a. Obtain the REAL geometry definition from an authoritative source — do NOT type invented
 coefficients.** Most benchmark geometries are published as an exact profile:
@@ -289,7 +302,7 @@ the real profile, that is a **FAIL** (`status: failed`, `mesh_geometry_unavailab
 source you tried) — it is **NOT** a license to emit a flat rectangle or to guess coefficients.
 
 **5b. Construct the non-trivial boundary as graded `polyLine`/`spline` edges.** Sample the real
-profile at enough points, and write a `blockMeshDict` (via `nersc_nersc_write_file`) whose lower wall
+profile at enough points, and write a `blockMeshDict` (via `hpc_hpc_write_file`) whose lower wall
 follows those points — NOT a straight edge. The `edges` block must be **non-empty** for any curved
 geometry. For a genuinely **2D** periodic hill the span is a **single-cell `empty` extrusion**: you
 author **one** graded lower-wall spline in the z=0 plane and let the 1-cell extrusion carry it across
@@ -326,7 +339,7 @@ export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH
 command -v blockMesh 2>/dev/null && blockMesh 2>&1 | tee log.blockMesh | tail -40
 ```
 A missing `End` line / `FOAM FATAL ERROR` in the log means it FAILED — report that, do not claim
-success. **An `edges ();` (empty) block on a curved-geometry case is itself a FAIL signal** — a
+success. **An `edges ;` (empty) block on a curved-geometry case is itself a FAIL signal** — a
 flat lower wall means the shape was lost; do not proceed.
 
 ### 6. GEOMETRY GATE — PROVE it is the intended geometry (HARD, before any solve)
@@ -415,7 +428,7 @@ unspecified rotational none translational`). Repair the cyclic patches in
 #   separation (<∓Lx> 0 0);     # inlet: -Lx ; outlet: +Lx   (Lx = domain x-extent, e.g. 9)
 # WRONG sign -> checkMesh FATAL "distance between ... is 2*Lx" (or "patch centers is 2*Lx"); FLIP THE SIGN.
 # ⛔ Do NOT chase this with matchTolerance (it MASKS the mismatch, does not fix it) and do NOT rebuild the
-#    mesh — the fix is the separation SIGN. This is an IN-PLACE correction to the TRUSTED acquired mesh (#103).
+#    mesh — the fix is the separation SIGN. This is an IN-PLACE correction to the TRUSTED acquired mesh.
 checkMesh 2>&1 | grep -iE "Mesh OK|distance|FATAL"   # must print "Mesh OK." with the repaired cyclics
 ```
 Fix any other version-specific incompatibility `checkMesh`/`decomposePar` surfaces (patch-group /
@@ -449,12 +462,12 @@ This is the standard OpenFOAM order (mesh, then dictionaries):
 If the delegated task additionally asks for a solve (rare here — usually the cosolver routes running
 to `cfd-foamagent`/`cfd-experiment`), size the decomposition per `../cfd-efficient-parallel`
 (~10k cells/rank, serial floor, no over-request), write `system/decomposeParDict` with
-`numberOfSubdomains == --ntasks == srun -n N`, and submit **ONE** job/array via `nersc_slurm_submit`
+`numberOfSubdomains == --ntasks == srun -n N`, and submit **ONE** job/array via `hpc_slurm_submit`
 whose script runs `decomposePar → srun -n N <solver> -parallel → reconstructPar` (**no `blockMesh`**).
 Convergence is judged by `../cfd-convergence` (with the cfd_analyst's cfd-stats math, via the
 cosolver), not here.
 
-> **PROVEN end-to-end** (Perlmutter job 56252104): para-database `case_1p0` mesh → OF-10 cyclic repair
+> **PROVEN end-to-end** (a real OpenFOAM-10 run): para-database `case_1p0` mesh → OF-10 cyclic repair
 > (step 6b) → FoamAgent writes only dicts+fields (kOmegaSST, `nu=1.786e-4`) + `meanVelocityForce`
 > `Ubar (1 0 0)` + `pRefCell/pRefValue` → 2-rank `simpleFoam` → **converged, 2964 iters, ~6-order
 > residual drop, ~2 min**. A flat box, a `blockMesh` rebuild, or a missing force/pRef is the failure mode.
@@ -502,8 +515,8 @@ Return a concise report containing:
 
 ## Stateless re-entry
 If the mesh acquisition/convert/build involved a Slurm job, always return its **job_id** and support
-the "collect results for job `<id>`" re-entry: re-attach with `nersc_slurm_status` /
-`nersc_slurm_command` (log tails, `checkMesh`, the geometry-gate probes), then produce the step-8
+the "collect results for job `<id>`" re-entry: re-attach with `hpc_slurm_status` /
+`hpc_slurm_command` (log tails, `checkMesh`, the geometry-gate probes), then produce the step-8
 report. Continuity is the job_id + the GitHub issue — never an on-disk `state.json`/checkpoint.
 
 ## Cross-links

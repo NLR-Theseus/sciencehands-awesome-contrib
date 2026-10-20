@@ -2,12 +2,12 @@
 name: hpc-run
 description: >
   Write, submit, monitor, and retrieve an HPC batch job on the ACTIVE site (resolved by hpc-site-profile) via
-  the nersc_* MCP tools — for ANY compute: a GPU training / optimization job, or an OpenFOAM parallel run. The
+  the hpc MCP tools (slurm_*, hpc_*) — for ANY compute: a GPU training / optimization job, or an OpenFOAM parallel run. The
   science agent supplies the PAYLOAD (the commands to run) + the RESOURCE request; this skill turns that into a
   correct Slurm script for the site + job kind, submits it, polls to completion, and stages the results back
   locally. NEVER run compute synchronously in the agent turn — ALWAYS sbatch + poll.
 triggers: ["/hpc-run", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results", "run on Perlmutter"]
-version: 1.0.0
+version: 1.1.0
 ---
 # hpc-run — submit + monitor + retrieve, for any compute, on the active site
 
@@ -23,15 +23,18 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
 1. **Resolve the site profile** (skill `hpc-site-profile`) → backend, account, partition, modules, launcher, scratch.
 2. **Write the batch script** for that site + job kind:
    - `#SBATCH` from the resolved profile (account, partition/constraint, nodes, gpus/ranks, time) — VERBATIM from
-     `nersc_user_info` where it gives them.
+     `hpc_user_info` (the worker sees this as hpc_hpc_user_info) where it gives them.
    - env/module lines from the profile (gpu-train: `module load pytorch` + the venv/conda; cpu-parallel: the OF-10
      source + `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
    - the launcher from the profile (`srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
-3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`nersc_write_file` / `nersc_upload_file`).
+3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
 5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs
-   **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it.
-6. **Retrieve** — `nersc_download_file` the results/logs back to local (verify a checksum if one was given) — the
+   **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it. (One
+   stated exception: the cfd_worker waits in its delegation for the bounded batches of a study's own phases — an
+   optimizer driver job, the mesh study's levels, the screen and the confirmation — with a bounded wait command,
+   because their size and deadline bound the wait — worker prompt, study-record rule 5.)
+6. **Retrieve** — `hpc_download_file` the results/logs back to local (verify a checksum if one was given) — the
    deliverable is acquired LOCALLY for post-processing.
 
 ## Guardrails
@@ -41,6 +44,38 @@ Domain-agnostic HPC execution. The science agent decides WHAT to run; this skill
   ~10k cells/rank (over-decomposition is slower).
 - **cpu-parallel: dry-run the decomposition first** (`decomposePar` + a 1-step solve) — a serial dry-run misses
   parallel/cyclic failures.
+- **Size the wall limit to the MEASURED work**, not to a habit. Estimate = units x measured per-unit cost
+  + margin. A long campaign submitted under a short wall limit is killed mid-run, and a scheduler timeout is
+  indistinguishable from success in every artifact except the scheduler's own record.
+- **A job you launch is yours until it terminates.** For work longer than one allocation, make it
+  self-continuing (requeue on pre-emption, resubmit-on-exit, or chained jobs) so it advances unattended.
+  Then **verify the exit state** — TIMEOUT / CANCELLED / FAILED are outcomes to resume or repair, never to
+  report as done. "Submitted" is not a deliverable; the result is.
 - **Record provenance** — job id + the exact script + the retrieved paths — in the run manifest.
 - If `hpc-site-profile` reports the site un-reachable (stale SFAPI key, dead SSH), STOP and surface it — do not
   fabricate a result.
+
+## NEVER SYNCHRONOUS COMPUTE ON A LOGIN NODE — ALWAYS sbatch
+A real solve is **submitted as a batch job**, never run in the foreground on a login node. This is not a style
+preference:
+* **Login nodes are shared infrastructure.** The centre monitors them, kills the process, and can suspend the
+  account for repeat offences. That is the serious one.
+* **You lose the machine.** A login node gives you a couple of cores; a compute node gives the whole node. A
+  real case is simply not runnable there.
+* **It dies with the connection.** A foreground run is tied to the ssh session; a batch job survives.
+* **The allocation is never charged** — `sacct` shows nothing, so the work has no record.
+* **It blocks the agent.** Foreground means holding a turn open next to a running solver. With `sbatch` you
+  submit, get a `job_id` immediately, and poll cheaply — which is also the only way a campaign's
+  `--array` economics work at all.
+
+Observed in one run: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
+the solve itself took 5.5 minutes, and the conversation hit its 9000-second ceiling **34 minutes after the
+science was already finished** — with nothing committed and `sacct` empty. `gate.sh plancheck` now FAILs
+**PLANEXEC** on a foreground/login-node launcher unless `environment.foreground_justification` is set, which is
+reserved for things that genuinely are not solves (a sub-minute dry-run, a `checkMesh`).
+
+**And the OpenFOAM you name is part of this decision.** `module load openfoam/<x>` is a SYSTEM module: the wrong
+version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source. `gate.sh plancheck` FAILs
+**PLANOFVER** on a `module load openfoam` in `environment.of_source` — and note that marking `of_verified: true`
+because the module *exists* is not the same as it being the right version. That exact mistake shipped in one case
+(`module load openfoam/8-20210316`, `of_verified: true`).

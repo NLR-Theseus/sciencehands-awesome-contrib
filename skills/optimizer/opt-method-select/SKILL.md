@@ -8,10 +8,11 @@ description: >
   black-box variables, trust-region surrogates in higher dimensions, tree-structured or mixed-variable
   surrogates for categorical spaces, multi-fidelity and successive-halving schedules when cheap
   approximations exist, and dedicated multi-objective methods instead of a silent weighted sum. Carries the
-  space-filling initial design, sane starting settings and restart policies, the use-a-tested-library rule,
-  and the anti-patterns that waste budget. Domain-agnostic.
-triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "CMA-ES", "gradient based", "trust region", "multi-fidelity", "Pareto front", "categorical variables", "restart policy", "initial design"]
-version: 2.0.0
+  space-filling initial design, sane starting settings and restart policies, the gradient verification test
+  that a hand-written adjoint or AD-through-a-solver must pass before its results count, the
+  use-a-tested-library rule, and the anti-patterns that waste budget. Domain-agnostic.
+triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "CMA-ES", "gradient based", "trust region", "multi-fidelity", "Pareto front", "categorical variables", "restart policy", "initial design", "check the gradient", "adjoint", "finite difference check", "Taylor test"]
+version: 2.1.0
 ---
 # opt-method-select — the method follows the problem card, not preference
 
@@ -33,7 +34,7 @@ One decision dominates everything else, and it is set by measured properties, no
 | mixed / categorical / conditional variables | any | any | **tree-structured or mixed-variable surrogates** (tree-Parzen, random-forest surrogates) — most continuous methods cannot represent these spaces at all |
 | hidden constraints (evaluations fail) | any | any | **direct-search / mesh-adaptive** methods, which tolerate failed points, plus `opt-constraints` |
 | stochastic objective | any | any | a **noise-aware** variant: replicate evaluations, or a surrogate that models observation noise. Never a method that assumes exact comparisons |
-| cheaper fidelities exist | any | any | **multi-fidelity**: screen many candidates cheaply, promote survivors (successive-halving / bracketed schedules), confirm the finalists at full fidelity |
+| cheaper fidelities exist that DISAGREE with full fidelity beyond the claim's tolerance | any | any | **multi-fidelity**: screen many candidates cheaply, promote survivors (successive-halving / bracketed schedules), confirm the finalists at full fidelity. A cheaper fidelity that a resolution study shows AGREES within that tolerance is not a second fidelity: it is the production level, so search single-fidelity on it and check the winner once at the finer level |
 | several objectives in tension | any | any | **multi-objective** (Pareto-front methods) — report a front and a chosen point, not a hidden weighted sum |
 | the model FORM is unknown, not its values | — | — | not an optimization task: route to `ml_scientist` (`opt-problem-triage` §A) |
 
@@ -64,8 +65,47 @@ current best-known parameters.
 - **Trust-region methods:** expand after consecutive successes, shrink after consecutive failures, and
   restart the region when it collapses. Record the radius over time; it is the clearest single diagnostic of
   whether the search is still making progress.
-- **Multi-fidelity:** state the promotion rule (how many survive each rung, at what fidelity) BEFORE running,
-  and confirm the winner at full fidelity — a low-fidelity ranking that is not confirmed is a guess.
+- **Multi-fidelity:** first check it is needed: if a resolution study showed the cheap level agrees with the
+  full one within the claim's tolerance, search on the cheap level alone. Otherwise state the promotion rule
+  (how many survive each rung, at what fidelity) BEFORE running, and confirm the winner at full fidelity — a
+  low-fidelity ranking that is not confirmed is a guess.
+
+## 3b — VERIFY THE GRADIENT before you trust it (the adjoint's known-answer test)
+An objective gets a smoke test (`opt-search-loop` §2). A gradient usually gets nothing — and a wrong
+gradient does not crash or stall. It converges, confidently and efficiently, to the wrong place, with a
+clean trace and a satisfied convergence criterion. Hand-written adjoints, a chain rule applied to a
+transformed variable, and automatic differentiation through a fixed-point iteration or an early-terminated
+solver are all routinely wrong in ways nothing downstream reveals. **Run this before the first real
+gradient step, every time the objective or the transform changes.**
+
+**The test.** Pick a direction `d` and sweep the step `h` over several orders of magnitude:
+- **Directional finite difference.** Compare `(f(x+hd) - f(x-hd)) / (2h)` against the analytic `gᵀd`. Plot
+  the relative error against `h`: it must fall as `h` shrinks, reach a **minimum**, then rise again as
+  round-off takes over. That V is the signature of a correct gradient. A curve that is flat, or that never
+  descends below a large value, means the gradient is wrong — not that the step was badly chosen.
+- **Taylor remainder (the stronger form, use it where you can).** `|f(x+hd) − f(x) − h·gᵀd|` must shrink as
+  **O(h²)** while `|f(x+hd) − f(x)|` shrinks as O(h). Halve `h` and the remainder should fall by about four
+  while the first difference falls by about two. The observed *rate* is the evidence; record it.
+
+**Where to test, and how much.** At **two or three different points**, not one — including an asymmetric,
+off-centre point. A sign error or a dropped term can vanish at a symmetric or near-optimal point and be
+perfectly visible one step away. In **more than one direction**, including a coordinate direction and a
+random one: a gradient can be right in most components and wrong in the one that matters. If any variable is
+optimized in a transformed space, verify the gradient in the space the optimizer actually steps in — an
+un-chained transform derivative is the single most common adjoint error.
+
+**The gradient has a noise floor, and it is set by the primal solve.** When `f` comes from an iterative
+solver, the gradient can be no more accurate than the tolerance that solver converged to. Before concluding
+a gradient is wrong, tighten the primal tolerance and re-run the sweep: if the error minimum drops, you were
+measuring the solver, not the gradient. If it does not drop, the floor is real — then **report it as the
+achievable gradient accuracy** and choose accordingly: a quasi-Newton line search needs gradients accurate
+well below the improvements it is chasing, and a gradient whose noise floor sits above them will stall or
+wander. That is a noise-aware or derivative-free method's problem to solve, not something to push through.
+
+**The rule.** A gradient that has not passed this check does not get used, and a gradient-based result whose
+check is not in the manifest is not reportable. Record
+`method.gradient_check: {points: <n>, directions: [...], min_rel_error, observed_rate, noise_floor,
+run_log}` — or `{"status":"not_applicable","reason":"derivative-free method"}` when no gradient is used.
 
 ## 4 — Use tested libraries; do not hand-roll
 Take the optimizer from an established, maintained library and pin its version. Hand-rolled search loops
@@ -83,6 +123,8 @@ say which. Discovering the arithmetic does not close halfway through the budget 
 ## 6 — Anti-patterns (each has cost real budget)
 - A thousand-evaluation global search on three variables with an available gradient.
 - A global surrogate method in hundreds of dimensions.
+- Taking a hand-written adjoint or an AD-through-a-solver gradient on trust (§3b). It will not crash;
+  it will converge cleanly to the wrong answer.
 - Sequential single-point proposals while a cluster sits idle.
 - A deterministic method on a stochastic objective, so the "optimum" is the luckiest draw.
 - Bounds invented rather than cited, then an optimum that sits exactly on one of them (§`opt-constraints`).

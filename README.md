@@ -21,7 +21,11 @@ The skill catalog lives in `skills/` and is organized by domain and role. The cu
 - `optimizer/` — optimization and robustness assessment skills
 - `plan_verifier/` — plan validation and verification support
 - `exploratory-data-analysis/` — scientific data analysis helper material
-- `_common/` — shared CFD and HPC support skills
+- `_common/` — shared support skills (environment, HPC, and the campaign library and revise-from-feedback skill that
+  the ML and optimizer packs also use); `_common/cfd/` groups the shared skills used only through the CFD team
+  (study record, tuning, ML and post-processing libraries, casebook, examples). The sub-folder only groups files:
+  the installer's rules for which packs receive which shared skill are unchanged, and a skill name must be unique
+  across `_common/`.
 - `skill-search/` — helper for browsing a central catalog of skills
 
 ### Contributed teams
@@ -105,8 +109,10 @@ sciencehands-awesome-contrib/
 ├── README.md
 ├── skill-search/                        # helper catalog discovery skill
 ├── skills/
-│   ├── _common/
-│   ├── _gate/
+│   ├── _common/                         # shared skills
+│   │   └── cfd/                         # shared skills used only through the CFD team
+│   ├── _gate/                           # gate-ml.sh, gate-opt.sh
+│   │   └── cfd/                         # gate-cfd.sh and its tests
 │   ├── cfd_analyst/
 │   ├── cfd_architect/
 │   ├── cfd_judge/
@@ -137,6 +143,8 @@ sciencehands-awesome-contrib/
 ├── scripts/
 │   ├── unpack.sh                          # flatten skills or install a ScienceHands team
 │   ├── unpack_sciencehands.py              # installer for ScienceHands teams
+│   ├── check_skill_loading.py, check_skill_triggers.py   # skill checks
+│   └── cfd/gen_usage_cards.py              # CFD library usage cards
 ├── tests/
 ├── third_party/
 ├── LICENSE

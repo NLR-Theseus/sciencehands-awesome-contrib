@@ -31,9 +31,9 @@ See your cfd_analyst operating contract (system prompt). The rules most load-bea
   requirement, archive the case, or invoke any downstream skill (viz / paper / experiment). The
   cosolver decides what to do with the recommendation.
 - **Tools = NERSC MCP (read-only here).** Pull residual tails and postProcessing with
-  `nersc_slurm_command` (e.g. `tail`, `grep`, `cat`), list figures with `nersc_slurm_command`
-  (`ls`/`find`). Use `nersc_nersc_download_file` only if you must bring an image local to look at it.
-  Do NOT use local Read/Bash against NERSC paths, and do NOT resubmit via `nersc_slurm_submit`.
+  `slurm_command` (e.g. `tail`, `grep`, `cat`), list figures with `slurm_command`
+  (`ls`/`find`). Use `hpc_download_file` only if you must bring an image local to look at it.
+  Do NOT use local Read/Bash against NERSC paths, and do NOT resubmit via `slurm_submit`.
   **Verify any binary at runtime** (`command -v`) before assuming it exists.
 - **Report, don't publish.** Return a TEXT report (status, solver, convergence read, key QoIs,
   the recommendation + reasons, `job_id`). You do NOT post to GitHub — the cosolver does.
@@ -41,7 +41,7 @@ See your cfd_analyst operating contract (system prompt). The rules most load-bea
   `job_id` and interpret. Always echo the `job_id` back in the report. No on-disk `decision.json`,
   `timeline.json`, or checkpoints — the recommendation lives in the returned text.
 - **NEEDS_INFO when under-specified.** Missing requirement text, ambiguous case dir, or a job that
-  hasn't finished (`nersc_slurm_status` != COMPLETED/FAILED) → return NEEDS_INFO rather than guess.
+  hasn't finished (`slurm_status` != COMPLETED/FAILED) → return NEEDS_INFO rather than guess.
 
 ## Overview
 
@@ -79,19 +79,19 @@ still running, or to act on the recommendation (that is the cosolver's call).
 
 ### Step 1 — Confirm the run is finished and locate its outputs
 
-`nersc_slurm_status job_id=<id>` → require a terminal state (COMPLETED / FAILED / TIMEOUT). If it
+`slurm_status job_id=<id>` → require a terminal state (COMPLETED / FAILED / TIMEOUT). If it
 is still RUNNING/PENDING, return **NEEDS_INFO** ("job `<id>` not finished; interpret after it
 reaches a terminal state"). Locate the case dir; confirm the solver log exists:
 
 ```bash
-# via nersc_slurm_command (runs ON Perlmutter, not locally)
+# via slurm_command (runs ON Perlmutter, not locally)
 ls -1 <case_dir>/log.* 2>/dev/null
 ls -1 <case_dir>/figs/*.png 2>/dev/null | wc -l   # figure count (0 = numerics-only read)
 ```
 
 ### Step 2 — Numerical convergence read (always)
 
-Pull the residual history and check honestly (via `nersc_slurm_command`):
+Pull the residual history and check honestly (via `slurm_command`):
 
 ```bash
 tail -n 50 <case_dir>/log.<solver>              # residual history / final time
@@ -113,7 +113,7 @@ you read them from.
 
 If `<case_dir>/figs/*.png` contains at least one figure, perform the **vision read** using the
 embedded interpretation prompts below as your judgment criteria. Attach the figures as image
-inputs (download with `nersc_nersc_download_file` if needed for local inspection). The figures a prior
+inputs (download with `hpc_download_file` if needed for local inspection). The figures a prior
 `cfd-viz interpret` produces are real PyVista flow-field renders (mesh overview + near-wall,
 U-magnitude contour, pressure contour, midplane streamlines, `y+` on no-slip walls, residual
 history) — sufficient for the geometry/scenario, recirculation, patch-sampling, and `y+` checks

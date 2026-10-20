@@ -1,0 +1,913 @@
+// MITTCL real-data fixture: solver log of a VERIFIED case, trimmed to the first 15 and last 60 iterations
+// (of 1922). Source: /work/MITTCL/cases/test_base_cases/NASA_2DWMH/log.simpleFoam, OpenFOAM-10, 2026-10-05.
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  10
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+Build  : 10-c4cf895ad8fa
+Exec   : simpleFoam
+Date   : Oct 05 2026
+Time   : 16:42:27
+Host   : "rabi-Z590-AORUS-ELITE-AX"
+PID    : 4141710
+I/O    : uncollated
+Case   : /work/MITTCL/cases/NASA_2DWMH
+nProcs : 1
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0
+
+
+SIMPLE: Convergence criteria found
+        "(U|p|k)": tolerance 5e-07
+        omega: tolerance 1e-10
+
+Reading field p
+
+Reading field U
+
+Reading/calculating face flux field phi
+
+Selecting viscosity model Newtonian
+Selecting turbulence model type RAS
+Selecting RAS turbulence model kOmegaSST
+Selecting patchDistMethod meshWave
+RAS
+{
+    RASModel        kOmegaSST;
+    turbulence      on;
+    printCoeffs     on;
+    alphaK1         0.85;
+    alphaK2         1;
+    alphaOmega1     0.5;
+    alphaOmega2     0.856;
+    gamma1          0.555556;
+    gamma2          0.44;
+    beta1           0.075;
+    beta2           0.0828;
+    betaStar        0.09;
+    a1              0.31;
+    b1              1;
+    c1              10;
+    F3              false;
+}
+
+No MRF models present
+
+No fvModels present
+Creating fvConstraints from "system/fvConstraints"
+
+Selecting finite volume constraint type limitMag
+    Name: limitVelocity1
+    - selecting all cells
+    - selected 51626 cell(s) with volume 0.236051
+
+Starting time loop
+
+Time = 1s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1, Final residual = 0.018823, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1, Final residual = 0.0295371, No Iterations 1
+GAMG:  Solving for p, Initial residual = 1, Final residual = 0.09191, No Iterations 12
+GAMG:  Solving for p, Initial residual = 0.00485635, Final residual = 0.000451188, No Iterations 8
+time step continuity errors : sum local = 0.615629, global = -0.00865714, cumulative = -0.00865714
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.205758, Final residual = 8.88753e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 1, Final residual = 0.0190052, No Iterations 1
+ExecutionTime = 1.52114 s  ClockTime = 1 s
+
+Time = 2s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.516428, Final residual = 0.0413495, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.688369, Final residual = 0.0507789, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0535086, Final residual = 0.00271345, No Iterations 5
+GAMG:  Solving for p, Initial residual = 0.00388453, Final residual = 0.000378191, No Iterations 10
+time step continuity errors : sum local = 3.9441, global = -0.0739949, cumulative = -0.082652
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.0119687, Final residual = 2.10861e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.139756, Final residual = 0.00783734, No Iterations 1
+ExecutionTime = 2.4071 s  ClockTime = 2 s
+
+Time = 3s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.140871, Final residual = 0.00701121, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.515337, Final residual = 0.0261778, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0616267, Final residual = 0.00326997, No Iterations 5
+GAMG:  Solving for p, Initial residual = 0.00479444, Final residual = 0.000403649, No Iterations 12
+time step continuity errors : sum local = 3.72379, global = -0.011168, cumulative = -0.09382
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00569334, Final residual = 8.93505e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0563796, Final residual = 0.00398542, No Iterations 1
+bounding k, min: -2.71697e-06 max: 10.3235 average: 0.0117359
+ExecutionTime = 3.25257 s  ClockTime = 3 s
+
+Time = 4s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0912498, Final residual = 0.0055287, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.46214, Final residual = 0.0356213, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0668863, Final residual = 0.00539939, No Iterations 4
+GAMG:  Solving for p, Initial residual = 0.00666079, Final residual = 0.000570979, No Iterations 7
+time step continuity errors : sum local = 4.00791, global = -0.0770052, cumulative = -0.170825
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.0173973, Final residual = 9.2772e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0369827, Final residual = 0.00219175, No Iterations 1
+ExecutionTime = 3.96005 s  ClockTime = 4 s
+
+Time = 5s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0808206, Final residual = 0.00362572, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.417919, Final residual = 0.0226115, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0728651, Final residual = 0.00442161, No Iterations 4
+GAMG:  Solving for p, Initial residual = 0.00703424, Final residual = 0.000669977, No Iterations 9
+time step continuity errors : sum local = 3.26319, global = -0.0395193, cumulative = -0.210345
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.008342, Final residual = 8.83131e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0258387, Final residual = 0.00161123, No Iterations 1
+ExecutionTime = 4.92967 s  ClockTime = 5 s
+
+Time = 6s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0681403, Final residual = 0.00266494, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.376025, Final residual = 0.0161625, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0760024, Final residual = 0.00486873, No Iterations 4
+GAMG:  Solving for p, Initial residual = 0.00768879, Final residual = 0.00075264, No Iterations 9
+time step continuity errors : sum local = 3.08327, global = -0.0150908, cumulative = -0.225435
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00881691, Final residual = 5.96518e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0190729, Final residual = 0.00131943, No Iterations 1
+ExecutionTime = 5.93117 s  ClockTime = 6 s
+
+Time = 7s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0534131, Final residual = 0.00252639, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.33043, Final residual = 0.015067, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0789504, Final residual = 0.00430487, No Iterations 4
+GAMG:  Solving for p, Initial residual = 0.00712353, Final residual = 0.000686667, No Iterations 8
+time step continuity errors : sum local = 2.5572, global = -0.00141989, cumulative = -0.226855
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00595521, Final residual = 6.97831e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0148519, Final residual = 0.00108403, No Iterations 1
+ExecutionTime = 6.93011 s  ClockTime = 7 s
+
+Time = 8s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0453714, Final residual = 0.00220689, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.288582, Final residual = 0.0149476, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0817826, Final residual = 0.00767772, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0105958, Final residual = 0.000865006, No Iterations 8
+time step continuity errors : sum local = 2.88497, global = -0.00399894, cumulative = -0.230854
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.0060584, Final residual = 7.20784e-05, No Iterations 1
+bounding omega, min: -0.541578 max: 6.59624e+06 average: 63608.2
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0122352, Final residual = 0.000868383, No Iterations 1
+ExecutionTime = 7.91533 s  ClockTime = 8 s
+
+Time = 9s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0385187, Final residual = 0.00176774, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.250703, Final residual = 0.0112205, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0875054, Final residual = 0.00803273, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0112119, Final residual = 0.00111412, No Iterations 8
+time step continuity errors : sum local = 3.01926, global = -7.75028e-05, cumulative = -0.230932
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00446766, Final residual = 4.92915e-05, No Iterations 1
+bounding omega, min: -6.83671 max: 6.59624e+06 average: 62909.7
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0104407, Final residual = 0.000722337, No Iterations 1
+ExecutionTime = 8.76175 s  ClockTime = 9 s
+
+Time = 10s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0333055, Final residual = 0.00121248, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.221977, Final residual = 0.00792305, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0902742, Final residual = 0.00759045, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0113049, Final residual = 0.000987103, No Iterations 8
+time step continuity errors : sum local = 2.48958, global = 0.00442821, cumulative = -0.226503
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00327387, Final residual = 4.56117e-05, No Iterations 1
+bounding omega, min: -6.52799 max: 6.59624e+06 average: 62230.9
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00916263, Final residual = 0.000613459, No Iterations 1
+ExecutionTime = 9.65382 s  ClockTime = 10 s
+
+Time = 11s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0289375, Final residual = 0.00120528, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.19297, Final residual = 0.0076324, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0920418, Final residual = 0.00728594, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0110851, Final residual = 0.00105728, No Iterations 8
+time step continuity errors : sum local = 2.47975, global = 0.00828091, cumulative = -0.218223
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00281591, Final residual = 4.83617e-05, No Iterations 1
+bounding omega, min: -6.74363 max: 6.59624e+06 average: 61769
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00821454, Final residual = 0.000529368, No Iterations 1
+ExecutionTime = 10.4514 s  ClockTime = 10 s
+
+Time = 12s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0252676, Final residual = 0.00102373, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.170119, Final residual = 0.00547072, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0915583, Final residual = 0.00765825, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0116999, Final residual = 0.00114983, No Iterations 9
+time step continuity errors : sum local = 2.40886, global = 0.0119612, cumulative = -0.206261
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.0024945, Final residual = 3.92934e-05, No Iterations 1
+bounding omega, min: -30.0528 max: 6.59624e+06 average: 61161.2
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00742833, Final residual = 0.000462137, No Iterations 1
+ExecutionTime = 11.2643 s  ClockTime = 11 s
+
+Time = 13s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0218846, Final residual = 0.000868589, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.145828, Final residual = 0.00468764, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0923888, Final residual = 0.00797299, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0120203, Final residual = 0.00119538, No Iterations 10
+time step continuity errors : sum local = 2.25239, global = 0.00502652, cumulative = -0.201235
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00223329, Final residual = 4.11629e-05, No Iterations 1
+bounding omega, min: -149.491 max: 6.59624e+06 average: 60695.3
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00684554, Final residual = 0.000420597, No Iterations 1
+ExecutionTime = 12.0553 s  ClockTime = 12 s
+
+Time = 14s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0196367, Final residual = 0.000833775, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.128978, Final residual = 0.004182, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0903917, Final residual = 0.00759282, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0118431, Final residual = 0.00108907, No Iterations 10
+time step continuity errors : sum local = 1.89417, global = 0.00214175, cumulative = -0.199093
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00172577, Final residual = 3.23681e-05, No Iterations 1
+bounding omega, min: -281.339 max: 6.59624e+06 average: 60229
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00633723, Final residual = 0.00038454, No Iterations 1
+ExecutionTime = 12.9226 s  ClockTime = 13 s
+
+Time = 15s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0168837, Final residual = 0.00068809, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.110697, Final residual = 0.00384933, No Iterations 1
+GAMG:  Solving for p, Initial residual = 0.0921326, Final residual = 0.00729772, No Iterations 3
+GAMG:  Solving for p, Initial residual = 0.0116385, Final residual = 0.00106587, No Iterations 10
+time step continuity errors : sum local = 1.62493, global = 0.00253824, cumulative = -0.196555
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00150017, Final residual = 3.20064e-05, No Iterations 1
+bounding omega, min: -235.909 max: 6.59624e+06 average: 59733.1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0059058, Final residual = 0.000356917, No Iterations 1
+bounding k, min: -0.000323386 max: 10.3235 average: 0.0754082
+ExecutionTime = 13.8134 s  ClockTime = 14 s
+
+Time = 1863s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.35084e-08, Final residual = 3.17061e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.68708e-08, Final residual = 5.44132e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.46845e-08, Final residual = 9.26546e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.18789e-08, Final residual = 8.48861e-09, No Iterations 1
+time step continuity errors : sum local = 2.02073e-07, global = 1.69012e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.0014e-10, Final residual = 9.47253e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.72858e-08, Final residual = 2.09843e-09, No Iterations 1
+ExecutionTime = 865.438 s  ClockTime = 867 s
+
+Time = 1864s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.34144e-08, Final residual = 3.14927e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.66923e-08, Final residual = 5.40852e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.45266e-08, Final residual = 8.66261e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.122e-08, Final residual = 8.2149e-09, No Iterations 1
+time step continuity errors : sum local = 1.95557e-07, global = 1.32847e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.98807e-10, Final residual = 9.40687e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.70757e-08, Final residual = 2.08649e-09, No Iterations 1
+ExecutionTime = 865.605 s  ClockTime = 867 s
+
+Time = 1865s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.33329e-08, Final residual = 3.12982e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.65195e-08, Final residual = 5.3697e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.44144e-08, Final residual = 9.1948e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.17788e-08, Final residual = 8.41952e-09, No Iterations 1
+time step continuity errors : sum local = 2.00428e-07, global = 1.67043e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.97755e-10, Final residual = 9.35397e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.68665e-08, Final residual = 2.0746e-09, No Iterations 1
+ExecutionTime = 865.772 s  ClockTime = 867 s
+
+Time = 1866s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.32401e-08, Final residual = 3.10874e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.63431e-08, Final residual = 5.33723e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.42587e-08, Final residual = 8.58815e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.11139e-08, Final residual = 8.1467e-09, No Iterations 1
+time step continuity errors : sum local = 1.93934e-07, global = 1.30802e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.96437e-10, Final residual = 9.28905e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.66581e-08, Final residual = 2.06275e-09, No Iterations 1
+ExecutionTime = 865.946 s  ClockTime = 867 s
+
+Time = 1867s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.31596e-08, Final residual = 3.08952e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.61729e-08, Final residual = 5.29897e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.41444e-08, Final residual = 9.12495e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.16715e-08, Final residual = 8.34621e-09, No Iterations 1
+time step continuity errors : sum local = 1.98683e-07, global = 1.64739e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.95393e-10, Final residual = 9.23654e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.64507e-08, Final residual = 2.05096e-09, No Iterations 1
+ExecutionTime = 866.112 s  ClockTime = 867 s
+
+Time = 1868s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.30678e-08, Final residual = 3.06869e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.59989e-08, Final residual = 5.26714e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.39908e-08, Final residual = 8.51005e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.09977e-08, Final residual = 8.0762e-09, No Iterations 1
+time step continuity errors : sum local = 1.92256e-07, global = 1.28311e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.94094e-10, Final residual = 9.17258e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.6244e-08, Final residual = 2.03921e-09, No Iterations 1
+ExecutionTime = 866.28 s  ClockTime = 868 s
+
+Time = 1869s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.29883e-08, Final residual = 3.04972e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.58315e-08, Final residual = 5.22963e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.38758e-08, Final residual = 9.05263e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.15564e-08, Final residual = 8.27127e-09, No Iterations 1
+time step continuity errors : sum local = 1.96899e-07, global = 1.62321e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.93057e-10, Final residual = 9.12045e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.60383e-08, Final residual = 2.02752e-09, No Iterations 1
+ExecutionTime = 866.454 s  ClockTime = 868 s
+
+Time = 1870s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.28976e-08, Final residual = 3.02913e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.56602e-08, Final residual = 5.19862e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.37255e-08, Final residual = 8.43701e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.08826e-08, Final residual = 8.00543e-09, No Iterations 1
+time step continuity errors : sum local = 1.90571e-07, global = 1.26043e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.91776e-10, Final residual = 9.05747e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.58334e-08, Final residual = 2.01588e-09, No Iterations 1
+ExecutionTime = 866.617 s  ClockTime = 868 s
+
+Time = 1871s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.28191e-08, Final residual = 3.01038e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.54955e-08, Final residual = 5.16191e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.36106e-08, Final residual = 8.97867e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.144e-08, Final residual = 8.19661e-09, No Iterations 1
+time step continuity errors : sum local = 1.95122e-07, global = 1.60121e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.90748e-10, Final residual = 9.00591e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.56295e-08, Final residual = 2.0043e-09, No Iterations 1
+ExecutionTime = 866.802 s  ClockTime = 868 s
+
+Time = 1872s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.27294e-08, Final residual = 2.99004e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.53271e-08, Final residual = 5.13169e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.34636e-08, Final residual = 8.36781e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.07741e-08, Final residual = 7.93456e-09, No Iterations 1
+time step continuity errors : sum local = 1.88884e-07, global = 1.24329e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.89485e-10, Final residual = 8.94387e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.54264e-08, Final residual = 1.99277e-09, No Iterations 1
+ExecutionTime = 866.972 s  ClockTime = 868 s
+
+Time = 1873s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.26519e-08, Final residual = 2.97151e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.51649e-08, Final residual = 5.09565e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.33482e-08, Final residual = 8.90344e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.13285e-08, Final residual = 8.12191e-09, No Iterations 1
+time step continuity errors : sum local = 1.93344e-07, global = 1.58249e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.88468e-10, Final residual = 8.893e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.52243e-08, Final residual = 1.9813e-09, No Iterations 1
+ExecutionTime = 867.142 s  ClockTime = 868 s
+
+Time = 1874s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.25634e-08, Final residual = 2.9514e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.49992e-08, Final residual = 5.06598e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.32033e-08, Final residual = 8.29771e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.06717e-08, Final residual = 7.86252e-09, No Iterations 1
+time step continuity errors : sum local = 1.87169e-07, global = 1.23058e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.87222e-10, Final residual = 8.83187e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.50231e-08, Final residual = 1.96988e-09, No Iterations 1
+ExecutionTime = 867.319 s  ClockTime = 869 s
+
+Time = 1875s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.24869e-08, Final residual = 2.93309e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.4839e-08, Final residual = 5.03035e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.30867e-08, Final residual = 8.82524e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.12212e-08, Final residual = 8.04548e-09, No Iterations 1
+time step continuity errors : sum local = 1.91524e-07, global = 1.56581e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.86216e-10, Final residual = 8.78167e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.48229e-08, Final residual = 1.95851e-09, No Iterations 1
+ExecutionTime = 867.491 s  ClockTime = 869 s
+
+Time = 1876s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.23995e-08, Final residual = 2.91322e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.46755e-08, Final residual = 5.00093e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.29413e-08, Final residual = 8.22336e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.05709e-08, Final residual = 7.78783e-09, No Iterations 1
+time step continuity errors : sum local = 1.85391e-07, global = 1.21927e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.84988e-10, Final residual = 8.72139e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.46236e-08, Final residual = 1.9472e-09, No Iterations 1
+ExecutionTime = 867.66 s  ClockTime = 869 s
+
+Time = 1877s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.23239e-08, Final residual = 2.89512e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.45172e-08, Final residual = 4.96551e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.2822e-08, Final residual = 8.74264e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.11129e-08, Final residual = 7.96613e-09, No Iterations 1
+time step continuity errors : sum local = 1.89635e-07, global = 1.54892e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.83993e-10, Final residual = 8.67173e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.44252e-08, Final residual = 1.93594e-09, No Iterations 1
+ExecutionTime = 867.826 s  ClockTime = 869 s
+
+Time = 1878s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.22376e-08, Final residual = 2.8755e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.43556e-08, Final residual = 4.93616e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.26747e-08, Final residual = 8.14436e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.04664e-08, Final residual = 7.71014e-09, No Iterations 1
+time step continuity errors : sum local = 1.83542e-07, global = 1.20624e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.8278e-10, Final residual = 8.61221e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.42277e-08, Final residual = 1.92473e-09, No Iterations 1
+ExecutionTime = 868.002 s  ClockTime = 869 s
+
+Time = 1879s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.2163e-08, Final residual = 2.85762e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.4199e-08, Final residual = 4.90089e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.25528e-08, Final residual = 8.65487e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.09982e-08, Final residual = 7.88416e-09, No Iterations 1
+time step continuity errors : sum local = 1.87684e-07, global = 1.53039e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.81795e-10, Final residual = 8.56303e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.40312e-08, Final residual = 1.91358e-09, No Iterations 1
+ExecutionTime = 868.179 s  ClockTime = 869 s
+
+Time = 1880s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.20778e-08, Final residual = 2.83824e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.40393e-08, Final residual = 4.87165e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.24046e-08, Final residual = 8.06198e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.03557e-08, Final residual = 7.63025e-09, No Iterations 1
+time step continuity errors : sum local = 1.8164e-07, global = 1.19065e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.80596e-10, Final residual = 8.50415e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.38356e-08, Final residual = 1.90248e-09, No Iterations 1
+ExecutionTime = 868.347 s  ClockTime = 870 s
+
+Time = 1881s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.20041e-08, Final residual = 2.82058e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.38846e-08, Final residual = 4.83664e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.2282e-08, Final residual = 8.56367e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.08767e-08, Final residual = 7.80056e-09, No Iterations 1
+time step continuity errors : sum local = 1.85694e-07, global = 1.51007e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.79621e-10, Final residual = 8.45544e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.36409e-08, Final residual = 1.89143e-09, No Iterations 1
+ExecutionTime = 868.52 s  ClockTime = 870 s
+
+Time = 1882s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.192e-08, Final residual = 2.80145e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.37269e-08, Final residual = 4.80768e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.21352e-08, Final residual = 9.90799e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.1966e-08, Final residual = 8.00792e-09, No Iterations 1
+time step continuity errors : sum local = 1.90631e-07, global = 2.58277e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.78608e-10, Final residual = 8.39947e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.34472e-08, Final residual = 1.88043e-09, No Iterations 1
+ExecutionTime = 868.686 s  ClockTime = 870 s
+
+Time = 1883s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.18349e-08, Final residual = 2.78205e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.35268e-08, Final residual = 4.77105e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.25721e-08, Final residual = 9.34538e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.15119e-08, Final residual = 7.89314e-09, No Iterations 1
+time step continuity errors : sum local = 1.87898e-07, global = 1.40626e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.77286e-10, Final residual = 8.34038e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.32543e-08, Final residual = 1.86949e-09, No Iterations 1
+ExecutionTime = 868.857 s  ClockTime = 870 s
+
+Time = 1884s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.17722e-08, Final residual = 2.76636e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.34326e-08, Final residual = 4.74216e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.22748e-08, Final residual = 8.76056e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.10172e-08, Final residual = 7.83283e-09, No Iterations 1
+time step continuity errors : sum local = 1.86463e-07, global = 1.45718e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.76547e-10, Final residual = 8.30359e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.30623e-08, Final residual = 1.8586e-09, No Iterations 1
+ExecutionTime = 869.025 s  ClockTime = 870 s
+
+Time = 1885s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.16914e-08, Final residual = 2.74761e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.32956e-08, Final residual = 4.71627e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.18003e-08, Final residual = 9.814e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.18224e-08, Final residual = 7.85147e-09, No Iterations 1
+time step continuity errors : sum local = 1.86906e-07, global = 2.5346e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.75302e-10, Final residual = 8.23783e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.28713e-08, Final residual = 1.84775e-09, No Iterations 1
+ExecutionTime = 869.207 s  ClockTime = 871 s
+
+Time = 1886s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.16061e-08, Final residual = 2.7286e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.30942e-08, Final residual = 4.68057e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.2085e-08, Final residual = 9.76977e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.17787e-08, Final residual = 8.54542e-09, No Iterations 1
+time step continuity errors : sum local = 2.03426e-07, global = 2.80715e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.74623e-10, Final residual = 8.20045e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.26808e-08, Final residual = 1.83696e-09, No Iterations 1
+ExecutionTime = 869.379 s  ClockTime = 871 s
+
+Time = 1887s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.15257e-08, Final residual = 2.70995e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.29115e-08, Final residual = 4.64614e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.23752e-08, Final residual = 9.70945e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.17851e-08, Final residual = 7.99624e-09, No Iterations 1
+time step continuity errors : sum local = 1.90353e-07, global = 1.43891e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.7272e-10, Final residual = 8.11845e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.24916e-08, Final residual = 1.82624e-09, No Iterations 1
+ExecutionTime = 869.552 s  ClockTime = 871 s
+
+Time = 1888s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.14714e-08, Final residual = 2.69596e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.28501e-08, Final residual = 4.62093e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.20644e-08, Final residual = 9.96705e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.19108e-08, Final residual = 8.31527e-09, No Iterations 1
+time step continuity errors : sum local = 1.97947e-07, global = 2.71879e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.72708e-10, Final residual = 8.10637e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.23028e-08, Final residual = 1.81552e-09, No Iterations 1
+ExecutionTime = 869.721 s  ClockTime = 871 s
+
+Time = 1889s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.13751e-08, Final residual = 2.67475e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.26517e-08, Final residual = 4.58576e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.2474e-08, Final residual = 8.09893e-09, No Iterations 5
+GAMG:  Solving for p, Initial residual = 1.03579e-08, Final residual = 7.55247e-09, No Iterations 1
+time step continuity errors : sum local = 1.79789e-07, global = 2.03272e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.70734e-10, Final residual = 8.02134e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.21159e-08, Final residual = 1.80494e-09, No Iterations 1
+ExecutionTime = 869.894 s  ClockTime = 871 s
+
+Time = 1890s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.13325e-08, Final residual = 2.66278e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.26217e-08, Final residual = 4.57359e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.20507e-08, Final residual = 9.28017e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.1126e-08, Final residual = 8.25619e-09, No Iterations 1
+time step continuity errors : sum local = 1.96541e-07, global = 1.49897e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.71016e-10, Final residual = 8.01438e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.19284e-08, Final residual = 1.79429e-09, No Iterations 1
+ExecutionTime = 870.056 s  ClockTime = 871 s
+
+Time = 1891s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.12146e-08, Final residual = 2.63775e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.22834e-08, Final residual = 4.51985e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.20512e-08, Final residual = 7.9852e-09, No Iterations 5
+GAMG:  Solving for p, Initial residual = 1.02796e-08, Final residual = 7.54501e-09, No Iterations 1
+time step continuity errors : sum local = 1.79611e-07, global = 2.20433e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.68397e-10, Final residual = 7.91189e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.17436e-08, Final residual = 1.78383e-09, No Iterations 1
+ExecutionTime = 870.227 s  ClockTime = 872 s
+
+Time = 1892s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.11813e-08, Final residual = 2.62808e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.22849e-08, Final residual = 4.50867e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.14611e-08, Final residual = 8.98227e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.08192e-08, Final residual = 7.94641e-09, No Iterations 1
+time step continuity errors : sum local = 1.89167e-07, global = 1.99334e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.69042e-10, Final residual = 7.91798e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.1558e-08, Final residual = 1.77329e-09, No Iterations 1
+ExecutionTime = 870.391 s  ClockTime = 872 s
+
+Time = 1893s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.1068e-08, Final residual = 2.60333e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.19879e-08, Final residual = 4.45996e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.14307e-08, Final residual = 9.77869e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.18313e-08, Final residual = 7.8689e-09, No Iterations 1
+time step continuity errors : sum local = 1.87322e-07, global = 1.54358e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.66516e-10, Final residual = 7.8159e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.13748e-08, Final residual = 1.76293e-09, No Iterations 1
+ExecutionTime = 870.559 s  ClockTime = 872 s
+
+Time = 1894s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.1023e-08, Final residual = 2.59204e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.19637e-08, Final residual = 4.44925e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.12486e-08, Final residual = 9.13956e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.10346e-08, Final residual = 7.99793e-09, No Iterations 1
+time step continuity errors : sum local = 1.90393e-07, global = 2.19642e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.66748e-10, Final residual = 7.81166e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.11916e-08, Final residual = 1.75253e-09, No Iterations 1
+ExecutionTime = 870.718 s  ClockTime = 872 s
+
+Time = 1895s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.09352e-08, Final residual = 2.57129e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.17489e-08, Final residual = 4.41063e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.17762e-08, Final residual = 9.42857e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.13613e-08, Final residual = 7.73735e-09, No Iterations 1
+time step continuity errors : sum local = 1.8419e-07, global = 1.24092e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.64525e-10, Final residual = 7.71636e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.10095e-08, Final residual = 1.74221e-09, No Iterations 1
+ExecutionTime = 870.893 s  ClockTime = 872 s
+
+Time = 1896s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.08759e-08, Final residual = 2.55775e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.1675e-08, Final residual = 4.38342e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.10515e-08, Final residual = 9.38634e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.12693e-08, Final residual = 7.59852e-09, No Iterations 1
+time step continuity errors : sum local = 1.80885e-07, global = 2.69978e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.64422e-10, Final residual = 7.70393e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.08283e-08, Final residual = 1.73192e-09, No Iterations 1
+ExecutionTime = 871.054 s  ClockTime = 872 s
+
+Time = 1897s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.07954e-08, Final residual = 2.539e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.15221e-08, Final residual = 4.35539e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.11747e-08, Final residual = 9.64988e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.14517e-08, Final residual = 8.41569e-09, No Iterations 1
+time step continuity errors : sum local = 2.00338e-07, global = 2.29705e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.63131e-10, Final residual = 7.63906e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.06477e-08, Final residual = 1.72168e-09, No Iterations 1
+ExecutionTime = 871.215 s  ClockTime = 873 s
+
+Time = 1898s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.07188e-08, Final residual = 2.52138e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.13486e-08, Final residual = 4.32267e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.14248e-08, Final residual = 9.88554e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.18303e-08, Final residual = 7.86953e-09, No Iterations 1
+time step continuity errors : sum local = 1.87337e-07, global = 1.30796e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.61544e-10, Final residual = 7.57185e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.04687e-08, Final residual = 1.71155e-09, No Iterations 1
+ExecutionTime = 871.391 s  ClockTime = 873 s
+
+Time = 1899s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.06683e-08, Final residual = 2.5083e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.12706e-08, Final residual = 4.3071e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.07785e-08, Final residual = 8.97421e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.08125e-08, Final residual = 7.76662e-09, No Iterations 1
+time step continuity errors : sum local = 1.84887e-07, global = 2.16653e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.61535e-10, Final residual = 7.55968e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.02899e-08, Final residual = 1.7014e-09, No Iterations 1
+ExecutionTime = 871.557 s  ClockTime = 873 s
+
+Time = 1900s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.05809e-08, Final residual = 2.48859e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.10278e-08, Final residual = 4.2652e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.11742e-08, Final residual = 9.78037e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.15651e-08, Final residual = 8.50736e-09, No Iterations 1
+time step continuity errors : sum local = 2.02521e-07, global = 2.1499e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.60106e-10, Final residual = 7.49205e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 3.0112e-08, Final residual = 1.69131e-09, No Iterations 1
+ExecutionTime = 871.761 s  ClockTime = 873 s
+
+Time = 1901s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.05064e-08, Final residual = 2.47224e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.08674e-08, Final residual = 4.23158e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.12951e-08, Final residual = 9.49287e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.13588e-08, Final residual = 7.73798e-09, No Iterations 1
+time step continuity errors : sum local = 1.84205e-07, global = 1.37324e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.58566e-10, Final residual = 7.42653e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.99354e-08, Final residual = 1.68131e-09, No Iterations 1
+ExecutionTime = 871.954 s  ClockTime = 873 s
+
+Time = 1902s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.04596e-08, Final residual = 2.45977e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.08459e-08, Final residual = 4.21255e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.06608e-08, Final residual = 9.34981e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.1126e-08, Final residual = 7.86158e-09, No Iterations 1
+time step continuity errors : sum local = 1.87148e-07, global = 2.5805e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.58599e-10, Final residual = 7.41732e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.97591e-08, Final residual = 1.6713e-09, No Iterations 1
+ExecutionTime = 872.12 s  ClockTime = 873 s
+
+Time = 1903s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.0371e-08, Final residual = 2.43994e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.0673e-08, Final residual = 4.18301e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.09421e-08, Final residual = 9.86114e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.15595e-08, Final residual = 8.60794e-09, No Iterations 1
+time step continuity errors : sum local = 2.04915e-07, global = 1.96398e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.57189e-10, Final residual = 7.34902e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.95839e-08, Final residual = 1.66138e-09, No Iterations 1
+ExecutionTime = 872.284 s  ClockTime = 874 s
+
+Time = 1904s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.03029e-08, Final residual = 2.42397e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.05096e-08, Final residual = 4.15403e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.11668e-08, Final residual = 9.81098e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.16635e-08, Final residual = 7.7822e-09, No Iterations 1
+time step continuity errors : sum local = 1.85258e-07, global = 1.24692e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.55737e-10, Final residual = 7.28826e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.94102e-08, Final residual = 1.65156e-09, No Iterations 1
+ExecutionTime = 872.469 s  ClockTime = 874 s
+
+Time = 1905s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.02546e-08, Final residual = 2.41145e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.04387e-08, Final residual = 4.14108e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.03256e-08, Final residual = 8.76349e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.05213e-08, Final residual = 7.59185e-09, No Iterations 1
+time step continuity errors : sum local = 1.80727e-07, global = 2.05836e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.5571e-10, Final residual = 7.27621e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.92367e-08, Final residual = 1.64171e-09, No Iterations 1
+ExecutionTime = 872.634 s  ClockTime = 874 s
+
+Time = 1906s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.01692e-08, Final residual = 2.39234e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.02119e-08, Final residual = 4.10091e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.06311e-08, Final residual = 9.55504e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.1252e-08, Final residual = 8.29988e-09, No Iterations 1
+time step continuity errors : sum local = 1.97582e-07, global = 2.02623e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.54359e-10, Final residual = 7.21172e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.90639e-08, Final residual = 1.63193e-09, No Iterations 1
+ExecutionTime = 872.797 s  ClockTime = 874 s
+
+Time = 1907s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.0096e-08, Final residual = 2.37628e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.00611e-08, Final residual = 4.06851e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.07091e-08, Final residual = 9.89589e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.15846e-08, Final residual = 8.59221e-09, No Iterations 1
+time step continuity errors : sum local = 2.04541e-07, global = 2.38678e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.53335e-10, Final residual = 7.16528e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.88923e-08, Final residual = 1.62221e-09, No Iterations 1
+ExecutionTime = 872.951 s  ClockTime = 874 s
+
+Time = 1908s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.00359e-08, Final residual = 2.36158e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.99735e-08, Final residual = 4.04684e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 2.06186e-08, Final residual = 9.73684e-09, No Iterations 3
+GAMG:  Solving for p, Initial residual = 1.14152e-08, Final residual = 8.57974e-09, No Iterations 1
+time step continuity errors : sum local = 2.04244e-07, global = 2.38499e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.52412e-10, Final residual = 7.12024e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.87217e-08, Final residual = 1.61255e-09, No Iterations 1
+ExecutionTime = 873.123 s  ClockTime = 874 s
+
+Time = 1909s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.97332e-09, Final residual = 9.97332e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.9875e-08, Final residual = 4.02533e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 4.0131e-08, Final residual = 8.43027e-09, No Iterations 7
+GAMG:  Solving for p, Initial residual = 1.2346e-08, Final residual = 9.70816e-09, No Iterations 2
+time step continuity errors : sum local = 2.31106e-07, global = -3.97875e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.33236e-10, Final residual = 6.44696e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.83448e-08, Final residual = 1.58768e-09, No Iterations 1
+ExecutionTime = 873.308 s  ClockTime = 875 s
+
+Time = 1910s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.013e-08, Final residual = 2.33761e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 8.68747e-09, Final residual = 8.68747e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 4.6112e-08, Final residual = 9.04699e-09, No Iterations 5
+GAMG:  Solving for p, Initial residual = 1.29654e-08, Final residual = 9.48381e-09, No Iterations 2
+time step continuity errors : sum local = 2.25766e-07, global = 5.22676e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.56562e-10, Final residual = 7.49458e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.81784e-08, Final residual = 1.57757e-09, No Iterations 1
+ExecutionTime = 873.557 s  ClockTime = 875 s
+
+Time = 1911s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.93462e-09, Final residual = 9.93462e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 2.11894e-08, Final residual = 4.15834e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 4.21096e-08, Final residual = 9.95728e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.28489e-08, Final residual = 9.02661e-09, No Iterations 2
+time step continuity errors : sum local = 2.14882e-07, global = -3.23976e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.36714e-10, Final residual = 6.78684e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.78306e-08, Final residual = 1.55463e-09, No Iterations 1
+ExecutionTime = 873.775 s  ClockTime = 875 s
+
+Time = 1912s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.00099e-08, Final residual = 2.33017e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.00869e-08, Final residual = 2.03976e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 3.38687e-08, Final residual = 7.85677e-09, No Iterations 5
+GAMG:  Solving for p, Initial residual = 1.05661e-08, Final residual = 9.24833e-09, No Iterations 1
+time step continuity errors : sum local = 2.2016e-07, global = 3.76052e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.50301e-10, Final residual = 7.14029e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.76578e-08, Final residual = 1.54389e-09, No Iterations 1
+ExecutionTime = 873.95 s  ClockTime = 875 s
+
+Time = 1913s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.79738e-09, Final residual = 9.79738e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.57259e-08, Final residual = 3.18505e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 3.48578e-08, Final residual = 9.12623e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.13405e-08, Final residual = 7.63367e-09, No Iterations 2
+time step continuity errors : sum local = 1.81722e-07, global = -2.83775e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.28664e-10, Final residual = 6.11754e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.73252e-08, Final residual = 1.52207e-09, No Iterations 1
+ExecutionTime = 874.118 s  ClockTime = 875 s
+
+Time = 1914s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.90376e-09, Final residual = 9.90376e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 8.3246e-09, Final residual = 8.3246e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.51091e-08, Final residual = 7.32164e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 7.8142e-09, Final residual = 7.8142e-09, No Iterations 0
+time step continuity errors : sum local = 1.8602e-07, global = 8.22287e-10, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.17167e-10, Final residual = 5.57979e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.70019e-08, Final residual = 1.50075e-09, No Iterations 1
+ExecutionTime = 874.273 s  ClockTime = 876 s
+
+Time = 1915s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.89021e-09, Final residual = 9.89021e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 8.36609e-09, Final residual = 8.36609e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.42013e-08, Final residual = 8.4492e-09, No Iterations 2
+GAMG:  Solving for p, Initial residual = 9.20043e-09, Final residual = 9.20043e-09, No Iterations 0
+time step continuity errors : sum local = 2.1902e-07, global = 6.54876e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.11864e-10, Final residual = 5.30074e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.66914e-08, Final residual = 1.48016e-09, No Iterations 1
+ExecutionTime = 874.426 s  ClockTime = 876 s
+
+Time = 1916s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.96696e-09, Final residual = 9.96696e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 9.19396e-09, Final residual = 9.19396e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.35077e-08, Final residual = 5.74889e-09, No Iterations 2
+GAMG:  Solving for p, Initial residual = 6.46756e-09, Final residual = 6.46756e-09, No Iterations 0
+time step continuity errors : sum local = 1.53963e-07, global = 7.6333e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.08142e-10, Final residual = 5.10475e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.63858e-08, Final residual = 1.45991e-09, No Iterations 1
+ExecutionTime = 874.576 s  ClockTime = 876 s
+
+Time = 1917s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.997e-09, Final residual = 9.997e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 9.86007e-09, Final residual = 9.86007e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.3234e-08, Final residual = 5.55953e-09, No Iterations 2
+GAMG:  Solving for p, Initial residual = 6.33227e-09, Final residual = 6.33227e-09, No Iterations 0
+time step continuity errors : sum local = 1.50742e-07, global = 7.73136e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.03942e-10, Final residual = 5.26983e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.60886e-08, Final residual = 1.44019e-09, No Iterations 1
+ExecutionTime = 874.763 s  ClockTime = 876 s
+
+Time = 1918s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.00369e-08, Final residual = 2.29789e-09, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.06961e-08, Final residual = 2.06674e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 3.35601e-08, Final residual = 7.52512e-09, No Iterations 4
+GAMG:  Solving for p, Initial residual = 1.06663e-08, Final residual = 6.79596e-09, No Iterations 2
+time step continuity errors : sum local = 1.61781e-07, global = 7.07901e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.32204e-10, Final residual = 5.88974e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.58771e-08, Final residual = 1.42568e-09, No Iterations 1
+ExecutionTime = 874.942 s  ClockTime = 876 s
+
+Time = 1919s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.75248e-09, Final residual = 9.75248e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 1.74057e-08, Final residual = 3.3215e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 3.85234e-08, Final residual = 7.89993e-09, No Iterations 5
+GAMG:  Solving for p, Initial residual = 1.07111e-08, Final residual = 7.2795e-09, No Iterations 2
+time step continuity errors : sum local = 1.73291e-07, global = -5.46945e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.15332e-10, Final residual = 5.24474e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.56078e-08, Final residual = 1.40827e-09, No Iterations 1
+ExecutionTime = 875.117 s  ClockTime = 876 s
+
+Time = 1920s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.84742e-09, Final residual = 9.84742e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 8.43569e-09, Final residual = 8.43569e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.33528e-08, Final residual = 7.15417e-09, No Iterations 1
+GAMG:  Solving for p, Initial residual = 7.68705e-09, Final residual = 7.68705e-09, No Iterations 0
+time step continuity errors : sum local = 1.82993e-07, global = -1.16825e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.0714e-10, Final residual = 4.69952e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.53298e-08, Final residual = 1.39026e-09, No Iterations 1
+ExecutionTime = 875.269 s  ClockTime = 877 s
+
+Time = 1921s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.83352e-09, Final residual = 9.83352e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 8.44927e-09, Final residual = 8.44927e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.31751e-08, Final residual = 8.00333e-09, No Iterations 2
+GAMG:  Solving for p, Initial residual = 8.76921e-09, Final residual = 8.76921e-09, No Iterations 0
+time step continuity errors : sum local = 2.08755e-07, global = 5.07151e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.01784e-10, Final residual = 4.52443e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.50638e-08, Final residual = 1.3729e-09, No Iterations 1
+ExecutionTime = 875.424 s  ClockTime = 877 s
+
+Time = 1922s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.88631e-09, Final residual = 9.88631e-09, No Iterations 0
+DILUPBiCGStab:  Solving for Uz, Initial residual = 9.21505e-09, Final residual = 9.21505e-09, No Iterations 0
+GAMG:  Solving for p, Initial residual = 1.26409e-08, Final residual = 5.47688e-09, No Iterations 2
+GAMG:  Solving for p, Initial residual = 6.20581e-09, Final residual = 6.20581e-09, No Iterations 0
+time step continuity errors : sum local = 1.47732e-07, global = 6.08238e-09, cumulative = -0.111391
+DILUPBiCGStab:  Solving for omega, Initial residual = 9.93438e-11, Final residual = 4.35637e-12, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 2.48034e-08, Final residual = 1.35586e-09, No Iterations 1
+ExecutionTime = 875.575 s  ClockTime = 877 s
+
+
+SIMPLE solution converged in 1922 iterations
+
+End
+

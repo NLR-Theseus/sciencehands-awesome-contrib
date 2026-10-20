@@ -40,9 +40,9 @@ See `../README.md` for the canonical operating contract. The rules that bind THI
   which is in-container/serial; `foam_agent_visualization` exists but prefer the cfd_analyst's cfd-viz,
   via the cosolver). Physical
   completeness (fields/BCs/pRef/meanVelocityForce/QoI) + the dry-run gate: `../cfd-case-setup`.
-  Execution → `nersc_nersc_write_file` (stage
-  case files + sbatch to `$SCRATCH`), `nersc_slurm_submit`, `nersc_slurm_status` (poll),
-  `nersc_slurm_command` (log tails, `checkMesh`, `postProcessing`). There is NO local `./Allrun`,
+  Execution → `hpc_hpc_write_file` (stage
+  case files + sbatch to `$SCRATCH`), `hpc_slurm_submit`, `hpc_slurm_status` (poll),
+  `hpc_slurm_command` (log tails, `checkMesh`, `postProcessing`). There is NO local `./Allrun`,
   no `subprocess.run`, no LangGraph / `orchestrator_run.py` / `foam_run.py`, no native
   Read/Write/Bash-on-local for the run. `file_editor`/`terminal` hit the LOCAL machine, not NERSC.
 - **Parallel-on-Perlmutter is the default.** `decomposePar` + `runParallel`, with
@@ -165,8 +165,8 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
 
 ### Step 4 — Stage to $SCRATCH and build the parallel run (NERSC MCP)
 
-1. Resolve the run root under `$SCRATCH` (via `nersc_slurm_command` running `echo $SCRATCH`).
-2. Stage every generated foamfile to `$SCRATCH/<case_dir>/…` with `nersc_nersc_write_file`. Do NOT
+1. Resolve the run root under `$SCRATCH` (via `hpc_slurm_command` running `echo $SCRATCH`).
+2. Stage every generated foamfile to `$SCRATCH/<case_dir>/…` with `hpc_hpc_write_file`. Do NOT
    use local `file_editor`/`terminal` — those write to the local machine, not NERSC.
 3. **Verify binaries** on the target node before committing to them:
    `command -v blockMesh decomposePar <solver> checkMesh` (and `gmshToFoam` if `mesh_type=gmsh`).
@@ -176,7 +176,7 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
    (`simpleCoeffs`/`hierarchicalCoeffs`). Enforce the invariant
    `numberOfSubdomains == --ntasks == srun -n N`. State the chosen count in the report.
 5. Write `system/decomposeParDict` (with the chosen `numberOfSubdomains`) and an **sbatch** script
-   to `$SCRATCH/<case_dir>/` via `nersc_nersc_write_file`. **⚠️ Site-specific glue** (`#SBATCH`
+   to `$SCRATCH/<case_dir>/` via `hpc_hpc_write_file`. **⚠️ Site-specific glue** (`#SBATCH`
    account/partition/constraint/qos, module loads, the OpenFOAM-source line, and the MPI launcher
    `srun` vs `mpirun`) comes from skill `cfd-hpc-site` for the **ACTIVE** cluster — the sbatch body
    below is the **Perlmutter example** (`-C cpu`, `-q regular`, `srun -n <N>`); do NOT hardcode it on
@@ -209,16 +209,16 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
 
 ### Step 5 — Submit and monitor (NERSC MCP)
 
-- Submit with `nersc_slurm_submit` (the sbatch path in `$SCRATCH`). **Capture the `job_id`** — it is
+- Submit with `hpc_slurm_submit` (the sbatch path in `$SCRATCH`). **Capture the `job_id`** — it is
   the stateless hand-off key; include it in every report and support "collect results for job `<id>`".
-- Poll with `nersc_slurm_status` (do not block-wait synchronously). While `RUNNING`, use
-  `nersc_slurm_command` to `tail` `log.<solver>` and confirm the `Time =` / residual lines advance.
+- Poll with `hpc_slurm_status` (do not block-wait synchronously). While `RUNNING`, use
+  `hpc_slurm_command` to `tail` `log.<solver>` and confirm the `Time =` / residual lines advance.
 - Declare a stall only when the log mtime is old AND no new `Time =` line has appeared — do not kill
   a slow-but-advancing run.
 
 ### Step 6 — Validate mesh + convergence (NERSC MCP)
 
-Via `nersc_slurm_command`:
+Via `hpc_slurm_command`:
 
 - **`checkMesh`**: read `log.checkMesh`. `Mesh OK.` and non-negative volumes are required. High
   non-orthogonality (> ~70°) or skewness (> ~4) is a warning to surface, not silently pass.
@@ -246,13 +246,13 @@ brain can see them. Use it FIRST, with the full context the user asks for (probl
 the exact error). The RIGHT tools are `foam_agent_review` → `foam_agent_apply_fixes` — **NOT** `input_writer`
 (there is no "edit mode"; it regenerates). See `../cfd-error-triage` §CONSULT for the exact mechanics; the loop:
 
-1. **Collect the real evidence** from Anvil (`nersc_slurm_command`): `tail -n ~60` of `log.<solver>`, the FATAL
+1. **Collect the real evidence** from Anvil (`hpc_slurm_command`): `tail -n ~60` of `log.<solver>`, the FATAL
    block, `log.blockMesh`/`log.checkMesh`, `slurm-<id>.out`, PLUS a one-line human symptom.
 2. **`foam_agent_review(case_dir=<the in-container path from input_writer>, errors=[those tails + symptom],
    user_requirement=<the COMPLETE problem statement — geometry+physics+solver+BCs+operating point+QoI>)`.**
    It reads every foamfile + RAG-retrieves OF-10 tutorials and returns an **`analysis` text**. Passing the full
    problem statement (not just the error) is what makes the fix precise.
-3. **Apply the ONE in-place element fix** `analysis` names to the **Anvil** case (via `nersc_nersc_write_file`) —
+3. **Apply the ONE in-place element fix** `analysis` names to the **Anvil** case (via `hpc_hpc_write_file`) —
    that is how FoamAgent's fix reaches the real run. Obey `../cfd-error-triage` THE ONE DISCIPLINE: fix the
    wrong element (placement/syntax/missing sibling), **never** a physics swap to "make it run".
 4. **`foam_agent_apply_fixes(case_dir, error_logs, review_analysis, user_requirement)`** to advance FoamAgent's

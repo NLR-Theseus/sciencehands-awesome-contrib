@@ -1,0 +1,113 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Version:  10
+    \\  /    A nd           |
+     \\/     M anipulation  | periodic_hill_re5600_sa validated template     
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    format      ascii;
+    class       dictionary;
+    location    "system";
+    object      controlDict;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+application     simpleFoam;
+
+startFrom       latestTime;
+
+startTime       0;
+
+stopAt          endTime;
+
+endTime         6000;
+
+deltaT          1;
+
+writeControl    timeStep;
+
+writeInterval   200;
+
+purgeWrite      3;
+
+writeFormat     ascii;
+
+writePrecision  7;
+
+writeCompression off;
+
+timeFormat      general;
+
+timePrecision   6;
+
+runTimeModifiable true;
+
+functions
+{
+    // --- lower-wall skin friction (Cf) sample: wallShearStress FO + raw surfaces patch sampler ---
+    wallShearStress1
+    {
+        type            wallShearStress;
+        libs            ("libfieldFunctionObjects.so");
+        patches         (lowerWall);
+        writeControl    writeTime;
+    }
+
+    wallSample
+    {
+        type            surfaces;
+        libs            ("libsampling.so");
+        writeControl    writeTime;
+        surfaceFormat   raw;
+        interpolate     false;
+        interpolationScheme cell;
+        fields          (wallShearStress);
+        surfaces
+        (
+            lowerWallSample
+            {
+                type        patch;
+                patches     (lowerWall);
+                interpolate false;
+            }
+        );
+    }
+
+    // --- crest-plane bulk velocity u_b: surfaceFieldValue area-average of U at x=0 (hill crest) ---
+    crestUb
+    {
+        type            surfaceFieldValue;
+        libs            ("libfieldFunctionObjects.so");
+        writeControl    writeTime;
+        writeFields     false;
+        log             true;
+        operation       areaAverage;
+        regionType      sampledSurface;
+        sampledSurfaceDict
+        {
+            type        plane;
+            planeType   pointAndNormal;
+            pointAndNormalDict
+            {
+                point   (0.01 0 0.5);
+                normal  (1 0 0);
+            }
+            interpolate false;
+        }
+        fields          (U);
+    }
+
+    // --- residual monitors (for the dual convergence gate) ---
+    residuals1
+    {
+        type            residuals;
+        libs            ("libutilityFunctionObjects.so");
+        fields          (U p nuTilda);
+        writeControl    timeStep;
+        writeInterval   1;
+    }
+}
+
+// ************************************************************************* //

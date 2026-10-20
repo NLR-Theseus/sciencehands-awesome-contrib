@@ -12,13 +12,15 @@ turbulence terms, DNS references, named benchmark cases, realizability. A materi
 places where scientific ML actually fails unaddressed: **the data split**, **robustness/uncertainty**, and
 **packaging with provenance**.
 
-## Skill set: 4 → 13 (plus 3 synced common)
+## Skill set: 4 → 15 (plus 3 synced common)
 
 | Skill | State | Concern |
 |---|---|---|
 | `ml-domain-ingest` | rewritten | grounding → the DOMAIN CONTRACT; the three data domains; resource acquisition; **§6 template for authoring a new `ml-domain-<x>` pack** |
 | `ml-problem-triage` | **new** | what KIND of problem (prediction / corrective term / structure discovery / surrogate / inverse / classification / generative) × what EFFORT (implement / adapt / discover / evaluate-only / revise); the PROBLEM CARD; honest routing to `optimizer` or "no model warranted" |
-| `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and two cheap controls (trivial baseline + shuffled-target) |
+| `ml-data-discipline` | **new** | inventory, splitting on the real unit of independence, the LOCKED test partition, transforms inside the fold, the eight leakage modes, and three cheap controls (trivial baseline + shuffled-target + adversarial validation) |
+| `ml-feature-representation` | **new** | dimensional analysis as a derived (not fitted) capacity reduction; invariances built into the FEATURES with the enforcement ladder and a test; derived features with formula/units/mechanism/availability-at-prediction-time; per-class input transforms so a comparison measures models not preprocessing; target transforms and the back-transform bias; selection inside the fold with stability reported; why importance rankings are a hypothesis, not evidence |
+| `ml-structure-discovery` | **new** | the library as the hypothesis space (dimensional consistency, invariance by construction, column conditioning); the sparsity path as a complexity-vs-error Pareto curve rather than one CV pick; stability selection over resamples so a term counts only if it keeps being chosen; collinearity making the expression non-unique; and the standing rule that a discovered equation is validated by USING it |
 | `ml-method-select` | **new** | the model-class ladder from trivial baseline to large architectures; capacity vs independent samples; imposing symmetry/admissibility **by construction > penalty > projection**; loss choice; deployment cost as a selection criterion |
 | `ml-tree-search` | rewritten | the search loop only: Draft / Debug / **Analyze (ablation-guided)** / Improve, greedy policy, journal, cheap-probe ladder, progress instrumentation, scoped memory, complexity control, the selection trap, bounded retries |
 | `ml-evaluate` | rewritten | the two-tier contract, generalized: tier A selects, tier B decides — either a LOCKED held-out/official score or an in-system result; evaluator verification; test-validity; self-refutation; robust top-k selection |
@@ -30,7 +32,7 @@ places where scientific ML actually fails unaddressed: **the data split**, **rob
 | `ml-spec-ledger` | **new** | binds what the task SPECIFIED: verbatim ledger, precedence (instruction > plan/method_contract > literature > agent default), specified values FROZEN out of tuning, GIVEN-vs-CHOSEN labelling, the deviation protocol, and the design-vs-integrity boundary |
 | `ml-domain-cfd` | rewritten | the CFD **worked example** of the contract, re-slotted to the new contract names; worked-example numbers explicitly labelled *re-verify, not an answer key* |
 
-**Zero case-specific content in the general skills** — verified mechanically (no named case, Reynolds number,
+**Zero domain-specific content in the general skills** — verified mechanically (no named case, Reynolds number,
 reference dataset, or physical quantity outside the `-domain-` pack). A new science is added by writing an
 `ml-domain-<x>` sibling; if adding one would require editing a general skill, that general skill is
 under-abstracted and gets fixed instead (stated as a rule in `ml-domain-ingest` §6).
@@ -148,6 +150,129 @@ different rounds — none visible inside any single skill:
 - The gate now accepts both `uncited` and `uncited_ok` as the un-cited flag (the skills used the former).
 - Named the `gap` / `unblocked_by` keys the gate looks for on an honest-unavailable manifest.
 - Tightened two loose cross-references (`ml-robustness` §UQ → §6; the `ml-evaluate` Tier B branch).
+
+## Follow-up: external skills review
+The same outside read applied to the ML side. Four changes, plus two gate promotions.
+
+- **`ml-robustness` §1 now defines the spread and requires a PAIRED interval** — the same two fixes as
+  `opt-robustness`, for the same reason: a gap is real only when the CI on matched-unit differences excludes
+  zero, and fold-wise differences are correlated, so the CI is taken over the independence units rather than
+  over folds treated as independent samples. `ml-compare-models` §1 `decision_rule` now points at it instead
+  of repeating a vaguer form of the rule.
+- **A strong simple baseline is now required beside the trivial one** (`ml-compare-models` §7). Beating the
+  mean predictor is not a result in scientific ML: the trivial baseline says the pipeline is not broken, the
+  strong simple baseline (tuned linear/regularized, default gradient-boosted trees on tabular inputs, or the
+  accepted standard method for the domain) says whether the complex model earned its complexity.
+- **Adversarial validation added as a third cheap control** (`ml-data-discipline` §6). Label train 0 and
+  held-out 1, fit a cheap classifier on the features only, read the AUC: ~0.5 means exchangeable partitions,
+  clearly above chance quantifies the extrapolation the deliverable is claimed under, and ~1.0 carried by one
+  or two features is an artefact marker to remove. It needs no labels and costs minutes. Interpreted, never
+  thresholded — recorded as `controls.adversarial_validation`, with a `not_applicable` route for a plain
+  random split.
+- **The gate's CV route had no lockbox analogue.** Under `kfold`/`repeated_kfold`/`nested_cv` there is no
+  locked test file, so `test_ids_path` never binds and nothing required the realized folds to exist. The gate
+  now FAILs a CV protocol with no `data.split.folds_path`, and FAILs again if the recorded path is not on
+  disk — equal footing across candidates is unverifiable otherwise.
+- **Three presence checks promoted WARN -> FAIL**: the data card, the two cheap controls, and the robustness
+  block. Each carries an explicit `{"status":"not_applicable","reason":...}` escape, so the rule is "declare
+  it or declare why not", never "produce a number the gate likes". Presence is required; whether the value is
+  acceptable stays scientific judgement, per the standing rule that gates never hold thresholds.
+
+## Follow-up 2: review part two — composite losses and the hand-off contract
+- **`ml-train-loop` §3b — when the loss is a SUM of terms.** Most scientific fits minimize a data term plus
+  residual, constraint, boundary, conservation or smoothness terms, and the total then stops being
+  diagnostic: it can fall steadily while one term never moves. The section requires every term declared with
+  its weight and its UNITS (a weight is a unit conversion and a priority, not a tuning knob), mandatory
+  per-term logging of both the raw value and the weighted contribution, and the dominant-term diagnostic at
+  the first epoch and at convergence — one term holding nearly all of the total means the others are
+  decorative, and a term at a ~0 share from the first epoch is not in the loss at all. Weights are balanced
+  at initialization and then moved for a stated reason; adaptive weighting is allowed but its trajectory is
+  logged, because a moving objective means "the loss went down" no longer carries its usual meaning. Where a
+  term is evaluated on sampled points, the validation signal is the residual on a FRESH independent set —
+  for an unlabelled term that held-out residual is the only generalization evidence there is. And the
+  composite loss is never the deliverable metric. §4's plateau test now applies per term, and the diagnostic
+  table gained the total-falls-one-term-flat signature. Nothing here is PINN-specific; that stays in the
+  prompt or a domain pack.
+- **`ml-results-package` §5b — the TUNING HAND-OFF.** Chaining to the optimizer was prose in both prompts,
+  and prose gets re-derived. The block carries `decision_variables` in the optimizer's own machine-checkable
+  shape (`{name, type, bounds, transform, unit, source}` verbatim from `opt-domain-ingest` §1, plus
+  `status`), the initial point and its provenance, the objective in its own units with the training loss
+  explicitly excluded, the MEASURED evaluation cost, constraints, identifiability notes, what is frozen, and
+  the split. The split is the point: an optimizer starting fresh will tune on whatever partition it is
+  given, and a chained result that selected on the deliverable partition is selection on the test set with
+  two agents' names on it.
+- **Gate**: the hand-off block is checked structurally when present, and only then. A prose hand-off
+  (`decision_variables` not a list) FAILs, a bound with no `source` FAILs so an assumption cannot be
+  laundered across the boundary, a missing `measured_cost_s` FAILs, and naming the same partition for
+  selection and deliverable FAILs. Three new known-answer cases plus a missing `num()` helper restored;
+  12/12 pass.
+
+## Follow-up 3: ml-feature-representation (new skill)
+`ml-method-select` rung 1 said "feature engineering is where the science actually lives" and then nothing
+covered it. The content that should have was homeless — an inspection step in `ml-domain-ingest` §1b and a
+fairness rule in `ml-compare-models` §3b, neither of which owned the craft. Those two keep the part that is
+genuinely their job and now point here for the rest.
+
+What the skill carries:
+- **Dimensional analysis first.** `n` variables over `k` dimensions give `n − k` dimensionless groups: a
+  reduction that is derived rather than fitted, so it costs no data and cannot overfit. Dimensionless inputs
+  generalize across scale; dimensional ones memorize the scale of the training set, which is the usual reason
+  a well-validated model fails at a new operating point. The reference scales ship WITH the model.
+- **Invariances belong in the features.** A feature that is already invariant cannot break the invariance.
+  The ladder — invariant features > equivariant architecture > augmentation > penalty — is the input-side
+  half of `ml-method-select` §3, and usually the cheaper half. Component-wise inputs of a vector or tensor
+  quantity teach the model the coordinate system; a fixed ordering over an interchangeable set breaks
+  permutation invariance silently. Apply the transformation to held-out inputs and check.
+- **The back-transform bias.** `E[exp(y)] ≠ exp(E[y])`: exponentiating a mean prediction from log space
+  returns roughly the median, systematically low in the original units, on every prediction, while the
+  log-space metric looks excellent. Correct it or model the original scale, and report the metric in the
+  units the deliverable is claimed in — the two spaces can disagree about which model is better.
+- **Selection inside the fold, with stability reported.** A feature chosen in three folds of ten is not a
+  finding, whatever its score in the fold that chose it.
+- **Importance under collinearity.** Shared attribution splits arbitrarily and moves with the seed; impurity
+  importances are additionally biased toward high-cardinality features; permutation under-states correlated
+  ones because the partner still carries the information. An importance ranking is a hypothesis about
+  mechanism — if the claim matters, ablate and refit rather than quoting the bar chart.
+
+**No gate rule was added.** Representation is judgement, and its checkable consequences are already gated
+elsewhere — transforms inside the fold and selection-on-test live in the data card and the leakage checks.
+A presence check here would be ceremony.
+
+## Follow-up 4: structure discovery and surrogates
+- **`ml-structure-discovery` (new skill).** Triage named structure discovery as a problem class the agent is
+  expected to handle, and `ml-method-select` gave it two table rows — so the agent would have improvised the
+  whole workflow. The skill's spine: the **library IS the hypothesis space**, so a mechanism absent from it
+  cannot be discovered and its absence never shows up as an error — you get the best available wrong answer
+  with a clean sparsity path. Dimensional consistency and invariance are built into the terms, not filtered
+  afterwards. The **sparsity path is a Pareto curve**: the single CV-optimal setting returns a dense model
+  that predicts well and explains nothing, because CV optimizes prediction and prediction is not the
+  deliverable here. **Stability selection** over resamples drawn on the independence unit is the guard
+  against a beautiful spurious law — a term chosen in a minority of resamples is noise however good its one
+  fit looked, and the terms of a single fit are never "the discovered equation". Near-collinear library terms
+  make several expressions fit equally well, so the honest output is the set plus what would separate them.
+  And the headline rule: **a discovered equation is validated by USING it** — substituted into the system and
+  run. R², sparsity and a physics-shaped expression are fit statistics about the selection data, and the
+  discovered form is unconstrained in exactly the regions that data never covered.
+- **Surrogates: two sections, not a skill.** Most of a surrogate workflow already exists (fitting, evaluation,
+  hand-off); what was missing was the training-set DESIGN and honest cost reporting, so those went where they
+  belong rather than into a fifteenth-and-sixteenth skill.
+  - `ml-data-discipline` **§1b — when you GENERATE the data.** The leakage machinery mostly does not apply and
+    **coverage** takes its place: nothing warns you about a region you never sampled, and a surrogate
+    interpolates through it confidently and smoothly. Space-filling design over the *application* domain (not
+    the convenient one), adaptive refinement recorded as a sequence of batches, and — the subtle one — the
+    **held-out set is DRAWN, not split off**: a held-out subset of a space-filling design sits in the gaps of
+    its own training set and flatters the model. The generator's code version, settings and tolerances are
+    provenance, and its discretization error is a floor on what the surrogate can mean.
+  - `ml-results-package` **§4b — the speedup is a number you must earn.** Reported with the build cost
+    amortized and a **break-even call count**: a 1000x speedup that needed 50,000 runs to build has saved
+    nothing until the outer loop asks for the 50,001st. Accuracy per application region rather than a mean
+    over the design, which is dominated by the easy interior. Error propagated into the outer loop or an
+    explicit statement that it was not — silently omitting it reads as a claim that the error does not
+    matter. And confirm the finalists with the real computation: a surrogate-optimal point never checked at
+    full cost is a hypothesis about the surrogate.
+
+No gate rules added for either. Both are judgement, and the gateable parts (provenance, split structure)
+already bind through the existing checks.
 
 ## Not done (deliberate)
 No core files, no other agent's skills or prompts, no shared catalog domains, no `sync_skills.sh`, no rebuild, no commit.

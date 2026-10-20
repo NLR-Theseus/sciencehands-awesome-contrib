@@ -1,0 +1,154 @@
+{
+  "anchor": {
+    "expected": 0.002736,
+    "fidelity": "coarse",
+    "quantity": "Cf_RMSE",
+    "tol_frac": 0.02
+  },
+  "bounds_protocol": {
+    "action": "report; widen and re-search only with a recorded bounds_decision",
+    "near_bound_frac": 0.08
+  },
+  "confirmation": {
+    "candidates": "db_best + up to 2 runners-up",
+    "fidelity": "fine",
+    "robustness": "two initial fields within 1%"
+  },
+  "failure_policy": "report best-found as budget-limited; 3-hypothesis diagnosis; escalate only on repeated feasibility collapse",
+  "for_handoff": "h-001",
+  "frozen": {
+    "Cw1": "derived: Cb1/kappa^2 + (1+Cb2)/sigmaNut",
+    "kappa": 0.41
+  },
+  "identity_class": "parameter_tuning_agent",
+  "library_calls": [
+    "tuning_lib.screen_design",
+    "tuning_lib.identifiability",
+    "tuning_lib.cmaes_ask",
+    "tuning_lib.cmaes_tell",
+    "campaign_lib.incumbent",
+    "campaign_lib.stop_check",
+    "campaign_lib.bound_report"
+  ],
+  "objective": {
+    "aggregate": "rms",
+    "normalization": "tau_w/(0.5*rho*u_b^2)",
+    "quantity": "Cf_RMSE",
+    "reference": "references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat"
+  },
+  "optimizer": {
+    "batch": "one sbatch array per generation",
+    "maxiter": 15,
+    "method": "cmaes",
+    "popsize_rule": "max(4+3ln(n), 8) rounded to array width",
+    "screen_fidelity": "coarse",
+    "target_fidelity": "fine",
+    "x0": "db_best"
+  },
+  "parameters": {
+    "Cb1": {
+      "bounds": [
+        0.095,
+        0.175
+      ],
+      "grounding": "cited",
+      "nominal": 0.1355,
+      "source": "Schaefer et al. AIAA 2017-1710; Spalart & Allmaras 1992"
+    },
+    "Cb2": {
+      "bounds": [
+        0.5,
+        0.9
+      ],
+      "grounding": "cited",
+      "nominal": 0.622,
+      "source": "Schaefer et al. AIAA 2017-1710"
+    },
+    "Cs": {
+      "bounds": [
+        0.1,
+        0.6
+      ],
+      "grounding": "assumed",
+      "nominal": 0.3,
+      "source": "analogy to Cw2/Cw3; OF-10 SpalartAllmaras.C role confirmed"
+    },
+    "Cv1": {
+      "bounds": [
+        5.0,
+        10.0
+      ],
+      "grounding": "cited",
+      "nominal": 7.1,
+      "source": "Schaefer et al. AIAA 2017-1710"
+    },
+    "Cw2": {
+      "bounds": [
+        0.2,
+        0.5
+      ],
+      "grounding": "cited",
+      "nominal": 0.3,
+      "source": "Schaefer et al. AIAA 2017-1710"
+    },
+    "Cw3": {
+      "bounds": [
+        1.0,
+        3.0
+      ],
+      "grounding": "cited",
+      "nominal": 2.0,
+      "source": "Schaefer et al. AIAA 2017-1710"
+    },
+    "sigmaNut": {
+      "bounds": [
+        0.5,
+        1.0
+      ],
+      "grounding": "cited",
+      "nominal": 0.6667,
+      "source": "Schaefer et al. AIAA 2017-1710"
+    }
+  },
+  "produced_at": "2026-10-03T00:40:00Z",
+  "producer": "SACoefficientCalibrationAgent",
+  "schema": 1,
+  "screen": {
+    "fidelity": "coarse",
+    "identifiability": {
+      "individual": "morris_mu_star",
+      "joint": "hessian_active_set",
+      "min_points_per_param": 5
+    },
+    "method": "morris+lhs",
+    "n_lhs": 6,
+    "n_morris": 24,
+    "seed": 20261002
+  },
+  "stop_rules": [
+    {
+      "basis": "0.9 * baseline.objective_coarse",
+      "fidelity": "coarse",
+      "id": "STOP-A",
+      "threshold": 0.0024624,
+      "type": "target_met"
+    },
+    {
+      "id": "STOP-B",
+      "max_generations": 15,
+      "type": "budget"
+    },
+    {
+      "id": "STOP-C",
+      "max_restarts": 2,
+      "min_rel_improvement": 0.01,
+      "type": "stall",
+      "window": 4
+    },
+    {
+      "id": "STOP-D",
+      "min_feasible_fraction": 0.5,
+      "type": "feasibility_collapse"
+    }
+  ]
+}

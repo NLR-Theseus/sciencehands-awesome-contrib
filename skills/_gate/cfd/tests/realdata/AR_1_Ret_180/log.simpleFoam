@@ -1,0 +1,1132 @@
+// MITTCL real-data fixture: solver log of a VERIFIED case, trimmed to the first 15 and last 60 iterations
+// (of 334). Source: /work/MITTCL/cases/train_base_cases/AR_1_Ret_180/log.simpleFoam, OpenFOAM-10, 2026-10-05.
+/*---------------------------------------------------------------------------*\
+  =========                 |
+  \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox
+   \\    /   O peration     | Website:  https://openfoam.org
+    \\  /    A nd           | Version:  10
+     \\/     M anipulation  |
+\*---------------------------------------------------------------------------*/
+Build  : 10-c4cf895ad8fa
+Exec   : simpleFoam
+Date   : Oct 05 2026
+Time   : 16:41:15
+Host   : "rabi-Z590-AORUS-ELITE-AX"
+PID    : 4139921
+I/O    : uncollated
+Case   : /work/MITTCL/cases/AR_1_Ret_180
+nProcs : 1
+fileModificationChecking : Monitoring run-time modified files using timeStampMaster (fileModificationSkew 10)
+allowSystemOperations : Allowing user-supplied system call operations
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+Create time
+
+Create mesh for time = 0
+
+
+SIMPLE: Convergence criteria found
+        k: tolerance 5e-06
+        omega: tolerance 1e-10
+
+Reading field p
+
+Reading field U
+
+Reading/calculating face flux field phi
+
+Selecting viscosity model Newtonian
+Selecting turbulence model type RAS
+Selecting RAS turbulence model kOmegaSST
+Selecting patchDistMethod meshWave
+bounding k, min: 0 max: 0.02 average: 0.02
+RAS
+{
+    RASModel        kOmegaSST;
+    turbulence      on;
+    printCoeffs     on;
+    alphaK1         0.85;
+    alphaK2         1;
+    alphaOmega1     0.5;
+    alphaOmega2     0.856;
+    gamma1          0.555556;
+    gamma2          0.44;
+    beta1           0.075;
+    beta2           0.0828;
+    betaStar        0.09;
+    a1              0.31;
+    b1              1;
+    c1              10;
+    F3              false;
+}
+
+No MRF models present
+
+--> FOAM Warning : Creating fvModels from "system/fvOptions" rather than constant/fvModels
+No fvModels present
+--> FOAM Warning : Creating fvConstraints from "system/fvOptions"
+
+Selecting finite volume constraint type meanVelocityForce
+    Name: meanVelocity1
+    - selecting all cells
+    - selected 2209 cell(s) with volume 1e-09
+    Initial pressure gradient = 0
+
+
+Starting time loop
+
+Time = 1s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1, Final residual = 0.00974983, No Iterations 1
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.875431, Final residual = 0.00773683, No Iterations 1
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.875431, Final residual = 0.00773683, No Iterations 1
+Pressure gradient source: uncorrected Ubar = 37.4871, pressure gradient = 62370
+GAMG:  Solving for p, Initial residual = 0.107229, Final residual = 0.00914468, No Iterations 3
+time step continuity errors : sum local = 7.54802e-15, global = -1.75776e-15, cumulative = -1.75776e-15
+Pressure gradient source: uncorrected Ubar = 37.4979, pressure gradient = 10302.5
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.164209, Final residual = 0.00152549, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 1, Final residual = 0.00942065, No Iterations 1
+bounding k, min: 0 max: 0.0414387 average: 0.022925
+ExecutionTime = 0.08998 s  ClockTime = 0 s
+
+Time = 2s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.862172, Final residual = 0.00260846, No Iterations 1
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.955734, Final residual = 0.0041486, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.955634, Final residual = 0.00933474, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.432, pressure gradient = 31604.7
+GAMG:  Solving for p, Initial residual = 0.795138, Final residual = 0.0396118, No Iterations 4
+time step continuity errors : sum local = 2.87239e-12, global = 2.11327e-13, cumulative = 2.09569e-13
+Pressure gradient source: uncorrected Ubar = 37.5022, pressure gradient = 9609.11
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.0716485, Final residual = 2.39537e-05, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.952921, Final residual = 0.00134412, No Iterations 1
+bounding k, min: 0 max: 0.0200584 average: 0.0165142
+ExecutionTime = 0.137224 s  ClockTime = 0 s
+
+Time = 3s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.110679, Final residual = 0.000882742, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.909045, Final residual = 0.00547931, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.807082, Final residual = 0.00629291, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.7547, pressure gradient = -21642.5
+GAMG:  Solving for p, Initial residual = 0.796813, Final residual = 0.0403134, No Iterations 4
+time step continuity errors : sum local = 4.00499e-12, global = 2.46539e-15, cumulative = 2.12035e-13
+Pressure gradient source: uncorrected Ubar = 37.5593, pressure gradient = 2328.46
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00407708, Final residual = 3.39989e-06, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.206956, Final residual = 0.0007031, No Iterations 1
+bounding k, min: 0 max: 0.0200397 average: 0.0138138
+ExecutionTime = 0.176807 s  ClockTime = 0 s
+
+Time = 4s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0478262, Final residual = 0.000259482, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.903918, Final residual = 0.00614161, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.830968, Final residual = 0.00430576, No Iterations 4
+Pressure gradient source: uncorrected Ubar = 37.4366, pressure gradient = 9976.74
+GAMG:  Solving for p, Initial residual = 0.804585, Final residual = 0.0397769, No Iterations 4
+time step continuity errors : sum local = 3.43198e-12, global = -1.86524e-14, cumulative = 1.93382e-13
+Pressure gradient source: uncorrected Ubar = 37.4998, pressure gradient = 2350.72
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.00142952, Final residual = 1.20013e-06, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0531125, Final residual = 0.000498067, No Iterations 1
+bounding k, min: 0 max: 0.0201721 average: 0.0123332
+ExecutionTime = 0.211785 s  ClockTime = 0 s
+
+Time = 5s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0312018, Final residual = 0.000247405, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.709393, Final residual = 0.00470477, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.644095, Final residual = 0.00498502, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4437, pressure gradient = 8855.63
+GAMG:  Solving for p, Initial residual = 0.701159, Final residual = 0.0489518, No Iterations 4
+time step continuity errors : sum local = 2.86346e-12, global = 3.48817e-14, cumulative = 2.28264e-13
+Pressure gradient source: uncorrected Ubar = 37.5012, pressure gradient = 2214.27
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.000482027, Final residual = 4.45573e-07, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.0186299, Final residual = 4.11955e-05, No Iterations 1
+bounding k, min: 0 max: 0.0205058 average: 0.0112807
+ExecutionTime = 0.245594 s  ClockTime = 0 s
+
+Time = 6s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0239242, Final residual = 0.000226277, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.503355, Final residual = 0.00257086, No Iterations 4
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.472255, Final residual = 0.00239644, No Iterations 4
+Pressure gradient source: uncorrected Ubar = 37.4356, pressure gradient = 9583.97
+GAMG:  Solving for p, Initial residual = 0.628608, Final residual = 0.0414489, No Iterations 4
+time step continuity errors : sum local = 2.00015e-12, global = -4.43244e-14, cumulative = 1.83939e-13
+Pressure gradient source: uncorrected Ubar = 37.4997, pressure gradient = 2253.01
+DILUPBiCGStab:  Solving for omega, Initial residual = 0.000194556, Final residual = 2.30473e-07, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00856005, Final residual = 4.28397e-05, No Iterations 1
+bounding k, min: 0 max: 0.0209018 average: 0.0105629
+ExecutionTime = 0.280333 s  ClockTime = 0 s
+
+Time = 7s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0197626, Final residual = 0.000147455, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.785264, Final residual = 0.00724751, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.699561, Final residual = 0.00695501, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4598, pressure gradient = 6816.25
+GAMG:  Solving for p, Initial residual = 0.670855, Final residual = 0.0418169, No Iterations 4
+time step continuity errors : sum local = 1.84707e-12, global = -1.26683e-13, cumulative = 5.72565e-14
+Pressure gradient source: uncorrected Ubar = 37.4995, pressure gradient = 2313.89
+DILUPBiCGStab:  Solving for omega, Initial residual = 7.33978e-05, Final residual = 1.17715e-07, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00499569, Final residual = 1.3633e-05, No Iterations 2
+bounding k, min: 0 max: 0.0215685 average: 0.0100744
+ExecutionTime = 0.314196 s  ClockTime = 0 s
+
+Time = 8s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0170183, Final residual = 0.000149478, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.782478, Final residual = 0.00621035, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.616065, Final residual = 0.00386624, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4577, pressure gradient = 7094.2
+GAMG:  Solving for p, Initial residual = 0.589821, Final residual = 0.0551249, No Iterations 4
+time step continuity errors : sum local = 2.35688e-12, global = -2.52834e-13, cumulative = -1.95577e-13
+Pressure gradient source: uncorrected Ubar = 37.4993, pressure gradient = 2397.85
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.95629e-05, Final residual = 9.22591e-08, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.003387, Final residual = 2.10219e-05, No Iterations 2
+bounding k, min: 0 max: 0.0224687 average: 0.00976389
+ExecutionTime = 0.349 s  ClockTime = 0 s
+
+Time = 9s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0150425, Final residual = 8.79675e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.471415, Final residual = 0.00465086, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.334228, Final residual = 0.00313367, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4781, pressure gradient = 4858.53
+GAMG:  Solving for p, Initial residual = 0.500958, Final residual = 0.0490589, No Iterations 4
+time step continuity errors : sum local = 1.27384e-12, global = 9.07151e-14, cumulative = -1.04862e-13
+Pressure gradient source: uncorrected Ubar = 37.4993, pressure gradient = 2476.21
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.13209e-05, Final residual = 7.04272e-08, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00253474, Final residual = 6.06674e-06, No Iterations 2
+bounding k, min: 0 max: 0.0236202 average: 0.00959779
+ExecutionTime = 0.38443 s  ClockTime = 0 s
+
+Time = 10s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0135135, Final residual = 8.9206e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.453604, Final residual = 0.00240055, No Iterations 4
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.439116, Final residual = 0.0043391, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4772, pressure gradient = 5028.63
+GAMG:  Solving for p, Initial residual = 0.466052, Final residual = 0.0374278, No Iterations 4
+time step continuity errors : sum local = 1.03145e-12, global = 7.3592e-14, cumulative = -3.127e-14
+Pressure gradient source: uncorrected Ubar = 37.4992, pressure gradient = 2568.57
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.18769e-06, Final residual = 8.26675e-09, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00207996, Final residual = 8.26028e-06, No Iterations 2
+bounding k, min: 0 max: 0.025084 average: 0.00954584
+ExecutionTime = 0.419569 s  ClockTime = 0 s
+
+Time = 11s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0123078, Final residual = 8.87369e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.575591, Final residual = 0.00265545, No Iterations 4
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.566227, Final residual = 0.00352934, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4763, pressure gradient = 5223.37
+GAMG:  Solving for p, Initial residual = 0.476971, Final residual = 0.046206, No Iterations 4
+time step continuity errors : sum local = 1.22495e-12, global = 1.24807e-13, cumulative = 9.35365e-14
+Pressure gradient source: uncorrected Ubar = 37.499, pressure gradient = 2677.05
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.15531e-06, Final residual = 7.30258e-09, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00184959, Final residual = 1.1018e-05, No Iterations 2
+bounding k, min: 0 max: 0.0268864 average: 0.00958953
+ExecutionTime = 0.455133 s  ClockTime = 0 s
+
+Time = 12s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0113126, Final residual = 8.50218e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.39103, Final residual = 0.00313571, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.342356, Final residual = 0.00155452, No Iterations 4
+Pressure gradient source: uncorrected Ubar = 37.4742, pressure gradient = 5609.32
+GAMG:  Solving for p, Initial residual = 0.422776, Final residual = 0.0230836, No Iterations 5
+time step continuity errors : sum local = 4.99011e-13, global = -3.43719e-14, cumulative = 5.91646e-14
+Pressure gradient source: uncorrected Ubar = 37.4987, pressure gradient = 2828.59
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.3888e-06, Final residual = 7.15789e-09, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00176225, Final residual = 1.28404e-05, No Iterations 2
+bounding k, min: 0 max: 0.0290016 average: 0.00972597
+ExecutionTime = 0.494456 s  ClockTime = 0 s
+
+Time = 13s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.010497, Final residual = 8.60768e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.318042, Final residual = 0.00162936, No Iterations 4
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.316416, Final residual = 0.0030977, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.4797, pressure gradient = 5122.16
+GAMG:  Solving for p, Initial residual = 0.317482, Final residual = 0.0278716, No Iterations 4
+time step continuity errors : sum local = 6.60474e-13, global = 6.26778e-14, cumulative = 1.21842e-13
+Pressure gradient source: uncorrected Ubar = 37.4994, pressure gradient = 2898.34
+DILUPBiCGStab:  Solving for omega, Initial residual = 7.74621e-07, Final residual = 7.06368e-09, No Iterations 1
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00176987, Final residual = 1.66959e-05, No Iterations 2
+bounding k, min: 0 max: 0.0316339 average: 0.00995171
+ExecutionTime = 0.529704 s  ClockTime = 0 s
+
+Time = 14s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.00978521, Final residual = 8.3314e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.372978, Final residual = 0.00186247, No Iterations 4
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.426062, Final residual = 0.00217812, No Iterations 4
+Pressure gradient source: uncorrected Ubar = 37.4754, pressure gradient = 5706.19
+GAMG:  Solving for p, Initial residual = 0.287272, Final residual = 0.0214604, No Iterations 5
+time step continuity errors : sum local = 3.49953e-13, global = 3.65193e-15, cumulative = 1.25494e-13
+Pressure gradient source: uncorrected Ubar = 37.4988, pressure gradient = 3035
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.91881e-07, Final residual = 1.78798e-09, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00183209, Final residual = 5.24605e-06, No Iterations 3
+bounding k, min: 0 max: 0.0344926 average: 0.0102646
+ExecutionTime = 0.568654 s  ClockTime = 0 s
+
+Time = 15s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 0.00917989, Final residual = 8.51902e-05, No Iterations 3
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.341963, Final residual = 0.00330821, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.312505, Final residual = 0.00183444, No Iterations 4
+Pressure gradient source: uncorrected Ubar = 37.4799, pressure gradient = 5317.08
+GAMG:  Solving for p, Initial residual = 0.291194, Final residual = 0.0201334, No Iterations 5
+time step continuity errors : sum local = 4.09096e-13, global = -9.12388e-14, cumulative = 3.42555e-14
+Pressure gradient source: uncorrected Ubar = 37.4994, pressure gradient = 3106.95
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.05076e-07, Final residual = 1.86351e-09, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 0.00191722, Final residual = 6.69138e-06, No Iterations 3
+bounding k, min: 0 max: 0.0378461 average: 0.0106591
+ExecutionTime = 0.608212 s  ClockTime = 0 s
+
+Time = 275s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.96356e-05, Final residual = 1.37924e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.388632, Final residual = 0.00331799, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.270656, Final residual = 0.00181695, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13347.2
+GAMG:  Solving for p, Initial residual = 0.0931927, Final residual = 0.00572978, No Iterations 5
+time step continuity errors : sum local = 8.60025e-14, global = 5.78428e-14, cumulative = 1.1401e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13347.9
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.98373e-10, Final residual = 2.6847e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.46168e-05, Final residual = 9.86293e-08, No Iterations 2
+bounding k, min: 0 max: 16.9249 average: 5.51887
+ExecutionTime = 11.1776 s  ClockTime = 11 s
+
+Time = 276s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.92992e-05, Final residual = 1.35136e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.420903, Final residual = 0.00385479, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.210538, Final residual = 0.000732222, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13346.4
+GAMG:  Solving for p, Initial residual = 0.106554, Final residual = 0.00656094, No Iterations 5
+time step continuity errors : sum local = 6.57558e-14, global = -1.74416e-15, cumulative = 1.13836e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13347
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.84437e-10, Final residual = 2.67628e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.40002e-05, Final residual = 9.29086e-08, No Iterations 2
+bounding k, min: 0 max: 16.9217 average: 5.51796
+ExecutionTime = 11.2226 s  ClockTime = 11 s
+
+Time = 277s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.89598e-05, Final residual = 1.32349e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.297606, Final residual = 0.00176746, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.36556, Final residual = 0.00277373, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13345.7
+GAMG:  Solving for p, Initial residual = 0.108599, Final residual = 0.00814522, No Iterations 5
+time step continuity errors : sum local = 2.1244e-13, global = -1.20425e-13, cumulative = 1.01793e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13346.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.70502e-10, Final residual = 2.66599e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.34145e-05, Final residual = 8.73273e-08, No Iterations 2
+bounding k, min: 0 max: 16.9185 average: 5.51708
+ExecutionTime = 11.2665 s  ClockTime = 11 s
+
+Time = 278s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.86176e-05, Final residual = 1.29535e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.501893, Final residual = 0.00388277, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.35357, Final residual = 0.00207467, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13345
+GAMG:  Solving for p, Initial residual = 0.109764, Final residual = 0.00814469, No Iterations 5
+time step continuity errors : sum local = 1.76328e-13, global = 9.26341e-14, cumulative = 1.11056e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13345.4
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.56574e-10, Final residual = 2.6534e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.28556e-05, Final residual = 8.17885e-08, No Iterations 2
+bounding k, min: 0 max: 16.9156 average: 5.51624
+ExecutionTime = 11.3117 s  ClockTime = 11 s
+
+Time = 279s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.82736e-05, Final residual = 1.2675e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.428746, Final residual = 0.00317833, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.325219, Final residual = 0.000876986, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13344.3
+GAMG:  Solving for p, Initial residual = 0.0884857, Final residual = 0.00856847, No Iterations 4
+time step continuity errors : sum local = 2.807e-13, global = -2.11867e-13, cumulative = 8.98698e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13344.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.42651e-10, Final residual = 2.63877e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.23337e-05, Final residual = 7.63322e-08, No Iterations 2
+bounding k, min: 0 max: 16.9127 average: 5.51544
+ExecutionTime = 11.3581 s  ClockTime = 11 s
+
+Time = 280s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.79283e-05, Final residual = 1.23983e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.192973, Final residual = 0.00186269, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.199932, Final residual = 0.00163958, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13343.7
+GAMG:  Solving for p, Initial residual = 0.0851475, Final residual = 0.00763305, No Iterations 5
+time step continuity errors : sum local = 4.15621e-13, global = -2.93655e-13, cumulative = 6.05043e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13343.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.28744e-10, Final residual = 2.62226e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.18339e-05, Final residual = 7.08774e-08, No Iterations 2
+bounding k, min: 0 max: 16.9099 average: 5.51466
+ExecutionTime = 11.4037 s  ClockTime = 11 s
+
+Time = 281s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.75816e-05, Final residual = 1.21218e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.432015, Final residual = 0.00335617, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.342669, Final residual = 0.00326379, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13343.1
+GAMG:  Solving for p, Initial residual = 0.105532, Final residual = 0.00870876, No Iterations 5
+time step continuity errors : sum local = 1.26555e-13, global = -6.50955e-14, cumulative = 5.39947e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13343.1
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.14874e-10, Final residual = 2.60401e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.13609e-05, Final residual = 6.54567e-08, No Iterations 2
+bounding k, min: 0 max: 16.9073 average: 5.51392
+ExecutionTime = 11.4513 s  ClockTime = 11 s
+
+Time = 282s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.72338e-05, Final residual = 1.18465e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.361851, Final residual = 0.00316541, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.284837, Final residual = 0.00270883, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13342.5
+GAMG:  Solving for p, Initial residual = 0.0798322, Final residual = 0.00685737, No Iterations 5
+time step continuity errors : sum local = 2.81891e-13, global = -2.26025e-13, cumulative = 3.13922e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13342.4
+DILUPBiCGStab:  Solving for omega, Initial residual = 6.01061e-10, Final residual = 2.58414e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.09129e-05, Final residual = 6.00654e-08, No Iterations 2
+bounding k, min: 0 max: 16.9048 average: 5.51321
+ExecutionTime = 11.4991 s  ClockTime = 11 s
+
+Time = 283s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.6885e-05, Final residual = 1.15735e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.221883, Final residual = 0.00180635, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.220867, Final residual = 0.00180092, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13342
+GAMG:  Solving for p, Initial residual = 0.0939103, Final residual = 0.00682089, No Iterations 5
+time step continuity errors : sum local = 4.85629e-13, global = -4.38659e-13, cumulative = -1.24737e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13341.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.87299e-10, Final residual = 2.56275e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.04867e-05, Final residual = 5.46966e-08, No Iterations 2
+bounding k, min: 0 max: 16.9024 average: 5.51253
+ExecutionTime = 11.5455 s  ClockTime = 11 s
+
+Time = 284s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.65357e-05, Final residual = 1.13022e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.449542, Final residual = 0.00333902, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.328417, Final residual = 0.00285954, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13341.5
+GAMG:  Solving for p, Initial residual = 0.0995815, Final residual = 0.00839328, No Iterations 5
+time step continuity errors : sum local = 2.02021e-13, global = -9.02478e-14, cumulative = -2.14985e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13341.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.73601e-10, Final residual = 2.53963e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 1.00908e-05, Final residual = 4.93582e-08, No Iterations 2
+bounding k, min: 0 max: 16.9001 average: 5.51188
+ExecutionTime = 11.592 s  ClockTime = 11 s
+
+Time = 285s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.61864e-05, Final residual = 1.10333e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.290729, Final residual = 0.00074819, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.266649, Final residual = 0.00250535, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13341
+GAMG:  Solving for p, Initial residual = 0.0934865, Final residual = 0.0062774, No Iterations 4
+time step continuity errors : sum local = 2.2052e-13, global = -1.72981e-13, cumulative = -3.87966e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13340.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.59987e-10, Final residual = 2.51498e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 9.71926e-06, Final residual = 4.40997e-08, No Iterations 2
+bounding k, min: 0 max: 16.8979 average: 5.51126
+ExecutionTime = 11.6387 s  ClockTime = 11 s
+
+Time = 286s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.58374e-05, Final residual = 1.07662e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.279129, Final residual = 0.00244358, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.193433, Final residual = 0.00163281, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13340.5
+GAMG:  Solving for p, Initial residual = 0.0825508, Final residual = 0.00590082, No Iterations 5
+time step continuity errors : sum local = 4.08627e-13, global = -2.74773e-13, cumulative = -6.62739e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13340
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.46456e-10, Final residual = 2.48897e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 9.3711e-06, Final residual = 3.892e-08, No Iterations 2
+bounding k, min: 0 max: 16.8958 average: 5.51066
+ExecutionTime = 11.6851 s  ClockTime = 11 s
+
+Time = 287s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.54888e-05, Final residual = 1.05011e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.306278, Final residual = 0.00289122, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.308222, Final residual = 0.00246638, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13340.1
+GAMG:  Solving for p, Initial residual = 0.0829595, Final residual = 0.0059585, No Iterations 5
+time step continuity errors : sum local = 4.07242e-14, global = 1.31726e-14, cumulative = -6.49566e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13339.5
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.33019e-10, Final residual = 2.46181e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 9.04363e-06, Final residual = 3.38947e-08, No Iterations 2
+bounding k, min: 0 max: 16.8938 average: 5.5101
+ExecutionTime = 11.732 s  ClockTime = 11 s
+
+Time = 288s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.51411e-05, Final residual = 1.02377e-07, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.383202, Final residual = 0.00352906, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.255828, Final residual = 0.000836217, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13339.6
+GAMG:  Solving for p, Initial residual = 0.0831911, Final residual = 0.00633794, No Iterations 4
+time step continuity errors : sum local = 4.69096e-14, global = 3.05666e-15, cumulative = -6.46509e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13339
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.1969e-10, Final residual = 2.43346e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 8.73623e-06, Final residual = 2.96411e-08, No Iterations 2
+bounding k, min: 0 max: 16.8919 average: 5.50956
+ExecutionTime = 11.7776 s  ClockTime = 11 s
+
+Time = 289s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.47944e-05, Final residual = 9.97813e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.254043, Final residual = 0.00238786, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.301536, Final residual = 0.00296842, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13339.3
+GAMG:  Solving for p, Initial residual = 0.10111, Final residual = 0.00788851, No Iterations 5
+time step continuity errors : sum local = 3.7003e-13, global = -3.26131e-13, cumulative = -9.7264e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13338.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 5.06502e-10, Final residual = 2.40386e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 8.45041e-06, Final residual = 2.61248e-08, No Iterations 2
+bounding k, min: 0 max: 16.8901 average: 5.50904
+ExecutionTime = 11.8254 s  ClockTime = 11 s
+
+Time = 290s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.44492e-05, Final residual = 9.72118e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.519757, Final residual = 0.00343802, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.494172, Final residual = 0.0035824, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13338.9
+GAMG:  Solving for p, Initial residual = 0.118622, Final residual = 0.00841756, No Iterations 5
+time step continuity errors : sum local = 1.99429e-13, global = 1.07193e-13, cumulative = -8.65447e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13338.1
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.9344e-10, Final residual = 2.37302e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 8.18207e-06, Final residual = 2.35409e-08, No Iterations 2
+bounding k, min: 0 max: 16.8883 average: 5.50856
+ExecutionTime = 11.8736 s  ClockTime = 12 s
+
+Time = 291s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.41056e-05, Final residual = 9.46554e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.443128, Final residual = 0.00342135, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.451526, Final residual = 0.00352306, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13338.5
+GAMG:  Solving for p, Initial residual = 0.0952653, Final residual = 0.00858518, No Iterations 4
+time step continuity errors : sum local = 2.58921e-13, global = -2.17145e-13, cumulative = -1.08259e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.805e-10, Final residual = 2.34124e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.9383e-06, Final residual = 2.18165e-08, No Iterations 2
+bounding k, min: 0 max: 16.8867 average: 5.50809
+ExecutionTime = 11.9206 s  ClockTime = 12 s
+
+Time = 292s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.37642e-05, Final residual = 9.21464e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.220145, Final residual = 0.00213106, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.187601, Final residual = 0.000482903, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13338.2
+GAMG:  Solving for p, Initial residual = 0.0734519, Final residual = 0.00712058, No Iterations 4
+time step continuity errors : sum local = 2.3656e-13, global = -1.93018e-13, cumulative = -1.27561e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.3
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.67688e-10, Final residual = 2.30869e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.72049e-06, Final residual = 2.13019e-08, No Iterations 2
+bounding k, min: 0 max: 16.8852 average: 5.50765
+ExecutionTime = 11.9683 s  ClockTime = 12 s
+
+Time = 293s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.34253e-05, Final residual = 8.96484e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.303227, Final residual = 0.00300667, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.24364, Final residual = 0.00236207, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.9
+GAMG:  Solving for p, Initial residual = 0.0833227, Final residual = 0.00604511, No Iterations 4
+time step continuity errors : sum local = 2.30031e-13, global = -1.24956e-13, cumulative = -1.40057e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.55017e-10, Final residual = 2.27526e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.52525e-06, Final residual = 2.14972e-08, No Iterations 2
+bounding k, min: 0 max: 16.8837 average: 5.50724
+ExecutionTime = 12.0157 s  ClockTime = 12 s
+
+Time = 294s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.30888e-05, Final residual = 8.71888e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.231644, Final residual = 0.00152225, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.244654, Final residual = 0.00169894, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.6
+GAMG:  Solving for p, Initial residual = 0.103412, Final residual = 0.00804138, No Iterations 4
+time step continuity errors : sum local = 1.11003e-13, global = -5.72394e-14, cumulative = -1.45781e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.42515e-10, Final residual = 2.24097e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.35906e-06, Final residual = 2.23644e-08, No Iterations 2
+bounding k, min: 0 max: 16.8823 average: 5.50684
+ExecutionTime = 12.0626 s  ClockTime = 12 s
+
+Time = 295s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.2755e-05, Final residual = 8.47764e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.410208, Final residual = 0.00393715, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.286818, Final residual = 0.00277713, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.3
+GAMG:  Solving for p, Initial residual = 0.0951899, Final residual = 0.00749535, No Iterations 4
+time step continuity errors : sum local = 1.61033e-13, global = -9.91228e-14, cumulative = -1.55693e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.3
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.30165e-10, Final residual = 2.20566e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.20908e-06, Final residual = 2.37531e-08, No Iterations 2
+bounding k, min: 0 max: 16.881 average: 5.50647
+ExecutionTime = 12.1089 s  ClockTime = 12 s
+
+Time = 296s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.24241e-05, Final residual = 8.23984e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.267674, Final residual = 0.00182223, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.264228, Final residual = 0.00226222, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13337.1
+GAMG:  Solving for p, Initial residual = 0.0913498, Final residual = 0.0072302, No Iterations 4
+time step continuity errors : sum local = 1.59112e-13, global = -7.4003e-14, cumulative = -1.63093e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.17968e-10, Final residual = 2.16958e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 7.06746e-06, Final residual = 2.56847e-08, No Iterations 2
+bounding k, min: 0 max: 16.8798 average: 5.50612
+ExecutionTime = 12.1559 s  ClockTime = 12 s
+
+Time = 297s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.20964e-05, Final residual = 8.00551e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.246668, Final residual = 0.00139832, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.201183, Final residual = 0.0012049, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.8
+GAMG:  Solving for p, Initial residual = 0.0879931, Final residual = 0.00803433, No Iterations 4
+time step continuity errors : sum local = 1.09988e-13, global = -6.45956e-14, cumulative = -1.69553e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 4.0593e-10, Final residual = 2.13288e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.94376e-06, Final residual = 2.80294e-08, No Iterations 2
+bounding k, min: 0 max: 16.8786 average: 5.50579
+ExecutionTime = 12.2036 s  ClockTime = 12 s
+
+Time = 298s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.17718e-05, Final residual = 7.77427e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.244357, Final residual = 0.00130307, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.230485, Final residual = 0.000676164, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.6
+GAMG:  Solving for p, Initial residual = 0.080924, Final residual = 0.00654852, No Iterations 4
+time step continuity errors : sum local = 5.64323e-14, global = -1.50464e-14, cumulative = -1.71057e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.5
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.94055e-10, Final residual = 2.09544e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.82851e-06, Final residual = 3.04214e-08, No Iterations 2
+bounding k, min: 0 max: 16.8775 average: 5.50548
+ExecutionTime = 12.2502 s  ClockTime = 12 s
+
+Time = 299s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.14507e-05, Final residual = 7.54602e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.20802, Final residual = 0.00120098, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.233212, Final residual = 0.00216632, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.4
+GAMG:  Solving for p, Initial residual = 0.0929164, Final residual = 0.00714559, No Iterations 5
+time step continuity errors : sum local = 3.0937e-13, global = 1.82015e-13, cumulative = -1.52856e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.82356e-10, Final residual = 2.05754e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.72282e-06, Final residual = 3.27253e-08, No Iterations 2
+bounding k, min: 0 max: 16.8765 average: 5.50518
+ExecutionTime = 12.2959 s  ClockTime = 12 s
+
+Time = 300s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.1133e-05, Final residual = 7.32288e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.415866, Final residual = 0.00275136, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.455132, Final residual = 0.00331024, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.3
+GAMG:  Solving for p, Initial residual = 0.11033, Final residual = 0.00773835, No Iterations 5
+time step continuity errors : sum local = 1.89712e-13, global = 1.22782e-13, cumulative = -1.40578e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.70852e-10, Final residual = 2.01906e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.62947e-06, Final residual = 3.4781e-08, No Iterations 2
+bounding k, min: 0 max: 16.8755 average: 5.50491
+ExecutionTime = 12.3436 s  ClockTime = 12 s
+
+Time = 301s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.0819e-05, Final residual = 7.1034e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.321093, Final residual = 0.00203759, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.230382, Final residual = 0.00223091, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.1
+GAMG:  Solving for p, Initial residual = 0.0990984, Final residual = 0.00856456, No Iterations 4
+time step continuity errors : sum local = 1.45376e-13, global = 3.64602e-14, cumulative = -1.36932e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.59516e-10, Final residual = 1.97999e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.54391e-06, Final residual = 3.65323e-08, No Iterations 2
+bounding k, min: 0 max: 16.8746 average: 5.50465
+ExecutionTime = 12.3912 s  ClockTime = 12 s
+
+Time = 302s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.05087e-05, Final residual = 6.88768e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.227633, Final residual = 0.00175856, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.224726, Final residual = 0.000568645, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.9
+GAMG:  Solving for p, Initial residual = 0.0957258, Final residual = 0.00785195, No Iterations 4
+time step continuity errors : sum local = 2.46844e-13, global = 1.25647e-13, cumulative = -1.24367e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.48383e-10, Final residual = 1.94035e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.46661e-06, Final residual = 3.79336e-08, No Iterations 2
+bounding k, min: 0 max: 16.8738 average: 5.50441
+ExecutionTime = 12.4369 s  ClockTime = 12 s
+
+Time = 303s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 1.02024e-05, Final residual = 6.67569e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.365832, Final residual = 0.00283289, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.210077, Final residual = 0.00204478, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.8
+GAMG:  Solving for p, Initial residual = 0.0925375, Final residual = 0.00897198, No Iterations 4
+time step continuity errors : sum local = 1.17627e-13, global = -2.99515e-14, cumulative = -1.27362e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.5
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.37421e-10, Final residual = 1.90011e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.39172e-06, Final residual = 3.90841e-08, No Iterations 2
+bounding k, min: 0 max: 16.873 average: 5.50419
+ExecutionTime = 12.4834 s  ClockTime = 12 s
+
+Time = 304s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.90001e-06, Final residual = 6.46752e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.22968, Final residual = 0.00171549, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.366476, Final residual = 0.0036226, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.7
+GAMG:  Solving for p, Initial residual = 0.0942411, Final residual = 0.00736386, No Iterations 4
+time step continuity errors : sum local = 1.39985e-13, global = 9.81224e-14, cumulative = -1.1755e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.3
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.26636e-10, Final residual = 1.85929e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.31717e-06, Final residual = 3.9952e-08, No Iterations 2
+bounding k, min: 0 max: 16.8723 average: 5.50399
+ExecutionTime = 12.5297 s  ClockTime = 12 s
+
+Time = 305s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.60186e-06, Final residual = 6.26323e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.329445, Final residual = 0.00227002, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.260905, Final residual = 0.00258128, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.6
+GAMG:  Solving for p, Initial residual = 0.101949, Final residual = 0.00579114, No Iterations 5
+time step continuity errors : sum local = 1.42609e-13, global = 1.0189e-13, cumulative = -1.07361e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.16027e-10, Final residual = 1.81807e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.24678e-06, Final residual = 4.05912e-08, No Iterations 2
+bounding k, min: 0 max: 16.8717 average: 5.5038
+ExecutionTime = 12.5762 s  ClockTime = 12 s
+
+Time = 306s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.30795e-06, Final residual = 6.06283e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.348124, Final residual = 0.00221462, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.476357, Final residual = 0.0035041, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.5
+GAMG:  Solving for p, Initial residual = 0.100393, Final residual = 0.00739487, No Iterations 5
+time step continuity errors : sum local = 1.20011e-13, global = -5.44467e-14, cumulative = -1.12806e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.1
+DILUPBiCGStab:  Solving for omega, Initial residual = 3.05621e-10, Final residual = 1.7767e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.18176e-06, Final residual = 4.09758e-08, No Iterations 2
+bounding k, min: 0 max: 16.8711 average: 5.50363
+ExecutionTime = 12.623 s  ClockTime = 12 s
+
+Time = 307s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 9.01832e-06, Final residual = 5.86665e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.343743, Final residual = 0.00305572, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.358977, Final residual = 0.00315114, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.4
+GAMG:  Solving for p, Initial residual = 0.0838427, Final residual = 0.00652357, No Iterations 4
+time step continuity errors : sum local = 1.09015e-13, global = 4.8537e-14, cumulative = -1.07952e-12
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.95411e-10, Final residual = 1.73552e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.12713e-06, Final residual = 4.12484e-08, No Iterations 2
+bounding k, min: 0 max: 16.8705 average: 5.50347
+ExecutionTime = 12.6699 s  ClockTime = 12 s
+
+Time = 308s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 8.73306e-06, Final residual = 5.67441e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.269561, Final residual = 0.00134091, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.279529, Final residual = 0.00187535, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.3
+GAMG:  Solving for p, Initial residual = 0.102817, Final residual = 0.0060746, No Iterations 5
+time step continuity errors : sum local = 2.01492e-13, global = 1.61387e-13, cumulative = -9.18131e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.9
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.85383e-10, Final residual = 1.69427e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.07303e-06, Final residual = 4.13608e-08, No Iterations 2
+bounding k, min: 0 max: 16.87 average: 5.50332
+ExecutionTime = 12.7153 s  ClockTime = 12 s
+
+Time = 309s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 8.45224e-06, Final residual = 5.48599e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.383614, Final residual = 0.00250805, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.463698, Final residual = 0.00353069, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.3
+GAMG:  Solving for p, Initial residual = 0.0897515, Final residual = 0.00621455, No Iterations 5
+time step continuity errors : sum local = 5.6203e-14, global = -1.30365e-14, cumulative = -9.31168e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.75539e-10, Final residual = 1.6529e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 6.02151e-06, Final residual = 4.13755e-08, No Iterations 2
+bounding k, min: 0 max: 16.8696 average: 5.50319
+ExecutionTime = 12.7619 s  ClockTime = 12 s
+
+Time = 310s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 8.17595e-06, Final residual = 5.30144e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.239815, Final residual = 0.000663235, No Iterations 3
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.243483, Final residual = 0.00234522, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0951574, Final residual = 0.00767421, No Iterations 4
+time step continuity errors : sum local = 2.19949e-13, global = 1.55146e-13, cumulative = -7.76022e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.65907e-10, Final residual = 1.61126e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.97025e-06, Final residual = 4.13196e-08, No Iterations 2
+bounding k, min: 0 max: 16.8692 average: 5.50307
+ExecutionTime = 12.8101 s  ClockTime = 12 s
+
+Time = 311s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 7.90424e-06, Final residual = 5.12078e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.341121, Final residual = 0.00218233, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.301968, Final residual = 0.00257283, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0956128, Final residual = 0.00789358, No Iterations 4
+time step continuity errors : sum local = 2.01612e-13, global = 1.04143e-13, cumulative = -6.71879e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.56469e-10, Final residual = 1.56948e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.92062e-06, Final residual = 4.12129e-08, No Iterations 2
+bounding k, min: 0 max: 16.8688 average: 5.50297
+ExecutionTime = 12.8562 s  ClockTime = 12 s
+
+Time = 312s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 7.63718e-06, Final residual = 4.94415e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.221943, Final residual = 0.00115706, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.275673, Final residual = 0.00255708, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0905992, Final residual = 0.00803404, No Iterations 4
+time step continuity errors : sum local = 3.91693e-13, global = 3.19929e-13, cumulative = -3.5195e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.47225e-10, Final residual = 1.52759e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.87431e-06, Final residual = 4.10784e-08, No Iterations 2
+bounding k, min: 0 max: 16.8685 average: 5.50288
+ExecutionTime = 12.9027 s  ClockTime = 13 s
+
+Time = 313s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 7.37483e-06, Final residual = 4.77136e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.386878, Final residual = 0.00347066, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.386686, Final residual = 0.00336266, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.103191, Final residual = 0.00792498, No Iterations 5
+time step continuity errors : sum local = 2.79311e-13, global = 2.03049e-13, cumulative = -1.48902e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.38184e-10, Final residual = 1.48567e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.83209e-06, Final residual = 4.09175e-08, No Iterations 2
+bounding k, min: 0 max: 16.8684 average: 5.5028
+ExecutionTime = 12.9499 s  ClockTime = 13 s
+
+Time = 314s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 7.11726e-06, Final residual = 4.60241e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.266742, Final residual = 0.00211449, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.274941, Final residual = 0.00243913, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.100983, Final residual = 0.00767507, No Iterations 4
+time step continuity errors : sum local = 2.01376e-13, global = 1.58883e-13, cumulative = 9.98157e-15
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.29328e-10, Final residual = 1.44403e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.7899e-06, Final residual = 4.07346e-08, No Iterations 2
+bounding k, min: 0 max: 16.8696 average: 5.50273
+ExecutionTime = 12.9956 s  ClockTime = 13 s
+
+Time = 315s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 6.86455e-06, Final residual = 4.4372e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.269512, Final residual = 0.00255371, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.306706, Final residual = 0.0025915, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0851111, Final residual = 0.00789962, No Iterations 4
+time step continuity errors : sum local = 2.11821e-13, global = 1.65169e-13, cumulative = 1.75151e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.20671e-10, Final residual = 1.40259e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.74868e-06, Final residual = 4.05396e-08, No Iterations 2
+bounding k, min: 0 max: 16.8708 average: 5.50267
+ExecutionTime = 13.0434 s  ClockTime = 13 s
+
+Time = 316s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 6.61669e-06, Final residual = 4.27572e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.168099, Final residual = 0.00125692, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.174935, Final residual = 0.0014013, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0788707, Final residual = 0.00568504, No Iterations 4
+time step continuity errors : sum local = 2.61287e-13, global = 2.1164e-13, cumulative = 3.86791e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.12216e-10, Final residual = 1.36168e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.70726e-06, Final residual = 4.03128e-08, No Iterations 2
+bounding k, min: 0 max: 16.872 average: 5.50262
+ExecutionTime = 13.0903 s  ClockTime = 13 s
+
+Time = 317s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 6.37365e-06, Final residual = 4.11792e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.233924, Final residual = 0.00183946, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.245476, Final residual = 0.00187873, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.08313, Final residual = 0.00732738, No Iterations 4
+time step continuity errors : sum local = 1.31998e-13, global = 6.53963e-14, cumulative = 4.52187e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 2.0395e-10, Final residual = 1.32094e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.66532e-06, Final residual = 4.00734e-08, No Iterations 2
+bounding k, min: 0 max: 16.8731 average: 5.50258
+ExecutionTime = 13.1364 s  ClockTime = 13 s
+
+Time = 318s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 6.13544e-06, Final residual = 3.96381e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.286466, Final residual = 0.00240384, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.25173, Final residual = 0.00162477, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+GAMG:  Solving for p, Initial residual = 0.0904644, Final residual = 0.00739775, No Iterations 4
+time step continuity errors : sum local = 2.77004e-13, global = 2.15535e-13, cumulative = 6.67722e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.95903e-10, Final residual = 1.28041e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.62435e-06, Final residual = 3.98349e-08, No Iterations 2
+bounding k, min: 0 max: 16.8743 average: 5.50256
+ExecutionTime = 13.1831 s  ClockTime = 13 s
+
+Time = 319s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 5.90213e-06, Final residual = 3.81325e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.211509, Final residual = 0.00159609, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.224241, Final residual = 0.00173542, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.3
+GAMG:  Solving for p, Initial residual = 0.0833237, Final residual = 0.00555148, No Iterations 4
+time step continuity errors : sum local = 1.95664e-13, global = 1.6631e-13, cumulative = 8.34032e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.88039e-10, Final residual = 1.24034e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.58385e-06, Final residual = 3.95772e-08, No Iterations 2
+bounding k, min: 0 max: 16.8754 average: 5.50254
+ExecutionTime = 13.2285 s  ClockTime = 13 s
+
+Time = 320s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 5.6738e-06, Final residual = 3.66627e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.208031, Final residual = 0.000753197, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.25798, Final residual = 0.000609739, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.3
+GAMG:  Solving for p, Initial residual = 0.0881418, Final residual = 0.0056997, No Iterations 5
+time step continuity errors : sum local = 9.4936e-14, global = -7.03972e-14, cumulative = 7.63634e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.80362e-10, Final residual = 1.20085e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.54308e-06, Final residual = 3.93163e-08, No Iterations 2
+bounding k, min: 0 max: 16.8766 average: 5.50253
+ExecutionTime = 13.2752 s  ClockTime = 13 s
+
+Time = 321s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 5.45032e-06, Final residual = 3.52284e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.340094, Final residual = 0.00229183, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.375172, Final residual = 0.00340899, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.4
+GAMG:  Solving for p, Initial residual = 0.0906765, Final residual = 0.00628963, No Iterations 5
+time step continuity errors : sum local = 1.53286e-13, global = -1.03678e-13, cumulative = 6.59957e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13333.9
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.72874e-10, Final residual = 1.16235e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.50123e-06, Final residual = 3.90428e-08, No Iterations 2
+bounding k, min: 0 max: 16.8777 average: 5.50253
+ExecutionTime = 13.3227 s  ClockTime = 13 s
+
+Time = 322s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 5.2317e-06, Final residual = 3.38292e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.26219, Final residual = 0.00225487, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.2346, Final residual = 0.00220151, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.4
+GAMG:  Solving for p, Initial residual = 0.0991139, Final residual = 0.00698006, No Iterations 4
+time step continuity errors : sum local = 2.31227e-13, global = -1.4563e-13, cumulative = 5.14327e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.65575e-10, Final residual = 1.12408e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.45976e-06, Final residual = 3.87694e-08, No Iterations 2
+bounding k, min: 0 max: 16.8788 average: 5.50253
+ExecutionTime = 13.3697 s  ClockTime = 13 s
+
+Time = 323s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 5.01792e-06, Final residual = 3.24622e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.304787, Final residual = 0.00148183, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.212972, Final residual = 0.00162695, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.5
+GAMG:  Solving for p, Initial residual = 0.0978565, Final residual = 0.00888948, No Iterations 4
+time step continuity errors : sum local = 3.10379e-13, global = -2.24437e-13, cumulative = 2.8989e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.58489e-10, Final residual = 1.08633e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.41685e-06, Final residual = 3.84875e-08, No Iterations 2
+bounding k, min: 0 max: 16.8799 average: 5.50255
+ExecutionTime = 13.4171 s  ClockTime = 13 s
+
+Time = 324s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 4.80898e-06, Final residual = 3.11256e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.194701, Final residual = 0.00186273, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.18508, Final residual = 0.00143779, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.6
+GAMG:  Solving for p, Initial residual = 0.078772, Final residual = 0.00599152, No Iterations 4
+time step continuity errors : sum local = 3.13992e-13, global = -2.74935e-13, cumulative = 1.49552e-14
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.1
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.5159e-10, Final residual = 1.04902e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.37418e-06, Final residual = 3.82028e-08, No Iterations 2
+bounding k, min: 0 max: 16.881 average: 5.50257
+ExecutionTime = 13.4656 s  ClockTime = 13 s
+
+Time = 325s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 4.60486e-06, Final residual = 2.98211e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.232904, Final residual = 0.0016825, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.226129, Final residual = 0.000701886, No Iterations 3
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.6
+GAMG:  Solving for p, Initial residual = 0.0961907, Final residual = 0.00764888, No Iterations 4
+time step continuity errors : sum local = 2.56503e-13, global = -2.15547e-13, cumulative = -2.00592e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.44887e-10, Final residual = 1.01241e-12, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.33099e-06, Final residual = 3.79169e-08, No Iterations 2
+bounding k, min: 0 max: 16.8821 average: 5.5026
+ExecutionTime = 13.5137 s  ClockTime = 13 s
+
+Time = 326s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 4.40553e-06, Final residual = 2.85468e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.266849, Final residual = 0.00212965, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.182859, Final residual = 0.00178018, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.7
+GAMG:  Solving for p, Initial residual = 0.0876976, Final residual = 0.00750752, No Iterations 4
+time step continuity errors : sum local = 2.76267e-13, global = -2.03791e-13, cumulative = -4.04383e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.3
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.38366e-10, Final residual = 9.76106e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.28708e-06, Final residual = 3.76268e-08, No Iterations 2
+bounding k, min: 0 max: 16.8832 average: 5.50263
+ExecutionTime = 13.5581 s  ClockTime = 13 s
+
+Time = 327s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 4.21099e-06, Final residual = 2.73036e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.1848, Final residual = 0.00114154, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.24576, Final residual = 0.00208066, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.8
+GAMG:  Solving for p, Initial residual = 0.0920407, Final residual = 0.00792477, No Iterations 4
+time step continuity errors : sum local = 1.47578e-13, global = -9.23625e-14, cumulative = -4.96745e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.4
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.32036e-10, Final residual = 9.40322e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.24198e-06, Final residual = 3.73299e-08, No Iterations 2
+bounding k, min: 0 max: 16.8842 average: 5.50267
+ExecutionTime = 13.6079 s  ClockTime = 13 s
+
+Time = 328s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 4.02119e-06, Final residual = 2.60992e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.366609, Final residual = 0.00310877, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.237428, Final residual = 0.0016612, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.9
+GAMG:  Solving for p, Initial residual = 0.0943576, Final residual = 0.00680364, No Iterations 5
+time step continuity errors : sum local = 2.06731e-13, global = -1.58625e-13, cumulative = -6.5537e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.5
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.25897e-10, Final residual = 9.06319e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.1965e-06, Final residual = 3.70217e-08, No Iterations 2
+bounding k, min: 0 max: 16.8852 average: 5.50272
+ExecutionTime = 13.6561 s  ClockTime = 13 s
+
+Time = 329s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.8368e-06, Final residual = 2.49319e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.215624, Final residual = 0.00128265, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.274527, Final residual = 0.00247143, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336
+GAMG:  Solving for p, Initial residual = 0.0786635, Final residual = 0.00521018, No Iterations 5
+time step continuity errors : sum local = 1.07473e-13, global = 4.87935e-14, cumulative = -6.06577e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.6
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.20231e-10, Final residual = 8.74469e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.1503e-06, Final residual = 3.67133e-08, No Iterations 2
+bounding k, min: 0 max: 16.8862 average: 5.50277
+ExecutionTime = 13.7045 s  ClockTime = 13 s
+
+Time = 330s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.66219e-06, Final residual = 2.3796e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.385905, Final residual = 0.00320863, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.25878, Final residual = 0.00222752, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.1
+GAMG:  Solving for p, Initial residual = 0.0983693, Final residual = 0.00609178, No Iterations 5
+time step continuity errors : sum local = 2.49062e-13, global = 1.7305e-13, cumulative = -4.33527e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.7
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.15095e-10, Final residual = 8.44455e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.10297e-06, Final residual = 3.6397e-08, No Iterations 2
+bounding k, min: 0 max: 16.8872 average: 5.50283
+ExecutionTime = 13.7516 s  ClockTime = 13 s
+
+Time = 331s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.49715e-06, Final residual = 2.26992e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.472277, Final residual = 0.00446324, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.318266, Final residual = 0.0026305, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.2
+GAMG:  Solving for p, Initial residual = 0.108608, Final residual = 0.00814872, No Iterations 5
+time step continuity errors : sum local = 6.60007e-14, global = 1.86467e-14, cumulative = -4.1488e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.8
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.10297e-10, Final residual = 8.16816e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.05538e-06, Final residual = 3.60793e-08, No Iterations 2
+bounding k, min: 0 max: 16.8882 average: 5.50289
+ExecutionTime = 13.7967 s  ClockTime = 13 s
+
+Time = 332s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.33997e-06, Final residual = 2.16395e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.347826, Final residual = 0.00319394, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.283895, Final residual = 0.00223161, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.3
+GAMG:  Solving for p, Initial residual = 0.0977329, Final residual = 0.00693835, No Iterations 4
+time step continuity errors : sum local = 1.47211e-13, global = 1.04826e-13, cumulative = -3.10054e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13334.9
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.05976e-10, Final residual = 7.91648e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 5.00643e-06, Final residual = 3.57486e-08, No Iterations 2
+bounding k, min: 0 max: 16.8892 average: 5.50296
+ExecutionTime = 13.8442 s  ClockTime = 13 s
+
+Time = 333s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.19259e-06, Final residual = 2.06213e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.202428, Final residual = 0.00159463, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.215476, Final residual = 0.00192759, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.4
+GAMG:  Solving for p, Initial residual = 0.090383, Final residual = 0.00578331, No Iterations 4
+time step continuity errors : sum local = 9.18074e-14, global = 6.25415e-14, cumulative = -2.47513e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.1
+DILUPBiCGStab:  Solving for omega, Initial residual = 1.02013e-10, Final residual = 7.68515e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 4.95697e-06, Final residual = 3.54116e-08, No Iterations 2
+bounding k, min: 0 max: 16.8901 average: 5.50303
+ExecutionTime = 13.8897 s  ClockTime = 14 s
+
+Time = 334s
+
+DILUPBiCGStab:  Solving for Ux, Initial residual = 3.0535e-06, Final residual = 1.96483e-08, No Iterations 2
+DILUPBiCGStab:  Solving for Uy, Initial residual = 0.258404, Final residual = 0.00246622, No Iterations 2
+DILUPBiCGStab:  Solving for Uz, Initial residual = 0.27288, Final residual = 0.00257456, No Iterations 2
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13336.5
+GAMG:  Solving for p, Initial residual = 0.090906, Final residual = 0.00782897, No Iterations 4
+time step continuity errors : sum local = 1.1971e-13, global = 4.31697e-14, cumulative = -2.04343e-13
+Pressure gradient source: uncorrected Ubar = 37.5, pressure gradient = 13335.2
+DILUPBiCGStab:  Solving for omega, Initial residual = 9.83534e-11, Final residual = 7.47367e-13, No Iterations 2
+DILUPBiCGStab:  Solving for k, Initial residual = 4.90646e-06, Final residual = 3.50691e-08, No Iterations 2
+bounding k, min: 0 max: 16.8911 average: 5.5031
+ExecutionTime = 13.9371 s  ClockTime = 14 s
+
+
+SIMPLE solution converged in 334 iterations
+
+End
+

@@ -33,6 +33,7 @@ except Exception as e:
     print(f"FAIL mlcheck: manifest not valid JSON: {e}"); sys.exit(2)
 
 def has(x): return x not in (None, "", [], {})
+def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
 fails, warns = [], []
 
 def as_dict(x, label):
@@ -67,7 +68,7 @@ if not has(m.get("current_state")):
 # 2) DATA CARD structure (the split IS the experiment; leakage is checked, not assumed).
 data = as_dict(m.get("data"), "data")
 if not has(data):
-    warns.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
+    fails.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
 else:
     split = as_dict(data.get("split"), "data.split")
     for k in ("kind", "counts"):
@@ -78,10 +79,56 @@ else:
     ctrl = data.get("controls") or {}
     for c in ("trivial_baseline", "shuffled_target"):
         if not has(ctrl.get(c)):
-            warns.append(f"control '{c}' not recorded — the cheap control that catches most leakage was not run")
+            fails.append(f"control '{c}' not recorded — run it, or record it as {{\"status\":\"not_applicable\",\"reason\":...}} (presence is required; whether its value is acceptable is your judgement)")
     tip = split.get("test_ids_path")
     if has(tip) and not os.path.exists(tip):
         fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
+    # Under a CV protocol there is no locked test file — the realized FOLDS are the lockbox analogue.
+    proto = (split.get("protocol") or "").strip().lower()
+    if proto in ("kfold", "repeated_kfold", "nested_cv"):
+        fp = split.get("folds_path")
+        if not has(fp):
+            fails.append(f"protocol '{proto}' but data.split.folds_path not recorded — the realized folds are the lockbox on this route and every candidate must be scored on the same ones")
+        elif not os.path.exists(fp):
+            fails.append(f"data.split.folds_path does not exist on disk: {fp} (the folds are unverifiable, so equal-footing across candidates is unverifiable)")
+
+# 2b) HAND-OFF to the optimizer, when present: structure only. The whole point of the block is that the
+# other agent's gate can read it, so a hand-off in the wrong shape is worse than none — it looks handed off
+# and silently disables the bounds check on the far side.
+ho = (as_dict(m.get("handoff"), "handoff") or {}).get("to_optimizer")
+if has(ho):
+    ho = as_dict(ho, "handoff.to_optimizer")
+    dvs = ho.get("decision_variables")
+    if not isinstance(dvs, list) or not dvs:
+        fails.append("handoff.to_optimizer has no decision_variables list (ml-results-package 5b) — a prose hand-off is not a hand-off")
+    else:
+        for i, dv in enumerate(dvs):
+            if not isinstance(dv, dict) or not has(dv.get("name")):
+                fails.append(f"handoff decision_variables[{i}] is not a named entry")
+                continue
+            b = dv.get("bounds")
+            kind = str(dv.get("type") or "continuous").strip().lower()
+            if not has(b):
+                fails.append(f"handoff decision_variable '{dv.get('name')}' has no bounds — the optimizer's bounds check reads this field")
+            elif kind in ("continuous", "integer"):
+                # Numeric variables need a real [lo, hi]; categorical/ordinal carry a value set instead.
+                if not (isinstance(b, (list, tuple)) and len(b) == 2 and num(b[0]) and num(b[1])):
+                    fails.append(f"handoff decision_variable '{dv.get('name')}' is {kind} but its bounds are not a numeric [lo,hi]")
+                elif b[0] >= b[1]:
+                    fails.append(f"handoff decision_variable '{dv.get('name')}' bounds {list(b)} are not lo<hi")
+            if not has(dv.get("source")):
+                fails.append(f"handoff decision_variable '{dv.get('name')}' has no bounds source (ref_id|assumed) — an assumed bound must not be laundered across the hand-off")
+    sp = as_dict(ho.get("split"), "handoff.to_optimizer.split")
+    if not (has(sp.get("selection_split")) and has(sp.get("deliverable_split"))):
+        fails.append("handoff.to_optimizer.split must name BOTH selection_split and deliverable_split — carrying the split is what stops the optimizer tuning on your deliverable partition")
+    elif sp.get("selection_split") == sp.get("deliverable_split"):
+        fails.append(f"handoff split names the same partition for selection and deliverable ('{sp.get('selection_split')}') — that hands the far side a licence to select on the test set")
+    ei = as_dict(ho.get("evaluation_interface"), "handoff.to_optimizer.evaluation_interface")
+    cost = ei.get("measured_cost_s")
+    if not has(cost):
+        fails.append("handoff.to_optimizer.evaluation_interface.measured_cost_s not recorded — the optimizer sizes its whole budget from that number, and an estimate becomes an unfinishable campaign")
+    elif not num(cost) or cost <= 0:
+        fails.append(f"handoff measured_cost_s must be a positive number of seconds, got {cost!r} — a budget cannot be sized from prose")
 
 # 3) every candidate's selection metric traces to a real run_log on disk (no orphan numbers).
 cands = m.get("candidates") or []
@@ -261,7 +308,7 @@ else:
             fails.append(f"declared constraint '{c}' not recorded in chosen model validity")
     # (d) robustness evidence present (structure only — never a threshold).
     if not has(chosen.get("robustness")):
-        warns.append("no robustness block (ml-robustness) — a single-seed number with no spread is an anecdote")
+        fails.append("no robustness block (ml-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     # (e) a-posteriori: three TASK-declared modes.
     ap = chosen.get("aposteriori") or {}
     mode = str((domain.get("validation") or {}).get("aposteriori") or ap.get("status") or "unset").lower()
@@ -279,6 +326,44 @@ else:
         warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
     else:
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
+
+# --- SKILLREAD / OVERLAYPROV: the study-record rows the CFD gate also runs (gate-cfd.sh _provenance_rows, plancheck);
+# same rules there; this block is byte-identical in gate-ml.sh and gate-opt.sh (tests/test_offline_suites.py checks it).
+# Declared -> OPENED: each skill in skills_required must appear in skills_read.json
+# next to this manifest (written by campaign_lib.py record_skill_read). `role:name` must be opened by THAT reader, a
+# bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _obj(x): return x if isinstance(x, dict) else {}
+_sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
+if not isinstance(_sqr, list):
+    fails.append("SKILLREAD: skills_required must be a list of `role:name` or `name` entries"); _sqr = []
+_sqr = [str(x) for x in _sqr]
+_srp = os.path.join(_base, "skills_read.json"); _srd = None
+if os.path.isfile(_srp):
+    try: _srd = json.load(open(_srp))
+    except Exception: _srd = "INVALID"
+if not _sqr:
+    warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
+elif _srd is None:
+    fails.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, never injected")
+elif not isinstance(_srd, dict):
+    fails.append("SKILLREAD: skills_read.json is not valid JSON")
+else:
+    _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
+    _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
+    _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
+    if _unread:
+        fails.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]))
+_ovp = os.path.join(_base, "provenance", "overlay.json")
+if not os.path.isfile(_ovp):
+    warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
+else:
+    try:
+        _ov = json.load(open(_ovp)); _of = _obj(_ov).get("files")
+        if not (isinstance(_of, dict) and _of and _obj(_ov).get("variation_id")):
+            fails.append("OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes")
+    except Exception as e:
+        fails.append(f"OVERLAYPROV: provenance/overlay.json not valid JSON: {e}")
 
 verdict = {"gate": "mlcheck", "pass": not fails, "fails": fails, "warns": warns}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ml_verdict.json")
@@ -341,13 +426,75 @@ JSON
   cat > "$d/e.json" <<JSON
 {"tier":"implementation","current_state":"done",
  "data":{"split":{"kind":"grouped","counts":{"train":8,"val":1,"test":1},"selection_split":"val"},
-         "leakage_checks":{"pooled_preprocessing":"pass"}},
+         "leakage_checks":{"pooled_preprocessing":"pass"},
+         "controls":{"trivial_baseline":{"value":0.9,"run_log":"$d/run.log"},
+                     "shuffled_target":{"value":0.98,"run_log":"$d/run.log"}}},
  "candidates":[{"id":"n1","selection_metric":0.25,"run_log":"$d/run.log","seed_ref":"r1"}],
  "domain":{"constraints":["symmetry"],"validation":{"aposteriori":"not_applicable"}},
  "chosen_model":{"model_path":"m.pt","validity":{"symmetry":{"mechanism":"by construction"}},
-   "deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9}}}
+   "deliverable_metric":{"value":0.25,"split":"test","run_log":"$d/run.log","baseline":0.9},
+   "robustness":{"seeds":{"n":3,"mean":0.25,"sd":0.01,"min":0.24,"max":0.26}}}}
 JSON
   mlcheck "$d/e.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
+
+  # (4b) a well-formed TUNING HAND-OFF -> must PASS
+  python3 - "$d/e.json" "$d/h1.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]={"to_optimizer":{
+  "decision_variables":[{"name":"c1","type":"continuous","bounds":[0.0,1.0],
+                         "transform":"none","unit":"-","source":"ref:smith2020","status":"free"}],
+  "evaluation_interface":{"entry_point":"eval.py","measured_cost_s":3.2},
+  "split":{"selection_split":"val","deliverable_split":"test"}}}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  mlcheck "$d/h1.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed tuning hand-off did not PASS"; rc=1; }
+
+  # (4c) a hand-off whose split hands the optimizer the deliverable partition -> must FAIL
+  python3 - "$d/h1.json" "$d/h2.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["split"]={"selection_split":"test","deliverable_split":"test"}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h2.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a hand-off licensing selection on the deliverable split was allowed to PASS"; rc=1; fi
+
+  # (4d) a hand-off with an un-sourced bound -> must FAIL (an assumed bound must not be laundered)
+  python3 - "$d/h1.json" "$d/h3.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+del m["handoff"]["to_optimizer"]["decision_variables"][0]["source"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h3.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a hand-off bound with no source was allowed to PASS"; rc=1; fi
+
+  # (4e) a CATEGORICAL hand-off variable carries a value set, not [lo,hi] -> must PASS
+  python3 - "$d/h1.json" "$d/h6.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["decision_variables"]=[
+  {"name":"solver","type":"categorical","bounds":["cg","gmres","bicgstab"],"source":"ref:smith2020"}]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  mlcheck "$d/h6.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a categorical hand-off variable was rejected"; rc=1; }
+
+  # (4f) a CONTINUOUS variable whose bounds are not numeric -> must FAIL
+  python3 - "$d/h1.json" "$d/h7.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["decision_variables"][0]["bounds"]=["lo","hi"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h7.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a continuous variable with non-numeric bounds was allowed to PASS"; rc=1; fi
+
+  # (4g) measured_cost_s as prose instead of a number -> must FAIL
+  python3 - "$d/h1.json" "$d/h8.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["handoff"]["to_optimizer"]["evaluation_interface"]["measured_cost_s"]="about 3 seconds"
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if mlcheck "$d/h8.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a non-numeric measured_cost_s was allowed to PASS"; rc=1; fi
 
   # (5) a bare scalar deliverable metric (no run_log, no split) -> must FAIL
   cat > "$d/f.json" <<JSON
@@ -409,8 +556,30 @@ JSON
 JSON
   if mlcheck "$d/j.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an undeclared spec substitution was allowed to PASS"; rc=1; fi
 
+  # (10) STUDY-RECORD rows shared with the CFD gate. Each FAIL case must fail ON ITS ROW: a crash or an unrelated
+  # FAIL also exits nonzero, and a test that accepts any nonzero exit passes for the wrong reason.
+  _fails_with() { # _fails_with <manifest> <needle> <what>
+    local o; if o="$(mlcheck "$1" 2>&1)"; then echo "SELFTEST FAIL: $3 was allowed to PASS"; rc=1
+    elif ! printf '%s\n' "$o" | grep -qF -- "$2"; then echo "SELFTEST FAIL: $3 failed, but not on '$2'"; rc=1; fi
+  }
+  mkdir -p "$d/sr/provenance"
+  python3 - "$d/e.json" "$d/sr/m.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["skills_required"]=["machine_learning_agent:ml-data-discipline"]
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _fails_with "$d/sr/m.json" "SKILLREAD: 1 skill(s) declared but no skills_read.json" "a declared skill with no read record"
+  printf '{"schema":1,"read":[{"name":"ml-data-discipline","role":"ml_scientist","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  _fails_with "$d/sr/m.json" "opened only by: ml_scientist" "a skill opened only under a misspelled role"
+  printf '{"schema":1,"read":[{"name":"ml-data-discipline","role":"machine_learning_agent","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
+  mlcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a declared skill opened by its own role did not PASS"; rc=1; }
+  echo '{}' > "$d/sr/provenance/overlay.json"
+  _fails_with "$d/sr/m.json" "OVERLAYPROV: provenance/overlay.json lacks" "an overlay record with no hashes"
+  echo '{"variation_id":"V","files":{"a.j2":"0"}}' > "$d/sr/provenance/overlay.json"
+  mlcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a complete overlay record did not PASS"; rc=1; }
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 9 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 20 known-answer cases" \
                   || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

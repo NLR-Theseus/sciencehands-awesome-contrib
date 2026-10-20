@@ -5,7 +5,10 @@
 # (a path-safe id like `ChemistryLiteratureAgent`); this file is just the template.
 #
 # Fields consumed:
-#   list_available_roles:  identity_class, description, consult_on
+#   list_available_roles:  identity_class, description, consult_on, known_limitations
+#                          (known_limitations IS surfaced to the coadvisor — tools/team_management.py —
+#                           so it is the only place a routing constraint actually reaches the chooser;
+#                           a constraint written as a YAML comment is invisible to it)
 #   agent build (capability overlay, all optional):
 #     model                 - working-agent LiteLLM alias
 #     condenser_model       - summarizing-condenser LiteLLM alias
@@ -20,9 +23,23 @@ description: >
   Specializes in parameter tuning when a task requires optimizing, calibrating, or tuning parameters.
 consult_on: any parameter fitting or tuning work even when it looks small---quasi-Newton and adjoint/autodiff gradients; Bayesian and trust-region surrogate optimization; evolution strategies with restart policies;
   successive-halving multi-fidelity schedules; Pareto methods for multiple objectives
-known_limitations: machine learning tasks like model fitting and predictive modeling
+known_limitations: >
+  Does not learn a model FORM from data --- that is machine_learning_agent. When another identity owns
+  the task it is a CONSULTED ADVISER. When it is the owner and no solver is needed (the objective is
+  cheap code it can run), it implements the search end to end in its own sandbox. It has no `delegate`
+  tool, no HPC/Slurm access and no simulation environment, so it CANNOT OWN a task whose deliverable
+  requires running a solver. A CFD
+  calibration, coefficient search or parametric campaign must be owned by cfd_scientist_agent ---
+  which runs the cases and consults THIS class for how the search is shaped (method,
+  identifiability, screening, multi-fidelity schedule, objective). Handing such a task to this
+  class directly strands it: it can design the optimization and cannot run one evaluation. The
+  words "optimize", "calibrate" or "tune" in a request are therefore NOT a reason to make this
+  class the owner; ask what has to be EXECUTED to produce the answer, and give ownership to the
+  class that can execute it.
 
 # --- capability overlay ---
+# Prompt ARM — see cfd_scientist_agent.yaml for the comparison discipline. `.aa` is the full procedural
+# prompt; `.ba` keeps conduct and contracts and moves every step's procedure to the skill named at that step.
 prompt: identity_classes/parameter_tuning_agent.aa.j2
 
 # A Parameter Tuning Agent is a leaf specialist: it reads, synthesizes, and writes a report.

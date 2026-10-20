@@ -1,0 +1,2921 @@
+#!/usr/bin/env bash
+# gate.sh — CFD-domain mechanical task-adherence verifier for the cfd_worker.
+#
+# This is the executable "enforcement arm" of the cfd_worker skills: it does NOT advise,
+# it CHECKS. It greps the real staged case on $SCRATCH against the delegated task's
+# requirements (the requirements ledger) and prints an itemized PASS/FAIL verdict +
+# writes verdict.json. Exit 0 PASS (or every row N/A), 1 any FAIL / a crashed check / no rows, 2 usage,
+# 3 INCONCLUSIVE (no row passed, at least one WARN). The completion gate in the
+# worker prompt forbids reporting "done" while any row is FAIL; the cosolver re-runs this.
+#
+# It is a FAST STATIC check (greps only, no Slurm job) — run it via slurm_command on the
+# ACTIVE site's login node, once PER CASE before every submit and before "done".
+#
+# Delivery: the worker uploads this file (baked at
+#   /tmp/sciencehands/sciencehands/skills/cfd_worker/gate.sh) to $SCRATCH via
+#   hpc_upload_file / hpc_write_file, then runs it with slurm_command. (Tool names here are
+#   the bare MCP names; the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
+#
+# Usage:
+#   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker)
+#   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches; Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
+#   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
+#   gate.sh residualfloor <case_dir> [floor] [window] # RESIDUAL dual-gate half: momentum/pressure Initial-residual decayed >=100x to < floor (plateau=WARN) (worker/judge)
+#   gate.sh yplus       <case_dir> <wall_treatment>   # y+ appropriateness: wall-resolved y+~1 / wall-function y+ in [30,300] (worker/judge)
+#   gate.sh meshdepth   <manifest.json>               # PROVENANCE-conditional mesh depth: self-built=>independence study; trusted/provided=>quality+y+ +cited source; the study in mesh.levels: MESHRATIO/MESHTOL/MESHQTY/MESHPROD (+MESHSPOT trusted) (worker/judge)
+#   gate.sh operatingpoint <case_dir> [Ubar]          # PHYSICS: achieved |U| vs intended Ubar (the #87 under-driven-flow backstop) (worker)
+#   gate.sh qoicheck    <csv> [quantity]              # extracted-QoI integrity; quantity=cf|cp|reynolds|profile|force (worker/analyst)
+#   gate.sh refcheck    <ref_csv> <run_Re> [fresher_than]  # REFERENCE authenticity: file's own header Re/source vs the run (#94 wrong-Re/mislabel/stale net) + multi-ZONE/named-column net (#15/#16 pass-the-raw-Tecplot trap) (analyst/judge)
+#   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
+#   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ (architect)
+#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl (worker/judge)
+#   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ (analyst self-runs; cosolver re-runs)
+#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
+#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
+#   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
+#   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
+#
+# Domain-agnostic discipline (ledger -> run-your-gate -> fix FAILs -> parent re-verifies)
+# lives in agents/prompts/shared/task_adherence.aa.j2; the CHECKS below are CFD-specific.
+
+set -uo pipefail
+
+# --- English -> OF-10 RAS model name map (closes the "base k-omega -> kOmegaSST" failure) ---
+map_model() {
+  # normalize: lowercase, strip spaces/dashes/underscores, then drop a leading "base"
+  # ("base X" is the standard/base variant of X — same OF-10 model as "X")
+  local m; m=$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -d ' -_'); m=${m#base}
+  case "$m" in
+    komega|wilcoxkomega|standardkomega|wilcox)   echo kOmega ;;
+    komegasst|sst|kwsst)                          echo kOmegaSST ;;
+    kepsilon|standardkepsilon|ke)                 echo kEpsilon ;;
+    realizablekepsilon|realizableke)              echo realizableKE ;;
+    rngkepsilon|rngke)                            echo RNGkEpsilon ;;
+    spalartallmaras|sa|spalart|spalartalmaras)    echo SpalartAllmaras ;;
+    # LES SGS models (momentumTransport simulationType LES): mapped so a LES request is gated, not silently UNKNOWN
+    wale)                                         echo WALE ;;
+    smagorinsky|smag)                             echo Smagorinsky ;;
+    keqn|onekeqn|kequation)                       echo kEqn ;;
+    dynamickeqn)                                  echo dynamicKEqn ;;
+    # RSM / second-moment closures
+    lrr)                                          echo LRR ;;
+    ssg)                                          echo SSG ;;
+    *) echo "UNKNOWN:$1" ;;
+  esac
+}
+
+pass=0; fail=0; warn=0
+ROWS=()   # assigned, not just declared: under set -u an unassigned array is "unbound" and the summary crashed
+row() { # row NAME PASS|FAIL|WARN|N/A|INFO "detail"
+  ROWS+=("$1|$2|$3")
+  printf "  %-12s %-4s %s\n" "$1" "$2" "$3"
+  [ "$2" = FAIL ] && fail=$((fail+1)); [ "$2" = PASS ] && pass=$((pass+1)); [ "$2" = WARN ] && warn=$((warn+1)); return 0
+}
+
+# Every embedded Python check runs through py(). Each block reports problems as rows and exits 0, so a nonzero
+# exit is a CRASH: its rows never print. Without this the gate summed whatever rows were left and printed PASS —
+# an IndentationError in one block once produced ">>> GATE PASS (0 checks)". The crash is recorded here (the
+# block runs inside $(...), so a file, not a variable) and becomes a GATECRASH FAIL row in the summary.
+GATE_CRASHES="$(mktemp 2>/dev/null || mktemp ./.gate_crashes.XXXXXX)" || { echo "gate.sh: cannot create a temp file (TMPDIR and cwd unwritable), so a crashed check could not be detected — refusing to run"; exit 1; }
+trap 'rm -f "$GATE_CRASHES"' EXIT
+py() {
+  python3 "$@"; local rc=$?
+  [ "$rc" -ne 0 ] && printf '%s exited %s\n' "${FUNCNAME[1]:-gate}" "$rc" >> "$GATE_CRASHES"
+  return "$rc"
+}
+
+_find_lib() { # _find_lib <name.py> [file_in_study]: the study's own tools/ first (next to the file being checked), then
+  # beside this gate, a skill dir beside it, the source tree, the installed skills. Never a broad search of the parent
+  # directory: on a cluster that finds another study's tools/ and validates against stale code.
+  local n="$1" f="${2:-}" d c s; d="$(dirname "$0")"
+  if [ -n "$f" ]; then s="$(cd "$(dirname "$f")" 2>/dev/null && pwd)"
+    for c in "$s/tools/$n" "$s/../tools/$n" "$s/../../tools/$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done; fi
+  for c in "$d/$n" "$d"/*/"$n" "$d/../tools/$n" "$d"/../../_common/*/"$n" "$d"/../../_common/cfd/*/"$n" "$d"/../*/cfd-*/"$n"; do [ -f "$c" ] && { echo "$c"; return 0; }; done
+  find /workspace/sciencehands_overlay/skills /workspace/skills /tmp/sciencehands -name "$n" 2>/dev/null | head -1
+}
+
+check_case() {
+  local D="$1" REQMODEL="$2"
+  echo "### gate.sh case: $D  (requested model: $REQMODEL)"
+  [ -d "$D" ] || { row CASE FAIL "dir not found: $D"; return 9; }
+  local CD="$D/system/controlDict" MT="$D/constant/momentumTransport" \
+        PP="$D/constant/physicalProperties" FV="$D/system/fvSolution" \
+        BND="$D/constant/polyMesh/boundary"
+
+  # 1) MODEL match — the #1 observed failure
+  local exp got; exp=$(map_model "$REQMODEL")
+  got=$(grep -oE 'model[[:space:]]+[A-Za-z]+' "$MT" 2>/dev/null | awk '{print $2}' | head -1)
+  if [ -z "$exp" ] || [ "${exp#UNKNOWN}" != "$exp" ]; then row MODEL WARN "cannot map requested '$REQMODEL' to an OF-10 name; verify manually (staged=$got)"
+  elif [ "$got" = "$exp" ]; then row MODEL PASS "staged $got == requested $exp"
+  else row MODEL FAIL "task asked $exp but staged $got — fix constant/momentumTransport"; fi
+
+  # 2) LIBS — every function-object libs must be a quoted "lib*.so" (the #56 FATAL).
+  #    ACCEPT digits/underscores in the name (libkOmega2.so) and an optional path prefix
+  #    (custom wmake libs are staged case-relative, e.g. "customModels/Foo/libFoo.so" —
+  #    the form cfd-code-modify/cfd-experiment prescribe). Still REJECT the real bad forms:
+  #    bare word (fieldFunctionObjects) and quoted registry name ("fieldFunctionObjects").
+  local badlibs; badlibs=$(grep -nE 'libs[[:space:]]*\(' "$CD" 2>/dev/null \
+        | grep -vE 'libs[[:space:]]*\(\s*("([A-Za-z0-9_./-]+/)?lib[A-Za-z0-9_]+\.so"\s*)+\)\s*;' || true)
+  if [ -z "$badlibs" ]; then row LIBS PASS "all libs are quoted \"lib*.so\" (path-qualified/custom libs OK)"
+  else row LIBS FAIL "bare-word or unquoted libs (must be a quoted \"lib*.so\", e.g. \"libforces.so\" or \"customModels/X/libX.so\"): $(echo "$badlibs" | tr '\n' ' ')"; fi
+
+  # 3) TRANSPORT/THERMO model present — REGIME-AWARE (the #58/#63 setup FATAL, generalized past incompressible).
+  #    Incompressible (simpleFoam/pimpleFoam/...) needs a `viscosityModel`; a COMPRESSIBLE/thermal solver
+  #    (rho*/buoyant*/sonic*/cht*) uses `thermoType` in thermophysicalProperties (NO viscosityModel — the old
+  #    check wrongly FAILed those); multiphase carries per-phase transport. Regime read from the solver.
+  local app TP TRP; app=$(grep -oE 'application[[:space:]]+[A-Za-z]+' "$CD" 2>/dev/null | awk '{print $2}' | head -1)
+  TP="$D/constant/thermophysicalProperties"; TRP="$D/constant/transportProperties"
+  if echo "$app" | grep -qiE 'rho|buoyant|sonic|compressible|chtmultiregion|reacting'; then
+    if grep -q 'thermoType' "$TP" 2>/dev/null; then row THERMOMODEL PASS "compressible/thermal ($app): thermophysicalProperties has thermoType"
+    else row THERMOMODEL FAIL "compressible/thermal solver ($app) needs constant/thermophysicalProperties with 'thermoType' (not viscosityModel) — missing => FATAL"; fi
+  elif echo "$app" | grep -qiE 'inter|multiphase|twophase|vof'; then
+    if grep -qE 'transportModel|viscosityModel|phases|nu[[:space:]]' "$TRP" 2>/dev/null; then row TRANSPORTMODEL PASS "multiphase ($app): per-phase transportProperties present"
+    else row TRANSPORTMODEL WARN "multiphase ($app): verify per-phase transportProperties (phases + per-phase nu/rho) manually"; fi
+  else
+    if grep -q 'viscosityModel' "$PP" 2>/dev/null || grep -q 'viscosityModel' "$TRP" 2>/dev/null; then row VISCMODEL PASS "incompressible ($app): viscosityModel present"
+    else row VISCMODEL FAIL "incompressible solver ($app) missing 'viscosityModel' in physicalProperties/transportProperties -> 'keyword viscosityModel is undefined' FATAL"; fi
+  fi
+
+  # 4) residualControl present + reachable (feeds the convergence dual gate)
+  if grep -q 'residualControl' "$FV" 2>/dev/null; then
+    local pval; pval=$(sed -n '/residualControl/,/}/p' "$FV" 2>/dev/null | grep -oE '\bp\b[[:space:]]+[0-9.eE+-]+' | awk '{print $2}' | head -1)
+    if [ -n "$pval" ] && awk "BEGIN{exit !($pval+0 < 1e-5)}"; then
+      row RESIDCTRL WARN "p residualControl=$pval is strict (<1e-5) — may grind to endTime; ~1e-5 is the reachable floor"
+    else row RESIDCTRL PASS "residualControl present (p=${pval:-?})"; fi
+  else row RESIDCTRL FAIL "fvSolution has no residualControl — solver cannot early-stop / dual gate cannot use it"; fi
+
+  # 5) Per-patch BC coverage — every boundary patch has a boundaryField in every 0/ field
+  if [ -f "$BND" ]; then
+    local patches; patches=$(awk '/^[[:space:]]*\(/{f=1;next} /^[[:space:]]*\)/{f=0} f && /^[[:space:]]*[A-Za-z][A-Za-z0-9_]*[[:space:]]*$/{gsub(/[[:space:]]/,"");print}' "$BND" 2>/dev/null | head -40)
+    local miss=""
+    for f in "$D"/0/*; do [ -f "$f" ] || continue
+      case "$(basename "$f")" in uniform) continue;; esac
+      for p in $patches; do grep -qE "^[[:space:]]*$p([[:space:]]|$|\{)" "$f" || miss="$miss $(basename "$f"):$p"; done
+    done
+    if [ -z "$miss" ]; then row PATCHBC PASS "every patch has a BC in every 0/ field"
+    else row PATCHBC FAIL "missing boundaryField(s):$miss"; fi
+  else row PATCHBC WARN "no constant/polyMesh/boundary — cannot check patch coverage"; fi
+
+  # 6) QoI FO patches exist in the mesh boundary
+  if [ -f "$BND" ] && [ -f "$CD" ]; then
+    local fopatches; fopatches=$(grep -oE 'patches[[:space:]]*\([^)]*' "$CD" 2>/dev/null | grep -oE '[A-Za-z0-9_]+' | grep -vxE 'patches' | sort -u)
+    local badfo=""
+    for p in $fopatches; do grep -qE "\b$p\b" "$BND" || badfo="$badfo $p"; done
+    [ -z "$badfo" ] && row QOIPATCH PASS "FO patches exist in boundary" || row QOIPATCH FAIL "FO points at non-existent patch(es):$badfo (FATALs the run)"
+  fi
+
+  # 7) Cyclic separation SIGN — catches the "distance ... is 2*Lx" transform FATAL STATICALLY (before the dry-run)
+  if [ -f "$BND" ] && grep -q 'transformType' "$BND" 2>/dev/null; then
+    local ix; ix=$(sed -n '/inlet/,/separation/p' "$BND" 2>/dev/null | grep separation | head -1 | grep -oE '\(-?[0-9.]+' | tr -d '(')
+    if [ -n "$ix" ] && awk "BEGIN{exit !($ix+0 > 0)}"; then
+      row CYCLIC FAIL "inlet separation x=$ix is POSITIVE — a streamwise-periodic inlet must be -Lx (proven: inlet (-Lx 0 0), outlet (+Lx 0 0)); FLIP the sign, else the run FATALs 'distance ... is 2*Lx'"
+    elif [ -n "$ix" ]; then row CYCLIC PASS "inlet separation x=$ix (negative — correct convention)"
+    else row CYCLIC WARN "cyclic translational present but couldn't parse inlet separation — verify inlet=-Lx"; fi
+  fi
+
+  # --- POST-PROCESSING SETUP checks (generalizable; catch a setup fault that yields an EMPTY/degenerate QoI).
+  #     The sign-reconciliation logic itself is NOT gated (it runs in Python on written values — see cfd-postprocess). ---
+
+  # 9) WALLPATCH — a wall-QoI FO (wallShearStress/yPlus) or the surfaces sampler names a patch that is NOT type 'wall'
+  #    => the FO silently skips it (empty output). (Complements QOIPATCH, which only checks existence, not type.)
+  if [ -f "$CD" ] && [ -f "$BND" ] && grep -qE 'type[[:space:]]+(wallShearStress|yPlus|surfaces)' "$CD" 2>/dev/null; then
+    local wqp; wqp=$(grep -oE 'patches[[:space:]]*\([^)]*' "$CD" 2>/dev/null | grep -oE '[A-Za-z0-9_]+' | grep -vxE 'patches' | sort -u)
+    local badwp=""
+    for p in $wqp; do
+      local ptype; ptype=$(sed -n "/^[[:space:]]*$p[[:space:]]*$/,/}/p" "$BND" 2>/dev/null | grep -E '^[[:space:]]*type' | head -1 | awk '{print $2}' | tr -d ';')
+      [ -n "$ptype" ] && [ "$ptype" != "wall" ] && badwp="$badwp $p($ptype)"
+    done
+    [ -z "$badwp" ] && row WALLPATCH PASS "wall-QoI/sampler patches are type wall" || row WALLPATCH FAIL "wall-QoI patch not type 'wall':$badwp — wallShearStress/yPlus SILENTLY skip non-wall patches (empty QoI)"
+  fi
+
+  # 10) SAMPLEFMT — a 'surfaces' sampler must use a valid OF-10 surfaceFormat; 'csv' is NOT supported for surfaces (writer fails)
+  if [ -f "$CD" ] && grep -qE 'type[[:space:]]+surfaces' "$CD" 2>/dev/null; then
+    local sfmt; sfmt=$(grep -oE 'surfaceFormat[[:space:]]+[A-Za-z]+' "$CD" 2>/dev/null | head -1 | awk '{print $2}')
+    if echo "$sfmt" | grep -qxE 'raw|vtk|ensight|foam|none'; then row SAMPLEFMT PASS "surfaceFormat=$sfmt (valid OF-10)"
+    else row SAMPLEFMT FAIL "surfaceFormat='$sfmt' invalid for OF-10 'surfaces' (csv is unsupported — use raw); writer fails to construct -> no output"; fi
+  fi
+
+  # 11) CPKEYS — a 'pressure' FO needs BOTH calcTotal & calcCoeff (OF-10 required bools; the ESI 'mode staticCoeff' string FATALs);
+  #     incompressible (kinematic p) needs 'rho rhoInf' to scale p->Pa or Cp is off by rho.
+  if [ -f "$CD" ] && grep -qE 'type[[:space:]]+pressure' "$CD" 2>/dev/null; then
+    local cperr=""
+    grep -qE '\bcalcTotal\b' "$CD" || cperr="$cperr missing-calcTotal"
+    grep -qE '\bcalcCoeff\b' "$CD" || cperr="$cperr missing-calcCoeff"
+    grep -qE '\bmode[[:space:]]+(static|total|staticCoeff|totalCoeff)\b' "$CD" 2>/dev/null && cperr="$cperr ESI-mode-key(OF-10-FATAL)"
+    if grep -q 'viscosityModel' "$PP" 2>/dev/null && grep -qE '\bcalcCoeff[[:space:]]+(yes|true|on)\b' "$CD" 2>/dev/null; then
+      grep -qE '\brho[[:space:]]+rhoInf\b' "$CD" 2>/dev/null || cperr="$cperr incompressible-needs-rho-rhoInf"
+    fi
+    [ -z "$cperr" ] && row CPKEYS PASS "pressure FO has calcTotal+calcCoeff (+rho rhoInf if incompressible)" || row CPKEYS FAIL "pressure FO:$cperr — OF-10 fatals without both bools / on the ESI 'mode' key"
+  fi
+
+  # 12) FOAMHEADER — every OF dict/field MUST open with a FoamFile{} block. A bare dict (e.g. a decomposeParDict
+  #     written as just "numberOfSubdomains 4; method scotch;") FATALs at line 1 → decomposePar fails → MPI_ABORT
+  #     (the #161 crash — which a SERIAL dry-run never caught). Scan system/ + the key constant dicts + 0/ fields.
+  local badhdr=""
+  for f in "$D"/system/* "$D"/constant/physicalProperties "$D"/constant/transportProperties "$D"/constant/momentumTransport "$D"/constant/turbulenceProperties "$D"/0/*; do
+    [ -f "$f" ] || continue
+    case "$f" in *.gz) continue;; esac
+    head -25 "$f" 2>/dev/null | grep -q 'FoamFile' || badhdr="$badhdr $(basename "$(dirname "$f")")/$(basename "$f")"
+  done
+  [ -z "$badhdr" ] && row FOAMHEADER PASS "all scanned dicts/fields carry a FoamFile{} header" || row FOAMHEADER FAIL "missing FoamFile{} header — FATALs at line 1 (the #161 decomposeParDict crash: a bare 'numberOfSubdomains 4;' → decomposePar FATAL → MPI_ABORT):$badhdr. Every OF dict/field must open with FoamFile{version;format;class;object;}."
+
+  # 8) CHURN GUARD (mechanical) — the prose "<=3 resubmits" was ignored (12 dry-runs); count gate runs per case
+  local CNT; CNT=$(( $(cat "$D/.gate_runs" 2>/dev/null || echo 0) + 1 )); echo "$CNT" > "$D/.gate_runs" 2>/dev/null
+  if [ "$CNT" -gt 8 ]; then row CHURN FAIL "this case gated $CNT times (>8) — you are CHURNING; STOP and report NOT_DONE with the diagnosis, do NOT resubmit again"; fi
+
+  # verdict.json
+  { printf '{"case":"%s","requested_model":"%s","pass":%d,"fail":%d,"rows":[' "$D" "$REQMODEL" "$pass" "$fail"
+    local first=1; for r in "${ROWS[@]}"; do IFS='|' read -r n s d <<<"$r"
+      [ $first -eq 1 ] || printf ','; first=0
+      printf '{"check":"%s","status":"%s","detail":"%s"}' "$n" "$s" "$(echo "$d"|sed 's/"/\\"/g')"; done
+    printf ']}\n'; } > "$D/verdict.json" 2>/dev/null
+}
+
+check_complete() { # completeness / dropped-case guard
+  local n="$1"; shift; local dirs=("$@")
+  echo "### gate.sh complete: expected $n cases, given ${#dirs[@]}"
+  local conv=0
+  for D in "${dirs[@]}"; do
+    # converged = EITHER the steady-solver residualControl line (simpleFoam-only) OR a recorded dual-gate
+    # verdict artifact (verdict.json — required for unsteady/LES and quasi-steady runs, which NEVER print
+    # "solution converged"). The artifact is the authoritative signal; the grep is the steady fast-path.
+    if grep -qiE 'solution converged in [0-9]+' "$D"/log.* 2>/dev/null; then conv=$((conv+1)); echo "  $(basename "$D"): converged (steady residualControl)"
+    elif [ -f "$D/verdict.json" ] && grep -qiE '"(converged|gate_converged|residualfloor)"[^,}]*(true|PASS)' "$D/verdict.json" 2>/dev/null; then
+      conv=$((conv+1)); echo "  $(basename "$D"): converged (verdict.json artifact)"
+    else echo "  $(basename "$D"): NOT converged (no residualControl line and no PASS verdict.json — for unsteady/quasi-steady runs record the dual-gate verdict.json)"; fi
+  done
+  if [ "${#dirs[@]}" -eq "$n" ] && [ "$conv" -eq "$n" ]; then
+    row COMPLETE PASS "$n/$n cases converged"; return 0
+  else
+    # A row, not a bare echo: the summary counts rows, and an echoed FAIL once ended in ">>> GATE PASS" with exit 0.
+    row COMPLETE FAIL "requested $n, given ${#dirs[@]}, converged $conv — a multi-sim task needs ALL N converged (dropped-case guard)"; return 1
+  fi
+}
+
+check_qoicheck() { # GENERALIZABLE integrity of an EXTRACTED QoI CSV (the mechanical half of cfd-postprocess Section D).
+  # NOT a physics-shape check (no case-specific numbers) — works for Cf/Cp/any QoI/any geometry.
+  # Pass the QUANTITY as the 2nd arg (cf|cp|reynolds|uv|profile|u|tke|force|cd|cl) so the exact-zero test
+  # is applied correctly: >5% EXACT 0.0 is the Cf vertical-FD-collapse signature (FAIL for Cf/default),
+  # but is legitimate for a profile (0 at the no-slip wall) or a signed stress (⟨u'v'⟩ crosses 0) -> WARN.
+  local F="$1" role="${2:-QoI}"
+  local strictzero=1
+  case "$(echo "$role" | tr '[:upper:]' '[:lower:]')" in
+    *cp*|*press*|*reynold*|*uu*|*uv*|*vv*|*ww*|*stress*|*profile*|*vel*|*tke*|*force*|*cd*|*cl*|*cm*) strictzero=0 ;;
+    *) strictzero=1 ;;   # cf / skin-friction / unspecified default = strict (the #71 signature)
+  esac
+  echo "### gate.sh qoicheck: $F ($role, exact-zero test: $([ $strictzero -eq 1 ] && echo STRICT || echo relaxed))"
+  [ -f "$F" ] || { echo "  QOICHECK FAIL: file not found: $F"; fail=$((fail+1)); return 9; }
+  local vals; vals=$(grep -vE '^[[:space:]]*#' "$F" 2>/dev/null | awk -F'[,[:space:]]+' 'NF>=2{v=$NF; if(v ~ /^[+-]?[0-9.]/ || v ~ /[nN]a[nN]|[iI]nf/) print v}')
+  local n; n=$(printf '%s\n' "$vals" | grep -c .)
+  if [ "$n" -lt 5 ]; then row QOIROWS FAIL "only $n numeric rows (<5) — extraction produced ~no data (wrong patch/time/field?)"
+  else row QOIROWS PASS "$n numeric rows"; fi
+  if printf '%s\n' "$vals" | grep -qiE 'nan|inf'; then row QOIDEGEN FAIL "contains NaN/inf — degenerate extraction"
+  elif [ "$n" -ge 1 ]; then
+    local stats; stats=$(printf '%s\n' "$vals" | awk '{v=$1+0; if(NR==1){mn=mx=v} if(v<mn)mn=v; if(v>mx)mx=v; if(v==0)z++; c++} END{printf "%d %d %.10g %.10g", c, z+0, mn, mx}')
+    local cnt zero mn mx; read -r cnt zero mn mx <<<"$stats"
+    local zpct=0; [ "$cnt" -gt 0 ] && zpct=$(awk "BEGIN{printf \"%d\", 100*$zero/$cnt}")
+    if awk "BEGIN{exit !($mn==$mx)}"; then row QOIDEGEN FAIL "all $cnt values identical ($mn) — constant/degenerate (wrong field/time/patch)"
+    elif [ "$zpct" -gt 5 ] && [ "$strictzero" -eq 1 ]; then row QOIDEGEN FAIL "$zpct% of values EXACTLY 0.0 ($zero/$cnt) — degenerate (the #71 all-zero-faces signature; Cf on a curved wall)"
+    elif [ "$zpct" -gt 50 ]; then row QOIDEGEN FAIL "$zpct% of values EXACTLY 0.0 ($zero/$cnt) — even for a signed/profile quantity this is missing data, not physics"
+    elif [ "$zpct" -gt 5 ]; then row QOIDEGEN WARN "$zpct% exact-0.0 ($zero/$cnt) — expected for '$role' (wall point / signed-stress zero-crossing); verify it is physical, not a missing field"
+    else row QOIDEGEN PASS "non-degenerate (range [$mn,$mx], ${zpct}% exact-zero)"; fi
+  fi
+  # SMOOTHNESS (quantity-GENERAL sawtooth net; the #114 Cf + #15 Cp cases): a MEAN CFD curve — wall Cf,
+  # surface Cp, a velocity/stress profile — reverses direction only a few times; a broken extraction yields a
+  # sawtooth that passes every OTHER check yet is meaningless (garbage plot, un-extractable QoI). The CAUSE
+  # differs by quantity (Cf = wrong field / hand-rolled polyMesh parse; Cp on an airfoil = upper+lower surfaces
+  # NOT split into two series; a profile = points not ordered along the coordinate) but the reversal FRACTION
+  # catches them ALL: a physical mean curve is < ~15%, a sawtooth is ~40-50%. NOT a blanket smoothness rule —
+  # the >30% threshold is high enough that a legitimately lobed mean profile (one peak + one trough) stays well
+  # under it; a single physical kink (shock/corner) also does not trip it. Values sorted by the coordinate
+  # first, so a merely-scrambled-but-single-valued curve is fixed by the sort and passes.
+  if [ "${n:-0}" -ge 12 ]; then
+    local revpct; revpct=$(grep -vE '^[[:space:]]*#' "$F" 2>/dev/null \
+      | awk -F'[,[:space:]]+' 'NF>=2{print $1, $NF}' | sort -k1,1g \
+      | awk '{v=$2+0; if(NR>1){d=v-p; if(NR>2 && d*pd<0)rev++; pd=d} p=v; c++} END{printf "%d",(c>2?100*rev/(c-2):0)}')
+    if [ "$strictzero" -eq 1 ] && [ "${revpct:-0}" -gt 30 ]; then
+      # Cf: a sawtooth is UNAMBIGUOUSLY a broken extraction (no legitimate case) -> hard FAIL (the #114 net).
+      row QOISMOOTH FAIL "Cf NOT SMOOTH: ${revpct}% of points are direction-reversals (sawtooth/aliasing) — a broken wall extraction (wallShearStress internalField instead of the wall BOUNDARY field, or a hand-rolled polyMesh parse). A physical Cf reverses only a few times. Use postprocess_lib extract_cf on a wall-PATCH sample; do NOT author the extraction. (the #114 disaster)"
+    elif [ "${revpct:-0}" -gt 30 ]; then
+      # Cp/profiles/refs: FLAG loudly but do NOT hard-reject — the eyes (plot-review R3b) make the call, so a
+      # both-surfaces reference that just needs splitting, or noisy experimental scatter, is not auto-blocked.
+      row QOISMOOTH WARN "${revpct}% direction-reversals (sawtooth-HIGH) — a mean curve reverses only a few times, so this is very likely an ARTIFACT: for a surface Cp the upper+lower surfaces are plotted as ONE series (split by side / order by arc length); for a profile the points are not ordered. If it is a MODEL curve, split/re-extract with the tested primitive; the plot-review R3b + the judge's eyes make the artifact-vs-physics call (noisy experimental reference scatter can also read high)."
+    elif [ "${revpct:-0}" -gt 15 ]; then
+      row QOISMOOTH WARN "${revpct}% direction-reversals — higher than a clean mean curve; verify it is a genuine physical feature (shock/corner/lobe/noisy-exp), NOT an unsplit-surface or unordered-point artifact"
+    else row QOISMOOTH PASS "smooth (${revpct}% direction-reversals)"; fi
+  fi
+  if grep -qiE '^[[:space:]]*#.*(convention|sign|kinematic|tangent|normal|Cf[[:space:]]*=|Cp[[:space:]]*=|normali|Ubar|Uref|0\.5)' "$F" 2>/dev/null; then row QOISIGN PASS "declared-convention header present"
+  else row QOISIGN FAIL "no #-comment declares the sign/normalization convention — cfd-postprocess requires an auditable declared convention (OF sign, analysis sign, normalization)"; fi
+}
+
+check_plancheck() { # ARCHITECT gate: the emitted plan is COMPLETE + GROUNDED before ANY compute (the pre-flight
+  # for the whole run). Reads the `plan`/`acceptance` blocks the architect wrote into run_manifest.json and
+  # FAILs an incomplete/ungrounded plan (mode unset, environment unverified, open must_ask, no acceptance
+  # criteria). args: <manifest.json>
+  local M="$1"
+  echo "### gate.sh plancheck: $M"
+  [ -f "$M" ] || { row PLAN FAIL "manifest not found: $M"; return 9; }
+  local out; out=$(py - "$M" <<'PY'
+import sys,json,os,glob,re,ast
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print(f"PLANJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
+p=d.get("plan") or {}
+def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
+mode=p.get("mode"); emit("PLANMODE", mode in ("A","B","C","E"), f"mode={mode}" if mode in ("A","B","C","E") else f"mode must be A/B/C/E (got {mode!r})")
+env=p.get("environment") or {}; need=[k for k in ("site","scratch","launcher") if not env.get(k)]; vb=env.get("verified_by") or []
+emit("PLANENV", (not need) and bool(vb), (f"site={env.get('site')} launcher={env.get('launcher')} ({len(vb)} verified_by cmds)") if (not need and vb) else f"environment unresolved: missing {need or ['verified_by']} — never guess site facts (Foam-Agent fabricated-defaults failure)")
+# --- PLANEXEC: HOW the solve will be submitted. A plan that schedules a real solve in the
+# FOREGROUND on a LOGIN NODE is not a style choice: login nodes are shared infrastructure
+# (centres kill the process and can suspend the account), you get a couple of cores instead
+# of a whole node, the run dies with the ssh session, the allocation is never charged, and the
+# AGENT is blocked babysitting the solver instead of polling a queue cheaply. Observed on
+# issue #200: the plan said "foreground, no sbatch", plancheck had no row for it and PASSed
+# 6/6, and the conversation hit its 9000s ceiling 34 minutes AFTER the science was finished.
+_lx=str(env.get("launcher","")).lower()
+_fg=any(k in _lx for k in ("foreground","login node","login-node","no sbatch","not slurm","not slurm-batch","local-only","interactive"))
+_batch=any(k in _lx for k in ("sbatch","srun","mpirun","slurm_submit","array"))
+_just=str(env.get("foreground_justification","")).strip()
+if _fg and not _just:
+    emit("PLANEXEC", False, f"launcher schedules a FOREGROUND/login-node run ({str(env.get('launcher',''))[:70]!r}) with no `environment.foreground_justification` — never synchronous compute on a login node: ALWAYS sbatch. Login nodes are shared (the centre kills it and can suspend the account), you lose the node's cores, the run dies with the ssh session, the allocation is not charged, and the agent is blocked waiting instead of polling a job_id. If this genuinely is not a solve (a <1min dry-run, a mesh check), say so in `foreground_justification`.")
+elif _fg and _just:
+    emit("PLANEXEC", True, f"foreground declared AND justified: {_just[:80]}")
+elif _batch:
+    emit("PLANEXEC", True, f"batch/parallel launcher declared: {str(env.get('launcher',''))[:60]}")
+else:
+    emit("PLANEXEC", False, f"launcher does not state HOW the solve is submitted ({str(env.get('launcher',''))[:60]!r}) — name the sbatch path (or justify a non-solve foreground run in `foreground_justification`)")
+# --- PLANOFVER: the OpenFOAM the plan commits to. `ofcheck` already FAILs a case that does
+# `module load openfoam` (a system module is the WRONG version -> invalid physics) but it runs
+# on the CASE, so a PLAN could declare openfoam/8 and pass. Observed on issue #200:
+# of_source="module load openfoam/8-20210316", of_verified=True ("the module exists"), PASSed.
+_ofs=str(env.get("of_source","")).lower()
+if "module load openfoam" in _ofs:
+    emit("PLANOFVER", False, f"plan commits to a SYSTEM OpenFOAM module ({str(env.get('of_source',''))[:60]!r}) — that is the WRONG version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or `source ~/OpenFOAM-10/etc/bashrc`). `of_verified:true` meaning 'the module exists' is not the same as the right version.")
+elif ("etc/bashrc" in _ofs) or _ofs.startswith("source "):
+    emit("PLANOFVER", True, f"OF source is a verified source path: {str(env.get('of_source',''))[:60]}")
+else:
+    emit("PLANOFVER", False, f"of_source does not resolve to a verified OF-10 source path ({str(env.get('of_source',''))[:60]!r}) — state the site's VERIFIED source, never a system module")
+# --- ENVDECL: the environment CONTRACT for code this run executes (interpreter + packages), distinct from
+# PLANENV's site facts. Absent -> WARN (many tasks need only what the site ships). Malformed -> FAIL, because
+# the worker cannot realise it and the declared/resolved comparison is then void.
+_ip=env.get("interpreter"); _pk=env.get("packages")
+if _ip is None and _pk is None:
+    warn("ENVDECL","no environment.interpreter/packages declared - fine when the run needs only what the site ships; declare them when it needs a specific interpreter or package (cfd-environment)")
+else:
+    _ed=[]
+    if not isinstance(_ip,dict) or not (_ip.get("module") or _ip.get("version")):
+        _ed.append("environment.interpreter must name a module or a version (a site's DEFAULT python is often years behind its newest module)")
+    if _pk is not None:
+        if not isinstance(_pk,list): _ed.append("environment.packages must be a list")
+        else:
+            _bd=[x for x in _pk if not (isinstance(x,dict) and x.get("package") and x.get("version"))]
+            if _bd: _ed.append(f"{len(_bd)} package entr(y/ies) lack both `package` and a PINNED `version` - 'the latest' is not a contract")
+    _fb=str(env.get("fallback_policy","")).strip()
+    if _fb and _fb not in ("ask","self_coded_with_known_answer_test"):
+        _ed.append(f"fallback_policy {_fb!r} is not one of ask | self_coded_with_known_answer_test")
+    emit("ENVDECL", not _ed, (f"interpreter={(_ip or {}).get('module') or (_ip or {}).get('version')}, {len(_pk or [])} pinned package(s), fallback={_fb or 'ask (default)'}") if not _ed else "; ".join(_ed))
+# --- OVERLAYPROV: which prompt / skill / library TEXT this study ran on (installer OVERLAY_MANIFEST.json, copied by the
+# architect to provenance/overlay.json). Prompts are edited in place under fixed names, so without the hashes two runs
+# of "the same" arm cannot be shown to be the same, and an aa/ba comparison cannot say what it compared.
+_ovp=os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),"provenance","overlay.json")
+if not os.path.isfile(_ovp):
+    warn("OVERLAYPROV","no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there at plan time, or the record cannot show which prompt and skill versions ran")
+else:
+    try:
+        _ov=json.load(open(_ovp)); _of=_ov.get("files") or {}
+        _ok=isinstance(_of,dict) and len(_of)>0 and bool(_ov.get("variation_id"))
+        emit("OVERLAYPROV", _ok, (f"overlay recorded: variation {_ov.get('variation_id')}, {len(_of)} file hashes, contrib "
+             f"{str((_ov.get('contrib') or {}).get('commit'))[:10]}{' (dirty tree)' if (_ov.get('contrib') or {}).get('dirty') else ''}")
+             if _ok else "provenance/overlay.json lacks variation_id or file hashes")
+    except Exception as e:
+        emit("OVERLAYPROV", False, f"provenance/overlay.json not valid JSON: {e}")
+# --- PLANSKILLS: which skills this task's steps depend on, named by the lead. A sub-agent only has a skill
+# if a trigger keyword happened to appear in the brief or it read the file itself, so "which procedure did it
+# follow?" is unanswerable unless somebody declares the set. Absent -> WARN; declared -> the result side must
+# show each one was OPENED (SKILLREAD).
+_sq=p.get("skills_required")
+if _sq is None:
+    warn("PLANSKILLS","no plan.skills_required — name the skills this task's steps depend on; trigger matching depends on the words the brief happens to use, so an undeclared set cannot be checked")
+elif not isinstance(_sq,list) or not _sq:
+    emit("PLANSKILLS", False, "plan.skills_required must be a non-empty list of skill names")
+else:
+    emit("PLANSKILLS", True, f"{len(_sq)} skill(s) declared: {[str(x) for x in _sq][:6]}")
+inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
+emit("PLANASK", not ask, "no open must_ask" if not ask else f"{len(ask)} open must_ask question(s) — return NEEDS_INFO, do NOT hand off an under-specified plan")
+pm=p.get("physics_and_modeling") or {}
+emit("PLANPHYS", bool(pm.get("turbulence") and pm.get("wall_treatment")), (f"model={pm.get('turbulence')} wall={pm.get('wall_treatment')}") if pm.get("turbulence") else "physics_and_modeling missing turbulence/wall_treatment")
+eb=p.get("expected_behavior") or {}; ok_eb = eb.get("exploratory") is True or bool(eb.get("anchors"))
+emit("PLANEXPECT", ok_eb, ("exploratory (no anchor)" if eb.get("exploratory") else f"{len(eb.get('anchors',[]))} grounded anchor(s)") if ok_eb else "expected_behavior: give a grounded/cited anchor OR mark exploratory:true (the converged!=correct tripwire)")
+acc=d.get("acceptance") or p.get("acceptance_criteria") or []
+# WELL-FORMEDNESS, not just presence: an empty {} or a bare string is an ill-formed criterion, and a
+# wrong/absent gate is as deadly as none (the #150 drift). Each entry must name a quantity/criterion, and
+# at least one must carry something the judge can recompute against (reference / definition / sanity bounds).
+def _acc_named(a): return isinstance(a, dict) and (a.get("quantity") or a.get("criterion"))
+def _acc_grounded(a): return _acc_named(a) and (a.get("reference") or a.get("reference_definition") or a.get("sanity_bounds"))
+_bad=[i for i,a in enumerate(acc) if not _acc_named(a)]
+_ng=sum(1 for a in acc if _acc_grounded(a))
+if not acc:
+    emit("PLANACCEPT", False, "NO acceptance_criteria — the judge would have nothing to recompute against (a wrong/absent gate is as deadly as none)")
+elif _bad:
+    emit("PLANACCEPT", False, f"{len(_bad)} acceptance entr(y/ies) at index {_bad} are empty or missing a quantity/criterion — an ill-formed criterion is a wrong gate; every entry needs a quantity/criterion, and the primary QoI needs a reference/reference_definition/sanity_bounds")
+elif _ng==0:
+    emit("PLANACCEPT", False, f"{len(acc)} acceptance criteria but NONE carry a reference/reference_definition/sanity_bounds — the judge has nothing concrete to recompute against; ground at least the primary QoI")
+else:
+    emit("PLANACCEPT", True, f"{len(acc)} pre-declared acceptance criteria ({_ng} grounded)")
+
+# --- CAMPAIGN (MODE E) rows. CONDITIONAL: a plan with no campaign block is asked nothing.
+camp=p.get("campaign")
+if mode=="E" and not isinstance(camp,dict):
+    emit("CAMPBLOCK", False, "mode=E (CAMPAIGN) but plan.campaign is missing — the campaign must be DESIGNED and gated before the evaluator is built, not discovered during it")
+elif isinstance(camp,dict):
+    # plan.campaign is PROMOTED from contracts/design.contract.json (spec §6): when the contract exists, the rows below
+    # read its fields (objective.quantity, screen.identifiability, anchor.expected, failure handling by the library,
+    # cost measured at BASELINE_DONE) instead of the older plan-only fields.
+    _cdir=os.path.dirname(os.path.abspath(sys.argv[1])); _srx=str((p.get("environment") or {}).get("study_root") or "")
+    _ct0=None
+    for _cp0 in [os.path.join(_cdir,"contracts","design.contract.json")]+([os.path.join(_srx if os.path.isabs(_srx) else os.path.join(_cdir,_srx),"contracts","design.contract.json")] if _srx else []):
+        if os.path.isfile(_cp0):
+            try: _ct0=json.load(open(_cp0))
+            except Exception: _ct0=None
+            break
+    if not isinstance(_ct0,dict): _ct0=None
+    _cshape=_ct0 is not None or bool((camp.get("objective") or {}).get("quantity"))
+    prm=camp.get("parameters") or {}
+    _bad=[k for k,v in prm.items() if not isinstance(v,dict) or not v.get("bounds") or not str(v.get("source","")).strip()]
+    emit("CAMPPARAM", bool(prm) and not _bad,
+         f"{len(prm)} parameter(s), all with sourced bounds" if (prm and not _bad)
+         else (f"parameter(s) {_bad} lack bounds or a source — an invented bound either excludes the truth or wanders somewhere unphysical" if prm else "campaign.parameters is empty — nothing to vary"))
+    obj=camp.get("objective") or {}
+    q=obj.get("quantities") or {}
+    _has_suite = camp.get("suite") is not None
+    # With a SUITE the reference lives PER CASE (each flow its own DNS value), so an
+    # objective-level reference is wrong there -- demanding one would FAIL a correct
+    # MIT-shape plan. normalization + source are required either way.
+    _qbad=[k for k,v in q.items() if not isinstance(v,dict) or ("reference" not in v and not _has_suite) or "normalization" not in v or not str(v.get("source","")).strip()]
+    _agg=obj.get("aggregate")
+    if not q and _cshape:
+        _co=obj if obj.get("quantity") else ((_ct0 or {}).get("objective") or {})
+        _miss=[k for k in ("quantity","normalization") if not str(_co.get(k) or "").strip()]+([] if (str(_co.get("reference") or "").strip() or _has_suite) else ["reference"])
+        emit("CAMPOBJ", not _miss, f"objective {_co.get('quantity')!r} from the contract: normalization + reference recorded" if not _miss
+             else f"the contract's objective lacks {_miss} — an un-normalized objective, or one with no reference, cannot be judged")
+    else: emit("CAMPOBJ", bool(q) and not _qbad and _agg in ("mean","rms","max"),
+         f"{len(q)} quantity(ies), sourced normalization, aggregate={_agg}" if (q and not _qbad and _agg in ("mean","rms","max"))
+         else (f"quantity(ies) {_qbad} missing " + ("normalization/source (a SUITE carries its reference PER CASE)" if _has_suite else "reference/normalization/source") + " — an un-normalized multi-quantity objective optimizes whichever has the biggest units" if _qbad else (f"aggregate must be mean|rms|max (got {_agg!r})" if q else "campaign.objective.quantities is empty")))
+    fp=obj.get("failure_policy") or {}
+    _fpok=fp.get("mode") in ("sentinel","skip","fail") and (fp.get("mode")!="sentinel" or isinstance(fp.get("value"),(int,float)))
+    _cfp=camp.get("failure_policy") if camp.get("failure_policy") is not None else (_ct0 or {}).get("failure_policy")
+    if not _fpok and _cshape and _cfp:
+        print(f"CAMPFAIL|PASS|failed evaluations are infeasible rows, never a score (campaign_lib.run_generation); policy: {str(_cfp)[:90]}")
+    else: emit("CAMPFAIL", _fpok,
+         f"failure_policy={fp.get('mode')}" + (f" value={fp.get('value')}" if fp.get("mode")=="sentinel" else "") if _fpok
+         else "failure_policy.mode must be sentinel|skip|fail (sentinel needs a numeric value) — at N=1000 a sentinel the search can EXPLOIT steers it INTO the failure region, because a sentinel looks like a good score")
+    sp=camp.get("split") or {}
+    _spok=bool(sp.get("train")) and bool(sp.get("test")) and sp.get("test_peek") is False
+    _stest=any(isinstance(c,dict) and c.get("role")=="test" for c in ((camp.get("suite") or {}).get("cases") if isinstance(camp.get("suite"),dict) else (camp.get("suite") or [])) or [])
+    if camp.get("split") is None and not _stest:
+        print("CAMPSPLIT|N/A|no held-out cases declared: the claim is made on the training case(s); a study with held-out flows declares them (campaign.suite roles or split) and a lockbox")
+    else: emit("CAMPSPLIT", _spok,
+         f"train={len(sp.get('train') or [])} test={len(sp.get('test') or [])} test_peek=false" if _spok
+         else "split needs non-empty train AND test plus test_peek:false — coefficients chosen with any sight of the test cases are not a result")
+    idn=camp.get("identifiability") or {}
+    _scr0=camp.get("screen") or (_ct0 or {}).get("screen") or {}
+    _cid=(_scr0.get("identifiability") or {}) if isinstance(_scr0,dict) else {}
+    if idn.get("rung") not in ("OAT","morris","sobol","jacobian_profile") and _cshape and ("morris" in str(_scr0.get("method","")).lower() or str(_cid.get("individual","")).startswith("morris")):
+        print(f"CAMPIDENT|PASS|identifiability from the contract's screen: {_scr0.get('method')} (individual {_cid.get('individual')}, joint {_cid.get('joint')})")
+    else: emit("CAMPIDENT", idn.get("rung") in ("OAT","morris","sobol","jacobian_profile"),
+         f"identifiability rung={idn.get('rung')} run_first={idn.get('run_first')}" if idn.get("rung") in ("OAT","morris","sobol","jacobian_profile")
+         else "declare an identifiability rung (OAT|morris|sobol|jacobian_profile) — fitting non-identifiable coefficients spends a campaign to get one of many equally good answers")
+    bud=camp.get("budget") or {}
+    _cpe=bud.get("cost_per_eval_s")
+    _budok=isinstance(_cpe,(int,float)) and _cpe>0 and bool(str(bud.get("measured_from","")).strip())
+    _bl={}
+    try: _bl=json.load(open(os.path.join(_cdir,"phases","baseline_result.json")))
+    except Exception: _bl={}
+    _sv={k:v for k,v in (_bl.items() if isinstance(_bl,dict) else []) if str(k).startswith("solve_s_") and isinstance(v,(int,float)) and v>0}
+    if not _budok and _cshape and _sv:
+        print(f"CAMPBUDGET|PASS|cost per evaluation measured at BASELINE_DONE (phases/baseline_result.json): {_sv}")
+    else: emit("CAMPBUDGET", _budok,
+         f"cost_per_eval_s={_cpe} measured_from={bud.get('measured_from')}" if _budok
+         else "budget.cost_per_eval_s must be >0 AND carry measured_from — a budget derived from a GUESS is how a campaign gets killed at 60% with nothing to show (hpc-run: wall limit from MEASURED cost)")
+    # CAMPSUITE: only when the campaign spans a SUITE of cases (absent => single-case campaign, asked nothing)
+    st=camp.get("suite")
+    if st is not None:
+        _cases = st.get("cases") if isinstance(st,dict) else st
+        if isinstance(st,str):
+            emit("CAMPSUITE", False, f"campaign.suite is a bare path ({st!r}) — inline the case list (id/role/reference/validated_by) so plancheck can verify it; a path the gate cannot read is a suite nobody checked")
+        elif not isinstance(_cases,list) or not _cases:
+            emit("CAMPSUITE", False, "campaign.suite present but has no cases — phase 1 must BUILD and VALIDATE the suite before a campaign is planned over it")
+        else:
+            _qn=list((camp.get("objective") or {}).get("quantities") or {})
+            _ids=[c.get("id") for c in _cases if isinstance(c,dict)]
+            _prob=[]
+            for c in _cases:
+                if not isinstance(c,dict): _prob.append("non-mapping entry"); continue
+                cid=c.get("id") or "<no id>"
+                if not c.get("id"): _prob.append("entry with no id")
+                if c.get("role") not in ("train","test"): _prob.append(f"{cid}: role must be train|test")
+                if not str(c.get("validated_by","")).strip(): _prob.append(f"{cid}: no validated_by")
+                if not str(c.get("base_case","")).strip(): _prob.append(f"{cid}: no base_case path (a case with a validated_by must exist somewhere — the worker cannot stage from a name)")
+                _ref=c.get("reference") or {}
+                _miss=[q for q in _qn if q not in _ref]
+                if _miss: _prob.append(f"{cid}: no reference for {_miss}")
+            if len(set(_ids))!=len(_ids): _prob.append("duplicate case ids")
+            if not any((c.get("role")=="train") for c in _cases if isinstance(c,dict)): _prob.append("no train case")
+            _ntr=sum(1 for c in _cases if isinstance(c,dict) and c.get("role")=="train")
+            _nte=sum(1 for c in _cases if isinstance(c,dict) and c.get("role")=="test")
+            emit("CAMPSUITE", not _prob,
+                 f"suite of {len(_cases)} case(s): {_ntr} train / {_nte} test, each with its OWN reference and a validated_by" if not _prob
+                 else f"suite not demonstrably ready — {_prob[:4]}{' ...' if len(_prob)>4 else ''}. Each flow needs its OWN reference (one shared reference across different flows is not a comparison) and a named gate verdict; a campaign over an unvalidated case is N wrong answers")
+    anc=camp.get("anchor") or {}
+    _atol=anc.get("tol_frac")
+    _avals=[k for k in anc if k not in ("tol_frac","source")]
+    _ancok=bool(_avals) and isinstance(_atol,(int,float)) and _atol>0 and bool(str(anc.get("source","")).strip())
+    _aexp=anc.get("expected")
+    if not _ancok and _cshape and isinstance(_aexp,(int,float)) and not isinstance(_aexp,bool) and isinstance(_atol,(int,float)) and _atol>0:
+        print(f"CAMPANCHOR|PASS|contract anchor: {anc.get('quantity')} expected={_aexp} tol_frac={_atol} at {anc.get('fidelity')} (tuning_lib.py anchor-check runs it)")
+    else: emit("CAMPANCHOR", _ancok,
+         f"anchor on {_avals} tol_frac={_atol}" if _ancok
+         else "anchor needs at least one known quantity value, a positive tol_frac, and a source — without it the evaluator cannot be verified, only believed")
+# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §8) =======================
+# CONDITIONAL: a plan with no campaign block and no handoffs/ is asked nothing new except TOOLS,
+# and TOOLS is a WARN when plan.environment.tools is simply absent. Files are read NEXT TO THE
+# MANIFEST (STUDY_ROOT), or under plan.environment.study_root when that is an existing directory.
+_mroot=os.path.dirname(os.path.abspath(sys.argv[1]))
+_sr=str(env.get("study_root") or "")
+_base=_sr if (_sr and os.path.isdir(_sr if os.path.isabs(_sr) else os.path.join(_mroot,_sr))) else _mroot
+if _sr and not os.path.isabs(_base): _base=os.path.join(_mroot,_base)
+_base=os.path.normpath(_base)
+def _rel(q): return q if os.path.isabs(q) else os.path.join(_base,q)
+def _load(q):
+    try: return json.load(open(q))
+    except Exception: return None
+def _isnum(x): return isinstance(x,(int,float)) and not isinstance(x,bool)
+def _same(a,b):
+    if _isnum(a) and _isnum(b): return abs(a-b)<=1e-9*max(1.0,abs(a),abs(b))
+    if isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)): return len(a)==len(b) and all(_same(x,y) for x,y in zip(a,b))
+    if isinstance(a,dict) and isinstance(b,dict): return set(a)==set(b) and all(_same(a[k],b[k]) for k in a)
+    return a==b
+# --- TOOLS: the toolkit is STAGED at plan time and its paths recorded; nobody searches for a tool (#208)
+_tools=env.get("tools")
+if _tools is None:
+    warn("TOOLS","plan.environment.tools absent — stage tools/ (gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py ml_lib.py reference/) at plan time and record the paths; an agent that has to SEARCH for a tool spends turns and finds the wrong copy (#208: a toolkit nobody had staged)")
+else:
+    if isinstance(_tools,dict): _paths=[str(v) for v in _tools.values()]
+    elif isinstance(_tools,(list,tuple)): _paths=[str(v) for v in _tools]
+    else: _paths=[str(_tools)]
+    _missing=[]
+    for _q in _paths:
+        _aq=_rel(_q)
+        if os.path.isdir(_aq):
+            if not os.listdir(_aq): _missing.append(_q+" (empty dir)")
+        elif not os.path.isfile(_aq): _missing.append(_q)
+    emit("TOOLS", bool(_paths) and not _missing,
+         f"{len(_paths)} staged tool path(s) present under {_base}" if (_paths and not _missing)
+         else (f"plan.environment.tools lists path(s) NOT on disk next to the manifest: {_missing[:5]} — stage them before the plan is handed off; a listed-but-absent tool is a search nobody should have to run" if _paths else "plan.environment.tools is empty"))
+# --- the design contract (if any) is read once for CAMPCONTRACT and CAMPSTOPFID
+_cpath=os.path.join(_base,"contracts","design.contract.json")
+_ct=_load(_cpath) if os.path.isfile(_cpath) else None
+if _ct is not None and not isinstance(_ct,dict): _ct=None   # not an object: treated as unreadable (CAMPCONTRACT says so)
+# --- CAMPCONTRACT: plan.campaign is a COPY of the contract, not a re-interpretation of it
+if isinstance(camp,dict):
+    if _ct is None:
+        warn("CAMPCONTRACT", f"no readable contracts/design.contract.json next to the manifest — not compared; CAMPAIGN_PLANNED requires the consult's contract on disk (§6), a campaign designed in chat has nothing to match")
+    else:
+        _diff=[]
+        _pp=camp.get("parameters") or {}; _cp=_ct.get("parameters") or {}
+        if set(_pp)!=set(_cp): _diff.append(f"parameters plan={sorted(_pp)} contract={sorted(_cp)}")
+        for k in sorted(set(_pp)&set(_cp)):
+            b1=_pp[k].get("bounds") if isinstance(_pp[k],dict) else None
+            b2=_cp[k].get("bounds") if isinstance(_cp[k],dict) else None
+            if not _same(b1,b2): _diff.append(f"{k}.bounds plan={b1} contract={b2}")
+        _ps=camp.get("stop_rules"); _cs=_ct.get("stop_rules") or []
+        if not isinstance(_ps,list): _diff.append(f"plan.campaign.stop_rules absent (contract declares {len(_cs)})")
+        else:
+            _pm={str(r.get("id")):r for r in _ps if isinstance(r,dict)}; _cm={str(r.get("id")):r for r in _cs if isinstance(r,dict)}
+            if set(_pm)!=set(_cm): _diff.append(f"stop rule ids plan={sorted(_pm)} contract={sorted(_cm)}")
+            for rid in sorted(set(_pm)&set(_cm)):
+                for key in sorted((set(_pm[rid])|set(_cm[rid]))-{"id"}):
+                    if not _same(_pm[rid].get(key),_cm[rid].get(key)): _diff.append(f"{rid}.{key} plan={_pm[rid].get(key)!r} contract={_cm[rid].get(key)!r}")
+        _pa=camp.get("anchor") or {}; _ca=_ct.get("anchor") or {}
+        if _ca:
+            _q=_ca.get("quantity"); _exp=_ca.get("expected")
+            _pexp=_pa.get("expected") if "expected" in _pa else (_pa.get(_q) if _q else None)
+            if not _same(_pexp,_exp): _diff.append(f"anchor.expected plan={_pexp!r} contract={_exp!r}")
+            if not _same(_pa.get("tol_frac"),_ca.get("tol_frac")): _diff.append(f"anchor.tol_frac plan={_pa.get('tol_frac')!r} contract={_ca.get('tol_frac')!r}")
+            if _pa.get("fidelity") is not None and _ca.get("fidelity") is not None and _pa.get("fidelity")!=_ca.get("fidelity"): _diff.append(f"anchor.fidelity plan={_pa.get('fidelity')!r} contract={_ca.get('fidelity')!r}")
+        def _fids(c):
+            sc=c.get("screen") or {}; op=c.get("optimizer") or {}; fz=c.get("fidelities") or {}
+            return {"screen": sc.get("fidelity") or fz.get("screen") or op.get("screen_fidelity"),
+                    "target": op.get("target_fidelity") or fz.get("target") or (c.get("confirmation") or {}).get("fidelity")}
+        _pf,_cf=_fids(camp),_fids(_ct)
+        for k in ("screen","target"):
+            if _cf[k] is not None and _pf[k]!=_cf[k]: _diff.append(f"{k} fidelity plan={_pf[k]!r} contract={_cf[k]!r}")
+        emit("CAMPCONTRACT", not _diff,
+             f"plan.campaign matches contracts/design.contract.json ({len(_cp)} parameters + bounds, {len(_cs)} stop rules, anchor, fidelities)" if not _diff
+             else f"plan.campaign DIFFERS from the contract: {_diff[:4]}{' ...' if len(_diff)>4 else ''} — copy the contract into the plan; two documents that both claim to be the design is how a wrong bound or threshold survives review")
+# --- MESHFID: the campaign runs on the production mesh; a second, cheaper fidelity only when it DISAGREES with the
+#     production mesh beyond the mesh tolerance (cfd-mesh-independence). Two meshes that agree are one fidelity.
+_mesh=d.get("mesh") if isinstance(d.get("mesh"),dict) else {}
+_mprod=_mesh.get("production")
+_fsrc=_ct if isinstance(_ct,dict) and _ct else (camp if isinstance(camp,dict) and camp else None)
+if _fsrc is not None:
+    if isinstance(_mesh.get("cases"),dict) and _mesh.get("cases"):
+        _sop=_fsrc.get("optimizer") if isinstance(_fsrc.get("optimizer"),dict) else {}
+        _ssc=_fsrc.get("screen") if isinstance(_fsrc.get("screen"),dict) else {}
+        _bad=[f"{k}={v!r}" for k,v in (("target_fidelity",_sop.get("target_fidelity")),("screen_fidelity",_sop.get("screen_fidelity")),("screen.fidelity",_ssc.get("fidelity"))) if v and v!="production"]
+        _why_s=str(_sop.get("fidelity_reason") or "").strip()
+        _fin=[b_ for b_ in _bad if b_.endswith("='finer'") and not b_.startswith("target")]
+        if _fin: emit("MESHFID", False, f"a suite searches on 'finer' ({_fin}): the finer meshes are for the final check only — search on 'production'")
+        elif _bad and not (_why_s and _sop.get("target_fidelity")=="production"): emit("MESHFID", False, f"a suite searches and claims at the suite fidelity 'production' (every case on its production mesh): {_bad}")
+        elif not _sop.get("target_fidelity"): warn("MESHFID", "suite: no optimizer.target_fidelity declared (it is 'production')")
+        else: emit("MESHFID", True, "suite: search and claim at 'production'" + (f"; other search fidelity justified: {_why_s[:80]}" if _bad else ""))
+    elif not _mprod: print("MESHFID|N/A|no mesh.production recorded yet — the mesh study names it before the campaign starts")
+    else:
+        _mprod=str(_mprod)
+        _op=_fsrc.get("optimizer") if isinstance(_fsrc.get("optimizer"),dict) else {}
+        _scr=_fsrc.get("screen") if isinstance(_fsrc.get("screen"),dict) else {}
+        _search=sorted({str(x) for x in (_scr.get("fidelity"), _op.get("screen_fidelity")) if x})
+        _pop=(camp.get("optimizer") if isinstance(camp,dict) and isinstance(camp.get("optimizer"),dict) else {})
+        _why=str(_op.get("fidelity_reason") or _pop.get("fidelity_reason") or "").strip()
+        _tg=_op.get("target_fidelity")
+        _lvl={str(l.get("name")):l for l in (_mesh.get("levels") or []) if isinstance(l,dict) and l.get("name")}
+        _mt=_mesh.get("tolerance_pct")
+        try: _mt=float(_mt)
+        except (TypeError,ValueError): _mt=None
+        _mt=_mt if (_mt is not None and 0<_mt<=2) else 2.0
+        def _f(x):
+            try: return None if isinstance(x,bool) else float(x)
+            except (TypeError,ValueError): return None
+        _prob=[]; _multi=[]; _note=[]
+        if not _tg: _note.append("no optimizer.target_fidelity declared")
+        elif str(_tg)!=_mprod: _prob.append(f"target fidelity {_tg!r} is not the production mesh {_mprod!r} — the claim is made on the production mesh")
+        for s in _search:
+            if s==_mprod: continue
+            if s not in _lvl:
+                if _why: _multi.append(f"{s} is not a mesh level: {_why[:120]}")
+                else: _prob.append(f"search fidelity {s!r} is not a recorded mesh level: if it is a short run or an offline model, record why it is needed in optimizer.fidelity_reason; if it is a mesh, record it in mesh.levels")
+                continue
+            qa=(_lvl.get(s) or {}).get("qoi") or {}; qb=(_lvl.get(_mprod) or {}).get("qoi") or {}
+            _chg=[abs(_f(qb[q])-_f(qa[q]))/abs(_f(qb[q]))*100 for q in qa if q in qb and _f(qa[q]) is not None and _f(qb[q])]
+            if not _chg: _prob.append(f"mesh level {s!r} has no quantity in common with {_mprod!r}, so nothing shows the two differ")
+            elif max(_chg)<_mt: _prob.append(f"search fidelity {s!r} agrees with production {_mprod!r} within {_mt:g}% (max {max(_chg):.2f}%) — the meshes are one fidelity: search on the production mesh")
+            else: _multi.append(f"{s} differs from {_mprod} by {max(_chg):.2f}%")
+        if _prob: emit("MESHFID", False, f"{'; '.join(_prob[:2])} — use the production mesh for every campaign run and the finer mesh once, for the final check")
+        elif _note: warn("MESHFID", "; ".join(_note[:2]))
+        else: emit("MESHFID", True, f"multi-fidelity justified ({'; '.join(_multi)}); claim on production mesh {_mprod}" if _multi else f"single fidelity: search and claim on production mesh {_mprod}")
+# --- CAMPSTOPFID: every target_met rule names its fidelity AND its threshold re-derives from its basis (#208)
+def _basis_eval(basis, bl):
+    def _sub(m):
+        k=m.group(1)
+        if k not in bl or not _isnum(bl[k]): raise ValueError(f"baseline.{k} not in baseline {sorted(bl)}")
+        return repr(float(bl[k]))
+    expr=re.sub(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)",_sub,str(basis))
+    tree=ast.parse(expr,mode="eval")
+    def _ev(n):
+        if isinstance(n,ast.Expression): return _ev(n.body)
+        if isinstance(n,ast.Constant) and _isnum(n.value): return float(n.value)
+        if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)): v=_ev(n.operand); return -v if isinstance(n.op,ast.USub) else v
+        if isinstance(n,ast.BinOp) and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Div)):
+            a,b=_ev(n.left),_ev(n.right)
+            return a+b if isinstance(n.op,ast.Add) else a-b if isinstance(n.op,ast.Sub) else a*b if isinstance(n.op,ast.Mult) else a/b
+        raise ValueError("only numbers, + - * / and baseline.<key> are allowed")
+    return _ev(tree)
+_rules=camp.get("stop_rules") if isinstance(camp,dict) and isinstance(camp.get("stop_rules"),list) else None
+_rsrc="plan.campaign"
+if _rules is None and _ct and isinstance(_ct.get("stop_rules"),list): _rules=_ct["stop_rules"]; _rsrc="contract"
+_bl=None; _blsrc=None
+for hp in sorted(glob.glob(os.path.join(_base,"handoffs","*.request.json"))):
+    b=((_load(hp) or {}).get("inputs") or {}).get("baseline")
+    if isinstance(b,dict) and b: _bl=b; _blsrc=os.path.basename(hp)
+if _bl is None:
+    for cand,name in (((_ct or {}).get("baseline"),"contract"),((camp.get("baseline") if isinstance(camp,dict) else None),"plan.campaign")):
+        if isinstance(cand,dict) and cand: _bl=cand; _blsrc=name; break
+if _bl is None:
+    _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
+    b=_bp.get("baseline") or {k:v for k,v in _bp.items() if str(k).startswith("objective_") and _isnum(v)}
+    if isinstance(b,dict) and b: _bl=b; _blsrc="phases/baseline_result.json"
+if _rules is not None:
+    _tm=[r for r in _rules if isinstance(r,dict) and r.get("type")=="target_met"]
+    _prob=[]; _note=[]
+    for r in _tm:
+        rid=r.get("id","?")
+        if not r.get("fidelity"): _prob.append(f"{rid}: no fidelity"); continue
+        if not r.get("basis"): _prob.append(f"{rid}: no basis (threshold {r.get('threshold')!r} cannot be re-derived)"); continue
+        thr=r.get("threshold")
+        if _bl is None: _note.append(f"{rid}: basis {r['basis']!r} not recomputable — no baseline in handoffs/*.request.json inputs.baseline, the contract, plan.campaign or phases/baseline_result.json"); continue
+        try: rec=_basis_eval(r["basis"],_bl)
+        except Exception as e: _prob.append(f"{rid}: basis {r['basis']!r} failed: {e}"); continue
+        if thr is None: _note.append(f"{rid}: no stated threshold; basis evaluates to {rec:.7g}"); continue
+        rel=abs(float(thr)-rec)/(abs(rec) or 1.0)
+        if rel>0.01:
+            hint=""
+            m=re.search(r"baseline\.(objective_[A-Za-z0-9]+)",str(r["basis"]))
+            if m:
+                for k,v in _bl.items():
+                    if str(k).startswith("objective_") and k!=m.group(1) and _isnum(v):
+                        try: alt=_basis_eval(str(r["basis"]).replace(m.group(1),k),_bl)
+                        except Exception: continue
+                        if abs(float(thr)-alt)/(abs(alt) or 1.0)<=0.01: hint=f"; it EQUALS the basis evaluated with {k} ({alt:.7g}) — a MISLABELLED fidelity (rule says {r['fidelity']!r})"
+            _prob.append(f"{rid}: threshold {float(thr):.7g} vs basis {r['basis']!r} = {rec:.7g} ({100*rel:.1f}% off){hint}")
+    if not _tm: emit("CAMPSTOPFID", True, f"{len(_rules)} stop rule(s) in {_rsrc}, none of type target_met")
+    elif _prob: emit("CAMPSTOPFID", False, f"target_met stop rule(s) defective ({_rsrc}): {_prob[:3]} — every target_met carries fidelity AND basis, and threshold == basis within 1% (#208: 0.00249 = 0.9 x FINE baseline was labelled coarse, so the coarse search 'met' a target it never met)")
+    elif _note: warn("CAMPSTOPFID", f"{len(_tm)} target_met rule(s) carry fidelity + basis but: {_note[:2]}")
+    else: emit("CAMPSTOPFID", True, f"{len(_tm)} target_met rule(s) carry fidelity + basis; threshold(s) re-derive within 1% from baseline ({_blsrc})")
+# --- HANDOFFSEQ: a design consult is requested AFTER the baseline is measured, with the measured facts in it (§5)
+_reqs=sorted(glob.glob(os.path.join(_base,"handoffs","*.request.json")))
+if _reqs:
+    _bpath=os.path.join(_base,"phases","baseline_result.json")
+    _bres=_load(_bpath) if os.path.isfile(_bpath) else None
+    _prob=[]; _nd=0
+    _answered=str((_ct or {}).get("for_handoff") or "") if isinstance(_ct,dict) else ""
+    _design_reqs=[hp for hp in _reqs if isinstance(_load(hp),dict) and str((_load(hp) or {}).get("to_identity_class") or "")=="parameter_tuning_agent"]
+    _mesh_req=next((hp for hp in _design_reqs if os.path.basename(hp).startswith(_answered+".") ), None) if _answered else None
+    _note_h=(f"contract.for_handoff {_answered!r} names no request file; checked the latest instead" if (_answered and not _mesh_req and _design_reqs) else "")
+    _mesh_req=_mesh_req or (_design_reqs[-1] if _design_reqs else None)   # the request the contract answers, else the latest
+    for hp in _reqs:
+        hd=_load(hp)
+        if not isinstance(hd,dict): _prob.append(f"{os.path.basename(hp)}: not a JSON object"); continue
+        hid=hd.get("id") or os.path.basename(hp)
+        cls=str(hd.get("to_identity_class") or "")
+        if not (cls in ("parameter_tuning_agent","machine_learning_agent") or str(hd.get("deliverable") or "").startswith("contracts/")): continue
+        _nd+=1
+        if _bres is None: _prob.append(f"{hid}: design consult to {cls or '?'} requested but phases/baseline_result.json does not exist"); continue
+        ra=str(hd.get("requested_at") or ""); ba=str(_bres.get("produced_at") or "")
+        if ra and ba and ra<ba: _prob.append(f"{hid}: requested_at {ra} precedes baseline_result.produced_at {ba}")
+        bl=(hd.get("inputs") or {}).get("baseline")
+        if not (isinstance(bl,dict) and any(str(k).startswith("objective") and _isnum(v) for k,v in bl.items())): _prob.append(f"{hid}: inputs.baseline carries no measured objective_* — a design consult without measured facts is a guess")
+        _mprod_h=(d.get("mesh") or {}).get("production") if isinstance(d.get("mesh"),dict) else None
+        _im=(hd.get("inputs") or {}).get("mesh") if isinstance((hd.get("inputs") or {}).get("mesh"),dict) else {}
+        if cls=="parameter_tuning_agent" and hp==_mesh_req and _mprod_h and str(_im.get("production"))!=str(_mprod_h): _prob.append(f"{hid}: the study's mesh is settled (production {_mprod_h!r}) but inputs.mesh does not name it — the design would search on the wrong mesh")
+        _cs_h=(d.get("mesh") or {}).get("cases") if isinstance(d.get("mesh"),dict) else None
+        if cls=="parameter_tuning_agent" and hp==_mesh_req and isinstance(_cs_h,dict) and _cs_h:
+            _ic=_im.get("cases") if isinstance(_im.get("cases"),dict) else {}
+            if _im.get("production")!="production" or set(_ic)!=set(_cs_h): _prob.append(f"{hid}: a suite's design consult needs inputs.mesh with production 'production' and every case ({sorted(_cs_h)[:6]}) — got cases {sorted(_ic)[:6]}")
+    if _nd==0: emit("HANDOFFSEQ", True, f"{len(_reqs)} handoff request(s), none a design consult")
+    elif _note_h and not _prob: warn("HANDOFFSEQ", f"{_nd} design consult(s) in order with measured inputs; but {_note_h}")
+    else: emit("HANDOFFSEQ", not _prob, f"{_nd} design consult(s) requested after phases/baseline_result.json ({(_bres or {}).get('produced_at')}) with measured baseline inputs" if not _prob else f"{_prob[:3]} — BASELINE_DONE precedes CONSULT_REQUESTED (§2.1); the tuning agent designs against MEASURED objective/solve-time/core facts, never against a plan")
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
+check_campaigncheck() { # CAMPAIGN result gate: the campaign's own provenance. plancheck gates the PLAN
+  # (bounds sourced, failure_policy declared, anchor DECLARED); this gates what actually HAPPENED: the anchor was
+  # RUN and passed, generations were recorded, the failure rate is reported, and the test set was evaluated at most
+  # once. "I checked the anchor" in prose is not a record. args: <manifest.json>
+  local M="$1"
+  echo "### gate.sh campaigncheck: $M"
+  [ -f "$M" ] || { row CAMPAIGN FAIL "manifest not found: $M"; return 9; }
+  local out; out=$(py - "$M" <<'PY'
+import sys,json,os,glob,re
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print(f"CAMPJSON|FAIL|manifest not valid JSON: {e}"); sys.exit(0)
+def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
+c=d.get("campaign_result") or {}   # ONLY the result block; a plan spec is not a result
+if not c:
+    emit("CAMPRESULT", False, "no campaign_result block — a campaign's result must be recorded in the manifest, not only narrated")
+    sys.exit(0)
+a=c.get("anchor_result") or {}
+_rows=a.get("rows") or []
+_ap=a.get("anchor_pass")
+emit("CAMPANCHORRUN", _ap is True and bool(_rows),
+     f"anchor RUN and PASSED on {len(_rows)} quantity(ies)" if (_ap is True and _rows)
+     else "no executed anchor_result{anchor_pass,rows} — until the evaluator reproduces a KNOWN answer the campaign is a fast way to generate wrong numbers; a declared anchor that was never run is not a check")
+_tol=a.get("tol_frac")
+emit("CAMPANCHORTOL", isinstance(_tol,(int,float)) and _tol>0,
+     f"tol_frac={_tol} recorded" if isinstance(_tol,(int,float)) and _tol>0
+     else "anchor_result has no positive tol_frac — record the tolerance you judged 'reproduced' by; widening it later to make the anchor pass is how a broken ruler gets blessed")
+g=c.get("generations") or []
+_gbad=[i for i,x in enumerate(g) if not isinstance(x,dict) or "objective" not in x or "failure_rate" not in x]
+emit("CAMPGENS", bool(g) and not _gbad,
+     f"{len(g)} generation(s) recorded with objective + failure_rate" if (g and not _gbad)
+     else (f"generation(s) {_gbad} missing objective/failure_rate — a rising failure rate with an improving objective is the campaign's most dangerous signature and cannot be seen without both" if g else "no generations recorded"))
+_db=c.get("results_db")
+_dbp_m=(str(_db) if os.path.isabs(str(_db)) else os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])),str(_db))) if _db else None
+_db_ok=bool(_db) and os.path.exists(_dbp_m)   # a relative path is relative to the manifest (never the cwd)
+emit("CAMPDB", _db_ok,
+     f"results DB on disk: {_db}" if _db_ok
+     else f"results_db missing or not on disk ({_db!r}) — scratch is not storage and a campaign with no per-case record cannot be re-examined")
+_te=c.get("test_evaluations")
+if _te is not None:
+    emit("CAMPTEST", isinstance(_te,int) and _te<=1,
+         f"test set evaluated {_te} time(s)" if (isinstance(_te,int) and _te<=1)
+         else f"test set evaluated {_te} times — the test set is evaluated ONCE after theta* is frozen; repeated evaluation is test-peeking by instalments")
+# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §4, §7, §8) =======================
+# The results_db.jsonl NEXT TO THE MANIFEST (or campaign_result.results_db when it is a §4 file) is the
+# only source of "best". These rows read it directly; without a §4 DB they WARN and point at the migration.
+_base=os.path.dirname(os.path.abspath(sys.argv[1]))
+def _load(q):
+    try: return json.load(open(q))
+    except Exception: return None
+def _isnum(x): return isinstance(x,(int,float)) and not isinstance(x,bool)
+def _read_db(q):
+    out=[]
+    for ln in open(q):
+        ln=ln.strip()
+        if ln: out.append(json.loads(ln))
+    return out
+_S4={"eval_id","phase","fidelity","params","objective","feasible"}
+def _is_s4(rows): return bool(rows) and all(isinstance(r,dict) and _S4<=set(r) for r in rows[:50])
+_rows=None; _dbsrc=None; _dberr=None
+_dbp=os.path.join(_base,"results_db.jsonl")
+if os.path.isfile(_dbp):
+    if os.path.getsize(_dbp)==0: _dberr="results_db.jsonl next to the manifest is EMPTY"
+    else:
+        try:
+            _r=_read_db(_dbp)
+            if _is_s4(_r): _rows=_r; _dbsrc="results_db.jsonl"
+            else: _dberr="results_db.jsonl next to the manifest is not in the §4 row schema (eval_id/phase/generation/fidelity/params/objective/feasible/status/...) — migrate with campaign_lib.migrate_legacy_db"
+        except Exception as e: _dberr=f"results_db.jsonl next to the manifest is not valid JSONL: {e}"
+if _rows is None and _db:
+    _alt=str(_db) if os.path.isabs(str(_db)) else os.path.join(_base,str(_db))
+    for cand in (_alt,str(_db)):
+        if os.path.isfile(cand) and os.path.getsize(cand)>0:
+            try:
+                _r=_read_db(cand)
+                if _is_s4(_r): _rows=_r; _dbsrc=cand; _dberr=None; break
+            except Exception: pass
+if _rows is None:
+    if _dberr: emit("CAMPDBMIN", False, _dberr)
+    else: warn("CAMPDBMIN","no §4 results_db.jsonl next to the manifest (and campaign_result.results_db is not one) — the incumbent cannot be checked against the DB; write every evaluation with campaign_lib.db_append, or bring a legacy study under the gate with campaign_lib.migrate_legacy_db")
+    warn("CAMPBOUNDS","no §4 results_db — near-bound incumbents not checked")
+    warn("CAMPPHASES","no §4 results_db — phase files vs DB rows not checked")
+else:
+    _ct=_load(os.path.join(_base,"contracts","design.contract.json")) or {}
+    _plan=d.get("plan") or {}; _camp=_plan.get("campaign") if isinstance(_plan.get("campaign"),dict) else {}
+    _best=c.get("best") or {}
+    _bparams=_best.get("parameters") or _best.get("params")
+    def _first(*xs):
+        for x in xs:
+            if x: return x
+        return None
+    _tf=_first((_ct.get("optimizer") or {}).get("target_fidelity"), (_camp.get("optimizer") or {}).get("target_fidelity"),
+               (_camp.get("fidelities") or {}).get("target"), c.get("target_fidelity"), _best.get("fidelity"))
+    _sf=_first((_ct.get("optimizer") or {}).get("screen_fidelity"), (_ct.get("screen") or {}).get("fidelity"),
+               (_camp.get("optimizer") or {}).get("screen_fidelity"), (_camp.get("screen") or {}).get("fidelity"),
+               (_camp.get("fidelities") or {}).get("screen"))
+    def _inc(rows,fid):
+        best=None
+        for r in rows:
+            if (fid is not None and r.get("fidelity")!=fid) or r.get("feasible") is not True or not _isnum(r.get("objective")): continue
+            if r.get("phase") in ("final","aposteriori","baseline_check"): continue   # a held-out score is never the best
+            if best is None or r["objective"]<best["objective"]: best=r
+        return best
+    def _same_params(a,b):
+        if not isinstance(a,dict) or not isinstance(b,dict) or set(a)!=set(b): return False
+        for k in a:
+            x,y=a[k],b[k]
+            if _isnum(x) and _isnum(y):
+                if abs(x-y)>1e-9*max(1.0,abs(x),abs(y)): return False
+            elif x!=y: return False
+        return True
+    # --- CAMPDBMIN: campaign_result.best IS incumbent(db, target_fidelity); the screen is IN the DB; the screen's
+    #     best was CONFIRMED at the target fidelity (#208: incumbent 2.4179e-3 while screen_morris_06 sat at 2.1303e-3)
+    _prob=[]
+    if _tf is None: _prob.append("target fidelity undeclared (contract.optimizer.target_fidelity / plan.campaign.optimizer / campaign_result.best.fidelity)")
+    else:
+        _bf=_best.get("fidelity") or _tf
+        inc=_inc(_rows,_bf)
+        bo=_best.get("objective")
+        if inc is None: _prob.append(f"no feasible results_db row at fidelity {_bf!r}")
+        elif not _isnum(bo) or abs(float(bo)-inc["objective"])>1e-9: _prob.append(f"incumbent {bo!r} but results_db min at {_bf} is {inc['objective']:.7g} ({inc['eval_id']}, phase {inc['phase']})")
+        elif not _same_params(_bparams, inc.get("params")): _prob.append(f"best.parameters differ from the results_db minimum row {inc['eval_id']} at {_bf}")
+        if _bf!=_tf: _prob.append(f"campaign_result.best is at fidelity {_bf!r} but the target fidelity is {_tf!r} — the final claim was never evaluated at the target fidelity (CONFIRM missing)")
+        if _sf and _sf!=_tf:
+            sinc=_inc(_rows,_sf)
+            if sinc is not None and not any(r.get("fidelity")==_tf and _isnum(r.get("objective")) and _same_params(sinc.get("params"),r.get("params")) for r in _rows):
+                _prob.append(f"incumbent at {_sf} ({sinc['eval_id']}, {sinc['objective']:.7g}) was never evaluated at {_tf} — confirmation must include db_best (§6 confirmation.candidates)")
+    _screen_planned=bool(_camp.get("screen")) or bool(_ct.get("screen"))
+    if _screen_planned and not any(r.get("phase")=="screen" for r in _rows): _prob.append("plan.campaign.screen exists but results_db has NO phase='screen' rows — the screen never entered the campaign's results (the #208 defect)")
+    _n_screen=sum(1 for r in _rows if r.get("phase")=="screen")
+    emit("CAMPDBMIN", not _prob,
+         f"campaign_result.best == incumbent(results_db, {_tf}) = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen) in {_dbsrc}" if not _prob
+         else f"{'; '.join(_prob[:3])} — incumbent(db, fidelity) is the feasible DB minimum and there is NO other definition of best (§4); re-derive campaign_result.best from the DB")
+    # --- CAMPBOUNDS: the incumbent (at EVERY fidelity, i.e. any row better than the claimed best) off the bounds, or a recorded decision
+    _nbf=_first((_ct.get("bounds_protocol") or {}).get("near_bound_frac"), (_camp.get("bounds_protocol") or {}).get("near_bound_frac"))
+    _params=_ct.get("parameters") or _camp.get("parameters") or {}
+    _bounds={k:v.get("bounds") for k,v in _params.items() if isinstance(v,dict) and isinstance(v.get("bounds"),(list,tuple)) and len(v["bounds"])==2}
+    _bd=c.get("bounds_decision")
+    if _bd is None:
+        for pp in sorted(glob.glob(os.path.join(_base,"phases","*_result.json"))):
+            pdoc=_load(pp) or {}
+            if pdoc.get("bounds_decision") is not None: _bd=pdoc["bounds_decision"]; break
+    if not _isnum(_nbf): warn("CAMPBOUNDS","no bounds_protocol.near_bound_frac in the contract or plan.campaign — near-bound incumbents cannot be judged; declare it (§6 bounds_protocol)")
+    elif not _bounds: warn("CAMPBOUNDS","no parameter bounds in contract/plan.campaign — nothing to measure against")
+    else:
+        def _near(params):
+            out=[]
+            for k,(lb,ub) in _bounds.items():
+                v=(params or {}).get(k)
+                if not (_isnum(v) and _isnum(lb) and _isnum(ub)) or ub<=lb: continue
+                f=(v-lb)/(ub-lb)
+                if f<=_nbf: out.append(f"{k}@lb")
+                elif f>=1-_nbf: out.append(f"{k}@ub")
+            return out
+        cands=[]
+        if _bparams: cands.append(("campaign_result.best",_bparams,_best.get("objective")))
+        for fid in sorted({str(r.get("fidelity")) for r in _rows if r.get("fidelity")}):
+            inc=_inc(_rows,fid)
+            if inc is not None: cands.append((f"{inc['eval_id']}@{fid}",inc.get("params"),inc.get("objective")))
+        hits=[(n,o,_near(p)) for n,p,o in cands if _near(p)]
+        if not hits: emit("CAMPBOUNDS", True, f"incumbent(s) interior — no parameter within {_nbf:g} of a bound: {[n for n,_,_ in cands]}")
+        elif _bd is not None: emit("CAMPBOUNDS", True, f"near-bound incumbent(s) {[(n,nr) for n,_,nr in hits]} with a recorded bounds_decision: {str(_bd)[:70]}")
+        else: emit("CAMPBOUNDS", False, f"incumbent on a bound with NO bounds_decision: {[(n,(f'{o:.5g}' if _isnum(o) else o),nr) for n,o,nr in hits][:3]} — the optimum may lie outside the box; report it and widen only with a recorded bounds_decision (campaign_result.bounds_decision or phases/*_result.json), never silently (§6 bounds_protocol)")
+    # --- CAMPPHASES: every executed phase has phases/<phase>_result.json AND rows in the DB (§7)
+    _phdir=os.path.join(_base,"phases")
+    def _pname(r):
+        ph=r.get("phase"); g=r.get("generation")
+        if ph=="optimize" and isinstance(g,int) and not isinstance(g,bool): return f"optimize_gen{g:02d}"
+        if ph=="anchor": return None
+        return ph
+    _need=sorted({n for n in (_pname(r) for r in _rows) if n})
+    _missing=[n for n in _need if not os.path.isfile(os.path.join(_phdir,f"{n}_result.json"))]
+    _orph=[]
+    for pp in sorted(glob.glob(os.path.join(_phdir,"*_result.json"))):
+        n=os.path.basename(pp)[:-len("_result.json")]
+        m=re.fullmatch(r"optimize_gen(\d+)",n)
+        if m: has=any(r.get("phase")=="optimize" and r.get("generation")==int(m.group(1)) for r in _rows)
+        elif n in ("screen","confirm","aposteriori"): has=any(r.get("phase")==n for r in _rows)
+        else: continue
+        if not has: _orph.append(n)
+    _prob=[]
+    if _missing: _prob.append(f"result file(s) missing for executed phase(s): {[f'phases/{n}_result.json' for n in _missing]}")
+    if _orph: _prob.append(f"phase file(s) with NO rows in results_db: {_orph}")
+    emit("CAMPPHASES", not _prob,
+         f"{len(_need)} executed phase(s) each have a result file and DB rows: {_need}" if not _prob
+         else f"{'; '.join(_prob)} — every executed phase writes phases/<phase>_result.json AND its rows (§7); the next phase refuses to start otherwise (campaign_lib.require_phase)")
+    # --- MESHFINAL: the final result was run ONCE on the mesh finer than production, and the mesh effect there is
+    #     below min(tolerance, claimed improvement / 10) (cfd-mesh-independence). Read from the DB, never from prose.
+    _mesh=d.get("mesh") if isinstance(d.get("mesh"),dict) else {}
+    _mprod=_mesh.get("production")
+    def _fnum(x):
+        try: return None if isinstance(x,bool) else float(x)
+        except (TypeError,ValueError): return None
+    _lv=sorted([l for l in (_mesh.get("levels") if isinstance(_mesh.get("levels"),list) else []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
+    _ln=[str(l["name"]) for l in _lv]
+    _suite=isinstance(_mesh.get("cases"),dict) and bool(_mesh.get("cases"))
+    def _has_finer(blk):   # a case whose own study recorded a mesh finer than its production mesh
+        if not isinstance(blk,dict): return False
+        lv_=sorted([l for l in (blk.get("levels") if isinstance(blk.get("levels"),list) else []) if isinstance(l,dict) and l.get("name") and (_fnum(l.get("cells")) or 0)>0], key=lambda l: _fnum(l["cells"]))
+        nm_=[str(l["name"]) for l in lv_]; pr_=str(blk.get("production") or "")
+        return pr_ in nm_ and nm_.index(pr_)<len(nm_)-1
+    _sfin=[c for c,b in _mesh.get("cases").items() if _has_finer(b)] if _suite else []
+    if _suite:
+        _mprod="production"; _ln=["production","finer"]   # a suite's two fidelities (cfd-evaluator-build 4b)
+    if _suite and not _sfin:
+        print("MESHFINAL|N/A|a suite on trusted/provided meshes: no case has a mesh finer than its production mesh, so there is no final check")
+    elif not _suite and (not _mprod or str(_mprod) not in _ln or _ln.index(str(_mprod))==len(_ln)-1):
+        print("MESHFINAL|N/A|no mesh finer than mesh.production recorded — nothing to run the final result on")
+    else:
+        _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
+        _mt=_fnum(_mesh.get("tolerance_pct")); _mt=_mt if (_mt is not None and 0<_mt<=2) else 2.0
+        _fr=[r for r in _rows if r.get("fidelity")==_fine and _isnum(r.get("objective")) and _same_params(_bparams, r.get("params"))]
+        _bo=_best.get("objective")
+        if not _fr: emit("MESHFINAL", False, f"the final result was never run on the finer mesh {_fine!r}: evaluate the incumbent once there (results_db row with fidelity {_fine!r}, phase final_check)")
+        elif not _isnum(_bo): warn("MESHFINAL", f"final check on {_fine} found, but campaign_result.best.objective is not a number")
+        else:
+            _fo=_fr[-1]["objective"]
+            _eff=(abs(_fo-_bo)/abs(_fo)*100) if _fo else (0.0 if _bo==_fo else float("inf"))
+            _b=next((r["objective"] for r in _rows if r.get("phase") in ("baseline","anchor") and r.get("fidelity")==_mprod and _isnum(r.get("objective"))), None)
+            if _b is None:
+                _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
+                _b=next((v for v in (_bp.get(f"objective_{_mprod}"), (_bp.get("baseline") or {}).get(f"objective_{_mprod}")) if _isnum(v)), None)
+            if _b is None:
+                warn("MESHFINAL", f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}); no baseline at {_mprod} (DB baseline/anchor row or phases/baseline_result.json objective_{_mprod}), so the claim/10 limit cannot be checked")
+            else:
+                _claim=(_b-_bo)/abs(_b)*100 if _b else 0.0
+                _lim=min(_mt,_claim/10) if _claim>0 else _mt
+                if _eff<_lim: emit("MESHFINAL", True, f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}) < {_lim:.2f}% = min({_mt:g}%, claimed {_claim:.1f}% / 10)")
+                else: warn("MESHFINAL", f"mesh effect at the result {_eff:.2f}% ({_fine} vs {_mprod}) >= {_lim:.2f}% = min({_mt:g}%, claimed {_claim:.1f}% / 10) — report the claim with the mesh effect as its error bar, or refine")
+    # --- CAMPLOCKBOX: held-out test set discipline (§3.1 lockbox.json): contacts <= max_contacts, and no DB row touched a
+    # test case outside the allowed phases. Absent file -> WARN (legacy / no held-out set declared).
+    _lbp=os.path.join(_base,"lockbox.json")
+    if not os.path.isfile(_lbp):
+        warn("CAMPLOCKBOX","no lockbox.json next to the manifest — no held-out test-set budget declared (campaign_lib.lockbox_init); required when the study has test cases")
+    else:
+        try: _lb=json.load(open(_lbp))
+        except Exception as e: _lb=None; emit("CAMPLOCKBOX", False, f"lockbox.json not valid JSON: {e}")
+        if isinstance(_lb, dict):
+            _n=len(_lb.get("contacts") or []); _mx=_lb.get("max_contacts"); _tests=[str(t) for t in (_lb.get("test_cases") or [])]; _allowed=set(_lb.get("allowed_phases") or [])
+            _viol=[(r.get("eval_id"), r.get("phase"), t) for r in _rows for t in _tests if t and t in f"{r.get('case_dir','')} {r.get('eval_id','')}" and r.get("phase") not in _allowed]
+            _pr=[]
+            if _mx is not None and _n>_mx: _pr.append(f"{_n} test-set contacts recorded, budget {_mx}")
+            if _viol: _pr.append(f"{len(_viol)} DB row(s) touched a test case outside allowed phases {sorted(_allowed)}: {_viol[:3]}")
+            emit("CAMPLOCKBOX", not _pr, f"{_n} of {_mx} test-set contacts used; no DB row touched a test case outside {sorted(_allowed)}" if not _pr else "; ".join(_pr) + " — a parameter set chosen with any sight of the test cases is not a result (§3.1)")
+# SKILLREAD / ENVRESOLVED / ENVSELFCODED moved to `gate.sh deliverable` (_provenance_rows): this check exits above
+# when a manifest has no campaign_result, so rows placed here never ran for a single-case study -- the very
+# task (build a case) whose untriggered skills motivated SKILLREAD.
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
+check_litcheck() { # cfd_literature gate: the literature.json dossier is WELL-FORMED and CITE-VERIFIED before the
+  # architect plans against it. Every grounded value (expected_values / methods) must resolve to a FETCHED
+  # reference AND carry a verbatim quote — the programmatic cite-strip (PaperQA pattern). A dossier that ships an
+  # un-verifiable citation is a FAIL. `unavailable:true` PASSES: honest graceful degradation is valid — the run
+  # proceeds on baked knowledge. args: <literature.json>
+  local L="$1"
+  echo "### gate.sh litcheck: $L"
+  [ -f "$L" ] || { row LIT FAIL "literature.json not found: $L"; return 9; }
+  local out; out=$(py - "$L" <<'PY'
+import sys,json
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print(f"LITJSON|FAIL|literature.json not valid JSON: {e}"); sys.exit(0)
+def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
+# graceful-degradation escape hatch: an honest 'unavailable' dossier is VALID (the run proceeds on baked knowledge)
+if d.get("unavailable") is True:
+    emit("LITAVAIL", True, "literature unavailable -> dossier marked unavailable:true; run proceeds on baked knowledge (this is fine)")
+    sys.exit(0)
+missing=[k for k in ("task","depth","references","provenance") if k not in d]
+emit("LITFORM", not missing, "well-formed" if not missing else f"missing top-level keys: {missing}")
+dep=d.get("depth") or {}
+emit("LITTIER", (dep.get("tier") is not None) and bool(dep.get("stop_reason")),
+     (f"tier={dep.get('tier')} stop_reason={dep.get('stop_reason')!r}") if dep.get("stop_reason") else "depth must record tier + stop_reason (the bounded-scan record)")
+refs=d.get("references") or []
+refids={r.get("ref_id") for r in refs if isinstance(r,dict)}
+# CITE-VERIFY: every grounded claim must resolve to a fetched reference AND carry a verbatim quote
+bad=[]
+for ev in (d.get("expected_values") or []):
+    rid=ev.get("ref_id"); q=(ev.get("quote") or "").strip()
+    if rid not in refids or not q: bad.append(f"expected_value {ev.get('quantity','?')!r} (ref_id={rid}, quote={'set' if q else 'MISSING'})")
+for m in (d.get("methods") or []):
+    ri=(m.get("reported_improvement") or {}).get("ref_id")
+    if ri and ri not in refids: bad.append(f"method {m.get('name','?')!r} reported_improvement.ref_id={ri} unresolved")
+emit("LITCITE", not bad, "every grounded value resolves to a fetched reference with a quote" if not bad else f"{len(bad)} un-verifiable citation(s) — the cite-strip (Step 6) did not run/complete: {bad[:3]}")
+emit("LITVERIFIED", (d.get("provenance") or {}).get("cite_verified") is True,
+     "provenance.cite_verified=true" if (d.get("provenance") or {}).get("cite_verified") is True else "provenance.cite_verified must be true after the Step-6 self-verify")
+for r in refs:
+    if r.get("is_retracted") is True: warn("LITREF", f"reference {r.get('ref_id')} is_retracted=true -> do NOT use as ground truth")
+    if r.get("source_quality") in (0, None): warn("LITREF", f"reference {r.get('ref_id')} source_quality low/unset -> scrutinize before trusting")
+if not refs and not (d.get("expected_values")):
+    warn("LITEMPTY", "dossier has no references and no expected_values -> architect grounds from baked knowledge / must_verify (not a failure, just thin)")
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
+check_contractcheck() { # plan_verifier gate: the method_contract.json the verifier grounded is WELL-FORMED and
+  # COMPLETE before its verdict is trusted — the analog of litcheck for the plan-verification stage. Domain-AGNOSTIC:
+  # it checks STRUCTURE (a grounded canonical source + a declared form + declared hard_constraints), never any
+  # domain value. `method_fidelity: not_applicable` PASSES (a discovery / built-in-method task needs no method
+  # contract). A hollow contract on an applicable task is a FAIL — the verifier cannot pass a plan against nothing.
+  # args: <contract.json> [baseline_request.json]
+  # ONE name for every contract: a search DESIGN contract (parameter_tuning_agent: screen/optimizer/stop_rules) is
+  # validated by tuning_lib.py contract-check and a MODEL contract (machine_learning_agent: features/targets/model_form)
+  # by ml_lib.py contract-check; only a METHOD contract is checked by the rows below. Before this routing, a design
+  # contract got four method-contract FAILs it could never pass, and two agents hunted for "the right gate".
+  local C="$1"
+  echo "### gate.sh contractcheck: $C"
+  [ -f "$C" ] || { row CONTRACT FAIL "contract not found: $C"; return 9; }
+  local kind; kind=$(py - "$C" <<'PY'
+import json, sys
+try: d = json.load(open(sys.argv[1]))
+except Exception: print("method"); sys.exit(0)
+keys = set(d) if isinstance(d, dict) else set(); ic = d.get("identity_class") if isinstance(d, dict) else None
+if ic == "parameter_tuning_agent" or {"screen", "optimizer", "stop_rules"} <= keys: print("design")
+elif ic == "machine_learning_agent" or {"features", "targets", "model_form"} <= keys: print("model")
+else: print("method")
+PY
+)
+  if [ "$kind" = design ] || [ "$kind" = model ]; then
+    local name lib res rc; [ "$kind" = design ] && name=tuning_lib.py || name=ml_lib.py
+    lib="$(_find_lib "$name" "$C")"
+    if [ -z "$lib" ]; then
+      row CONTRACTKIND FAIL "$kind contract: $name not found next to the gate, in tools/ or the skills tree; validate it with: python3 $name contract-check $C"
+      return 0
+    fi
+    local args=("$lib" contract-check "$C"); [ "$kind" = design ] && [ -n "${2:-}" ] && args+=(--baseline "$2")
+    res="$(python3 "${args[@]}" 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ]; then row CONTRACTKIND PASS "$kind contract validated by $name contract-check"
+    else
+      local why; why="$(printf '%s' "$res" | python3 -c 'import sys, json
+t = sys.stdin.read()
+try:
+    d = json.loads(t); r = d.get("reasons") or d.get("error") or d
+    print("; ".join(map(str, r)) if isinstance(r, list) else str(r))
+except Exception:
+    L = [l for l in t.splitlines() if l.strip()]; print(L[-1] if L else "")' 2>/dev/null | cut -c1-220)"
+      if printf '%s' "$res" | grep -q "ModuleNotFoundError"; then
+        row CONTRACTKIND FAIL "could not run $name ($why): the contract was NOT checked; run python3 $name deps, then re-run"
+      else
+        row CONTRACTKIND FAIL "$kind contract fails $name contract-check (exit $rc): $why"
+      fi
+    fi
+    return 0
+  fi
+  local out; out=$(py - "$C" <<'PY'
+import sys,json
+try: d=json.load(open(sys.argv[1]))
+except Exception as e: print(f"CONTRACTJSON|FAIL|method_contract.json not valid JSON: {e}"); sys.exit(0)
+def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
+def warn(n,m): print(f"{n}|WARN|{m}")
+app=(d.get("applicability") or {}).get("method_fidelity")
+emit("CONTRACTFORM", ("method" in d) and (app in ("applicable","not_applicable")),
+     "has method + applicability.method_fidelity" if ("method" in d and app in ("applicable","not_applicable"))
+     else "must declare 'method' and applicability.method_fidelity ∈ {applicable,not_applicable}")
+# escape hatch: a task with no external method to be faithful to needs no contract body
+if app == "not_applicable":
+    emit("CONTRACTAPPLIC", True, "method_fidelity=not_applicable -> no method contract required (discovery / built-in-method task); grounding+coherence still apply")
+    sys.exit(0)
+src=d.get("canonical_source") or {}
+emit("CONTRACTSOURCE", bool(src.get("citation")) and bool(src.get("says")) and (src.get("verified") is True),
+     "canonical_source has citation + says + verified:true" if (src.get("citation") and src.get("says") and src.get("verified") is True)
+     else "canonical_source must carry citation + says (the grounded ansatz/constraints) + verified:true (you re-grounded it yourself)")
+emit("CONTRACTFORMDEF", bool((d.get("form") or "").strip()),
+     "defining form declared" if (d.get("form") or "").strip() else "form must state the method's DEFINING mathematical structure (not a description of code)")
+hc=d.get("hard_constraints") or []
+ok_hc = isinstance(hc,list) and len(hc)>0 and all(isinstance(c,dict) and c.get("name") and c.get("check") for c in hc)
+emit("CONTRACTCONSTR", ok_hc,
+     f"{len(hc)} hard_constraint(s) declared with name+check" if ok_hc else "hard_constraints must be a non-empty list, each with a name + a check from the universal vocabulary")
+VOCAB={"traceless","symmetry","invariance","bounds","eig_bounds","feasibility","conservation","monotonicity","provenance","per_component_reported","structural"}
+unknown=[c.get("check") for c in hc if isinstance(c,dict) and c.get("check") not in VOCAB]
+if unknown: warn("CONTRACTVOCAB", f"constraint check(s) outside the universal vocabulary: {unknown} -> keep checks domain-agnostic, not bespoke")
+PY
+)
+  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
+}
+
+check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is valid ONLY if cells≈expected, ZERO
+  # illegal cells, and NAMED patches exist (not a lone defaultFaces). Catches the -2D-on-3D-grid break
+  # (6,400 vs 79,872 cells + 126 illegal + 1 patch) BEFORE a queue round-trip. OF-free: reads the mesh's
+  # own files (owner FoamFile note + boundary) and any log.checkMesh; runs checkMesh live only if on PATH.
+  # args: <case_dir> [min_cells] [comma,sep,expected,patches] [aspect_ratio_warn_ceiling=1e5]
+  #   NOTE: aspect ratio is WARN-only (never a hard-fail) — see the CAUTIONARY block. Tier-1 = truly-broken topology
+  #   (negative/zero cell volume, inside-out face pyramids, zero/collapsed face area, open or illegal cells,
+  #   out-of-range face vertices). Tier-2 =
+  #   solver-killers (non-orth >85, skewness >20). checkMesh's OWN aspect-ratio number already EXCLUDES the empty
+  #   (spanwise) direction (primitiveMeshTools::cellClosedness, meshD[dir]==1), so it is the true in-plane stretch.
+  local D="$1" mincells="${2:-0}" want="${3:-}" armax="${4:-100000}"
+  echo "### gate.sh meshcheck: $D (min_cells=${mincells:-none}, expect_patches=${want:-any-named})"
+  [ -d "$D/constant/polyMesh" ] || { row MESH FAIL "no constant/polyMesh in $D — mesh not converted/staged"; return 9; }
+  local cmlog="" ncells="" illegal=""
+  if [ -f "$D/log.checkMesh" ]; then cmlog=$(cat "$D/log.checkMesh")
+  elif command -v checkMesh >/dev/null 2>&1; then cmlog=$(cd "$D" && checkMesh -allGeometry -allTopology -constant 2>/dev/null); fi
+  if [ -n "$cmlog" ]; then
+    ncells=$(printf '%s\n' "$cmlog" | grep -oE 'cells:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -1)
+    illegal=$(printf '%s\n' "$cmlog" | grep -iE 'illegal cells.*number of cells:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | tail -1)
+  fi
+  [ -z "$ncells" ] && [ -f "$D/constant/polyMesh/owner" ] && ncells=$(grep -oE 'nCells:[0-9]+' "$D/constant/polyMesh/owner" | grep -oE '[0-9]+' | head -1)
+  # --- cell count ---
+  if [ -n "$ncells" ]; then
+    if [ "${mincells:-0}" -gt 0 ] && [ "$ncells" -lt "$mincells" ]; then
+      row MESHCELLS FAIL "nCells=$ncells < expected ~$mincells — conversion WRONG (usually -2D passed to a 3D Plot3D grid, or wrong block read). The backstep bug made 6,400 vs 79,872. Fix the plot3dToFoam flag (cfd-initial-mesh §4a) and reconvert; never submit this."
+    else row MESHCELLS PASS "nCells=$ncells${mincells:+ (>= ~$mincells)}"; fi
+  else row MESHCELLS WARN "could not read nCells (no checkMesh + no owner note) — run checkMesh before submit"; fi
+  # --- illegal cells ---
+  if [ -n "$illegal" ] && [ "$illegal" -gt 0 ]; then
+    row MESHILLEGAL FAIL "checkMesh: $illegal ILLEGAL cells (<4 faces / out-of-range) — broken conversion; never submit. Reconvert with the correct flags (§4a)."
+  elif [ -n "$cmlog" ]; then row MESHILLEGAL PASS "no illegal cells"
+  else row MESHILLEGAL WARN "no checkMesh output (OF not sourced + no log.checkMesh) — run checkMesh before submit"; fi
+  # === MESH-QUALITY GATE (two-tier — parse the NUMBERS, never trust the "Mesh OK" summary line). Tier-1
+  #     degenerate topology → ALWAYS FAIL; Tier-2 metrics → FAIL above the hard threshold, else WARN. y+/first-cell
+  #     spacing is SOLUTION-dependent → the post-run `gate.sh yplus`, not here. This is the gate #159 slipped. ===
+  if [ -n "$cmlog" ]; then
+    # --- TIER 1: degenerate topology (solver crashes / garbage) → ALWAYS FAIL, asserted explicitly ---
+    local t1=""
+    printf '%s\n' "$cmlog" | grep -qiE '(negative|zero).{0,20}cell volume|cell volume.{0,20}(negative|zero)|negative volume cell|min(imum)? volume[^.]*=[[:space:]]*-' && t1="$t1 negative/zero-cell-volume"
+    printf '%s\n' "$cmlog" | grep -qiE 'incorrectly[- ]oriented' && t1="$t1 inside-out-face-pyramids"   # ONLY the FAILURE line ("...incorrectly oriented"); NEVER "Face pyramids OK." (the old |face-pyramid alt false-failed EVERY good mesh)
+    printf '%s\n' "$cmlog" | grep -qiE '(negative|zero).{0,20}face area' && t1="$t1 zero/negative-face-area"
+    # Skip the per-patch topology rows: OF-10 prints "ok (non-closed singly connected)" for every open patch of a GOOD
+    # mesh. Not "***"-only: the illegal-cell and out-of-range face-vertex failures print without "***".
+    printf '%s\n' "$cmlog" | grep -viE 'singly connected' | grep -qiE 'not closed|non[- ]?closed|open cells found|out[- ]of[- ]range' && t1="$t1 open/illegal-cells-or-faces"
+    # OF-10 prints boundary openness as a VECTOR "(x y z)" and fails on cmptMax(|component|). Parse the MAX
+    # magnitude across ALL components — a first-number parse silently misses a hole in the y/z boundary face.
+    local op; op=$(printf '%s\n' "$cmlog" | grep -iE 'boundary openness' | head -1 | grep -oE '[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?' | awk '{v=($1<0?-$1:$1); if(v>m)m=v} END{printf "%g", m+0}')
+    [ -n "$op" ] && awk "BEGIN{exit !($op+0 > 1e-6)}" 2>/dev/null && t1="$t1 boundary-openness=$op(broken)"
+    # (small determinant + concave cells are CAUTIONARY → WARN in the block below, NOT always-FAIL Tier-1: the
+    #  proven CFL3D-validated NACA mesh carries 3230 small-det + 212 concave cells and still converges cleanly.)
+    if [ -n "$t1" ]; then row MESHTOPO FAIL "DEGENERATE topology (Tier-1):$t1 — the solver will crash / produce garbage; never submit. Repair/reconvert the mesh."
+    else row MESHTOPO PASS "no degenerate topology (volumes/pyramids/face-areas/closure/determinant)"; fi
+
+    # --- TIER 2: numeric quality (FAIL above the hard threshold, else WARN) ---
+    local no; no=$(printf '%s\n' "$cmlog" | grep -iE 'non-orthogonality Max' | sed -E 's/.*Max:?[[:space:]]*([0-9]+(\.[0-9]+)?).*/\1/' | head -1)
+    if [ -n "$no" ]; then
+      if   awk "BEGIN{exit !($no+0 > 85)}"; then row MESHNONORTH FAIL "max non-orthogonality ${no}° > 85 — near-degenerate (→90°); the non-orthogonal correction breaks down and the pressure-Poisson solve diverges. Fix the mesh. (70–85° is a CONDITIONAL pass — see NONORTHFIX.)"
+      elif awk "BEGIN{exit !($no+0 > 65)}"; then row MESHNONORTH WARN "max non-orthogonality ${no}° > 65 — usable BUT the case MUST carry nNonOrthogonalCorrectors (see NONORTHFIX)"
+      else row MESHNONORTH PASS "max non-orthogonality ${no}°"; fi
+    fi
+    local sk; sk=$(printf '%s\n' "$cmlog" | grep -iE 'Max skewness' | sed -E 's/.*skewness[[:space:]]*=?[[:space:]]*([0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?).*/\1/' | head -1)   # exponent group: a near-collapsed cell prints skewness in sci-notation (1.5e+06)
+    if [ -n "$sk" ]; then
+      if   awk "BEGIN{exit !($sk+0 > 20)}"; then row MESHSKEW FAIL "max skewness ${sk} > 20 — degenerate face-center miss; fix the mesh."
+      elif awk "BEGIN{exit !($sk+0 > 4)}"; then row MESHSKEW WARN "max skewness ${sk} > 4 (OpenFOAM internal-face fail) — OK only if on boundary faces (<20); verify"
+      else row MESHSKEW PASS "max skewness ${sk}"; fi
+    fi
+    # === CAUTIONARY METRICS (WARN-only, NEVER a hard-fail) — aspect ratio, small determinant, concave cells ===
+    # Aspect ratio is the WRONG hard-fail metric: the proven, CFL3D-validated NACA mesh reports Max aspect ratio
+    # 2.64e7 (verified by real checkMesh on Anvil) and converges cleanly. checkMesh's OWN number already EXCLUDES the
+    # empty/spanwise direction (primitiveMeshTools::cellClosedness, guarded by meshD[dir]==1), so it IS the true
+    # in-plane stretch — and the worst cell is typically a resolved-BL cell or a far-field/wake-cut cell in dead
+    # free-stream (harmless). The REAL degeneracy tests are Tier-1 (pyramids/volumes/closure) + the post-run
+    # convergence/residualfloor gate. (#159 was NOT caused by aspect ratio — a same-AR proven mesh converges.)
+    local ar; ar=$(printf '%s\n' "$cmlog" | grep -iE 'Max aspect ratio' | head -1 | sed -E 's/.*aspect ratio[ =:]+([0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?).*/\1/')
+    if [ -n "$ar" ]; then
+      if   awk "BEGIN{exit !($ar+0 > $armax)}" 2>/dev/null; then row MESHASPECT WARN "Max aspect ratio $ar (> ${armax}) — VERY high, CAUTIONARY only (NOT a fail). Cross-check MESHTOPO (pyramids/volumes) + the post-run convergence gate; if those pass this is a resolved-BL or far-field/wake-cut cell (OF already excludes the empty span), not a defect."
+      elif awk "BEGIN{exit !($ar+0 > 10000)}" 2>/dev/null; then row MESHASPECT WARN "Max aspect ratio $ar (>1e4) — normal for a wall-resolved BL; informational."
+      else row MESHASPECT PASS "Max aspect ratio $ar"; fi
+    fi
+    local ndet; ndet=$(printf '%s\n' "$cmlog" | grep -iE 'small determinant' | grep -oiE 'number of cells:?[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | tail -1)
+    printf '%s\n' "$cmlog" | grep -qiE 'small determinant' && row MESHDET WARN "checkMesh: cells with small determinant (<1e-3)${ndet:+, ~$ndet cells} — cautionary (slivers); acceptable if MESHTOPO + convergence pass (proven NACA mesh: 3230, converges)."
+    local ncc; ncc=$(printf '%s\n' "$cmlog" | grep -iE 'concave cells' | grep -oiE 'number of cells:?[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | tail -1)
+    [ -n "$ncc" ] && [ "${ncc:-0}" -gt 0 ] && row MESHCONCAVE WARN "checkMesh: $ncc concave cells (face-plane test) — cautionary; acceptable if MESHTOPO + convergence pass (proven NACA mesh: 212)."
+    local ver; ver=$(printf '%s\n' "$cmlog" | grep -iE 'max.*volume ratio|cell volume ratio' | grep -oE '[0-9.eE+-]+' | tail -1)
+    [ -n "$ver" ] && awk "BEGIN{exit !($ver+0 > 50)}" 2>/dev/null && row MESHVOLEXP WARN "adjacent cell volume-expansion ratio $ver > 50 — large jumps hurt gradient accuracy; check the wall→far-field transition."
+  fi
+
+  # --- TIER 3 cross-check: a high-non-orth MESH requires the SETUP to carry nNonOrthogonalCorrectors (fail the SETUP) ---
+  if [ -n "${no:-}" ] && awk "BEGIN{exit !($no+0 > 70)}" 2>/dev/null; then
+    local nc; nc=$(grep -oE 'nNonOrthogonalCorrectors[[:space:]]+[0-9]+' "$D/system/fvSolution" 2>/dev/null | grep -oE '[0-9]+' | head -1)
+    if [ -z "$nc" ] || [ "$nc" -lt 1 ]; then row MESHNONORTHFIX FAIL "max non-orthogonality ${no}° > 70 but nNonOrthogonalCorrectors=${nc:-0} — the SETUP must carry ≥1 corrector for this mesh (add nNonOrthogonalCorrectors 1–2 to the SIMPLE/PIMPLE dict)."
+    else row MESHNONORTHFIX PASS "non-orth ${no}° covered by nNonOrthogonalCorrectors=$nc"; fi
+  fi
+  # --- named patches (not a lone defaultFaces) ---
+  local B="$D/constant/polyMesh/boundary"
+  if [ -f "$B" ]; then
+    local names; names=$(awk '
+      /^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*$/ { cand=$1 }
+      /^[[:space:]]*\{/ { if(cand!="" && cand!="FoamFile"){print cand}; cand="" }' "$B" 2>/dev/null | sort -u | tr '\n' ' ')
+    local npatch; npatch=$(printf '%s' "$names" | wc -w)
+    if [ "$npatch" -le 1 ] && printf '%s' "$names" | grep -qiw defaultFaces; then
+      row MESHPATCH FAIL "only 'defaultFaces' — plot3dToFoam never split named patches; the run cannot apply inlet/outlet/wall BCs. Split defaultFaces by location (cfd-initial-mesh §4b)."
+    elif [ -n "$want" ]; then
+      local miss="" p; local OIFS="$IFS"; IFS=,; for p in $want; do IFS="$OIFS"; printf '%s ' "$names" | grep -qiw "$p" || miss="$miss $p"; IFS=,; done; IFS="$OIFS"
+      [ -n "$miss" ] && row MESHPATCH FAIL "missing expected patch(es):$miss (have: $names) — define them before submit." || row MESHPATCH PASS "expected patches present: $names"
+    else row MESHPATCH PASS "$npatch named patches: $names"; fi
+  else row MESHPATCH FAIL "no constant/polyMesh/boundary"; fi
+}
+
+check_freshcheck() { # INTEGRITY (the #150 net): a result counts as a REAL FRESH solve only if it (1) iterated
+  # enough, (2) has a finite+physical QoI, and (3) has a wall-time CONSISTENT with the iteration count. Rejects
+  # the three #150 failure modes: copy-and-present-as-fresh (1932 iters that "ran" in 4s = #146 copied),
+  # diverged (Cl=5e109), and collapsed/under-iterated (Cl~0 in 12-45 iters). args: <case_dir> [min_iters] [walltime_s]
+  local D="$1" mn="${2:-200}" wt="${3:-}"
+  echo "### gate.sh freshcheck: $D (min_iters=$mn, walltime=${wt:-unknown}s)"
+  [ -d "$D" ] || { row FRESH FAIL "case dir not found: $D"; return 9; }
+  local FC; FC=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
+  [ -z "$FC" ] && FC=$(ls -t "$D"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual' | head -1)
+  if [ -z "$FC" ]; then row FRESH WARN "no postProcessing QoI history (.dat) — cannot verify a real solve; register a QoI FO (cfd-convergence)"; return 0; fi
+  local niter; niter=$(grep -vcE '^[[:space:]]*#' "$FC" 2>/dev/null)
+  local val; val=$(grep -vE '^[[:space:]]*#' "$FC" 2>/dev/null | tail -1 | awk '{m=0; for(i=2;i<=NF;i++){v=$i+0; a=(v<0?-v:v); if(a==a && a>m)m=a} printf "%g", m}')
+  # (1) enough iterations
+  if [ "${niter:-0}" -lt "$mn" ]; then
+    row FRESHITERS FAIL "only ${niter:-0} QoI samples/iterations (< $mn) — NOT a real converged solve (diverged/collapsed early, or a stub). A high-Re RANS solve needs ~1000s of iterations."
+  else row FRESHITERS PASS "${niter} iterations recorded"; fi
+  # (2) DIVERGED = the QoI blew up (non-finite / astronomically large). This is a GENERAL divergence test, not a
+  #     per-quantity magnitude band: a real physical coefficient/force/pressure is far below 1e6; a diverged run
+  #     explodes to ~1e9+/inf (issue #150 hit 5e109). Whether a FINITE value is the RIGHT physics is NOT this
+  #     gate's job — that is the plan's pre-declared expected_behavior + the judge's recompute (case-general).
+  if [ -z "$val" ]; then row FRESHFINITE WARN "could not parse final QoI from $(basename "$FC")"
+  elif awk "BEGIN{v=$val+0; exit !(v>1e12 || v!=v)}" 2>/dev/null; then
+    row FRESHFINITE FAIL "final |QoI|=$val is non-finite / a true divergence signature (>1e12; #150 hit 5e109) — the run DIVERGED. Apply the high-Re startup-robustness recipe (potentialFoam init + bounded schemes + low relaxation, cfd-case-setup A7b) and re-solve. (NOTE: this sentinel is deliberately far above ANY physical QoI incl. raw dimensional forces/pressures — whether a finite value is the RIGHT physics is the plan's expected_behavior + the judge's recompute, never this gate.)"
+  else row FRESHFINITE PASS "final |QoI|=$val is finite (not diverged) — correctness vs expected is the judge's call"; fi
+  # (3) wall-time consistent with iteration count (copy/no-op net)
+  if [ -n "$wt" ] && [ "${niter:-0}" -gt 0 ]; then
+    if awk "BEGIN{exit !($wt/$niter < 0.01)}" 2>/dev/null; then
+      row FRESHWALLTIME FAIL "wall-time ${wt}s for ${niter} iterations = $(awk "BEGIN{printf \"%.4f\", $wt/$niter}")s/iter — IMPOSSIBLY fast; this is a COPY / no-op (a converged case that 'ran' in seconds = a prior solve copied in, the #150 integrity bug), NOT a fresh solve. Solve the case genuinely in its OWN dir; never copy a prior converged case."
+    else row FRESHWALLTIME PASS "wall-time ${wt}s / ${niter} iters is consistent with a genuine solve"; fi
+  else row FRESHWALLTIME WARN "no wall_time_s provided — record sacct Elapsed as wall_time_s so a copy/no-op (fast wall-time vs iterations) can be caught"; fi
+}
+
+_solver_log() { # THE SOLVER'S LOG, not the newest log. A case dir also holds postProcess / foamToVTK / wrapper logs
+  # written AFTER the solve; picking the newest `log.*` read those, so every solver signature came back absent and the
+  # rows WARNed while the gate printed PASS (found on 27 verified cases). Order: log.<application> named in
+  # system/controlDict; else the newest log.*Foam that is not a utility; else the newest log.* containing solver
+  # iterations. Prints nothing when no solver log exists, and every caller treats that as a FAIL.
+  local D="$1" app f
+  app=$(sed -n 's/^[[:space:]]*application[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\)[[:space:]]*;.*/\1/p' "$D/system/controlDict" 2>/dev/null | head -1)
+  if [ -n "$app" ] && [ -f "$D/log.$app" ]; then echo "$D/log.$app"; return 0; fi
+  f=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
+  if [ -n "$f" ]; then echo "$f"; return 0; fi
+  for f in $(ls -t "$D"/log.* 2>/dev/null); do
+    grep -q -m1 'Solving for' "$f" 2>/dev/null && { echo "$f"; return 0; }
+  done
+  return 0
+}
+
+check_runcheck() { # THE RUN'S MECHANICAL SIGNATURES, IN ONE CALL. The worker previously made five separate
+  # tool calls (tail the log, grep nProcs, grep "solution converged", grep "Finalising parallel run", cat the
+  # QoI history) and then applied a four-part rule by hand. Every part of that is mechanical, and the worker is
+  # the most expensive agent in the system by turn count, so it belongs in one command that returns a verdict.
+  # Pair with `gate.sh converged <case>` for the QoI-plateau half; this covers the parallel/shutdown/preprocess
+  # half. args: <case_dir> [expected_ranks]
+  local D="$1" WANT="${2:-}"
+  echo "### gate.sh runcheck: $D"
+  [ -d "$D" ] || { row RUN FAIL "case dir not found: $D"; return 9; }
+  local LOG; LOG=$(_solver_log "$D")
+  [ -z "$LOG" ] && { row RUNLOG FAIL "no solver log in $D (log.<application> from system/controlDict, a log.*Foam, or any log with 'Solving for' lines) — nothing to verify; a run with no log is not a run"; return 1; }
+  row RUNLOG PASS "solver log: $(basename "$LOG") (the solver's log, not merely the newest log.*)"
+
+  # (1) did it actually decompose across ranks? "ran in parallel" is a claim; nProcs is the record.
+  local NP; NP=$(grep -m1 -oE 'nProcs[[:space:]]*:[[:space:]]*[0-9]+' "$LOG" 2>/dev/null | grep -oE '[0-9]+$')
+  if [ -z "$NP" ]; then
+    row RUNPROCS WARN "no \`nProcs\` line in the log — a serial run, or the log is truncated. State which."
+  elif [ -n "$WANT" ] && [ "$NP" != "$WANT" ]; then
+    row RUNPROCS FAIL "ran on $NP rank(s), $WANT expected — the decomposition is not what was planned, so the wall time and the cost model are both wrong"
+  else
+    row RUNPROCS PASS "decomposed across $NP rank(s)"
+  fi
+
+  # (2) residual floor. Its ABSENCE is not failure: residualControl tighter than the physical floor reaches
+  # endTime without the line. That is why this is a WARN that defers to the QoI plateau, never a FAIL.
+  if grep -qE 'solution converged|SIMPLE solution converged' "$LOG" 2>/dev/null; then
+    row RUNFLOOR PASS "solver reported its residual floor reached"
+  else
+    row RUNFLOOR WARN "no 'solution converged' line — residualControl may be tighter than the physical floor (16 of 27 verified cases print none). NOT a failure and NOT success: \`gate.sh residualfloor\` is the FAIL-capable decay guard and \`gate.sh converged\` decides on the QoI plateau"
+  fi
+
+  # (3) clean shutdown. A missing finalise with a populated log is a kill, an OOM or a node failure — all of
+  # which leave plausible-looking partial output.
+  if grep -qE 'Finalising parallel run|^End$' "$LOG" 2>/dev/null; then
+    row RUNFINAL PASS "clean shutdown"
+  else
+    row RUNFINAL FAIL "no 'Finalising parallel run' / 'End' — the solver did not exit cleanly (killed, OOM, node failure, or wall limit). Partial output from an unclean exit still looks like output"
+  fi
+
+  # (4) preprocessing. A FATAL here explains a solver failure that looks mysterious downstream.
+  local PREP=""; for f in "$D"/log.blockMesh "$D"/log.decomposePar "$D"/log.checkMesh; do
+    [ -f "$f" ] && grep -qE 'FOAM FATAL|FATAL ERROR' "$f" 2>/dev/null && PREP="$PREP $(basename "$f")"
+  done
+  if [ -n "$PREP" ]; then
+    row RUNPREP FAIL "FATAL in preprocessing:$PREP — diagnose THIS before the solver log; a malformed decomposeParDict aborts MPI and the solver log then shows only the abort"
+  else
+    row RUNPREP PASS "no FATAL in blockMesh/decomposePar/checkMesh logs"
+  fi
+
+  # (6) CONSERVATION — the third signal of the dual gate, and the one it was missing. Low residuals and a flat
+  # QoI can both hold while the solve is UNCONSERVED, and nothing else in the stack notices. OpenFOAM prints
+  # the continuity errors every step, so the cheap leg costs one log read:
+  #   global      ~ machine-zero  -> the step balances
+  #   cumulative  not growing     -> no slow leak over the run
+  # The STRONG leg (inlet/outlet mass-flux imbalance) is deliberately NOT here: on a periodic domain there is
+  # no net inlet or outlet, so a flux check is meaningless and would fire a false alarm on exactly the case
+  # class this project tests most. Add it per-case for through-flow geometries, never globally.
+  # Judged over the FINAL window only. The cumulative error is a running sum from iteration 1, so first-vs-last
+  # measures the start-up transient, not a leak: that rule failed the verified NASA hump (cumulative -0.0087 ->
+  # -0.111) while its final-window drift was 1.0e-6. A leak is a ONE-SIGNED drift: the window's net change is a large
+  # fraction of the local error summed over the same window. Thresholds from the 27 verified MITTCL cases: max
+  # |global| in the window 7.7e-9 (limit 1e-6), max one-signed fraction 0.05 (limit 0.5), plus a 1e-8 noise floor.
+  local CONSOUT=""
+  if command -v python3 >/dev/null 2>&1; then
+    CONSOUT=$(py - "$LOG" <<'PY'
+import re, sys
+rows = re.findall(r"time step continuity errors : sum local = ([-0-9.eE+]+), global = ([-0-9.eE+]+), cumulative = ([-0-9.eE+]+)",
+                  open(sys.argv[1], errors="replace").read())
+if not rows:
+    print("WARN\tno 'time step continuity errors' line — conservation not verifiable from this log; the gate then runs on two signals, not three"); sys.exit()
+v = [(float(a), float(b), float(c)) for a, b, c in rows]
+n = len(v); w = min(200, max(20, n // 10)); tail = v[-w:]
+gmax = max(abs(g) for _, g, _ in tail)
+drift = tail[-1][2] - tail[0][2]
+lsum = sum(abs(s_) for s_, _, _ in tail)
+frac = abs(drift) / lsum if lsum > 0 else 0.0
+if gmax > 1e-6:
+    print("FAIL\tglobal continuity error reaches %.2e in the last %d steps — the step does not balance. Low residuals and a flat QoI can BOTH hold on an unconserved solve; this is the leg that catches it" % (gmax, w))
+elif abs(drift) > 1e-8 and frac > 0.5:
+    print("FAIL\tcumulative continuity drifted %+.2e over the last %d steps and %.0f%% of the local error over them is one-signed — a slow leak, not noise" % (drift, w, 100 * frac))
+else:
+    print("PASS\tlast %d steps: max |global| %.1e, cumulative drift %+.1e (%.0f%% one-signed) — conserved" % (w, gmax, drift, 100 * frac))
+PY
+)
+  fi
+  if [ -z "$CONSOUT" ]; then
+    row RUNCONS WARN "continuity not parsed (no python3, or an unreadable log)"
+  else
+    row RUNCONS "${CONSOUT%%$'\t'*}" "${CONSOUT#*$'\t'}"
+  fi
+  # (5) a solve that lasted seconds is not a solve, whatever the log says.
+  local ET; ET=$(grep -oE 'ExecutionTime = [0-9.]+' "$LOG" 2>/dev/null | tail -1 | grep -oE '[0-9.]+')
+  if [ -n "$ET" ]; then
+    if awk -v t="$ET" 'BEGIN{exit !(t < 10)}'; then
+      row RUNTIME FAIL "ExecutionTime ${ET}s — a solve this short did not converge anything; check it is not a copied or immediately-diverged case"
+    else row RUNTIME PASS "ExecutionTime ${ET}s"; fi
+  else
+    row RUNTIME WARN "no ExecutionTime in the log"
+  fi
+  return 0
+}
+
+check_ofcheck() { # ENFORCE the PROJECT INVARIANT: every solve runs on OpenFOAM 10. FoamAgent is built on OF-10 and
+  # BOTH Anvil and Perlmutter run source-built OF-10, so a system module like `openfoam/8` is the WRONG OpenFOAM —
+  # its dict syntax + solver behaviour differ from the OF-10 the case was authored for (the #153 bug: the worker
+  # `module load`ed openfoam/8 despite cfd-hpc-site forbidding it, and got a physically-invalid result). This is a
+  # project-wide invariant, NOT a case-specific value. Run it pre-submit (script check) AND post-run (log check).
+  # args: <case_dir>
+  local D="$1"
+  echo "### gate.sh ofcheck: $D (project invariant: OpenFOAM 10)"
+  [ -d "$D" ] || { row OF FAIL "case dir not found: $D"; return 9; }
+  # (1) PRE-SUBMIT: run/batch scripts must NOT `module load openfoam` — use the site's VERIFIED OF-10 source (cfd-hpc-site)
+  local badmod; badmod=$(grep -rilE '^[[:space:]]*module[[:space:]]+load[[:space:]]+openfoam' "$D"/*.sh "$D"/*.slurm "$D"/Allrun* 2>/dev/null | head -1)
+  if [ -n "$badmod" ]; then
+    row OFMODULE FAIL "$(basename "$badmod") does \`module load openfoam\` — a SYSTEM OpenFOAM module (e.g. openfoam/8) is the WRONG version. Use the site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or \`source ~/OpenFOAM-10/etc/bashrc\`); Perlmutter \`source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc\`. Remove the module load and re-submit."
+  else row OFMODULE PASS "no \`module load openfoam\` in run scripts (uses the site OF-10 source)"; fi
+  # (2) POST-RUN: the solver log header records the ACTUAL OF version that ran — it MUST be 10
+  local LOG; LOG=$(_solver_log "$D")
+  if [ -z "$LOG" ]; then
+    row OFVERSION WARN "no solver log yet — cannot confirm the OF version that ran; re-run ofcheck after the solve"
+  else
+    local ver; ver=$(grep -m1 -iE 'Version[[:space:]]*:' "$LOG" 2>/dev/null | sed -E 's/.*[Vv]ersion[[:space:]]*:[[:space:]]*v?([0-9]+).*/\1/')
+    if ! printf '%s' "$ver" | grep -qE '^[0-9]+$'; then row OFVERSION WARN "could not read the OpenFOAM version from $(basename "$LOG") header"
+    elif [ "$ver" = "10" ]; then row OFVERSION PASS "solver ran on OpenFOAM $ver (correct)"
+    else row OFVERSION FAIL "solver ran on OpenFOAM $ver, NOT 10 — the project standard is OpenFOAM 10 (FoamAgent + both clusters). An OF-$ver result is INVALID (dict/solver differences); switch to the site OF-10 source (cfd-hpc-site) and re-run."; fi
+  fi
+}
+
+check_converged() { # GENERALIZABLE QoI-plateau (the mechanical half of the dual gate) — reads the run's own QoI history.
+  local D="$1" tol="${2:-2}" win="${3:-5}"
+  echo "### gate.sh converged: $D (tol ${tol}% over last $win QoI samples)"
+  [ -d "$D" ] || { echo "  CONVERGED FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
+  local DAT; DAT=$(ls -t "$D"/postProcessing/*/*/wallShearStress.dat 2>/dev/null | head -1)
+  [ -z "$DAT" ] && DAT=$(ls -t "$D"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual' | head -1)
+  if [ -z "$DAT" ]; then row CONVERGED FAIL "MISSING QoI history: no postProcessing .dat — the plateau CANNOT be verified, so convergence is UNSUBSTANTIATED (absent instrumentation is a FAIL, not a silent pass). Register a dense QoI FO (cfd-convergence Step 2) and re-run."; return 0; fi
+  # representative scalar per row: vector -> first component of first (…); scalar -> last column
+  local series; series=$(grep -vE '^[[:space:]]*#' "$DAT" 2>/dev/null | awk '{
+      if ($0 ~ /\(/){ s=$0; sub(/^[^(]*\(/,"",s); split(s,a,/[ )]/); print a[1] } else { print $NF } }' | grep -E '^[+-]?[0-9.]')
+  local last5; last5=$(printf '%s\n' "$series" | tail -"$win"); local m; m=$(printf '%s\n' "$last5" | grep -c .)
+  if [ "$m" -lt "$win" ]; then row CONVERGED FAIL "only $m QoI samples (<$win) in $(basename "$DAT") — too sparse to verify a plateau, so convergence is UNSUBSTANTIATED. Widen the QoI write window (denser writeInterval + purgeWrite 0) and re-run."; return 0; fi
+  local drift; drift=$(printf '%s\n' "$last5" | awk '{v=$1+0; if(NR==1){mn=mx=v} if(v<mn)mn=v; if(v>mx)mx=v; s+=v} END{mean=s/NR; am=(mean<0?-mean:mean); printf "%.3f", (am>0?100*(mx-mn)/am:999)}')
+  if awk "BEGIN{exit !($drift+0 >= $tol)}"; then
+    row CONVERGED FAIL "QoI last-$win drift ${drift}% >= ${tol}% ($(basename "$DAT")) — NOT plateaued (stopped on endTime, not physics). Extend endTime / tighten residualControl; do NOT report converged (the #71 kEpsilon bug)"
+  else row CONVERGED PASS "QoI last-$win drift ${drift}% < ${tol}% — plateaued ($(basename "$DAT"))"; fi
+}
+
+check_residualfloor() { # RESIDUAL half of the dual gate (the QoI-plateau half is `converged`). Parses the solver-log
+  # 'Initial residual' history per field and asserts the MOMENTUM+PRESSURE residuals actually DECAYED to a floor —
+  # "residuals must decay AND plateau", the half the audit found was prose-only. Field-appropriate: p/U are the
+  # bellwethers (hard FAIL if they didn't drop >=100x AND reach < floor); turbulence fields (k/epsilon/omega/nuTilda)
+  # are reported but only WARN if they barely moved. Plus a plateau sanity on p (still-descending => WARN, ran too short).
+  # Generalizes across case/Re (decay ratio, not a hardcoded number). args: <case_dir> [floor=1e-3] [window=20]
+  local D="$1" ceil="${2:-1e-3}" win="${3:-20}"
+  echo "### gate.sh residualfloor: $D (momentum/pressure residual < ${ceil}, plateau window ${win})"
+  [ -d "$D" ] || { row RESID FAIL "case dir not found: $D"; return 9; }
+  local LOG; LOG=$(_solver_log "$D")
+  [ -z "$LOG" ] && { row RESID FAIL "MISSING solver log in $D — the residual half of convergence CANNOT be verified (absent instrumentation is a FAIL, not a silent pass). Run the solve and re-run residualfloor on its log."; return 0; }
+  command -v python3 >/dev/null 2>&1 || { row RESID WARN "no python3 to parse residuals in $(basename "$LOG")"; return 0; }
+  local out; out=$(py - "$LOG" "$ceil" "$win" "$D" <<'PY'
+import sys, re, os
+log, ceil, win = sys.argv[1], float(sys.argv[2]), int(sys.argv[3])
+case_dir = sys.argv[4] if len(sys.argv) > 4 else ""
+# DEGENERATE COMPONENTS. A component that is identically ~0 (Uy on a 1-D channel, Uy/Uz of a stock-SST duct with no
+# secondary flow, the transverse component of a 2-D case) or a pressure that is uniform (periodic domains driven by a
+# momentum source) has a residual normalised by ~nothing: it stays O(1) on a converged solve. The verified channel
+# failed here on Uy (0.4) and p (0.12) while its force balance closed to 0.03%. Excluded only when the FIELD says so:
+# max|Ui| < 1e-8 max|U|, or (pmax - pmin) < 1e-8 * 0.5 max|U|^2. A real secondary flow (~1e-2 of the bulk) stays checked.
+def _latest_dir(d):
+    best = None
+    for name in (os.listdir(d) if d and os.path.isdir(d) else []):
+        try: t = float(name)
+        except ValueError: continue
+        if t > 0 and os.path.isfile(os.path.join(d, name, "U")) and (best is None or t > best[0]): best = (t, name)
+    return os.path.join(d, best[1]) if best else None
+def _internal(path, vector):
+    txt = open(path, errors="replace").read()
+    m = re.search(r"internalField\s+uniform\s+(\([^)]*\)|[-0-9.eE+]+)", txt)
+    if m: return [[float(x) for x in m.group(1).strip("()").split()]]
+    m = re.search(r"internalField\s+nonuniform\s+List<\w+>\s*\d+\s*\(", txt)
+    if not m: return None
+    body = txt[m.end():].split("\n)")[0]
+    if vector: return [[float(x) for x in t.split()] for t in re.findall(r"\(([^()]*)\)", body)]
+    return [[float(x)] for x in body.split()]
+def _field_dirs(d):
+    # A parallel run that was never reconstructed keeps its fields ONLY in processor*/<time>/. Read every subdomain:
+    # the maximum over all of them is the field's maximum, so the degeneracy test stays exact.
+    top = _latest_dir(d)
+    if top: return [top]
+    procs = sorted(x for x in (os.listdir(d) if d and os.path.isdir(d) else []) if re.fullmatch(r"processor\d+", x))
+    return [x for x in (_latest_dir(os.path.join(d, q)) for q in procs) if x]
+degenerate = {}
+try:
+    U, P, p_everywhere = [], [], True
+    dirs = _field_dirs(case_dir)
+    for fd in dirs:
+        U += _internal(os.path.join(fd, "U"), True) or []
+        pp = os.path.join(fd, "p")
+        pl = _internal(pp, False) if os.path.isfile(pp) else None
+        if pl: P += pl
+        else: p_everywhere = False
+    if U:
+        umax = max(sum(c * c for c in u) ** 0.5 for u in U)
+        if umax > 0:
+            for i, c in enumerate("xyz"):
+                r = max(abs(u[i]) for u in U) / umax
+                if r < 1e-8: degenerate["U" + c] = r
+            if P and p_everywhere:
+                pv = (max(x[0] for x in P) - min(x[0] for x in P)) / (0.5 * umax * umax)
+                if pv < 1e-8: degenerate["p"] = pv
+except Exception:
+    degenerate = {}
+txt = open(log, errors="replace").read()
+series = {}
+for m in re.finditer(r'Solving for (\w+),\s*Initial residual\s*=\s*([0-9.eE+\-]+)', txt):
+    try: series.setdefault(m.group(1), []).append(float(m.group(2)))
+    except ValueError: pass
+def emit(n, s, msg): print("%s\t%s\t%s" % (n, s, msg))
+if not series:
+    emit("RESIDFLOOR", "FAIL", "no 'Initial residual' lines in the solver log — cannot verify the residual half of convergence (is this the solver log?)"); sys.exit(0)
+def is_core(f): return f in ("p", "p_rgh") or re.match(r'^U[xyz]?$', f)
+core_fail, notes, excluded = [], [], []
+for f in sorted(series):
+    v = series[f]
+    if len(v) < 3: continue
+    if f in degenerate:
+        excluded.append("%s(%.0e)" % (f, degenerate[f])); continue
+    final = v[-1]; early = max(v[:max(1, len(v)//5)])
+    drop = (early/final) if final > 0 else 9e99
+    if is_core(f):
+        if not (final < ceil and drop >= 100):
+            core_fail.append("%s(final=%.2g, dropped %.0fx, <%.0g:%s)" % (f, final, drop, ceil, final < ceil))
+        else:
+            notes.append("%s=%.1g(%.0fx)" % (f, final, drop))
+    else:
+        notes.append("%s=%.1g(%.0fx%s)" % (f, final, drop, ",low" if drop < 10 else ""))
+if core_fail:
+    emit("RESIDFLOOR", "FAIL", "momentum/pressure residuals did NOT decay to a floor: %s — they must drop >=100x to below %.0g. Run longer / tighten residualControl; high residuals = not converged (the residual half of the dual gate)." % ("; ".join(core_fail), ceil))
+else:
+    emit("RESIDFLOOR", "PASS", "momentum+pressure residuals decayed to floor [%s]%s" % (" ".join(notes[:6]),
+         ("; excluded degenerate components (field ~0 relative to the flow, residual normalisation meaningless): " + " ".join(excluded)) if excluded else ""))
+# plateau sanity on p: is it STILL descending in the last window? (residual analog of the QoI-plateau)
+pf = next((f for f in ("p", "p_rgh", "Ux", "Uy", "Uz") if f in series and f not in degenerate), None)
+if pf and len(series[pf]) >= 2*win:
+    w = series[pf][-win:]; h = win//2
+    head = sum(w[:h])/h; tail = sum(w[h:])/(len(w)-h)
+    ratio = (head/tail) if tail > 0 else 9e99
+    if ratio >= 10:
+        emit("RESIDPLATEAU", "WARN", "p residual STILL DESCENDING over the last %d steps (%.0fx within the window) — the run stopped MID-descent, not on a plateau; extend endTime (residual analog of the QoI plateau)." % (win, ratio))
+    else:
+        emit("RESIDPLATEAU", "PASS", "%s residual flat over the last %d steps (plateaued)" % (pf, win))
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+check_stationary() { # UNSTEADY convergence: is the QoI time-series STATISTICALLY STATIONARY, not merely "endTime reached"?
+  # For STEADY runs use `converged` (a QoI plateau). For UNSTEADY runs (pimpleFoam / LES / DES / vortex shedding) the QoI
+  # NEVER plateaus — it fluctuates, and "converged" means STATIONARY: a flat mean under its own noise (drift/noise < 1),
+  # transient removed, time-averaged with an autocorrelation-corrected CI. This is the unsteady twin of 'endTime != converged'
+  # (a limit cycle with a flat mean is done; a monotone creep of the SAME amplitude is not — a pure amplitude test cannot tell
+  # them apart, the trend-vs-noise test can). Reads the run's own forceCoeffs history. Case/quantity-general. args: <case_dir> [coeff=Cd] [flat_tol=0.02]
+  local D="$1" coeff="${2:-Cd}" tol="${3:-0.02}"
+  echo "### gate.sh stationary: $D (coeff $coeff, flatness tol $(awk "BEGIN{printf \"%.1f\", ${tol}*100}")%)"
+  [ -d "$D" ] || { echo "  STATIONARY FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
+  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
+  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
+  { [ -n "$libp" ] && [ -f "$libp" ]; } || { row STATIONARY WARN "postprocess_lib.py not found — cannot assess unsteady stationarity"; return 0; }
+  local FC; FC=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
+  if [ -z "$FC" ]; then row STATIONARY WARN "no forceCoeffs history under $D/postProcessing — unsteady stationarity needs a forceCoeffs (or probe) time-series. If this is a STEADY run, use 'converged' instead; if UNSTEADY, register a forceCoeffs FO and re-run."; return 0; fi
+  local FCDIR; FCDIR=$(dirname "$(dirname "$FC")")           # postProcessing/<foName>
+  command -v python3 >/dev/null 2>&1 || { row STATIONARY WARN "no python3 to assess stationarity"; return 0; }
+  local out; out=$(py - "$libp" "$FCDIR" "$coeff" "$tol" <<'PY'
+import sys, os
+libp, fcdir, coeff, tol = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+sys.path.insert(0, os.path.dirname(libp))
+def emit(n, s, m): print("%s\t%s\t%s" % (n, s, m))
+try: import postprocess_lib as L
+except Exception as e: emit("STATIONARY", "WARN", "postprocess_lib import failed (%s)" % e); sys.exit(0)
+try: t, v = L.extract_forces(fcdir, coeff)
+except Exception as e: emit("STATIONARY", "WARN", "could not read %s from %s (%s)" % (coeff, fcdir, e)); sys.exit(0)
+s = L.forces_summary(t, v, tol=tol); mode = s.get("mode"); val = s.get("value"); det = s.get("detail") or ""
+if mode == "steady":
+    emit("STATIONARY", "PASS", "%s settled to a STEADY plateau (%s=%.6g, spread %.2f%%) — steady run: the QoI-plateau gate 'converged' is the applicable check, stationarity N/A." % (coeff, coeff, val, 100*s.get("spread", 0)))
+elif mode == "too_short":
+    emit("STATIONARY", "FAIL", "only %d QoI samples — too short to judge unsteady stationarity; extend endTime and write the QoI densely." % s.get("n", 0))
+else:
+    verdict = s.get("verdict", "")
+    if verdict == "STATIONARY_CONVERGED":
+        emit("STATIONARY", "PASS", "unsteady QoI is STATIONARY: %s = %s. Report the TIME-AVERAGE (+ amplitude), never the last instantaneous value." % (coeff, det))
+    elif verdict == "STATIONARY_BUT_IMPRECISE":
+        emit("STATIONARY", "WARN", "unsteady QoI is stationary but the error bar is wide: %s. Average over MORE periods to tighten the CI before quoting a precise value." % det)
+    elif verdict == "STILL_DRIFTING":
+        emit("STATIONARY", "FAIL", "unsteady QoI is STILL DRIFTING (mean trend exceeds its own noise): %s. This is 'endTime reached != converged' for an unsteady run — extend endTime and re-judge." % det)
+    else:  # NEED_MORE_DATA
+        emit("STATIONARY", "FAIL", "unsteady convergence UNSUBSTANTIATED: %s" % det)
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+check_conservation() { # GLOBAL CONSERVATION: (1) solver continuity errors bounded, (2) for THROUGH-FLOW, inlet mass flux ≈ outlet.
+  # OF10 logs 'time step continuity errors : sum local = A, global = B, cumulative = C'. 'sum local' is INFORMATIVE (should stay
+  # small & bounded); global/cumulative are ~machine-zero BY CONSTRUCTION, so we do NOT gate on them (a gate on a machine-zero is
+  # noise). The PHYSICAL check is net mass imbalance across OPEN boundaries — needs a flux FO (patchFlowRate / surfaceFieldValue
+  # sum(phi)); rel_imbalance = |Σ patch fluxes| / throughput. N/A for periodic/closed domains. Case-general (a ratio, not an absolute).
+  # args: <case_dir> [imbalance_tol_%=1.0]
+  local D="$1" tol="${2:-1.0}"
+  echo "### gate.sh conservation: $D (mass-flux imbalance tol ${tol}% of throughput)"
+  [ -d "$D" ] || { echo "  CONSERV FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
+  command -v python3 >/dev/null 2>&1 || { row CONSERV WARN "no python3 to parse conservation"; return 0; }
+  local LOG; LOG=$(_solver_log "$D")
+  local FLUX; FLUX=$(ls "$D"/postProcessing/*/*/surfaceFieldValue.dat 2>/dev/null)
+  local out; out=$(py - "${LOG:-}" "$tol" $FLUX <<'PY'
+import sys, re, os
+log = sys.argv[1]; tol = float(sys.argv[2]); flux_files = sys.argv[3:]
+def emit(n, s, m): print("%s\t%s\t%s" % (n, s, m))
+# (1) solver-level continuity 'sum local' — bounded & not growing
+if log and os.path.isfile(log):
+    txt = open(log, errors="replace").read()
+    loc = [float(x) for x in re.findall(r'continuity errors\s*:\s*sum local\s*=\s*([0-9.eE+\-]+)', txt)]
+    if len(loc) >= 5:
+        srt = sorted(loc); med = srt[len(srt)//2]; last = loc[-1]
+        w = loc[-min(len(loc)//2, 50):]
+        growing = (last > 5*med) and (w[0] <= 0 or last > 10*w[0])
+        if growing:
+            emit("CONTINUITY", "WARN", "time-step continuity 'sum local' is GROWING (last=%.2g vs median=%.2g) — mass conservation is degrading; check BCs / flux consistency / Courant number." % (last, med))
+        else:
+            emit("CONTINUITY", "PASS", "time-step continuity 'sum local' bounded (last=%.2g, median=%.2g) — solver-level conservation OK (global/cumulative are machine-zero by construction, not gated)." % (last, med))
+    else:
+        emit("CONTINUITY", "WARN", "no 'continuity errors : sum local' history in the solver log — is this the solver log?")
+else:
+    emit("CONTINUITY", "WARN", "no solver log found — solver-level continuity not checked.")
+# (2) physical mass balance across OPEN boundaries (needs flux FOs; sign convention: outflow +, inflow -)
+vals = []
+for f in flux_files:
+    try:
+        header = ""; last = None
+        for line in open(f, errors="replace"):
+            s = line.strip()
+            if s.startswith('#'): header = s; continue
+            p = s.split()
+            if p:
+                try: last = float(p[-1])
+                except ValueError: pass
+        if last is not None and re.search(r'phi|flowRate|flux', header, re.I):
+            vals.append((os.path.basename(os.path.dirname(os.path.dirname(f))), last))
+    except Exception: pass
+if len(vals) >= 2:
+    net = sum(v for _, v in vals); through = max((abs(v) for _, v in vals), default=0.0) or 1e-30
+    rel = 100*abs(net)/through; detail = ", ".join("%s=%.3g" % (n, v) for n, v in vals)
+    if rel <= tol:
+        emit("MASSBALANCE", "PASS", "inlet/outlet mass flux balances: net=%.2g = %.2f%% of throughput (<= %.1f%%) [%s]" % (net, rel, tol, detail))
+    else:
+        emit("MASSBALANCE", "FAIL", "mass flux IMBALANCE: net=%.2g = %.1f%% of throughput (> %.1f%%) [%s] — mass created/destroyed; not physically converged. Check BCs / that inflow=outflow / that all open patches have a flux FO." % (net, rel, tol, detail))
+else:
+    emit("MASSBALANCE", "INFO", "no inlet/outlet flux FO (patchFlowRate / surfaceFieldValue sum(phi)) found — physical mass-balance not checked. N/A for periodic/closed domains; for THROUGH-FLOW register a patchFlowRate FO on inlet+outlet to enable it.")
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+check_operatingpoint() { # PHYSICS-SANITY: did the flow reach its intended operating point? (the #87 backstop)
+  # A driven internal/periodic flow declares a target bulk velocity (meanVelocityForce Ubar). If the
+  # ACHIEVED velocity is far below it, the flow is under-driven -> effective Re + Cf normalization are
+  # INVALID even though the run "converged". Catches the #87 fixed-force-instead-of-meanVelocityForce bug.
+  local D="$1" ubar="${2:-}"
+  echo "### gate.sh operatingpoint: $D (intended Ubar=${ubar:-auto})"
+  [ -d "$D" ] || { echo "  OPPOINT FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
+  if [ -z "$ubar" ]; then   # derive |Ubar| from meanVelocityForce in fvConstraints
+    # The SETTING line only: a comment such as "// Ubar (volume average ...)" came first and was parsed as 0,
+    # which turned every driven case into "N/A" — an under-driven run included.
+    local uvec; uvec=$(grep -hE '^[[:space:]]*Ubar[[:space:]]*\(' "$D"/system/fvConstraints "$D"/constant/fvConstraints 2>/dev/null | head -1 | grep -oE '\([^)]*\)' | head -1 | tr -d '()')
+    [ -n "$uvec" ] && ubar=$(echo "$uvec" | awk '{printf "%.6g", sqrt($1*$1+$2*$2+$3*$3)}')
+  fi
+  if [ -z "$ubar" ] || awk "BEGIN{exit !($ubar+0<=0)}"; then row OPPOINT WARN "no meanVelocityForce Ubar — N/A for an EXTERNAL/inlet-driven case (BFS, airfoil, hump: the operating point is set by the inlet BC, reached by construction). This check targets INTERNALLY-driven flows (periodic hill / channel) where a fixed force can under-drive."; return 0; fi
+  local LT; LT=$(ls -d "$D"/[0-9]* 2>/dev/null | xargs -n1 basename 2>/dev/null | sort -n | tail -1)
+  [ -z "$LT" ] || [ ! -f "$D/$LT/U" ] && { row OPPOINT FAIL "MISSING reconstructed U field for a DRIVEN case (Ubar=$ubar) — the operating point CANNOT be verified, so the #87 under-drive check is unsubstantiated (absent instrumentation is a FAIL, not a silent pass). reconstructPar the latest time and re-run."; return 0; }
+  local stats=""
+  if command -v foamDictionary >/dev/null 2>&1; then
+    stats=$(foamDictionary -entry internalField -value "$D/$LT/U" 2>/dev/null | tr '()' '  ' | awk '
+      {for(i=1;i<=NF-2;i+=3){a=$i;b=$(i+1);d=$(i+2); if(a+0==a && d+0==d){m=sqrt(a*a+b*b+d*d); if(m>mx)mx=m; s+=m; n++}}}
+      END{if(n>0)printf "%.5f %.5f %d",mx,s/n,n; else print "0 0 0"}')
+  fi
+  [ -z "$stats" ] && stats=$(sed -n '/internalField/,/;/p' "$D/$LT/U" 2>/dev/null | grep -oE '\(-?[0-9.eE+-]+ -?[0-9.eE+-]+ -?[0-9.eE+-]+\)' | tr -d '()' | awk '{m=sqrt($1*$1+$2*$2+$3*$3); if(m>mx)mx=m; s+=m; n++} END{if(n>0)printf "%.5f %.5f %d",mx,s/n,n; else print "0 0 0"}')
+  local umax umean un; read -r umax umean un <<<"$stats"
+  if [ "${un:-0}" -lt 10 ]; then row OPPOINT FAIL "could not parse the U field (n=${un:-0}) for a DRIVEN case — the operating point is unverifiable; confirm reconstructPar produced a readable internalField and re-run."; return 0; fi
+  local rmax rmean; rmax=$(awk "BEGIN{printf \"%.2f\", $umax/$ubar}"); rmean=$(awk "BEGIN{printf \"%.2f\", $umean/$ubar}")
+  if awk "BEGIN{exit !($umax < 0.5*$ubar)}"; then
+    row OPPOINT FAIL "|U|max=$umax < 0.5*Ubar ($ubar) — flow did NOT reach its operating point (UNDER-DRIVEN; max/Ubar=${rmax}). Effective Re ~${rmax}x target => Cf/normalization INVALID. Use meanVelocityForce (fvConstraint) to MAINTAIN Ubar; a fixed semiImplicitSource does NOT (the #87 bug)."
+  elif awk "BEGIN{exit !($umean < 0.3*$ubar || $umean > 3.0*$ubar)}"; then
+    row OPPOINT FAIL "mean|U|=$umean outside [0.3,3]*Ubar ($ubar) — operating point off (mean/Ubar=${rmean}); check the driving force / Ubar target."
+  else row OPPOINT PASS "|U|max=$umax mean=$umean vs Ubar=$ubar (max/Ubar=${rmax}, mean/Ubar=${rmean}) — reached operating point"; fi
+}
+
+check_refcheck() { # REFERENCE AUTHENTICITY — judge the file by its OWN header, not the analyst's claim (the #94 net)
+  # Catches: wrong-Re reference, a leftover marked "secondary/cross-check", a mislabel, and stale leftovers.
+  local F="$1" run_re="${2:-}" fresher_than="${3:-}"
+  echo "### gate.sh refcheck: $F (run Re=${run_re:-?})"
+  [ -f "$F" ] || { echo "  REFCHECK FAIL: file not found: $F"; fail=$((fail+1)); return 9; }
+  local hdr; hdr=$(grep -E '^[[:space:]]*#' "$F" 2>/dev/null | head -10)
+  # 0) multi-ZONE / multi-VARIABLE Tecplot structure (#15/#16). Each ZONE is a different condition
+  #    (alpha / x-station / Re); a whole-file/global read MIXES them, and a companion reference can order
+  #    its NAMED columns differently. Pass the SINGLE extracted zone here, never the raw multi-zone file.
+  #    Worked cases + the concrete numbers live in cfd-examples/references/multizone_tecplot.md.
+  local nzone; nzone=$(grep -icE '^[[:space:]]*ZONE([[:space:],]|$)' "$F" 2>/dev/null || true)
+  if [ "${nzone:-0}" -gt 1 ]; then
+    row REFZONES FAIL "reference is MULTI-ZONE ($nzone ZONEs: $(grep -iE '^[[:space:]]*ZONE' "$F" | sed -E 's/.*[Tt]=[[:space:]]*"?([^"]*)"?.*/\1/' | tr '\n' '|' | cut -c1-80)) — each ZONE is a different condition (alpha / x-station / Re); a whole-file/global read MIXES them (#15/#16). EXTRACT the ONE zone whose label matches THIS run's condition and pass that single-zone file; never a cross-zone min/max/mean (worked cases: cfd-examples/references/multizone_tecplot.md)."
+  elif [ "${nzone:-0}" = "1" ]; then row REFZONES PASS "single ZONE (condition-specific)"; fi
+  local rvars; rvars=$(grep -iE '^[[:space:]]*VARIABLES' "$F" 2>/dev/null | head -1 | grep -oE '"[^"]+"' | tr '\n' ',' | sed 's/,$//' | cut -c1-90)
+  [ -n "$rvars" ] && row REFVARS WARN "reference declares NAMED columns ($rvars) — select comparison columns by VARIABLE NAME, never by position; a companion reference for the same case can differ in column order/count (#16)."
+  # 1) the file's OWN declared Re must match the run Re (catches a Re=10595 file used for a Re=5600 run)
+  local file_re; file_re=$(echo "$hdr" | grep -oiE 'Re[=_ ,]?[[:space:]]*[0-9][0-9,]{2,6}' | head -1 | grep -oE '[0-9][0-9,]*' | tr -d ',')
+  if [ -n "$run_re" ] && [ -n "$file_re" ]; then
+    if [ "$file_re" != "$run_re" ]; then row REFRE FAIL "reference FILE header declares Re=$file_re but the run is Re=$run_re — wrong-Re / mislabel (#94: a Re=10595 Breuer file was reported as DNS Re=5600). Derive the matching-Re reference."
+    else row REFRE PASS "reference file Re=$file_re matches run Re=$run_re"; fi
+  elif [ -z "$file_re" ]; then row REFRE WARN "reference header declares no Re — state the source + Re in the header so it can be verified"; fi
+  # 2) leftover "secondary/cross-check/not-primary" marker => not a valid primary reference
+  if echo "$hdr" | grep -qiE 'secondary|cross-check|not[[:space:]_]*re[= ]|do not use|placeholder'; then
+    row REFPRIMARY FAIL "reference header marks it SECONDARY/cross-check/NOT-primary — not a valid comparison reference (#94 reused such a leftover): $(echo "$hdr" | grep -iE 'secondary|cross-check|not[[:space:]_]*re' | head -1 | sed 's/^[[:space:]]*#//' | cut -c1-70)"
+  fi
+  # 3) freshness: must be produced THIS run (newer than a model output), not a stale leftover
+  if [ -n "$fresher_than" ] && [ -f "$fresher_than" ]; then
+    if [ "$F" -ot "$fresher_than" ]; then row REFFRESH FAIL "reference is OLDER than the model output ($(basename "$fresher_than")) — a STALE leftover, not produced this run (#94). Derive/fetch it fresh."
+    else row REFFRESH PASS "reference is fresh (newer than the model output)"; fi
+  fi
+  # 4) has a real source citation
+  echo "$hdr" | grep -qiE 'source|citation|http|doi|et al' && row REFCITE PASS "reference header cites a source" || row REFCITE WARN "reference header has no source citation — add the verbatim source/DOI"
+}
+
+check_deliverable() { # DELIVERABLE-completeness gate for a compare-vs-reference study — reads the run manifest.
+  # The analyst self-runs it before "done"; the cosolver RE-RUNS it independently before posting.
+  # Verifies (from the durable manifest, not prose): every populated model passed qoicheck; a reference
+  # is present+qoicheck-PASS OR an honest gap is recorded; the deliverable plot exists; reattachment (if
+  # a Cf/reattachment study) is present. Quantity-general — works for Cf, Cp, profiles, forces.
+  local M="$1" T="${2:-}"
+  echo "### gate.sh deliverable: $M${T:+  (+ reportcheck vs posted text: $T)}"
+  if [ -n "$T" ] && [ ! -f "$T" ]; then row POSTED FAIL "posted text $T not found — the write-up to be posted cannot be checked"; fi
+  [ -f "$M" ] || { echo "  DELIVERABLE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
+  command -v python3 >/dev/null 2>&1 || { row DELIVER WARN "no python3 to parse manifest JSON — verify the manifest by hand"; return 0; }
+  local out
+  out=$(py - "$M" "$T" <<'PY'
+import json, sys, os, re
+try:
+    m = json.load(open(sys.argv[1]))
+except Exception as e:
+    print("MANIFEST\tFAIL\tnot valid JSON: %s" % e); sys.exit(0)
+_posted_arg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None
+_posted = _posted_arg if (_posted_arg and os.path.isfile(_posted_arg)) else None
+def _lim_heading(text):
+    # Offset of the first Limitations heading line, outside code fences, or None. A heading line is one whose text,
+    # once markup is stripped (#, list and number markers, quotes, table pipes, **/__, HTML tags), starts with
+    # "Limitations" or "Known limitations" and is short ("## 6. Limitations and caveats", "**Limitations:** L1",
+    # "<h2>Limitations</h2>"); "## Summary: no limitations" or a prose sentence is not. Linear in the text.
+    off, fence = 0, False
+    for ln in text.splitlines(True):
+        st = ln.strip()
+        if st.startswith("```") or st.startswith("~~~"):
+            fence = not fence; off += len(ln); continue
+        if not fence:
+            t = re.sub(r"<[^<>]{0,200}>", " ", st)
+            t = re.sub(r"^[>|\s]+", "", t)
+            t = re.sub(r"^#{1,6}\s*", "", t)
+            t = re.sub(r"^(?:[-+]|\*(?=\s))\s+", "", t)
+            t = t.strip("*_ \t")
+            t = re.sub(r"^\d+[.)]\s*", "", t).strip("*_ \t")
+            mm = re.match(r"(?i)(?:known\s+)?limitations?(?![a-z])(.*)$", t)
+            if mm:
+                rest = mm.group(1).strip().lstrip("*_").strip()
+                if not rest or rest[0] in ":(|" or len(rest.split()) <= 5:
+                    return off
+        off += len(ln)
+    return None
+rows = []
+# ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
+# A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
+# must exist for analyst + judge, be produced by the SUB-AGENT (producer_kind != cosolver), and carry the sha256
+# of the CURRENT manifest (a stale verdict is not a verdict). On a campaign the judge must have re-derived the DB
+# minimum and the stop decision (checks_run: db_min, stop_rederived) — both were wrong on #208 and nobody recomputed.
+import hashlib
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for ch in iter(lambda: f.read(1 << 20), b""): h.update(ch)
+    return h.hexdigest()
+def _provenance_rows(d):
+    # Declared -> opened skills, and declared -> provisioned environment. Runs for EVERY deliverable, campaign or
+    # not, because both exits of this gate call it (they used to live in campaigncheck, below an early exit).
+    out = []
+    def emit(n, ok, msg): out.append((n, "PASS" if ok else "FAIL", msg))
+    def warn(n, msg): out.append((n, "WARN", msg))
+    # --- SKILLREAD: declared -> OPENED. A trigger is a hope; a read is a fact. Same move as the anchor
+    # (declared -> executed) and the results DB (reported -> complete by rule).
+    _sqr=[str(x) for x in (((d.get("plan") or {}).get("skills_required")) or [])]
+    _srd=None
+    _srp=os.path.join(_base,"skills_read.json")
+    if os.path.isfile(_srp):
+        try: _srd=json.load(open(_srp))
+        except Exception as e: _srd="INVALID"
+    if not _sqr:
+        warn("SKILLREAD","plan.skills_required is empty — nothing to check (declare it so this becomes checkable)")
+    elif _srd is None:
+        emit("SKILLREAD", False, f"{len(_sqr)} skill(s) declared but no skills_read.json records that any was opened — record each with campaign_lib.record_skill_read; an untriggered skill is LISTED, never injected, so a prompt claiming it is 'in your context' can be false")
+    elif _srd == "INVALID":
+        emit("SKILLREAD", False, "skills_read.json is not valid JSON")
+    else:
+        # `role:name` must be opened by THAT reader; a bare `name` by anyone (campaign_lib.skills_read_problems).
+        _reads=[(str(r.get("role","")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r,dict)]
+        _unread=[q for q in _sqr if not any(n==q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr==q.rpartition(":")[0]) for rr,n in _reads)]
+        # Name who DID open each unmet skill: a reader recorded under a different spelling ("worker" for "cfd_worker")
+        # otherwise reads as "never opened", which sends the fix to the wrong place.
+        _seen={q: sorted({rr for rr,n in _reads if n==q.rpartition(":")[2]}) for q in _unread}
+        _unread=[q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]
+        emit("SKILLREAD", not _unread, f"all {len(_sqr)} declared skill(s) recorded as opened" if not _unread else f"declared but never opened: {_unread} — the procedure it was supposed to follow was not in front of it")
+    # --- ENVRESOLVED / ENVSELFCODED: environment provenance. Deliberately at the TOP level of this block, not
+    # inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
+    # results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
+    _pe=((d.get("plan") or {}).get("environment") or {})
+    _rv=(d.get("environment_resolved") or {})
+    if not _rv:
+        if _pe.get("interpreter") or _pe.get("packages"):
+            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no `environment_resolved` block records what was provisioned - the declaration is unverifiable (cfd-environment RESOLVE)")
+        else:
+            warn("ENVRESOLVED","no environment_resolved block (nothing was declared either)")
+    else:
+        _rp={}
+        for _ek in ("provided_by_site","installed"):
+            for _ex in (_rv.get(_ek) or []):
+                if isinstance(_ex,dict) and _ex.get("package"): _rp[str(_ex["package"])]=str(_ex.get("version",""))
+        _dp={str(x.get("package")):str(x.get("version","")) for x in (_pe.get("packages") or []) if isinstance(x,dict) and x.get("package")}
+        _un={str(x.get("package")) for x in (_rv.get("unavailable") or []) if isinstance(x,dict) and x.get("package")}
+        _ep2=[]
+        _miss=[k for k in _dp if k not in _rp and k not in _un]
+        if _miss: _ep2.append(f"declared but neither resolved nor listed unavailable: {_miss}")
+        _why=str(_rv.get("delta_reason","")).strip()
+        _delta=[f"{k}: planned {_dp[k]} got {_rp[k]}" for k in _dp if k in _rp and _dp[k] and _rp[k] and _dp[k].lstrip("=~^>< ")!=_rp[k]]
+        if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]}")
+        _ri=(_rv.get("interpreter") or {}); _di=(_pe.get("interpreter") or {})
+        if _di.get("module") and _ri.get("module") and _di["module"]!=_ri["module"] and not _why:
+            _ep2.append(f"interpreter divergence with no `delta_reason`: planned {_di['module']} got {_ri['module']}")
+        emit("ENVRESOLVED", not _ep2, (f"{len(_rp)} package(s) resolved ({len(_rv.get('provided_by_site') or [])} from the site, {len(_rv.get('installed') or [])} installed), interpreter={_ri.get('module') or _ri.get('version')}" + ("; delta explained" if _why else "")) if not _ep2 else "; ".join(_ep2))
+    _impl=[]
+    def _collect(o,path="manifest"):
+        if isinstance(o,dict):
+            if isinstance(o.get("implementation"),dict): _impl.append((path,o["implementation"]))
+            for _ck,_cv in o.items(): _collect(_cv,f"{path}.{_ck}")
+        elif isinstance(o,list):
+            for _ci,_cv in enumerate(o): _collect(_cv,f"{path}[{_ci}]")
+    _collect(d)
+    _sc=[(q,i) for q,i in _impl if str(i.get("method","")).lower()=="self_coded"]
+    if not _impl:
+        warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (cfd-environment)")
+    elif not _sc:
+        emit("ENVSELFCODED", True, f"{len(_impl)} implementation block(s), none self-coded")
+    else:
+        _bsc=[]
+        for q,i in _sc:
+            if not str(i.get("reason","")).strip(): _bsc.append(f"{q}: self_coded with no `reason`")
+            _kat=i.get("known_answer_test") or {}
+            if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
+                _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
+        emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
+    return out
+def _verdict_rows(is_campaign):
+    out = []
+    vdir = os.path.join(_base, "verdicts")
+    if not os.path.isdir(vdir):
+        out.append(("VERDICTS", "WARN", "no verdicts/ directory next to the manifest — pre-spec study, or the analyst/judge have not written their files yet; POST requires verdicts/analyst_verdict.json + judge_verdict.json (§3): subagent-produced, verdict PASS, subject.manifest_sha256 == current manifest"))
+        if is_campaign: out.append(("JUDGECHECKS", "WARN", "no verdicts/judge_verdict.json — checks_run (db_min, stop_rederived) cannot be verified"))
+        return out
+    cur = _sha(sys.argv[1]); probs = []; judge = None; _pwl = []
+    for role in ("analyst", "judge"):
+        p = os.path.join(vdir, "%s_verdict.json" % role)
+        if not os.path.isfile(p): probs.append("%s_verdict.json missing" % role); continue
+        try: v = json.load(open(p))
+        except Exception as e: probs.append("%s_verdict.json not valid JSON: %s" % (role, e)); continue
+        if not isinstance(v, dict): probs.append("%s_verdict.json is not an object" % role); continue
+        if role == "judge": judge = v
+        if v.get("role") != role: probs.append("%s: role=%r" % (role, v.get("role")))
+        pk = v.get("producer_kind")
+        if pk not in ("subagent", "cosolver", "human"): probs.append("%s: producer_kind %r invalid" % (role, pk))
+        elif pk == "cosolver": probs.append("%s: producer_kind=cosolver — the lead wrote its own review (self-certification); the %s sub-agent must produce it" % (role, role))
+        vv = v.get("verdict")
+        if vv not in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE"): probs.append("%s: verdict %r invalid" % (role, vv))
+        elif vv == "PASS_WITH_LIMITATIONS":
+            _pwl.append(role)
+            lims = v.get("limitations")
+            _ids = [str(x.get("id")) for x in lims if isinstance(x, dict)] if isinstance(lims, list) else []
+            if not isinstance(lims, list) or not lims or any((not isinstance(x, dict)) or not all(str(x.get(k, "")).strip() for k in ("id", "limitation", "evidence", "effect_on_claim")) for x in lims):
+                probs.append("%s: PASS_WITH_LIMITATIONS needs limitations[] each with id, limitation, evidence, effect_on_claim" % role)
+            elif len(set(_ids)) != len(_ids):
+                probs.append("%s: limitation ids are not unique %s (the report cites them)" % (role, _ids))
+            elif any(not re.fullmatch(r"[A-Za-z]+[0-9]+", i) for i in _ids):
+                probs.append("%s: limitation ids must look like L1, L2 (letters then digits) so the report can cite them unambiguously: %s" % (role, _ids))
+            elif _posted:
+                _pt = open(_posted, errors="replace").read()
+                _hoff = _lim_heading(_pt)
+                _head = _hoff is not None
+                _after = _pt[_hoff:] if _head else ""
+                _undis = [i for i in _ids if not re.search(r"(?<![A-Za-z0-9.])" + re.escape(i) + r"(?![A-Za-z0-9]|\.\d)", _after)]
+                if not _head: probs.append("%s: the posted text has no Limitations heading (e.g. `## Limitations`, `**Limitations**`, `Limitations:`) — a PASS_WITH_LIMITATIONS posts its limitations, by id, under one" % role)
+                elif _undis: probs.append("%s: limitation(s) %s not under the Limitations heading of the posted text" % (role, _undis))
+        elif vv == "FAIL":
+            bl = v.get("blockers") or []
+            if not bl: probs.append("%s: FAIL with no blockers" % role)
+            elif any((not isinstance(b, dict)) or not str(b.get("fix_owner", "")).strip() for b in bl): probs.append("%s: FAIL blocker(s) lack a fix_owner" % role)
+            else: probs.append("%s verdict is FAIL (%d blocker(s), fix_owner %s) — not postable until REVISE closes them" % (role, len(bl), sorted({str(b.get("fix_owner")) for b in bl})))
+        elif vv == "REVISE": probs.append("%s verdict is REVISE — not postable" % role)
+        sha = (v.get("subject") or {}).get("manifest_sha256")
+        if sha != cur: probs.append("%s: STALE — subject.manifest_sha256 %s != current manifest %s; re-run the %s" % (role, str(sha)[:12], cur[:12], role))
+    if _pwl and not _posted: probs.append("%s verdict(s) are PASS_WITH_LIMITATIONS: run `gate.sh deliverable <manifest> <posted text>` — the limitations must be checked against the text that is posted" % _pwl)
+    out.append(("VERDICTS", "PASS" if not probs else "FAIL",
+                "analyst + judge verdicts present, subagent-produced, %s, fresh (manifest sha %s)%s" % (
+                    (judge or {}).get("verdict", "PASS"), cur[:12],
+                    "; limitations disclosed in the posted text" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" and _posted else
+                    ("; NOT YET CHECKED that the limitations are disclosed: run `gate.sh deliverable <manifest> <posted text>` before posting" if (judge or {}).get("verdict") == "PASS_WITH_LIMITATIONS" else "")) if not probs
+                else "; ".join(probs[:4]) + (" ..." if len(probs) > 4 else "") + " — a verdict in a chat reply, a cosolver-written review, or a verdict on a previous manifest is not a verdict (§3)"))
+    if is_campaign or (judge is not None and os.path.isfile(os.path.join(vdir, "judge_checks.json"))):
+        if judge is None: out.append(("JUDGECHECKS", "WARN", "judge_verdict.json absent/unreadable — checks_run cannot be verified (VERDICTS carries the failure)"))
+        else:
+            cr = judge.get("checks_run") or []; miss = [k for k in ("db_min", "stop_rederived") if k not in cr] if is_campaign else []
+            jprobs = []
+            if miss: jprobs.append("checks_run lacks %s — on a campaign the judge re-derives the DB minimum and the stop decision (#208: both were wrong and nobody recomputed them)" % miss)
+            # §3b: the deterministic runner's file. The judge's FAIL must rest on a FAILed check or a contradicted
+            # claim; PASS over a FAILed check is impossible; stale checks and silent flips are refused.
+            cpath = os.path.join(vdir, "judge_checks.json"); cdoc = None
+            if os.path.isfile(cpath):
+                try: cdoc = json.load(open(cpath))
+                except Exception as e: jprobs.append("judge_checks.json not valid JSON: %s" % e)
+                if cdoc is not None and not isinstance(cdoc, dict): jprobs.append("judge_checks.json is not a JSON object"); cdoc = None
+            if cdoc is not None and isinstance(cdoc, dict):
+                vs = (judge.get("subject") or {}).get("inputs_sha256"); cs = cdoc.get("inputs_sha256")
+                if vs and cs and vs != cs: jprobs.append("stale checks: subject.inputs_sha256 %s != judge_checks %s — re-run campaign_lib.py judge-checks" % (str(vs)[:12], str(cs)[:12]))
+                if not vs: jprobs.append("verdict lacks subject.inputs_sha256 (copy it from judge_checks.json)")
+                failed = [c.get("name") for c in (cdoc.get("checks") or []) if isinstance(c, dict) and c.get("status") == "FAIL"]
+                claims = judge.get("claims"); contradicted = []
+                if claims is None: jprobs.append("verdict lacks claims[] (claim -> evidence file+value -> verified|contradicted|unverifiable)")
+                elif not isinstance(claims, list): jprobs.append("claims must be a list")
+                else:
+                    for i, c in enumerate(claims):
+                        if not isinstance(c, dict) or not str(c.get("claim", "")).strip() or not str(c.get("evidence", "")).strip() or c.get("status") not in ("verified", "contradicted", "unverifiable"):
+                            jprobs.append("claims[%d] needs claim, evidence, status in verified|contradicted|unverifiable" % i)
+                        elif c.get("status") == "contradicted": contradicted.append(c)
+                vv = judge.get("verdict")
+                if vv in ("PASS", "PASS_WITH_LIMITATIONS") and failed: jprobs.append("judge %s over FAILed deterministic check(s) %s — a judge may not pass what the runner failed" % (vv, failed))
+                _ax = judge.get("axes"); _cax = cdoc.get("axes") if isinstance(cdoc.get("axes"), dict) else {}
+                if vv == "REVISE": _ax = None
+                elif _cax and not isinstance(_ax, dict): jprobs.append("verdict lacks axes {integrity, scientific_validity} — the runner reports axes, so the verdict must state both")
+                if isinstance(_ax, dict):
+                    _i, _sv = _ax.get("integrity"), _ax.get("scientific_validity")
+                    if _cax.get("integrity") and _i != _cax.get("integrity"): jprobs.append("axes.integrity %r != the runner's %r (integrity is the runner's to decide)" % (_i, _cax.get("integrity")))
+                    _want = "FAIL" if "FAIL" in (_i, _sv) else _sv
+                    if _sv not in ("PASS", "PASS_WITH_LIMITATIONS", "FAIL") or vv != _want: jprobs.append("verdict %r does not follow the axes (integrity %r, science %r)" % (vv, _i, _sv))
+                if vv == "FAIL" and not failed and not contradicted: jprobs.append("judge FAIL without evidence (no FAILed check, no contradicted claim) — objections need a cited file and value; otherwise they are questions[]")
+                prev = judge.get("previous")
+                if isinstance(prev, dict) and prev.get("inputs_sha256") and vs and prev.get("inputs_sha256") == vs and prev.get("verdict") and prev.get("verdict") != vv and not str(judge.get("change_reason", "")).strip():
+                    jprobs.append("verdict flipped %s -> %s on UNCHANGED inputs without change_reason (same files, same verdict)" % (prev.get("verdict"), vv))
+                detail_ok = "judge checks_run ok; judge_checks.json: %s, floor %s, inputs sha matches; %d claim(s), %d question(s)" % (cdoc.get("summary"), cdoc.get("verdict_floor"), len(claims or []), len(judge.get("questions") or []))
+            else:
+                detail_ok = "judge checks_run includes db_min + stop_rederived (%d checks)" % len(cr)
+            if not jprobs and cdoc is None and not miss:
+                out.append(("JUDGECHECKS", "WARN", detail_ok + " — but no verdicts/judge_checks.json: the deterministic runner (campaign_lib.py judge-checks) was not run; legacy tolerance, new studies must have it"))
+            else:
+                out.append(("JUDGECHECKS", "PASS" if not jprobs else "FAIL", detail_ok if not jprobs else "; ".join(jprobs[:4]) + (" ..." if len(jprobs) > 4 else "")))
+    if is_campaign:
+            # DESIGNREVIEW: the judge reviewed the plan + contract against the issue BEFORE the campaign spent (§2.1
+            # DESIGN_REVIEWED); it counts on the CURRENT contract only. Absent -> WARN (studies before the review existed).
+            _drp = os.path.join(vdir, "design_review.json"); _cp = os.path.join(_base, "contracts", "design.contract.json")
+            if not os.path.isfile(_drp):
+                out.append(("DESIGNREVIEW", "WARN", "no verdicts/design_review.json — the campaign design was never reviewed against the issue before it ran"))
+            else:
+                try: _dr = json.load(open(_drp))
+                except Exception as e: _dr = None; out.append(("DESIGNREVIEW", "FAIL", "design_review.json not valid JSON: %s" % e))
+                if _dr is not None and not isinstance(_dr, dict): out.append(("DESIGNREVIEW", "FAIL", "design_review.json is not a JSON object"))
+                if isinstance(_dr, dict):
+                    _dp = []
+                    if _dr.get("stage") != "design": _dp.append("stage %r != 'design'" % _dr.get("stage"))
+                    if _dr.get("producer_kind") not in ("subagent", "human"): _dp.append("producer_kind %r — the judge sub-agent (or a human) writes the design review, never the lead" % _dr.get("producer_kind"))
+                    if _dr.get("verdict") == "REVISE": _dp.append("REVISE with %d finding(s) never closed by a re-review" % (len(_dr["findings"]) if isinstance(_dr.get("findings"), list) else 0))
+                    elif _dr.get("verdict") != "PASS": _dp.append("verdict %r" % _dr.get("verdict"))
+                    if not os.path.isfile(_cp):
+                        if _dp: out.append(("DESIGNREVIEW", "FAIL", "; ".join(_dp)))
+                        else: out.append(("DESIGNREVIEW", "WARN", "a design review exists but there is no contracts/design.contract.json to tie it to — not checked"))
+                    else:
+                        if (_dr.get("subject") or {}).get("contract_sha256") != _sha(_cp): _dp.append("stale or untied: subject.contract_sha256 is not the contract the campaign ran")
+                        out.append(("DESIGNREVIEW", "PASS" if not _dp else "FAIL", "design reviewed against the issue on the current contract" if not _dp else "; ".join(_dp)))
+    return out
+# A CAMPAIGN deliverable (plan mode E) is not a per-model comparison: there is no set of named
+# turbulence models, there is a best PARAMETER SET chosen over generations. Judging it by the
+# per-model rows would FAIL every campaign and make it unpostable, so route it to its own rows
+# and defer the campaign's own provenance to `gate.sh campaigncheck`.
+# An empty dict is falsy, so a chained `or` silently dropped the mode-E case and sent it
+# down the per-model path ("no populated models" instead of "no campaign_result.best").
+_is_campaign = ("campaign_result" in m) or ((m.get("plan") or {}).get("mode") == "E")
+_cr = (m.get("campaign_result") or {}) if _is_campaign else None
+if _cr is not None:
+    _best = (_cr or {}).get("best") or {}
+    rows.append(("CAMPBEST", "PASS" if (_best.get("parameters") and _best.get("objective") is not None)
+                 else "FAIL",
+                 f"best parameter set recorded: {_best.get('parameters')} objective={_best.get('objective')}"
+                 if (_best.get("parameters") and _best.get("objective") is not None)
+                 else "campaign deliverable has no campaign_result.best{parameters,objective} — the claim of a "
+                      "campaign IS the chosen parameter set and its score; without both there is nothing to judge"))
+    _gens = (_cr or {}).get("generations") or []
+    rows.append(("CAMPHIST", "PASS" if _gens else "FAIL",
+                 f"{len(_gens)} generation(s) of history" if _gens
+                 else "no generation history — a single reported number cannot be distinguished from a lucky draw"))
+    rows.append(("CAMPGATE", "WARN",
+                 "run `gate.sh campaigncheck <manifest>` for the campaign's own provenance (anchor RUN, "
+                 "failure_rate per generation, results DB, test evaluated once) — this gate does not repeat it"))
+    _plot = ((m.get("deliverable") or {}).get("plot")) or (_cr or {}).get("plot")
+    rows.append(("PLOT", "PASS" if _plot else "FAIL",
+                 f"plot recorded: {_plot}" if _plot
+                 else "no plot recorded — a campaign needs its objective history/landscape shown, not only a number"))
+    rows += _verdict_rows(True) + _provenance_rows(m)
+    for r in rows:
+        print("%s\t%s\t%s" % r)
+    sys.exit(0)
+models = m.get("models", {}) or {}
+present = {k: v for k, v in models.items() if v and (v.get("case_dir") or v.get("cf_csv") or v.get("job_id"))}
+if not present:
+    rows.append(("MODELS", "FAIL", "manifest has no populated models"))
+for k, v in present.items():
+    q = v.get("gate_qoicheck"); c = v.get("gate_converged")
+    cd = v.get("case_dir")
+    vj = os.path.join(cd, "verdict.json") if cd else None
+    vj_ok = bool(vj and os.path.isfile(vj))
+    if q != "PASS":
+        rows.append(("MODEL:%s" % k, "FAIL", "qoicheck=%s converged=%s" % (q, c)))
+    elif cd and not vj_ok:
+        # #83 closure: don't trust a self-written PASS token — require the on-disk verdict.json that
+        # gate.sh case writes, i.e. proof a gate actually ran on this case, not just a claim in JSON.
+        rows.append(("MODEL:%s" % k, "FAIL", "gate_qoicheck=PASS is CLAIMED but %s/verdict.json is NOT on disk — no on-disk proof gate.sh actually ran on this case (the #83 'claimed but never run' pattern). Run gate.sh case/converged/qoicheck in the case dir so verdict.json exists." % cd))
+    else:
+        note = "qoicheck=%s converged=%s%s" % (q, c, " (verdict.json on disk)" if vj_ok else " (no case_dir in manifest — token unverifiable on disk)")
+        rows.append(("MODEL:%s" % k, "PASS", note))
+    # PROVENANCE (the un-bypassable "numbers trace to a file" rule): the QoI must point at a real source file
+    src = v.get("cf_csv") or v.get("source_file") or v.get("qoi_csv")
+    rows.append(("PROV:%s" % k, "PASS" if src else "FAIL",
+                 ("QoI source recorded: %s" % src) if src else
+                 "no cf_csv/source_file — the reported numbers do NOT trace to a file; record the extracted-QoI CSV path so they are auditable, not asserted"))
+    # SETUP AUDITABILITY (the #173 k-e gap: wall treatment was unverifiable): record RAS model + wall treatment
+    ras = v.get("ras_model"); wf = v.get("wall_functions") or v.get("wall_treatment")
+    rows.append(("SETUP:%s" % k, "PASS" if (ras and wf) else "WARN",
+                 ("ras_model=%s wall=%s" % (ras, wf)) if (ras and wf) else
+                 "ras_model/wall_functions not recorded — near-wall setup not auditable (a wall-treatment mismatch like #173 k-e would be undetectable). This is a MISSING-detail WARN, NOT a block: record them if easy (case constant/momentumTransport + 0/nut); a reviewer can also request them by comment. Correctness of what IS reported matters more than completeness of every field."))
+ref = m.get("reference", {}) or {}
+rq = ref.get("gate_qoicheck"); note = ref.get("note", "")
+if rq == "PASS":
+    rows.append(("REFERENCE", "PASS", "present, qoicheck PASS (%s)" % ref.get("source", "")[:60]))
+elif note:
+    rows.append(("REFERENCE", "WARN", "gap recorded honestly: %s" % note[:80]))
+else:
+    rows.append(("REFERENCE", "FAIL", "no reference qoicheck-PASS and no honest gap note — a compare-vs-reference deliverable needs the reference (or a recorded gap)"))
+# REF_RE — the reference Re MUST match the run Re (the #87 cross-Re-comparison bug)
+ref_blob = " ".join(str(ref.get(kk, "")) for kk in ("source", "note", "Re", "Re_mismatch", "Re_mismatch_note"))
+run_m = re.search(r'[Rr]e[_ ]?(\d{3,6})', m.get("study", ""))
+ref_m = re.search(r'[Rr]e[=_ ,]?\s*(\d[\d,]{2,6})', ref_blob)
+if re.search(r'mismatch|not\s+re[=: ]?\d|different\s+re', ref_blob, re.I):
+    rows.append(("REF_RE", "FAIL", "reference records a Re MISMATCH — a cross-Re comparison is invalid; derive the same-Re reference (#87): %s" % ref_blob[:80]))
+elif run_m and ref_m and run_m.group(1) != ref_m.group(1).replace(",", ""):
+    rows.append(("REF_RE", "FAIL", "reference Re (%s) != run Re (%s) — cross-Re comparison invalid; derive the same-Re reference (#87)" % (ref_m.group(1).replace(",", ""), run_m.group(1))))
+elif run_m and ref_m:
+    rows.append(("REF_RE", "PASS", "reference Re matches run Re (%s)" % run_m.group(1)))
+d = m.get("deliverable", {}) or {}
+plot = d.get("plot", "") or ""
+if plot and os.path.isfile(plot) and os.path.getsize(plot) > 20000:
+    rows.append(("PLOT", "PASS", "exists (%d bytes): %s" % (os.path.getsize(plot), plot)))
+elif plot and os.path.isfile(plot):
+    rows.append(("PLOT", "WARN", "exists but <20KB (maybe an empty render): %s" % plot))
+elif plot:
+    rows.append(("PLOT", "WARN", "path recorded but not on this node (may be local to the analyst): %s" % plot))
+else:
+    rows.append(("PLOT", "FAIL", "no deliverable.plot recorded"))
+# QoI deliverable maps (generalized: reattachment, separation, cf_peak, cl, cd, ...) — a compare study carries its key QoIs
+def _isref(kk):
+    k = re.sub(r'[\s\-_]', '', str(kk).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
+    return k in ('dns', 'reference', 'les', 'dnsles', 'ref', 'cfl3d', 'cfl3dsa', 'exp', 'experiment', 'experimental') or 'cfl3d' in k or 'dns' in k
+nqoi = 0
+for qk, qv in d.items():
+    if not isinstance(qv, dict) or qk.endswith("_pct") or "metric" in qk.lower(): continue
+    vv = {kk: x for kk, x in qv.items() if isinstance(x, (int, float))}
+    if any(not _isref(kk) for kk in vv):   # >=1 non-reference model value = a real model->value QoI map (ANY model name, de-hardcoded)
+        rows.append(("QOI:%s" % qk, "PASS", "present for %d model(s): %s" % (len(vv), vv))); nqoi += 1
+if nqoi == 0:
+    rows.append(("QOI", "WARN", "no model->value QoI map in deliverable (reattachment/separation/cf_peak/...) — a compare-vs-reference study should carry its key QoIs so render/reportcheck can verify them"))
+# RUN PROVENANCE (PR-minimal): record what THIS run produced so a stale/mismatched PR link is contradicted by the record
+prov = m.get("provenance", {}) or m.get("run", {}) or {}
+if prov.get("branch"):
+    rows.append(("RUNPROV", "PASS", "run branch recorded: %s%s" % (prov.get("branch"), (" @ %s" % prov.get("commit")) if prov.get("commit") else "")))
+else:
+    rows.append(("RUNPROV", "WARN", "no provenance.branch — record this run's branch + deliverable_files so the judge can flag a stale/mismatched PR link (PR-minimal; PR posting itself stays with the cosolver/core)"))
+rows += _verdict_rows(False) + _provenance_rows(m)
+for n, s, dd in rows:
+    print("%s\t%s\t%s" % (n, s, dd))
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<<"$out"
+  # AUTO-CHAIN the prose-vs-manifest check: with the posted text, a mismatch/self-contradiction FAILs the
+  # deliverable here — the un-bypassable "no result posts unless the write-up's numbers trace to the manifest".
+  if [ -n "$T" ] && [ -f "$T" ]; then
+    echo "  --- auto-chaining reportcheck (posted text vs manifest) ---"
+    check_reportcheck "$T" "$M"
+  else
+    row REPORTCHK WARN "no posted-text arg — run 'gate.sh deliverable <manifest> <posted_text>' before posting so every number in the write-up is verified against the manifest (else a number can be re-typed/confabulated in the prose). The cfd_judge re-runs this independently."
+  fi
+  # verdict.json next to the manifest so the cosolver can re-read the exact result
+  local VD; VD="$(dirname "$M")/deliverable_verdict.json"
+  { printf '{"manifest":"%s","pass":%d,"fail":%d,"rows":[' "$M" "$pass" "$fail"
+    local first=1; for r in "${ROWS[@]}"; do IFS='|' read -r n s d <<<"$r"
+      [ $first -eq 1 ] || printf ','; first=0
+      printf '{"check":"%s","status":"%s","detail":"%s"}' "$n" "$s" "$(echo "$d"|sed 's/"/\\"/g')"; done
+    printf ']}\n'; } > "$VD" 2>/dev/null && echo "  (wrote $VD)"
+}
+
+check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the durable manifest.
+  # Enforces MECHANICALLY what the analyst/judge prompts only ASK for in prose (single-source-of-truth):
+  # every reattachment number in the write-up MUST equal the manifest's deliverable.reattachment AND
+  # MUST NOT appear with two different values. This is the net for the #100/#107 failure — a Results
+  # Summary table saying 7.744/5.964 while a Key-Findings list says 3.405/3.422 (numbers confabulated
+  # into prose instead of quoted from the manifest). Run it on the EXACT text about to be posted.
+  #   gate.sh reportcheck <deliverable_text_file> <manifest.json>
+  local T="$1" M="$2"
+  echo "### gate.sh reportcheck: text=$T  manifest=$M"
+  [ -f "$T" ] || { echo "  REPORTCHK FAIL: deliverable text not found: $T"; fail=$((fail+1)); return 9; }
+  [ -f "$M" ] || { echo "  REPORTCHK FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
+  command -v python3 >/dev/null 2>&1 || { row REPORTCHK WARN "no python3 — cannot scan the write-up; verify every number-vs-manifest by hand"; return 0; }
+  local out
+  out=$(py - "$T" "$M" <<'PY'
+import json, sys, re, os
+txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+try:
+    m = json.load(open(sys.argv[2]))
+except Exception as e:
+    print("REPORTCHK\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
+
+def family(key):
+    k = re.sub(r'[\s\-_]', '', str(key).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
+    if k.startswith('base'): k = k[4:]
+    if k in ('dns', 'reference', 'les', 'dnsles', 'ref', 'cfl3d', 'cfl3dsa', 'exp', 'experiment', 'experimental'): return 'ref'
+    if k in ('sa', 'spalartallmaras', 'spalart', 'spalartalmaras'): return 'sa'
+    if 'kepsilon' in k or k == 'ke': return 'kepsilon'
+    if 'komega' in k or k in ('kw', 'ko', 'sst'): return 'komega'
+    return k
+
+# --- ground truth: EVERY deliverable QoI that maps model->number (reattachment, separation, cf_peak, cl, cd, ...) ---
+deliv = m.get("deliverable", {}) or {}
+models = m.get("models", {}) or {}
+# model families this run declares (models block + deliverable QoI maps), excluding the reference — DE-HARDCODED
+# from SA/kε/kω so a novel set (LES, RSM, two k-ε variants, a mesh/AoA sweep) is also cross-checked, not dropped.
+raw_by_fam = {}
+for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]:
+    f = family(kk)
+    if f != 'ref': raw_by_fam.setdefault(f, set()).add(str(kk))
+MODEL_KEYS = set(raw_by_fam)
+_BUILTIN_ALIAS = {
+    'sa':       re.compile(r'spalart[\s\-]?all?maras|(?<![a-z])s[\s\-]?a(?![a-z])', re.I),
+    'kepsilon': re.compile(r'k[\s\-]?epsilon|k[\s\-]?ε|k[\s\-]?e(?![a-z])', re.I),
+    'komega':   re.compile(r'k[\s\-]?omega|k[\s\-]?ω|k[\s\-]?w(?![a-z])|(?<![a-z])sst(?![a-z])', re.I),
+}
+def _alias(f, rawkeys):
+    if f in _BUILTIN_ALIAS: return _BUILTIN_ALIAS[f]
+    parts = {re.escape(w) for rk in rawkeys for w in re.split(r'[\s\-_]+', rk) if len(w) >= 3}
+    return re.compile('|'.join(sorted(parts, key=len, reverse=True)) or re.escape(f), re.I)
+ALIAS = {f: _alias(f, raw_by_fam[f]) for f in raw_by_fam} or dict(_BUILTIN_ALIAS)
+CUEWORDS = {'reattachment': r'reattach|x_?r|x\s*/\s*h', 'separation': r'separat|x_?s(ep)?',
+            'cf_peak': r'c_?f\s*peak|peak\s*c_?f|skin[\s\-]?friction', 'cl': r'(?<![a-z])c_?l(?![a-z])|lift',
+            'cd': r'(?<![a-z])c_?d(?![a-z])|drag'}
+def cue_for(qk):
+    if qk in CUEWORDS: return re.compile(CUEWORDS[qk], re.I)
+    ws = [re.escape(w) for w in re.split(r'[\s\-_]+', qk) if len(w) >= 3]
+    return re.compile('|'.join(ws) or re.escape(qk), re.I)
+def close(a, b): return abs(a - b) <= max(1e-6, 0.02 * max(abs(a), abs(b)))
+LABEL = {'sa': 'SpalartAllmaras', 'kepsilon': 'k-epsilon', 'komega': 'k-omega'}
+lines = txt.splitlines()
+# a REFERENCE row (CFL3D/DNS/experiment) — its number belongs to the reference, never a model (so "CFL3D SA | 1.267" is NOT read as OpenFOAM-SA)
+REFCUE = re.compile(r'cfl3d|(?<![a-z])dns(?![a-z])|reference|experiment(?:al)?|(?<![a-z])les(?![a-z])|(?<![a-z])exp(?![a-z])', re.I)
+qoi_cues = {qk: cue_for(qk) for qk, qv in deliv.items()
+            if isinstance(qv, dict) and not qk.endswith('_pct') and 'metric' not in qk.lower()}
+rows = []
+any_qoi = False
+for qk, qv in deliv.items():
+    if not isinstance(qv, dict) or qk.endswith('_pct') or 'metric' in qk.lower(): continue
+    truth = {family(kk): float(vv) for kk, vv in qv.items() if isinstance(vv, (int, float))}
+    truth = {k: v for k, v in truth.items() if k in MODEL_KEYS}
+    if not truth: continue
+    any_qoi = True
+    tvals = [v for v in truth.values() if v != 0] or [1.0]
+    CUE = qoi_cues.get(qk) or cue_for(qk)
+    others = [c for k2, c in qoi_cues.items() if k2 != qk]
+    inregion = [False] * len(lines)
+    for i, ln in enumerate(lines):
+        if not CUE.search(ln): continue
+        inregion[i] = True
+        for j in range(i + 1, min(len(lines), i + 9)):
+            if not lines[j].strip(): break                      # stop the region at a blank line
+            if any(c.search(lines[j]) for c in others): break   # ...or at another QoI's header (no cross-QoI bleed)
+            inregion[j] = True
+    def grab(seg, tvals=tvals):
+        seg = re.sub(r'-?\d+(?:\.\d+)?[eE][+-]?\d+', ' ', seg)      # strip sci-notation (RMSE 6.9e-3)
+        seg = re.sub(r'-?\d+(?:\.\d+)?\s*%', ' ', seg)              # strip percentages
+        seg = re.sub(r'-?\d+(?:\.\d+)?\s*[×xX](?!\s*/)', ' ', seg)  # strip N× multipliers, NOT x/h
+        for mo in re.finditer(r'-?\d+(?:\.\d+)?', seg):
+            raw = mo.group(0)
+            try: v = float(raw)
+            except ValueError: continue
+            if v == 0: continue
+            if '.' not in raw and abs(v) >= 1000: continue          # bare big int (id/year/Re)
+            if any(0.1 <= abs(v) / abs(t) <= 10 for t in tvals):    # same order of magnitude as a truth value -> it's THIS QoI
+                return v
+        return None
+    claims = {}
+    for i, ln in enumerate(lines):
+        if not inregion[i]: continue
+        if REFCUE.search(ln): continue                          # a reference row: its number is the reference's, not a model's
+        hits = sorted((mo.start(), mo.end(), f) for f, rgx in ALIAS.items() for mo in rgx.finditer(ln))
+        for idx, (st, en, f) in enumerate(hits):
+            stop = hits[idx + 1][0] if idx + 1 < len(hits) else len(ln)
+            v = grab(ln[en:stop])
+            if v is not None: claims.setdefault(f, []).append(v)
+    for f, vals in claims.items():
+        lab = LABEL.get(f, f)
+        distinct = []
+        for v in vals:
+            if not any(close(v, dd) for dd in distinct): distinct.append(v)
+        if len(distinct) > 1:
+            rows.append(("SELFCONTRA:%s:%s" % (qk, lab), "FAIL",
+                "write-up gives %s %s as %s in different places -- self-contradiction (#100/#107 net); quote it ONCE from the manifest" %
+                (lab, qk, " vs ".join("%.4g" % dd for dd in distinct))))
+        elif f in truth:
+            if close(distinct[0], truth[f]):
+                rows.append(("MATCH:%s:%s" % (qk, lab), "PASS", "%s %s %.4g == manifest %.4g" % (lab, qk, distinct[0], truth[f])))
+            else:
+                rows.append(("MISMATCH:%s:%s" % (qk, lab), "FAIL",
+                    "write-up %s %s %.4g but manifest holds %.4g -- number re-typed/confabulated, not quoted from the manifest" %
+                    (lab, qk, distinct[0], truth[f])))
+if not any_qoi:
+    rows.append(("REPORTCHK", "WARN", "manifest deliverable has no model->value QoI map to cross-check the write-up against"))
+
+# --- time-consistency: write-up wall-time claims vs manifest wall_time_s (the #117 "9h 36m" units net) ---
+models = m.get("models", {}) or {}
+truth_secs = [float(mm["wall_time_s"]) for k, mm in (models.items() if isinstance(models, dict) else [])
+              if isinstance(mm, dict) and isinstance(mm.get("wall_time_s"), (int, float))]
+TIMECUE = re.compile(r'wall\s*[- ]?time|elapsed|runtime|wall\s*clock', re.I)
+def to_secs(h, mi, se): return h * 3600 + mi * 60 + se
+# a TIMECUE line marks itself + the next 10 lines (covers a table body under a "Wall time"/"Elapsed" header)
+time_region = [False] * len(lines)
+for i, ln in enumerate(lines):
+    if TIMECUE.search(ln):
+        for j in range(i, min(len(lines), i + 11)): time_region[j] = True
+claim_secs = []
+for i, ln in enumerate(lines):
+    if not time_region[i]:
+        continue
+    for mo in re.finditer(r'(\d+)\s*h\s*(\d+)\s*m(?:\s*(\d+)\s*s)?', ln, re.I):        # 9h 36m [12s]
+        claim_secs.append((to_secs(int(mo.group(1)), int(mo.group(2)), int(mo.group(3) or 0)), mo.group(0)))
+    for mo in re.finditer(r'(?<![:\dh])(\d+)\s*m\s*(\d+)\s*s', ln, re.I):              # 9m 36s
+        claim_secs.append((to_secs(0, int(mo.group(1)), int(mo.group(2))), mo.group(0)))
+    for mo in re.finditer(r'(?<!\d)(\d{1,2}):(\d{2}):(\d{2})(?!\d)', ln):              # HH:MM:SS
+        claim_secs.append((to_secs(int(mo.group(1)), int(mo.group(2)), int(mo.group(3))), mo.group(0)))
+if claim_secs and not truth_secs:
+    rows.append(("TIMECHK", "WARN", "write-up states wall-time(s) %s but manifest has no models.*.wall_time_s to "
+                 "verify — store sacct Elapsed as wall_time_s so render/reportcheck can check" % ", ".join(s for _, s in claim_secs)))
+elif claim_secs and truth_secs:
+    def tclose(a, b): return abs(a - b) <= max(60.0, 0.15 * max(a, b))   # 15% or 1-min tolerance
+    for secs, s in claim_secs:
+        if not any(tclose(secs, t) for t in truth_secs):
+            near = min(truth_secs, key=lambda t: abs(t - secs))
+            rows.append(("TIMECONFAB", "FAIL", "write-up wall-time '%s' (=%ds) matches NO manifest wall_time_s "
+                         "(nearest %ds) -- a units/format confabulation (the #117 '9h 36m' vs 9m36s slip); render "
+                         "the Execution Summary from wall_time_s, do not hand-type it" % (s, int(secs), int(near))))
+
+
+# --- IDENTCLAIM (STUDY_RECORD_SPEC §8): the prose may not claim MORE jointly-identifiable parameters than the
+#     identifiability verdict modelled. Reads identifiability_verdict.json NEXT TO THE MANIFEST; absent => not asked.
+_ivp = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "identifiability_verdict.json")
+if os.path.isfile(_ivp):
+    try: _iv = json.load(open(_ivp))
+    except Exception as e: _iv = None; rows.append(("IDENTCLAIM", "FAIL", "identifiability_verdict.json not valid JSON: %s" % e))
+    if _iv is not None:
+        _mod = (_iv.get("joint_identifiability") or {}).get("active_vars_modelled")
+        if not isinstance(_mod, list):
+            rows.append(("IDENTCLAIM", "WARN", "identifiability_verdict.json has no joint_identifiability.active_vars_modelled list — the prose claim cannot be checked"))
+        else:
+            _nm = len(_mod)
+            _W = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+            _NUM = r"(\d+|" + "|".join(_W) + ")"
+            def _n(sx):
+                sx = sx.lower(); return int(sx) if sx.isdigit() else _W.get(sx)
+            _claims = []
+            # same-line only ([ \t]) and alphabetic filler words: a claim never spans a blank line, and a stray
+            # "Re_b=5600" two lines above a "5 of 7 ..." sentence must not become "5600 jointly identifiable"
+            _SP = r"[ \t]+"; _WD = r"(?:[A-Za-z][\w\-]*[ \t]+)"
+            for mo in re.finditer(r"\ball" + _SP + _NUM + _SP + _WD + r"{0,6}?jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
+            for mo in re.finditer(r"(?<![\w.=])" + _NUM + _SP + r"(?:of|out of)" + _SP + _NUM + _SP + _WD + r"{0,4}?jointly", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
+            for mo in re.finditer(r"(?<![\w.=])(?<!of[ \t])" + _NUM + _SP + _WD + r"{0,4}?(?:are|were|remain|proved|found|is)" + _SP + r"jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))   # not the M of "N of M"
+            _over = [(n, sx) for n, sx in _claims if n is not None and n > _nm]
+            if _over: rows.append(("IDENTCLAIM", "FAIL", "write-up claims %d jointly identifiable parameter(s) (%r) but identifiability_verdict.json modelled %d (%s) — the claim exceeds what the joint analysis covered; quote the verdict, do not round it up" % (_over[0][0], _over[0][1].strip()[:60], _nm, ", ".join(map(str, _mod))[:60])))
+            elif _claims: rows.append(("IDENTCLAIM", "PASS", "joint-identifiability claim(s) %s within the %d modelled (%s)" % (sorted({n for n, _ in _claims if n is not None}), _nm, ", ".join(map(str, _mod))[:50])))
+            else: rows.append(("IDENTCLAIM", "PASS", "no 'all N ... jointly identifiable' / 'N of M jointly' claim in the write-up; verdict modelled %d" % _nm))
+for n, s, d in rows: print("%s\t%s\t%s" % (n, s, d))
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<<"$out"
+  local VD; VD="$(dirname "$M")/reportcheck_verdict.json"
+  { printf '{"text":"%s","manifest":"%s","pass":%d,"fail":%d,"rows":[' "$T" "$M" "$pass" "$fail"
+    local first=1; for r in "${ROWS[@]}"; do IFS='|' read -r n s d <<<"$r"
+      [ $first -eq 1 ] || printf ','; first=0
+      printf '{"check":"%s","status":"%s","detail":"%s"}' "$n" "$s" "$(echo "$d"|sed 's/"/\\"/g')"; done
+    printf ']}\n'; } > "$VD" 2>/dev/null && echo "  (wrote $VD)"
+}
+
+check_render() { # Phase 2: RENDER the canonical numeric deliverable sections FROM the manifest.
+  # Every results number is LOOKED UP from the manifest, never hand-typed → the results tables cannot be
+  # confabulated or self-contradict (the #100/#107 defect). The cosolver runs this to PRODUCE the tables,
+  # writes its prose interpretation AROUND them, then runs `gate.sh reportcheck` before posting.
+  #   gate.sh render <manifest.json>
+  local M="$1"
+  [ -f "$M" ] || { echo "RENDER FAIL: manifest not found: $M" >&2; return 9; }
+  command -v python3 >/dev/null 2>&1 || { echo "RENDER FAIL: no python3 to render" >&2; return 9; }
+  py - "$M" <<'PY'
+import json, sys, re
+m = json.load(open(sys.argv[1]))
+def isnum(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
+def fam(k):
+    k = re.sub(r'[\s\-_]', '', str(k).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
+    if k in ('dns', 'reference', 'les', 'dnsles', 'ref', 'cfl3d', 'cfl3dsa', 'exp', 'experiment', 'experimental'): return 'ref'
+    if k in ('sa', 'spalartallmaras', 'spalart', 'spalartalmaras'): return 'sa'
+    if 'kepsilon' in k: return 'kepsilon'
+    if 'komega' in k or k == 'sst' or 'kwsst' in k: return 'komega'
+    return k
+LAB = {"ref": "Reference", "sa": "Spalart-Allmaras", "kepsilon": "k-epsilon", "komega": "k-omega SST"}
+def lab(k): return LAB.get(k) or (str(k).replace('_', ' ').replace('-', ' ').strip().title() or k)
+deliv = m.get("deliverable", {}) or {}
+models = m.get("models", {}) or {}
+refblk = m.get("reference", {}) or {}
+# MODORD is DERIVED from the manifest — 'ref' first, then whatever model families this run actually declares
+# (models block + any deliverable QoI map), de-duped in declaration order. NOT a hardcoded SA/kε/kω list, so an
+# LES {wale,smagorinsky}, an RSM {lrr,ssg}, two k-ε variants, or a 4-model / mesh-sweep study all render.
+_seen = []
+for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]:
+    f = fam(kk)
+    if f != 'ref' and f not in _seen: _seen.append(f)
+MODORD = ['ref'] + _seen
+out = []
+
+# --- QoI COMPARISON: every deliverable key that maps model->number (reattachment, separation, cf_peak, cl, ...) ---
+for qk, v in deliv.items():
+    if not isinstance(v, dict) or qk.endswith('_pct') or 'metric' in qk.lower(): continue
+    vals = {fam(kk): vv for kk, vv in v.items() if isnum(vv)}
+    if not any(f != 'ref' for f in vals): continue     # a real model->value QoI map (>=1 non-ref model, any name)
+    refv = vals.get('ref')
+    if refv is None:
+        rr = refblk.get(qk + '_x') or refblk.get(qk)
+        if isnum(rr): refv = float(rr); vals['ref'] = refv
+    title = qk.replace('_', ' ').strip().title()
+    out += ["\n### %s — rendered from the run manifest (single source of truth)\n" % title,
+            "| Model | %s | Δ vs reference |" % title, "|---|---|---|"]
+    devs = []
+    for k in MODORD:
+        if k not in vals: continue
+        val = vals[k]
+        if k == 'ref' or refv is None or refv == 0:
+            err = "—"
+        else:
+            p = (val - refv) / abs(refv) * 100.0; err = "%+.1f%%" % p; devs.append((abs(p), k, p))
+        out.append("| %s | %.4g | %s |" % (lab(k), val, err))
+    if devs:
+        devs.sort(reverse=True); _, mk, mp = devs[0]
+        out.append("\n> Largest deviation from reference: **%s %+.1f%%**. Whether that is expected for the model or a setup issue is for the reviewer to judge." % (LAB.get(mk, mk), mp))
+
+# --- SETUP (auditable): RAS model + wall treatment per model, so the near-wall setup is verifiable from the deliverable ---
+srows = []
+for k in MODORD:
+    if k == 'ref': continue
+    mm = models.get(k) or models.get(fam(k)) or {}
+    if not mm: continue
+    ras = mm.get('ras_model') or "— **(NOT in manifest — record models.%s.ras_model)**" % k
+    wf = mm.get('wall_functions') or mm.get('wall_treatment') or "— **(NOT in manifest — record wall_functions)**"
+    if isinstance(wf, dict): wf = ", ".join("%s=%s" % (a, b) for a, b in wf.items())
+    srows.append("| %s | %s | %s |" % (lab(k), ras, wf))
+if srows:
+    out += ["\n### Turbulence setup — auditable from the manifest\n",
+            "| Model | RAS model | Wall treatment |", "|---|---|---|"] + srows
+
+# --- CONVERGENCE (measured QoI drift) ---
+crows = []
+for k in MODORD:
+    if k == 'ref': continue
+    mm = models.get(k) or models.get(fam(k)) or {}
+    if not mm: continue
+    d = mm.get("qoi_drift_pct"); gc = mm.get("gate_converged") or mm.get("converged")
+    ds = ("%.3f%%" % d) if isnum(d) else str(d)
+    crows.append("| %s | %s | %s |" % (lab(k), ds, str(gc)))
+if crows:
+    out += ["\n### Convergence — measured QoI drift (from the manifest)\n",
+            "| Model | QoI drift | Converged gate |", "|---|---|---|"] + crows
+
+# --- EXECUTION (wall-time rendered from wall_time_s so a "9h 36m" units confabulation is impossible) ---
+def fmt_hms(s):
+    s = int(round(s)); h, r = divmod(s, 3600); mi, se = divmod(r, 60)
+    return ("%dh %02dm %02ds" % (h, mi, se)) if h else (("%dm %02ds" % (mi, se)) if mi else "%ds" % se)
+erows = []
+for k in MODORD:
+    if k == 'ref': continue
+    mm = models.get(k) or models.get(fam(k)) or {}
+    if not mm: continue
+    jid = mm.get("job_id"); it = mm.get("iterations") or mm.get("endTime"); wt = mm.get("wall_time_s")
+    erows.append("| %s | %s | %s | %s |" % (lab(k), jid if jid else "—",
+                 it if it else "—", fmt_hms(wt) if isnum(wt) else "— (no wall_time_s)"))
+if erows:
+    out += ["\n### Execution Summary — rendered from the manifest (wall time from `wall_time_s`, never hand-typed)\n",
+            "| Model | Job ID | Iterations | Wall time |", "|---|---|---|---|"] + erows
+
+if refblk.get("source"):
+    rq = refblk.get("gate_qoicheck", "")
+    out.append("\n**Reference:** %s%s" % (refblk["source"], (" — `gate.sh qoicheck` %s" % rq) if rq else ""))
+
+# --- RUN PROVENANCE (PR-minimal): what THIS run produced, so a stale-PR link is contradicted by the record ---
+prov = m.get("provenance", {}) or m.get("run", {}) or {}
+if prov:
+    br = prov.get("branch"); co = prov.get("commit"); df = prov.get("deliverable_files")
+    out.append("\n**Run provenance:** branch `%s`%s%s" % (br or "?", (" @ `%s`" % co) if co else "",
+               (" — %d deliverable file(s)" % len(df)) if isinstance(df, list) else ""))
+
+out.append("\n*Every number above is rendered directly from `%s` (the single source of truth) — do NOT re-type them elsewhere. "
+           "Run `gate.sh reportcheck <post_text> %s` before posting.*" % (sys.argv[1], sys.argv[1]))
+print("\n".join(out))
+PY
+}
+
+check_magnitude() { # RELATIVE magnitude sanity across a comparison series — NEVER an absolute threshold.
+  # Sibling-outlier (one MODEL >> its siblings) = mis-extraction FAIL (the SA-40x net, worker-facing);
+  # reference-relative (reference peak far from the models' median) = WARN that any RMSE/whole-curve
+  # ranking is magnitude-dominated -> rank by shape/reattachment (analyst/judge-facing, the #117 lesson).
+  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
+  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
+  if [ -z "$libp" ] || [ ! -f "$libp" ]; then row MAGNITUDE WARN "postprocess_lib.py not found — cannot run relative magnitude check"; return 0; fi
+  if [ "$#" -lt 2 ]; then row MAGNITUDE WARN "need >=2 series CSVs (models [+ reference]) to compare"; return 0; fi
+  local out verdict; out="$(python3 "$libp" magnitude "$@" 2>&1)"; verdict="$(printf '%s\n' "$out" | head -1 | awk '{print $1}')"
+  case "$verdict" in
+    SIBLING_OUTLIER)         row MAGNITUDE FAIL "$out" ;;
+    REF_MAGNITUDE_DOMINATED) row MAGNITUDE WARN "$out" ;;
+    NORM_SCALE_SUSPECT)      row MAGNITUDE WARN "$out" ;;   # curve tracks ref SHAPE at a ~constant offset -> verify U_ref/normalization before trusting magnitude/RMSE
+    OK)                      row MAGNITUDE PASS "relative magnitudes consistent (no sibling outlier; reference peak comparable to the models)" ;;
+    *)                       row MAGNITUDE WARN "magnitude check inconclusive: $out" ;;
+  esac
+  return 0
+}
+
+check_meshindep() { # SPATIAL V&V: is the QoI independent of mesh RESOLUTION? args: <tol%> <coarse> <medium> [<fine>]
+  # Mesh-independent iff the relative change between the two FINEST meshes is below tol AND (with >=3 meshes)
+  # the change is SHRINKING with refinement. A drifting QoI is mesh-DEPENDENT -> report provisional, refine.
+  # tol = min(2, the improvement to be claimed / 10); run it once per tracked quantity (the optimized one included).
+  local tol="${1:-2}"; shift || true
+  local -a q=("$@")
+  if [ "${#q[@]}" -lt 2 ]; then row MESHINDEP WARN "need a tol% + >=2 QoI values coarse..fine: gate.sh meshindep 2 <coarse> <medium> [fine]"; return 0; fi
+  local n=${#q[@]}
+  local fine="${q[$((n-1))]}" med="${q[$((n-2))]}" d_fine verdict detail
+  d_fine=$(awk -v a="$med" -v b="$fine" 'BEGIN{ if(b==0){print 999.9} else {d=(b-a)/b; if(d<0)d=-d; printf "%.2f", d*100} }')
+  if awk -v d="$d_fine" -v t="$tol" 'BEGIN{exit !(d<t)}'; then
+    verdict=PASS; detail="finest-pair change ${d_fine}% < ${tol}% -> mesh-INDEPENDENT: the coarser mesh of the passing pair is the production mesh (record mesh.levels + mesh.production; gate.sh meshdepth checks them)"
+  else
+    verdict=FAIL; detail="finest-pair change ${d_fine}% >= ${tol}% -> mesh-DEPENDENT; value is PROVISIONAL, refine further (do NOT report as a converged result — spatial twin of 'endTime != converged')"
+  fi
+  if [ "$n" -ge 3 ]; then
+    local coarse="${q[$((n-3))]}" shrink
+    shrink=$(awk -v c="$coarse" -v m="$med" -v f="$fine" 'BEGIN{ dc=m-c; if(dc<0)dc=-dc; df=f-m; if(df<0)df=-df; print (df<=dc)?"yes":"no" }')
+    if [ "$shrink" = no ]; then detail="$detail; WARNING: change is NOT shrinking with refinement -> non-asymptotic/oscillating, verdict unreliable"; [ "$verdict" = PASS ] && verdict=WARN; fi
+  fi
+  row MESHINDEP "$verdict" "$detail"
+  return 0
+}
+
+check_judge() { # THE JUDGE'S MECHANICAL ARM: verify the COMMITTED artifacts vs the manifest, independently.
+  # gate.sh judge <manifest.json> <committed_model_csv>...   (pass every model CSV that got committed)
+  # Catches the #122 class: raw-tau_x/off-contract committed CSV, a committed file that doesn't match the
+  # reported reattachment, and SCOPE creep (models committed that the task never asked for = stale k-eps/k-omega).
+  local M="$1"; shift || true
+  [ -f "$M" ] || { echo "  JUDGE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
+  command -v python3 >/dev/null 2>&1 || { row JUDGE WARN "no python3 — verify committed artifacts vs manifest by hand"; return 0; }
+  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
+  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
+  local out
+  out=$(py - "$M" "$libp" "$@" <<'PY'
+import sys, os, json, re, numpy as np
+M, libp = sys.argv[1], sys.argv[2]; committed = sys.argv[3:]
+sys.path.insert(0, os.path.dirname(libp))
+try: import postprocess_lib as L
+except Exception as e: print("JUDGE\tWARN\tpostprocess_lib unavailable (%s) — cannot re-verify"%e); sys.exit(0)
+m = json.load(open(M))
+task_models = set(str(k).lower() for k in (m.get("models",{}) or {}).keys())
+reported = {str(k).lower(): v for k,v in ((m.get("deliverable",{}) or {}).get("reattachment",{}) or {}).items()}
+def fam(s):
+    s=re.sub(r'[\s\-_.]','',s.lower()); s=re.sub(r'^cf','',s); s=re.sub(r'csv$','',s)
+    if 'kepsilon' in s or 'keps' in s: return 'kepsilon'
+    if 'komega' in s or 'komg' in s or 'komeg' in s: return 'komega'
+    if 'dns' in s or 'les' in s or 'referen' in s: return 'reference'
+    if s.startswith('sa') or 'spalart' in s: return 'sa'
+    return s
+rows=[]; committed_models=set()
+for p in committed:
+    name=fam(os.path.basename(p))
+    if name=='reference': continue
+    committed_models.add(name)
+    hdr=""
+    try:
+        for ln in open(p):
+            if ln.startswith('#'): hdr+=ln
+            else: break
+    except Exception as e:
+        rows.append(("JUDGE:%s"%name,"FAIL","committed CSV unreadable: %s"%e)); continue
+    if ('quantity=' not in hdr.lower()) or ('tau_x' in hdr.lower()):
+        rows.append(("CONV:%s"%name,"FAIL","committed CSV header is OFF-CONTRACT — not an extract_cf/derive_cf output (raw-tau_x = the #122 model bug). header: %s"%(hdr.strip().replace(chr(10),' | ')[:90]))); continue
+    try:
+        x,y=np.loadtxt(p,delimiter=",",comments="#",unpack=True); o=np.argsort(x); x,y=x[o],y[o]
+        r=L.main_reattachment(x,y); ok,why=L.qoicheck(x,y,"Cf")
+    except Exception as e:
+        rows.append(("JUDGE:%s"%name,"FAIL","recompute failed: %s"%e)); continue
+    if not ok: rows.append(("QOI:%s"%name,"FAIL","committed curve degenerate: %s"%why))
+    rep=reported.get(name)
+    if rep is None: rows.append(("JUDGE:%s"%name,"WARN","no manifest reattachment to check %s against"%name))
+    elif r is None: rows.append(("MATCH:%s"%name,"FAIL","committed CSV yields NO reattachment, but manifest reports %.3f — committed file is NOT the reported curve"%float(rep)))
+    elif abs(r-float(rep))>0.1: rows.append(("MATCH:%s"%name,"FAIL","committed reattach %.3f != manifest %.3f"%(r,float(rep))))
+    else: rows.append(("MATCH:%s"%name,"PASS","committed %.3f == manifest %.3f"%(r,float(rep))))
+extra=committed_models-task_models; missing=task_models-committed_models
+if extra: rows.append(("SCOPE","FAIL","committed models %s are NOT in the task %s — stale/unwanted (the #122 k-eps/k-omega). Tell the cosolver to have the analyst remove them."%(sorted(extra),sorted(task_models))))
+if missing: rows.append(("SCOPE","FAIL","task models %s missing from the committed deliverable"%sorted(missing)))
+if not extra and not missing: rows.append(("SCOPE","PASS","committed models == task models %s"%sorted(task_models)))
+for n,s,d in rows: print("%s\t%s\t%s"%(n,s,d))
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<<"$out"
+  return 0
+}
+
+check_repaircheck() { # ENFORCE the FoamAgent-consult — the "natural but not ENFORCED" gap. A solve handed back as
+  # BLOCKED/FAILED must carry PROOF that foam_agent_review was consulted with the FULL trio (problem statement +
+  # complete case + the exact error) BEFORE escalating — the un-skippable half of the grad-student repair loop
+  # (worker prompt §5 / cfd-error-triage §CONSULT). A gate cannot intercept the runtime MCP call, so it demands the
+  # ARTIFACT the loop must leave behind: foamagent_repair.json. Provenance-aware: review only sees a case FoamAgent
+  # AUTHORED (MODE B/C), so a non-authored case (MODE A = adapt a provided base) is NOT forced to fake a FoamAgent
+  # record — it must instead document a REAL fallback (tutorial-grep + cfd-error-triage). A CONFIRMED clean success
+  # (solver log ends 'End', no FATAL) needs no record. The JUDGE re-runs this on every blocked/failed hand-off.
+  #   gate.sh repaircheck <case_dir> [<manifest.json>]
+  local D="$1" M="${2:-}"
+  echo "### gate.sh repaircheck: $D (enforce FoamAgent-consult before escalating)"
+  [ -d "$D" ] || { row REPAIR FAIL "case dir not found: $D"; return 9; }
+  [ -z "$M" ] && [ -f "$D/run_manifest.json" ] && M="$D/run_manifest.json"
+  # A CONFIRMED clean success needs no repair record: newest solver log ends with 'End' AND no FOAM FATAL anywhere.
+  local LOG; LOG=$(_solver_log "$D")
+  local fatal; fatal=$(grep -lE 'FOAM FATAL' "$D"/log.* 2>/dev/null | head -1)
+  local ended=0; [ -n "$LOG" ] && tail -n 40 "$LOG" 2>/dev/null | grep -qE '^[[:space:]]*End([[:space:]]|$)' && ended=1
+  local REC="$D/foamagent_repair.json"
+  if [ ! -f "$REC" ]; then
+    if [ -z "$fatal" ] && [ "$ended" = 1 ]; then
+      row REPAIR PASS "confirmed clean solve (log ends 'End', no FATAL) — no repair needed; foamagent_repair record not required"
+    else
+      row REPAIR FAIL "NOT a confirmed clean success (FATAL=$([ -n "$fatal" ] && echo yes || echo no), End=$ended) and NO $REC — you may NOT hand back blocked/failed without FIRST consulting foam_agent_review with the FULL trio (problem statement + complete case + exact error) and recording it in foamagent_repair.json. For a non-authored (MODE A) case where review can't see the case, record the documented tutorial-grep fallback instead. (cfd-error-triage §CONSULT)"
+    fi
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { row REPAIR WARN "no python3 to parse $REC — verify the FoamAgent-consult record by hand"; return 0; }
+  local out; out=$(py - "$REC" "${M:-/dev/null}" <<'PY'
+import sys, json
+rec_p, man_p = sys.argv[1], sys.argv[2]
+def emit(n, ok, m): print("%s\t%s\t%s" % (n, "PASS" if ok else "FAIL", m))
+try: r = json.load(open(rec_p))
+except Exception as e: emit("REPAIRREC", False, "foamagent_repair.json not valid JSON: %s" % e); sys.exit(0)
+# provenance: the record's own value wins; else plan.mode (A=not-authored, B/C=authored); else default authored (safer)
+prov = str(r.get("provenance", "")).lower()
+if prov not in ("foamagent-authored", "not-authored"):
+    mode = None
+    try: mode = (json.load(open(man_p)).get("plan") or {}).get("mode")
+    except Exception: pass
+    prov = "not-authored" if mode == "A" else "foamagent-authored"
+attempts = r.get("attempts") or []
+na = len(attempts) if isinstance(attempts, list) else 0
+outcome = str(r.get("outcome", "")).lower()
+if prov == "not-authored":
+    fb = r.get("fallback_method")
+    emit("REPAIRFALLBACK", na >= 1 and bool(fb),
+         ("non-authored case: FoamAgent review N/A; documented fallback '%s' over %d attempt(s)" % (str(fb)[:60], na))
+         if (na >= 1 and fb) else
+         "non-authored (MODE A) case still needs a REAL documented repair attempt (tutorial-grep + cfd-error-triage) before escalating — set fallback_method and record attempts[]")
+else:
+    trio = r.get("trio") or {}
+    consulted = r.get("consulted") is True
+    miss = [k for k in ("user_requirement", "errors", "case_dir") if not bool(trio.get(k))]
+    ok = consulted and not miss and na >= 1
+    if ok:
+        emit("REPAIRCONSULT", True, "foam_agent_review consulted with the FULL trio over %d attempt(s)" % na)
+    else:
+        why = []
+        if not consulted: why.append("consulted!=true (foam_agent_review was not called)")
+        if miss: why.append("trio incomplete — missing %s (feed the problem statement + complete case + exact error)" % miss)
+        if na < 1: why.append("no attempts[] recorded")
+        emit("REPAIRCONSULT", False, "FoamAgent-consult NOT proven: %s. This is the un-skippable step — consult review before escalating." % "; ".join(why))
+# a BLOCKED hand-off must be the STRUCTURED escalation (trajectory + hypothesis + the ask)
+if outcome == "blocked":
+    hyp = r.get("best_hypothesis"); gd = r.get("guidance_needed")
+    emit("REPAIRESCALATE", bool(hyp) and bool(gd),
+         ("structured blocked report: trajectory(%d) + best_hypothesis + guidance_needed present" % na)
+         if (hyp and gd) else
+         "outcome=blocked but the escalation is not STRUCTURED — a blocked hand-off needs best_hypothesis AND guidance_needed (plus the attempts[] trajectory) so the professor can act on it")
+elif outcome and outcome != "resolved":
+    emit("REPAIROUTCOME", False, "outcome=%r — must be 'resolved' or 'blocked'" % outcome)
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+check_yplus() { # y+ appropriateness (the mesh-QUALITY half's missing gate): the achieved wall y+ must match the wall
+  # treatment. wall-RESOLVED (low-Re / nut*LowRe*) needs y+ ~1 (viscous sublayer); wall-FUNCTION (nutkWallFunction)
+  # needs y+ in the log layer [~30,300]. Reads the yPlus function-object output. args: <case_dir> <wall_treatment>
+  local D="$1" wt; wt="$(echo "${2:-}" | tr '[:upper:]' '[:lower:]')"
+  echo "### gate.sh yplus: $D (wall_treatment=${2:-unspecified})"
+  [ -d "$D" ] || { row YPLUS FAIL "case dir not found: $D"; return 9; }
+  local YP; YP=$(ls -t "$D"/postProcessing/yPlus*/*/yPlus.dat 2>/dev/null | head -1)
+  [ -z "$YP" ] && YP=$(ls -t "$D"/postProcessing/*/*/yPlus*.dat 2>/dev/null | head -1)
+  if [ -z "$YP" ]; then row YPLUS FAIL "MISSING yPlus FO output (postProcessing/yPlus*/*/yPlus.dat) — wall resolution CANNOT be verified (absent instrumentation is a FAIL, not a silent pass). Register a yPlus function object and re-run."; return 0; fi
+  local lasttime; lasttime=$(grep -vE '^[[:space:]]*#' "$YP" 2>/dev/null | awk 'NF>=5{t=$1} END{print t}')
+  local stats; stats=$(grep -vE '^[[:space:]]*#' "$YP" 2>/dev/null | awk -v T="$lasttime" 'NF>=5 && $1==T {mc=$(NF-1)+0; ac=$NF+0; if(mc>mx)mx=mc; s+=ac; n++} END{if(n>0)printf "%.4g %.4g %d",mx,s/n,n; else print "NA NA 0"}')
+  local ymax yavg yn; read -r ymax yavg yn <<<"$stats"
+  if [ "${yn:-0}" -lt 1 ]; then row YPLUS FAIL "could not parse y+ from $(basename "$YP") — wall resolution unverifiable; confirm the yPlus FO wrote a readable last-time block and re-run."; return 0; fi
+  case "$wt" in
+    *resolv*|*lowre*|*low-re*|*sublayer*)
+      if awk "BEGIN{exit !($ymax>10)}"; then row YPLUS FAIL "wall-RESOLVED requested but max y+=$ymax > 10 — the viscous sublayer is NOT resolved; refine the near-wall layer toward y+~1 (a low-Re model on y+>>1 is invalid)."
+      elif awk "BEGIN{exit !($ymax>5)}"; then row YPLUS WARN "wall-resolved: max y+=$ymax in (5,10] — marginal; aim for y+~1."
+      else row YPLUS PASS "wall-resolved: max y+=$ymax (<=5), mean=$yavg — sublayer resolved."; fi ;;
+    *function*|*wallfunc*|*highre*|*high-re*|*log*)
+      if awk "BEGIN{exit !($yavg<11 || $yavg>500)}"; then row YPLUS FAIL "wall-FUNCTION requested but mean y+=$yavg is outside the valid range — a wall function needs y+ in the log layer [~30,300] (buffer/sublayer <11 or >500 is invalid). Adjust the first-cell height."
+      elif awk "BEGIN{exit !($yavg<30 || $yavg>300)}"; then row YPLUS WARN "wall-function: mean y+=$yavg just outside [30,300] — acceptable but not ideal."
+      else row YPLUS PASS "wall-function: mean y+=$yavg in [30,300], max=$ymax — log layer."; fi ;;
+    *) row YPLUS WARN "wall_treatment unspecified — measured max y+=$ymax mean=$yavg; pass 'wall-resolved' | 'wall-function' so the band can be checked." ;;
+  esac
+}
+
+check_meshdepth() { # PROVENANCE-CONDITIONAL mesh depth (the step-4 rule): a SELF-BUILT mesh must carry a PASSED
+  # mesh-independence study (+ quality); a TRUSTED/PROVIDED mesh needs quality + y+ + a CITED source (the citation is
+  # the PROOF the independence study was already done — so 'trusted' is not a free skip). Reads the manifest's `mesh`
+  # block (provenance/source/gate_meshcheck/gate_meshindep/gate_yplus). Unknown provenance => treated as self-built
+  # (require the study; fail-safe). The study itself is read from mesh.levels (cfd-mesh-independence): refinement
+  # ratio >= 1.3 per direction (MESHRATIO), tolerance <= 2% (MESHTOL), the optimized quantity tracked on every level
+  # (MESHQTY), and mesh.production = the coarser mesh of a passing pair (MESHPROD); a trusted mesh with an optimized
+  # quantity needs one finer spot-check or a recorded waiver (MESHSPOT). args: <manifest.json> [case_dir]
+  local M="$1"
+  echo "### gate.sh meshdepth: $M"
+  [ -f "$M" ] || { row MESHDEPTH FAIL "manifest not found: $M"; return 9; }
+  command -v python3 >/dev/null 2>&1 || { row MESHDEPTH WARN "no python3 to parse the manifest mesh block"; return 0; }
+  local out; out=$(py - "$M" <<'PY'
+import sys, json, re, os
+try: m = json.load(open(sys.argv[1]))
+except Exception as e: print("MESHDEPTH\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
+if not isinstance(m, dict): print("MESHDEPTH\tFAIL\tmanifest is not a JSON object"); sys.exit(0)
+def _d(x): return x if isinstance(x, dict) else {}
+def norm(p):
+    if re.search(r'built|self|generat|blockmesh', p): return 'built'
+    if re.search(r'trust|acquir|download|benchmark|databas', p): return 'trusted'
+    if re.search(r'provid|user|supplied', p): return 'provided'
+    return 'unknown'
+def num(x):
+    if isinstance(x, bool): return None
+    try: return float(x)
+    except (TypeError, ValueError): return None
+def is_placeholder(q):   # template text such as "<physical QoI>"; "<Cf>" (a time average) is a name
+    q = q.strip() if isinstance(q, str) else ""
+    return q.startswith("<") and q.endswith(">") and re.search(r"[\s,]", q[1:-1]) is not None
+# --- what every level must track, by the name the levels use: the architect's mesh_plan.tracked_quantities (known at
+#     plan time, before the study) and the contract's objective.quantity (the optimized scalar, after the consult).
+#     plan.campaign.objective.quantities keys are reference COMPONENTS (e.g. Cf), not the optimized scalar.
+_plan = _d(m.get("plan"))
+_mp = _d(_d(_plan.get("numerics_strategy")).get("mesh_plan"))
+_tq = _mp.get("tracked_quantities")
+_tq = [_tq] if isinstance(_tq, str) else (_tq if isinstance(_tq, list) else [])
+placeholders = [q for q in _tq if is_placeholder(q)]
+plan_names = [str(q) for q in _tq if isinstance(q, str) and q.strip() and not is_placeholder(q)]
+try: _ct = json.load(open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "contracts", "design.contract.json")))
+except Exception: _ct = {}
+_cq = _d(_d(_ct).get("objective")).get("quantity")
+opt_q = str(_cq) if _cq else None
+optimizing = bool(opt_q) or _plan.get("mode") == "E" or bool(_plan.get("campaign"))
+_mesh_raw = m.get("mesh")
+if _mesh_raw is not None and not isinstance(_mesh_raw, dict):
+    print("MESHDEPTH\tFAIL\tmanifest mesh is %s, not an object" % type(_mesh_raw).__name__); sys.exit(0)
+MESH = _d(_mesh_raw)
+
+def check(mesh, sfx, required, opt_name):
+    def out(n, s, msg): print("%s%s\t%s\t%s" % (n, sfx, s, msg))
+    def emit(n, ok, msg): out(n, "PASS" if ok else "FAIL", msg)
+    if not isinstance(mesh, dict):
+        out("MESHDEPTH", "FAIL", "mesh block is %s, not an object" % type(mesh).__name__); return
+    kind = norm(str(mesh.get("provenance", "")).strip().lower())
+    mc = str(mesh.get("gate_meshcheck", "")).upper()
+    mi = str(mesh.get("gate_meshindep", "")).upper()
+    yp = str(mesh.get("gate_yplus", "")).upper()
+    src = str(mesh.get("source", "")).strip()
+    raw = mesh.get("levels") if isinstance(mesh.get("levels"), list) else []
+    bad = [i for i, l in enumerate(raw) if not (isinstance(l, dict) and l.get("name") and (num(l.get("cells")) or 0) > 0 and isinstance(l.get("qoi"), dict))]
+    lv = sorted([l for i, l in enumerate(raw) if i not in bad], key=lambda l: num(l["cells"]))
+    names = [str(l["name"]) for l in lv]
+    common = sorted(set.intersection(*[{q for q, v in l["qoi"].items() if num(v) is not None} for l in lv])) if lv else []
+    tol = num(mesh.get("tolerance_pct"))
+    tol_use = tol if (tol is not None and 0 < tol <= 2) else 2.0
+    def change(a, b, q):
+        va, vb = num(a["qoi"][q]), num(b["qoi"][q])
+        return abs(vb - va) / abs(vb) * 100 if vb else (0.0 if va == vb else float("inf"))
+    ch = [{q: change(lv[i], lv[i + 1], q) for q in common} for i in range(len(lv) - 1)]
+    ok_pair = [bool(c) and all(v < tol_use for v in c.values()) for c in ch]
+    valid = [i for i in range(len(lv) - 1) if all(ok_pair[i:])]
+    prod = mesh.get("production")
+    prod = str(prod) if prod not in (None, "") else None
+    fmt = lambda c: ", ".join("%s %.2f%%" % (q, v) for q, v in c.items())
+    if kind in ("built", "unknown"):
+        tag = "" if kind == "built" else " (mesh.provenance unset -> treated as self-built, fail-safe: declare it)"
+        ok = mc == "PASS" and (mi == "PASS" or bool(valid))
+        emit("MESHDEPTH", ok,
+             ("self-built mesh: mesh-independence study PASSED + quality PASSED%s" % tag) if ok else
+             ("self-built mesh REQUIRES a PASSED independence study AND quality: meshindep=%s meshcheck=%s%s — run the study (mesh.levels) + gate.sh meshcheck and record mesh.gate_meshindep/gate_meshcheck" % (mi or ("PASS" if valid else "MISSING"), mc or "MISSING", tag)))
+    else:
+        miss = []
+        if not src: miss.append("no mesh.source citation (the citation IS the proof the study was already done — 'trusted' is not a free skip)")
+        if mc != "PASS": miss.append("gate_meshcheck=%s" % (mc or "MISSING"))
+        if yp != "PASS": miss.append("gate_yplus=%s" % (yp or "MISSING"))
+        emit("MESHDEPTH", not miss,
+             ("%s mesh: cited source + quality + y+ all PASS (grid independence inherited from the cited study)" % kind) if not miss
+             else ("%s mesh needs a CITED source + quality + y+ PASS: %s" % (kind, "; ".join(miss))))
+        if len(lv) >= 2: out("MESHSPOT", "PASS", "finer spot-check recorded: %s" % names)
+        elif optimizing:
+            w = str(mesh.get("spot_check_waived") or "").strip()
+            if w: out("MESHSPOT", "PASS", "finer spot-check waived: %s" % w[:200])
+            else: out("MESHSPOT", "FAIL", "%s mesh in a study that optimizes %s: run ONE finer spot-check (record both meshes in mesh.levels) unless the source validated this same quantity — then give the reason in mesh.spot_check_waived" % (kind, opt_name or opt_q or "a quantity"))
+        elif str(mesh.get("spot_check_waived") or "").strip(): out("MESHSPOT", "N/A", "%s mesh, no optimized quantity yet; spot-check waived: %s" % (kind, str(mesh.get("spot_check_waived"))[:120]))
+        else: out("MESHSPOT", "WARN", "%s mesh, no optimized quantity yet: cited source + quality + y+ suffice for a simulation; if this study will CALIBRATE, record ONE finer spot-check (mesh.levels) or mesh.spot_check_waived now — the campaign's gate requires it" % kind)
+    if bad: out("MESHSTUDY", "FAIL", "mesh.levels entr(ies) %s need name + cells (> 0) + qoi{quantity: value}" % bad)
+    if len(lv) < 2:
+        if kind in ("built", "unknown"):
+            out("MESHPROD", "FAIL", "self-built mesh: record the refinement study in mesh.levels (>= 2 meshes, each {name, cells, qoi}) and name mesh.production, the mesh every later run uses")
+        elif optimizing and not prod:
+            out("MESHPROD", "FAIL", "name mesh.production: this %s mesh's name, the fidelity name the contract and results_db use (MESHFID and the final check read it)" % kind)
+        else: out("MESHPROD", "N/A" if not prod else "PASS", ("single %s mesh %s is the production mesh" % (kind, prod)) if prod else ("single %s mesh: it is the production mesh" % kind))
+        return
+    dim = num(mesh.get("dim"))
+    if dim not in (1.0, 2.0, 3.0):
+        out("MESHRATIO", "FAIL", "declare mesh.dim (the number of refined directions: 2 for a 2-D case, 3 for 3-D) so the per-direction refinement ratio can be computed")
+    else:
+        r = [(num(lv[i + 1]["cells"]) / num(lv[i]["cells"])) ** (1.0 / dim) for i in range(len(lv) - 1)]
+        low = [("%s->%s" % (names[i], names[i + 1]), round(x, 2)) for i, x in enumerate(r) if round(x, 2) < 1.3]
+        emit("MESHRATIO", not low, ("per-direction refinement ratio(s) %s >= 1.3" % [round(x, 2) for x in r]) if not low else
+             ("refinement ratio below 1.3 per direction: %s — a slightly finer mesh cannot show independence; refine by >= 1.3 per direction (~1.7x cells in 2-D, ~2.2x in 3-D)" % low))
+    if tol is None: out("MESHTOL", "FAIL", "declare mesh.tolerance_pct = min(2, the improvement to be claimed / 10), set before the study")
+    else: emit("MESHTOL", 0 < tol <= 2, ("tolerance %.3g%% (<= 2%%)" % tol) if 0 < tol <= 2 else
+               ("tolerance %.3g%% — the rule caps it at 2%% and at a tenth of the improvement to be claimed; a looser tolerance lets the mesh decide the result" % tol))
+    miss = [q for q in required if q not in common]
+    if not common: out("MESHQTY", "FAIL", "no quantity has a numeric value on every level (mesh.levels[].qoi) — nothing to compare")
+    elif optimizing and not opt_name and not required:
+        out("MESHQTY", "FAIL", "this study optimizes a quantity but no tracked quantity is declared: fill plan.numerics_strategy.mesh_plan.tracked_quantities with the optimized quantity's name (and the physical QoI), the names the levels' qoi keys use%s" % (" (only placeholders: %s)" % placeholders if placeholders else ""))
+    elif miss: out("MESHQTY", "FAIL", "%s not tracked on every level (tracked: %s) — independence must hold for the quantity being optimized (key the level qoi by the contract's objective.quantity) and for the plan's tracked quantities" % (miss, common))
+    elif opt_name and set(common) <= {opt_name}: out("MESHQTY", "WARN", "only the optimized quantity is tracked (%s); track a physical QoI as well unless the objective is one" % common)
+    elif placeholders: out("MESHQTY", "WARN", "tracked on every level: %s; template placeholders still in mesh_plan.tracked_quantities: %s" % (common, placeholders))
+    else: out("MESHQTY", "PASS", "tracked on every level: %s" % common)
+    pairs = "; ".join("%s->%s: %s" % (names[i], names[i + 1], fmt(c)) for i, c in enumerate(ch))
+    if not common: return
+    if not valid: out("MESHPROD", "FAIL", "no pair of meshes agrees within %.3g%% (%s) — the result is mesh-DEPENDENT: refine again" % (tol_use, pairs)); return
+    if prod is None: out("MESHPROD", "FAIL", "name mesh.production: the coarser mesh of the passing pair (%s here); every later run uses it and the others are retired" % names[valid[0]]); return
+    if prod not in names: out("MESHPROD", "FAIL", "mesh.production %r is not a recorded level %s" % (prod, names)); return
+    if names.index(prod) not in valid:
+        out("MESHPROD", "FAIL", "production %r is not the coarser mesh of a passing pair (valid: %s) — %s (%s)" % (prod, [names[i] for i in valid],
+            "the finest mesh has nothing finer to confirm it" if names.index(prod) == len(lv) - 1 else "a finer pair still disagrees", pairs)); return
+    i = names.index(prod); c = ch[i]
+    msg = "production mesh %s (%d cells): %s->%s %s < %.3g%%" % (prod, num(lv[i]["cells"]), prod, names[i + 1], fmt(c), tol_use)
+    grow = [(q, names[j + 1], names[j + 2]) for j in range(i, len(ch) - 1) for q in ch[j]
+            if ch[j + 1][q] > ch[j][q] > 0 and ch[j + 1][q] >= 0.5 * tol_use]
+    grow0 = [(q, names[j + 1], names[j + 2]) for j in range(i, len(ch) - 1) for q in ch[j]
+             if ch[j][q] == 0 and ch[j + 1][q] >= 0.5 * tol_use]
+    if grow:
+        out("MESHPROD", "FAIL", msg + "; but the change GROWS with refinement %s — not converging: refine further or report the result as mesh-dependent" % grow[:3]); return
+    if i != valid[0]: msg += "; %s would also pass and is cheaper" % names[valid[0]]
+    bq = [q for q in c if c[q] >= 0.75 * tol_use]
+    if bq and not (i + 1 < len(ch) and all(ch[i + 1][q] < c[q] for q in bq)):
+        out("MESHPROD", "FAIL", msg + "; BORDERLINE (>= 3/4 of the tolerance): add a finer mesh and show the change shrinking before this mesh is used"); return
+    if bq: msg += "; borderline %s, confirmed shrinking by %s" % (bq, names[i + 2])
+    if grow0: out("MESHPROD", "WARN", msg + "; the change rises from exactly 0%% %s — a quantized quantity (e.g. a crossing that moves by whole cells)? say so, or refine further" % grow0[:3])
+    else: out("MESHPROD", "PASS", msg)
+
+CASES = MESH.get("cases") if isinstance(MESH.get("cases"), dict) and MESH.get("cases") else None
+if CASES:   # a suite: one block per case; the suite's aggregate objective is not a per-case quantity
+    if len(CASES) < 2 or any(MESH.get(k) not in (None, "", []) for k in ("levels", "production", "provenance")):
+        print("MESHDEPTH\tFAIL\ta suite records its meshes ONLY under mesh.cases, with two or more cases (one case: use the top-level block) — mixing the two leaves the checks ambiguous")
+    _sw = str(MESH.get("spot_check_waived") or "").strip()   # one reason for every case (e.g. the challenge scores on its own meshes)
+    for cid, blk in CASES.items():
+        if _sw and isinstance(blk, dict) and not str(blk.get("spot_check_waived") or "").strip():
+            blk = dict(blk, spot_check_waived="suite: " + _sw)
+        own = _d(blk).get("tracked_quantities")
+        own = [own] if isinstance(own, str) else (own if isinstance(own, list) else [])
+        own = [str(q) for q in own if isinstance(q, str) and q.strip() and not is_placeholder(q)]
+        req_c = own or plan_names   # the case's own names when it gives any, else the plan's
+        check(blk, "[%s]" % re.sub(r"\s+", "_", str(cid)), req_c, None)
+else:
+    req = list(plan_names) + ([opt_q] if opt_q and opt_q not in plan_names else [])
+    check(MESH, "", req, opt_q)
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+check_reconcile() { # RECONCILE the FACTS (manifest) against the CONTRACT (plan + acceptance). GENERAL + CONDITIONAL:
+  # every check is N/A when the task lacks that aspect (no reference / single config / no grounded anchor). Reads
+  # ONLY existing manifest fields — no case-specific schema, no assumed quantity. Catches the three failures the
+  # #50/#54 runs showed: (1) the sim normalized its QoI by a DIFFERENT scale than the reference (the u_b-vs-Ubar
+  # trap; quantity-general — the "scale" is a velocity for Cf, a dynamic pressure for Cp, etc.); (2) a modification
+  # that had NO effect (corrected == base); (3) results left un-reconciled against the plan's grounded anchors.
+  local M="$1"
+  echo "### gate.sh reconcile: $M"
+  [ -f "$M" ] || { echo "  RECONCILE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
+  command -v python3 >/dev/null 2>&1 || { row RECONCILE WARN "no python3 to parse manifest — reconcile by hand"; return 0; }
+  local out
+  out=$(py - "$M" <<'PY'
+import json, sys, re, itertools
+try: m=json.load(open(sys.argv[1]))
+except Exception as e: print("RECONCILE\tFAIL\tmanifest not valid JSON: %s"%e); sys.exit(0)
+rows=[]
+acc=m.get("acceptance",[]) or []; models=m.get("models",{}) or {}
+deliv=m.get("deliverable",{}) or {}; plan=m.get("plan",{}) or {}
+present={k:v for k,v in models.items() if v and (v.get("cf_csv") or v.get("case_dir") or v.get("job_id"))}
+
+# CHECK 1 — NORMALIZATION CONSISTENCY (fires only if a reference value-normalization is declared)
+ref_norm=None
+for a in acc:
+    rd=a.get("value_normalization") or a.get("reference_definition")
+    if rd and re.search(r'0\.5|U|rho|q_|tau|u_', str(rd)): ref_norm=str(rd); break
+def _scale(s):  # reference-scale token(s): Ubar/u_b/Uinf/q/rho... — quantity-general, NOT velocity-specific
+    return tuple(sorted(set(x.lower().replace('bar','') for x in re.findall(r'[Uu]_?[a-zA-Z∞]+|rho|q_?\w*', str(s)))))
+def _csvnorm(p):
+    try:
+        for l in open(p):
+            if l[:1] in '#%' and 'normal' in l.lower(): return l.lower().split('normalization',1)[1].split(';')[0].strip(' =:\n')
+            if l[:1] not in '#%': break
+    except Exception: pass
+    return None
+if not ref_norm:
+    rows.append(("NORM","N/A","no reference value-normalization in acceptance -> nothing to match (dimensional / exploratory / no reference)"))
+else:
+    for k,v in present.items():
+        cn=_csvnorm(v.get("cf_csv","")) if v.get("cf_csv") else None
+        if not cn: rows.append(("NORM:%s"%k,"WARN","%s: normalization not declared in its QoI-CSV header -> can't verify it matches the reference (%s)"%(k,ref_norm))); continue
+        a,b=_scale(cn),_scale(ref_norm)
+        if a and b and a!=b: rows.append(("NORM:%s"%k,"FAIL","%s normalized its QoI by %s but the reference uses %s -> different ruler; comparison/RMSE INVALID until they match (u_b-vs-Ubar trap)"%(k,a,b)))
+        else: rows.append(("NORM:%s"%k,"PASS","%s normalization consistent with reference (%s ~ %s)"%(k,cn,ref_norm)))
+
+# CHECK 2 — DISTINCT CONFIGS (fires only with >=2 populated configs)
+qk=[q for q,mp in deliv.items() if isinstance(mp,dict)]; mks=list(present)
+if len(mks)<2: rows.append(("EFFECT","N/A","single configuration -> no distinct-config comparison"))
+elif not qk: rows.append(("EFFECT","WARN","no deliverable QoI maps -> cannot check configs are distinct"))
+else:
+    flag=False
+    for x,y in itertools.combinations(mks,2):
+        vx=tuple(deliv[q].get(x) for q in qk); vy=tuple(deliv[q].get(y) for q in qk)
+        if all(z is not None for z in vx+vy) and vx==vy:
+            rows.append(("EFFECT","FAIL","configs '%s' and '%s' IDENTICAL across all QoIs %s -> if one modifies the other, the modification had NO EFFECT (loaded/compiled but did nothing); if distinct models, an extraction is duplicated"%(x,y,qk))); flag=True
+    if not flag: rows.append(("EFFECT","PASS","configurations produce distinct results (each actually changed the QoI)"))
+
+# CHECK 3 — ANCHOR RECONCILIATION (fires only if grounded expected anchors exist)
+eb=plan.get("expected_behavior",{}) or {}; anchors=eb.get("anchors",[]) or []
+if eb.get("exploratory") or not anchors:
+    rows.append(("ANCHOR","N/A","no grounded expected anchor (exploratory or none) -> nothing to reconcile against"))
+else:
+    for a in anchors:
+        q=str(a.get("quantity","?")); exp=a.get("expected","")
+        act=None
+        for dk,dm in deliv.items():
+            if isinstance(dm,dict) and (dk.lower() in q.lower() or q.lower() in dk.lower()):
+                act={mk:dm.get(mk) for mk in dm if dm.get(mk) is not None}; break
+        if act is None: rows.append(("ANCHOR:%s"%q,"WARN","expected '%s' (%s) but NO matching actual in deliverable -> record the actual and reconcile it"%(exp,a.get("source",""))))
+        else: rows.append(("ANCHOR:%s"%q,"WARN","expected '%s' vs actual %s -> analyst/judge MUST confirm consistency or EXPLAIN the deviation (either direction: worse OR suspiciously better); not auto-passed"%(exp,act)))
+for n,s,d in rows: print("%s\t%s\t%s"%(n,s,d))
+PY
+)
+  while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+}
+
+mode="${1:-}"; shift || true
+case "$mode" in
+  case)          check_case "$@";;
+  plancheck)     check_plancheck "$@";;
+  campaigncheck) check_campaigncheck "$@";;
+  litcheck)      check_litcheck "$@";;
+  contractcheck) check_contractcheck "$@";;
+  meshcheck)     check_meshcheck "$@";;
+  freshcheck)    check_freshcheck "$@";;
+  ofcheck)       check_ofcheck "$@";;
+  runcheck)      check_runcheck "$@";;
+  complete)      check_complete "$@";;
+  qoicheck)      check_qoicheck "$@";;
+  converged)     check_converged "$@";;
+  residualfloor) check_residualfloor "$@";;
+  stationary)    check_stationary "$@";;
+  conservation)  check_conservation "$@";;
+  operatingpoint) check_operatingpoint "$@";;
+  refcheck)      check_refcheck "$@";;
+  magnitude)     check_magnitude "$@";;
+  meshindep)     check_meshindep "$@";;
+  judge)         check_judge "$@";;
+  deliverable)   check_deliverable "$@";;
+  reconcile)     check_reconcile "$@";;
+  reportcheck)   check_reportcheck "$@";;
+  repaircheck)   check_repaircheck "$@";;
+  yplus)         check_yplus "$@";;
+  meshdepth)     check_meshdepth "$@";;
+  render)        check_render "$@"; exit $?;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+esac
+
+echo "----"
+# A gate that crashed, emitted nothing, or verified nothing must never print PASS: that is indistinguishable from a
+# check that ran and held. Exit codes: 0 PASS or N/A, 1 FAIL, 2 usage, 3 INCONCLUSIVE (nothing verified).
+if [ -s "$GATE_CRASHES" ]; then
+  while IFS= read -r c; do row GATECRASH FAIL "an embedded check crashed ($c): its rows are missing, so this run did not check what it names. The traceback is above."; done < "$GATE_CRASHES"
+fi
+if [ "$fail" -gt 0 ]; then echo ">>> GATE FAIL ($fail check(s) failed, $pass passed) — this check did NOT pass. Fix each FAIL before relying on it (worker: before submit / before reporting done; analyst/judge: treat as a blocker)."; exit 1
+elif [ "${#ROWS[@]}" -eq 0 ]; then echo ">>> GATE FAIL (no row emitted) — nothing was checked, so this is NOT a pass. Read the error output above and the arguments given."; exit 1
+elif [ "$pass" -eq 0 ] && [ "$warn" -gt 0 ]; then echo ">>> GATE INCONCLUSIVE (0 passed, $warn WARN) — nothing was verified, so this is NOT a pass. Resolve each WARN, or record in the study why it cannot be resolved."; exit 3
+elif [ "$pass" -eq 0 ]; then echo ">>> GATE N/A (every row N/A or INFO) — this check does not apply to this study; nothing failed and nothing was verified."; exit 0
+else echo ">>> GATE PASS ($pass checks; $( [ "$mode" = case ] && echo 'static per-case' ) ) — this check passed."; exit 0; fi

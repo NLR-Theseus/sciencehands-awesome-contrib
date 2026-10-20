@@ -10,7 +10,7 @@ description: >
   and a failure catalogue that says whether the model fails loudly or quietly. Cheap relative to the search
   that produced the model, and the difference between a number and a result. Domain-agnostic.
 triggers: ["/ml-robustness", "how confident", "error bars", "seed variance", "sensitivity", "extrapolation", "out of distribution", "uncertainty", "calibration", "conformal", "learning curve", "where does it fail"]
-version: 1.1.0
+version: 1.2.0
 ---
 # ml-robustness — a single number is an anecdote; this is what turns it into a result
 
@@ -26,6 +26,19 @@ noise. If seeds are expensive, use fewer and say so — but never report a singl
 variance.
 Where the split itself is a choice (which groups fell in validation), repeat the split too: spread across
 splits is usually larger than spread across seeds, and it is the one that matters for generalisation claims.
+
+**DEFINE THE SPREAD, do not leave it to the reader.** "Spread" means the **sample standard deviation across
+the repeats**, reported **with min and max beside it** — `mean ± sd [min, max]`, with n stated. An sd over
+three seeds is itself a noisy estimate; the range is what stops one outlier hiding inside it.
+
+**A gap is real only when a PAIRED interval excludes zero.** Seeds, folds and splits are *paired*: both
+candidates see the same ones. Compare the per-pair differences d_i = A_i − B_i on matched units and report
+their mean with a confidence interval (paired t or bootstrap over the units of independence). **If that
+interval contains zero the candidates are indistinguishable on this evidence — say so, and name neither a
+winner.** Comparing two independent-looking `mean ± sd` summaries instead is optimistic: it discards the
+pairing that makes the comparison sensitive, and it is the most common way a difference inside the noise is
+reported as a result. Fold-wise differences are correlated because the folds share data — the CI must be
+taken over the independence units, not over the folds as if they were independent samples.
 
 ## 2 — Learning curve: is this data-limited or model-limited?
 Fit on 25 / 50 / 100 % of the training groups and plot the validation metric.

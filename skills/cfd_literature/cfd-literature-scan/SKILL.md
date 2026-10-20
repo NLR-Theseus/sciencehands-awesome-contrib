@@ -5,7 +5,7 @@ description: >
   provided-mesh+reference validation needs 1-2 papers; a discovery task may need many), run ONE bounded, capped
   scan, and emit a cited, structured `literature.json` the architect/analyst/judge consume. Effort is a DECLARED
   function of problem type (a tier table), scaled in the prompt and HARD-clamped in the tool — never runaway (the
-  #60 lesson). Every value carries a verbatim quote + a 0-10 confidence; a programmatic cite-strip deletes any
+  That lesson). Every value carries a verbatim quote + a 0-10 confidence; a programmatic cite-strip deletes any
   claim whose citation doesn't resolve to a fetched source. Refuse-not-invent: an un-groundable value is
   `unresolved`. Degrades gracefully: tool absent/timeout -> `unavailable:true` and return. ADAPTIVE: ingests
   grounding already provided (upstream dossier, case library, inline) and scans only the gap; HONORS an explicit
@@ -84,7 +84,7 @@ by one giant call:
   `refs_fetched ≈ target_reference_count`, OR **2 consecutive rounds add nothing new**, OR the hard round cap
   **R_max = 16 calls**. Record `search_rounds_used` + `stop_reason`.
 
-The ODR server independently enforces R_max per process (an un-bypassable runaway guard — the #60 lesson), so the
+The ODR server independently enforces R_max per process (an un-bypassable runaway guard — the lesson), so the
 loop can never run away even if mis-driven. This keeps both ends honest: a 1-2 paper verify is one call; a
 40-paper discovery is ~10-13 deduped, perspective-varied, cite-verified calls — and both are bounded.
 
@@ -92,7 +92,7 @@ loop can never run away even if mis-driven. This keeps both ends honest: a 1-2 p
 When the task is to **replicate / implement a NAMED method from a specific paper** (e.g. "replicate SpaRTA from
 Schmelzer 2020"), a deep-research SUMMARY gives the method's CONCEPT but routinely DROPS the actual equations —
 the ansatz, the published discovered model, the specific coefficients — which live as results-section math. That
-is not enough to build the method (the #90 stall: "we know the structure but not the coefficients"). So ALSO:
+is not enough to build the method ("we know the structure but not the coefficients"). So ALSO:
 1. **Resolve the canonical paper** — its arXiv id / DOI (from the problem, ODR, or a Crossref title lookup).
 2. **FETCH ITS FULL TEXT** — prefer the OPEN-ACCESS arXiv HTML, which renders equations AS TEXT, via terminal:
    `curl -sL https://ar5iv.org/abs/<arxiv_id>` (fallbacks: `https://arxiv.org/abs/<id>`, the PDF, or the DOI page).
@@ -116,7 +116,7 @@ Before you accept ANY reference or number into the dossier, check it is *compara
 - **same operating point / forcing** as our case?
 
 If any axis mismatches → it is NOT comparable → do not report its value as the expected answer; mark it a caveat
-or `unresolved` and keep looking. (This is the #94/#100 mislabelled-reference guard, done at acquisition time.)
+or `unresolved` and keep looking. (This is the mislabelled-reference guard, done at acquisition time.)
 
 ## Step 4 — EXTRACT with score-and-quote (cite, don't recall)
 Every `expected_value` and `claim` MUST carry: a `ref_id` (a fetched reference), a **verbatim `quote`** from that

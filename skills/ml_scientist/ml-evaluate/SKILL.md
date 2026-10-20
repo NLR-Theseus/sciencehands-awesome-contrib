@@ -11,7 +11,7 @@ description: >
   and the manifest schema the mlcheck gate reads. Domain-agnostic; a failing tier-B is a failed deliverable
   reported honestly, never upgraded on tier A. Includes the small-data CV route and the reference-is-an-instrument calibration rule.
 triggers: ["/ml-evaluate", "score the model", "held-out metric", "deliverable gate", "a-priori", "a-posteriori", "did it actually work", "does it generalize", "validity check", "is the result real"]
-version: 2.2.0
+version: 2.3.0
 ---
 # ml-evaluate — the search runs on tier A; the deliverable is decided on tier B
 
@@ -124,6 +124,15 @@ For every PASS, state three things:
    on the wrong quantity, or evaluated where it never activates. A check that passes while the thing it
    checks is inactive is void.
 3. the evidence the tested thing was **ACTIVE** during the test — the magnitude of what it contributed.
+
+## SCOPE — validate narrowly, assert broadly is the most expensive mistake in this role
+A result measured on **one unit, one split, or one fidelity** may not be stated as a property of the system
+until it is re-measured at the scale where it will be used. A sensitivity established on a single dataset or
+a single fold does not license a configuration applied to the whole pool; a value obtained at one fidelity
+(subsample, truncated training, reduced resolution) is not the value at another.
+**When you report a number, state the scope it was measured over in the same sentence.** If the scope of the
+measurement is narrower than the scope of the claim, that gap is the finding — surface it rather than
+crossing it silently.
 
 ## SELF-REFUTE before you declare success
 Before any success claim, write the strongest reason it might be false and run the cheapest check against it.

@@ -54,7 +54,7 @@ aws sts get-caller-identity        # want Account/Arn, no "expired"
 ## Step 2 — litellm (Terminal A)
 If already up: `ss -ltnp | grep :4000` → `kill -9 <pid>` (it holds old creds). Then:
 ```
-cd /work/science_hands_rabi_branch && source .venv/bin/activate
+cd /path/to/your/sciencehands && source .venv/bin/activate
 litellm --config litellm/config.yaml --port 4000
 ```
 Verify (another terminal) — want `Pong!`:
@@ -99,8 +99,8 @@ Notes:
 ## Step 4 — the daemon (Terminal C)
 If one is already running: kill its PIDs (`pgrep -af "app/app.py|run_app.sh"` → `kill -9 …`), then clear stray sessions: `docker ps -aq --filter name=agent-server | xargs -r docker rm -f` and `tmux kill-server`. Then:
 ```
-cd /work/science_hands_rabi_branch && source .venv/bin/activate
-export PYTHONPATH=/work/science_hands_rabi_branch:$PYTHONPATH
+cd /path/to/your/sciencehands && source .venv/bin/activate
+export PYTHONPATH=/path/to/your/sciencehands:$PYTHONPATH
 export GH_TOKEN=<your rabi-pathak PAT>
 bash scripts/run_app.sh --repo rabipathak9/sciencehands-cfd-demo --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
 ```

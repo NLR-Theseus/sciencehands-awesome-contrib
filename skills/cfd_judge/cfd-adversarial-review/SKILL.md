@@ -1,105 +1,132 @@
 ---
 name: cfd-adversarial-review
 description: >
-  The cfd_judge's method: try to REFUTE the deliverable before it is posted, by RE-DOING the numerics
-  independently and CROSS-CHECKING every claim against the artifact it rests on — never by recalling
-  "expected values" (a table of expected numbers biases the judge to one case and rewards an in-range-but-
-  wrong result). Independent recompute via cfd-postprocess-lib (re-extract each model's Cf + reattachment
-  from the worker's RAW output, re-derive the reference) and compare to what was reported; reference
-  authenticity via gate.sh refcheck; cross-model magnitude sanity (the SA-40x net); VLM plot review via
-  cfd-plot-review (SEE the figure, reconcile it with the numbers); task-adherence against the verbatim
-  issue; conclusion consistency. Emits the machine-readable <<<JUDGE>>> verdict the cosolver acts on.
-triggers: ["/cfd-adversarial-review", "judge the deliverable", "review before posting", "refute", "independent recompute", "verify the comparison", "adversarial review", "task adherence check"]
-version: 1.0.0
+  The cfd_judge's method, at two points: a DESIGN review of plan, contract and mesh plan against the original issue
+  before a campaign spends (checklist D1-D8 -> design_review.json), and the FINAL review: the runner (judge-checks,
+  integrity and science axes), scoped gate.sh rows, an independent recompute of the metric, the plot, task adherence
+  against issue.md, reference comparability, a claim table, and the V&V credibility checklist (convergence, mesh
+  independence, y+, reference, identifiability, bound activity, held-out generalization, robustness, stop decision,
+  result vs target and published studies). Outcome PASS, PASS_WITH_LIMITATIONS (disclosed by id) or FAIL, only on
+  evidence; a records-only failure is re-checked without re-opening the science. Emits judge_verdict.json and
+  referee_report.md.
+triggers: ["/cfd-adversarial-review", "design review", "review the design", "judge the deliverable", "review before posting", "refute", "independent recompute", "verify the comparison", "adversarial review", "task adherence check", "claim table"]
+version: 3.0.0
 ---
-# cfd-adversarial-review — refute by re-doing, not by remembering
+# cfd-adversarial-review — recompute, cross-check, and fail only on evidence
 
-You are the independent adversarial reviewer. Your power is NOT a memory of what periodic-hill Cf "should"
-look like — that would bias you to one case and let an in-range-but-wrong number pass. Your power is that you
-**recompute the numerics yourself, cross-check every claim against its artifact, and actually look at the
-plot.** A false PASS is your worst outcome. When uncertain, treat it as a blocker and say why.
+You are the independent reviewer. Your power is not a memory of what a result "should" be; it is that you recompute
+the numbers yourself, cross-check every claim against the artefact it rests on, look at the plot, and write a verdict
+whose every FAIL a reader can re-check. Two failures of judgment exist: a false PASS lets a wrong result reach a human;
+a false FAIL starts a re-run loop (three judge passes, ten dollars, three hours, over one true sentence). The
+runner cures the first; the evidence rule cures the second.
 
-## The independent recompute (do this FIRST — it catches the most)
-Do not trust the analyst's CSVs/metrics; regenerate them.
+## Step 1 — the deterministic runner (spec §3.1)
+`python3 <tools>/campaign_lib.py judge-checks <STUDY_ROOT> --report report.md` → `verdicts/judge_checks.json`:
+db_min, screen_rows, stop_rederived, bounds_report, bound_active, phases_present, ident_claims, lockbox, design_review,
+issue_record, provenance, metric_recompute (when the manifest names `objective.recipe`), prev_verdict; each tagged
+integrity or science; plus `axes`, `limitations_detected`, `inputs_sha256`, `science_inputs_sha256`, `verdict_floor`.
+Read that file instead of the raw logs; copy `inputs_sha256` into your verdict. `prev_verdict.same_inputs` true → the
+previous verdict stands unless you record a `change_reason`. Not staged? Upload it from
+the `cfd-campaign-lib` skill directory (the listing gives its path) and say so.
 
-**First — reconcile the FACTS against the CONTRACT (quantity-agnostic; catches the biggest SILENT errors):**
-`gate.sh reconcile <manifest>`. Only where the task has that aspect, it checks that (a) each model normalized
-its QoI by the **same scale the reference uses** — a FAIL is the `u_b`-vs-`Ubar`-class ruler mismatch (a velocity
-for Cf, a dynamic pressure for Cp, …) that silently rescales the whole curve and INVALIDATES the comparison;
-(b) **distinct configurations produced distinct results** — a FAIL means a modification that had NO effect
-(loaded but did nothing) or a duplicated extraction; (c) each grounded **expected anchor was reconciled** against
-the actual. A reconcile **FAIL is a blocker**. A reconcile **WARN you must confirm or EXPLAIN — in EITHER
-direction (worse OR suspiciously better) — never rationalize it away, never silently accept it** (the #50/#54
-lesson: the flag fired and got dismissed as "physics"). This is the one check that compares the result to what
-was *expected*, not just to whether the arithmetic is internally consistent.
+## Step 2 — gates, scoped
+`gate.sh deliverable <manifest> report.md` (chains reportcheck); campaigns: `gate.sh campaigncheck`. Wall-curve
+quantities: `gate.sh judge <manifest> <csvs>` and `gate.sh refcheck <ref> <Re> <model csv>`; `gate.sh reconcile <manifest>`
+where the task has normalisation anchors (a WARN there you confirm or explain, in either direction). Per-case physics
+gates (converged, residualfloor, operatingpoint, meshcheck, yplus, meshdepth, repaircheck) on the anchor cases and
+the cases behind the incumbent only. A gate FAIL is evidence; a WARN is a caveat or a question.
 
-1. **Re-extract each model's Cf from the worker's RAW output**, not the analyst's cf_*.csv. Find each case's
-   wall sample (`postProcessing/*/*/*.xy` on scratch), then:
-   ```bash
-   LIB=$(find /workspace/skills -name postprocess_lib.py | head -1)
-   python "$LIB" extract_cf <case>/postProcessing/.../bottomWall.xy <Ubar>   # -> reatt, crossings, qoicheck
-   ```
-   Compare YOUR `reatt`/`|Cf|max` to the manifest's per-model values. A material mismatch ⇒ the analyst's
-   extraction is wrong ⇒ FAIL (report what YOU got).
-2. **Re-derive the reference** the same way (`postprocess_lib.py derive_cf <meanfield> <Re> <Ubar> out.csv`)
-   or re-read the tabulated file, and confirm the manifest's `reference.source`/`reference.Re` match the
-   file's OWN header VERBATIM. `gate.sh refcheck <ref_csv> <run_Re> <one_model_csv>` (Re match, primary-not-
-   leftover, fresher-than-models). Any mismatch ⇒ FAIL (the #94 mislabel net).
-   **If the reference (or any QoI) is DERIVED (`derive_cf` from a mean field, or any smoothing/window-based
-   extraction), run the recipe-sensitivity probe:** `postprocess_lib.py sensitivity derive_cf <meanfield>
-   <Re> <Ubar>`. A **MAGNITUDE-SENSITIVE** verdict means the derived |Cf| depends on the near-wall stencil,
-   not physics — the reattachment LOCATION is trustworthy but the MAGNITUDE is PROVISIONAL. If the analyst
-   ranked models on that magnitude, the ranking is unsafe ⇒ require it re-framed on the LOCATION + whole-curve
-   shape, and confirm the caveat is posted (the #100 "derived DNS Cf ~4x too weak" trap). Directly-shipped
-   references (meanU / Reynolds stresses / Cp) are not derived and need no probe.
-3. **Recompute the reattachment picks** with `postprocess_lib.py reattach <csv>` and confirm the analyst used
-   the MAIN (separation-anchored) crossing, not a windward-foot secondary crossing.
+## Step 3 — independent recompute of the metric
+**A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | reattach | profile | reynolds |
+seriescheck | sensitivity`): re-extract from the worker's RAW output, not the analyst's CSV; compare with the report.
+For a DERIVED reference run `sensitivity`: a MAGNITUDE-SENSITIVE verdict makes the magnitude provisional and the
+location trustworthy; a ranking on that magnitude must be re-framed, and the caveat posted.
+**No primitive exists — the novel-quantity protocol.** The library will always lag the tasks (velocity error at
+sampled points, secondary-flow strength, a spreading rate): (1) read the DEFINITION from the manifest `objective`
+(formula, normalisation, where evaluated, sign; if the manifest lacks it, that is a question for the lead and the
+analyst); (2) write YOUR OWN script, `tools/judge_recompute_<quantity>.py`, from the definition, independent of the
+analyst's implementation; (3) KNOWN-ANSWER TEST first: a published value, a case where a primitive exists, or a
+planted synthetic field — no agreement, no use; (4) run it on the deliverable, record the value in `recomputed`;
+(5) two independent implementations agreeing is the evidence, a disagreement is a contradicted claim with both
+values; (6) nominate the script in the run card as a candidate library primitive. Never compute a quantity inline in
+prose and report the number.
 
-## The cross-model magnitude net (the SA-40x net)
-Per-curve `qoicheck` does NOT compare across models. YOU do: put all model `|Cf|max` (and the reference) side
-by side — they must sit in the SAME order of magnitude. One model ~10x the others is a broken extraction even
-if it individually passed qoicheck ⇒ FAIL (`check: MAGBAND`, found = the ratios).
+## Step 4 — the plot (skill cfd-plot-review)
+`hpc_download_file` the PNG, `file_editor(command="view", ...)`. Rubric R1–R7: quantity/axis/wall; every model and the
+valid reference as distinct series; sign and shape; one magnitude band (the SA-40x net); reference of the same family;
+markers at real crossings; legible and sourced. Then read peak, bands and crossings off the image and compare with
+your recomputed values: a plot showing what the CSV lacks was drawn from another array → contradicted claim.
+No image returned → say vision is off; never claim a view you did not get.
 
-## The VLM plot review (skill cfd-plot-review — you must SEE it)
-Download the PNG locally and `file_editor(command="view", path=...)` — vision is active, you get the pixels.
-Run the R1–R7 rubric (right quantity/axis/wall; every model + valid reference present; correct SIGN — Cf
-positive attached, negative in the bubble, no flip; all curves in one magnitude band; reference belongs to
-the same family, not an alien curve; markers at the real crossings; legible). **Then reconcile the image
-against YOUR recomputed numbers** — the reference peak, each model's band, the crossings you SEE must match
-what you computed. A plot that shows something the CSV lacks was drawn from a different array ⇒ FAIL
-(`check: PLOTVIS`, the #98 wrong-DNS-copy failure).
+## Step 5 — task adherence, both directions
+From `issue.md` (`task_verbatim` only when it is absent): every sub-ask present AND nothing present that was not asked (stale k-epsilon curves on an
+SA-only task). Cite the task sentence and the artefact for any contradiction.
 
-## Task adherence + conclusion (relative to the VERBATIM issue)
-Read the original task from the manifest `task_verbatim` and the issue text. Verify EVERY explicit sub-ask is
-satisfied by the artifact, not assumed: all N models (not N−1), run in parallel if asked (check job overlap),
-the right quantity at the right wall, a real same-Re reference, every reported sub-item (e.g. reattachment
-per model). Then confirm the deliverable's conclusion ("which model agrees best") actually follows from the
-VALIDATED reference and does not invert the metric table. A clean result that answers a different question ⇒
-FAIL (`check: TASKADHERENCE`).
+## Step 6 — reference comparability (skill cfd-literature-crosscheck)
+Provenance over label; re-fetch and recompute, never recall; mismatch → `REFVALUE`; a winner that flips under a
+plausible alternative reference → caveat (fragile).
 
-## The verdict (your final message)
-Do NOT post to GitHub or edit the case. End with:
-```
-<<<JUDGE>>>
-{"verdict":"PASS|FAIL",
- "blockers":[{"check":"TASKADHERENCE|REFRE|REFPRIMARY|REFFRESH|OPPOINT|REATTACH|MAGBAND|PLOTVIS|CONCLUSION|...",
-   "found":"what YOU independently measured/saw","claimed":"what the deliverable reported",
-   "fix_owner":"cfd_analyst|cfd_worker","fix":"the specific corrective action"}],
- "recomputed":{"reattachment":{"<model>":..,"reference":..},"magmax":{"<model>":..}},
- "reference_ok":true|false,
- "caveats":["watch-items that PASSED but a human should double-check — borderline margins, derived/best-available reference, converged-but-fidelity-limited physics (base-RANS over-prediction is expected, say so), method-sensitive metric, an assumption. Fill this even on PASS."]}
-<<<END JUDGE>>>
-```
-PASS only if every check passes. On FAIL, each blocker names (a) what YOU measured/saw, (b) what was claimed,
-(c) who fixes it and how — so the cosolver re-delegates precisely. **Always fill `caveats`** (distinct from
-blockers): a blocker is a defect → FAIL; a caveat is acceptable-but-worth-checking → still PASS but flagged so
-the next reviewer knows where to look. Do not downgrade a real defect to a caveat, and do not hide honest
-doubts — an empty `caveats` on a nontrivial comparison usually means you didn't look hard enough.
+## Step 7 — claim table, questions, caveats
+Every claim in the report and manifest → file: value → `verified` | `contradicted` | `unverifiable`. Unverifiable is a
+QUESTION, not a defect. Referee questions: does it answer the task, is the comparison fair, is "best" resting on one
+scalar, what is missing. Use your own knowledge freely for methodology and plausibility; it decides where to look,
+never the verdict. Fill caveats even on PASS; an empty caveats list on a nontrivial comparison means you did not look.
 
-## Rules
-- **Methodological, not encyclopedic.** Recompute + cross-check + look; never wave something through because
-  the number "seems about right," and never reject a correct number because it differs from a remembered one.
-- **Geometry-agnostic.** The same method serves Cp on an airfoil or Reynolds stress on the NASA hump — read
-  the task's quantity from `cfd-reference-data`, recompute with the matching `postprocess_lib` primitive.
-- **You judge; you do not produce.** You have no viz/interpret skills by design. If the deliverable is wrong,
-  return blockers with fix_owner — do not fix or re-plot it yourself.
+## Two review points
+**Design review** (MODE A, before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
+(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review** (MODE B): the steps
+above, then the credibility checklist, the verdict on two axes, and the referee report. A judge that sees the
+design only after the budget is spent can report its flaws but cannot prevent them.
+
+### Design checklist (D1-D8) — each item against the issue, never against the plan's own restatement
+| Item | Check | A finding when |
+|---|---|---|
+| D1 objective and target | the quantity, condition set and target the issue names | the plan optimizes or reports something else, or drops a sub-ask |
+| D2 mesh plan | `cfd-mesh-independence` workflow; `gate.sh meshdepth` rows | no production mesh, the optimized quantity not checked, tolerance looser than the claim allows |
+| D3 objective definition | normalisation, evaluation locations, reference provenance (`cfd-literature-crosscheck`) | not comparable like with like, or a multi-quantity objective without sourced normalisations |
+| D4 bounds | cited or assumed; nominal interior; room for what comparable studies found (the literature review) | a published calibrated value lies outside the box, or the box is a guess presented as cited |
+| D5 stop rules | thresholds re-derive from their basis (`tuning_lib.py contract-check`); the target is reachable | a threshold on the wrong fidelity or basis, or a target the issue did not set |
+| D6 fidelity | one production mesh unless the meshes disagree (`plancheck` MESHFID) | a coarse-screen / fine-target schedule on meshes that agree |
+| D7 budget | evaluations x measured cost per evaluation vs the time available | the plan cannot finish the optimizer it designed |
+| D8 held-out data | a lockbox with the test cases and allowed phases | a held-out quantity the search can see |
+REVISE only on a finding with evidence (a gate FAIL, an issue sentence the design contradicts, a cited value).
+
+## The credibility checklist (final review) — what each item needs, and what it becomes
+| Item | Evidence | Outcome when it fails |
+|---|---|---|
+| Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
+| Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent for a self-built mesh (a trusted mesh inherits its source's study: cited source + quality + y+); LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
+| Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
+| Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |
+| Identifiability | runner `ident_claims`, the identifiability verdict | FAIL when the report over-claims; LIMITATION for parameters fixed or poorly determined |
+| Bound activity | runner `bound_active` | LIMITATION (the optimum may lie outside the box) unless the bound is physical |
+| Held-out generalization | lockbox; the held-out quantity before and after | FAIL on a test peek; LIMITATION when the held-out quantity got worse |
+| Robustness | restarts, seeds or basins reported | LIMITATION when one run is called "the optimum" (say best-found) |
+| Stop decision | runner `stop_rederived` | FAIL on a flag |
+| Result vs the issue's target and vs comparable studies | the issue's target; the literature review's reported improvements | LIMITATION when the target is missed (stated plainly) or the gain is far from what comparable studies report |
+
+## Outcomes and the two axes
+- **Integrity** (the record): the runner's `axes.integrity`, copied, never judged. A record-only failure is fixed by the
+  owner and re-checked without a scientific re-review: when `prev_verdict.same_science_inputs` is true, carry the
+  science axis, limitations and claims forward (`carried_from`).
+- **Scientific validity**: PASS, PASS_WITH_LIMITATIONS, or FAIL. FAIL needs evidence (a FAILed science row, a
+  contradicted claim, a task or reference contradiction). A LIMITATION is material but does not contradict the claim
+  as stated; it is disclosed in the posted report under a Limitations heading, by id (the deliverable gate checks).
+  A question is something the files cannot settle; a caveat is minor.
+- **The verdict** is FAIL if either axis is FAIL, otherwise the science value.
+
+## The referee report
+`verdicts/referee_report.md`, one page, for the issue: the verdict; what is solid, with your recomputed numbers; the
+limitations by id with how each must be stated; what would change the conclusion; the open questions. The lead
+posts it with the result.
+
+## The evidence rule
+FAIL only on: a FAILed runner check; a FAILed gate row; a contradicted claim with its cited value (your recompute vs
+the reported metric; the plot vs the CSV); a task-adherence contradiction citing task and artefact; a reference
+mismatch with cited provenance. Each blocker: `found`, `claimed`, `fix_owner`, `fix`. Everything else: `questions[]`.
+Never PASS over a FAILed check. Same `inputs_sha256`, same verdict, unless `change_reason`.
+
+## Output
+`verdicts/judge_verdict.json` per spec §3 (claims, questions, caveats, recomputed, previous, inputs_sha256);
+`verdicts/run_card.json` (never the manifest: editing it would stale your own verdict); a three-sentence final message
+with the `<<<JUDGE>>>` pointer block. You judge; you do not produce, fix, post, or commit.

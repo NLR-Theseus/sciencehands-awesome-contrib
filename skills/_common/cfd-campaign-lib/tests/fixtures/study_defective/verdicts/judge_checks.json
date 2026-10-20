@@ -1,0 +1,209 @@
+{
+  "axes": {
+    "integrity": "FAIL",
+    "science_floor": "FAIL"
+  },
+  "checks": [
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "",
+      "found": "3a38f6ce1256",
+      "name": "manifest",
+      "status": "PASS"
+    },
+    {
+      "axis": "science",
+      "claimed": {
+        "eval_id": "gen01_02",
+        "objective": 0.0024179
+      },
+      "detail": "no feasible row at target fidelity 'fine'",
+      "found": null,
+      "name": "db_min",
+      "status": "FAIL"
+    },
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "screen rows present in the DB",
+      "found": 5,
+      "name": "screen_rows",
+      "status": "PASS"
+    },
+    {
+      "axis": "science",
+      "claimed": "STOP-A target_met: 0.0024179 <= 0.00249 (coarse)",
+      "detail": "STOP-A: stated threshold 0.00249 differs from basis '0.9 * baseline.objective_coarse' = 0.0024624 by 1.1% \u2014 mislabelled fidelity or stale baseline; the recomputed value is used",
+      "found": {
+        "fired": [
+          "STOP-A"
+        ],
+        "generations_done": 2,
+        "provisional": true,
+        "reason": "STOP-A: incumbent 0.0021303 (screen_morris_06) <= 0.0024624 at coarse (provisional: confirm at fine)",
+        "rule_id": "STOP-A",
+        "stop": true
+      },
+      "name": "stop_rederived",
+      "status": "FAIL"
+    },
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "row(s) at or better than the incumbent sit within near_bound_frac of a bound and no phase result records a bounds_decision (\u00a76 bounds_protocol)",
+      "found": [
+        {
+          "eval_id": "screen_morris_06",
+          "near": [
+            "Cb1@ub",
+            "Cb2@ub",
+            "Cs@ub"
+          ],
+          "objective": 0.0021303
+        }
+      ],
+      "name": "bounds_report",
+      "status": "FAIL"
+    },
+    {
+      "axis": "science",
+      "claimed": null,
+      "detail": "row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box \u2014 a limitation to disclose unless the bound is physical",
+      "found": [
+        {
+          "eval_id": "screen_morris_06",
+          "near": [
+            "Cb1@ub",
+            "Cb2@ub",
+            "Cs@ub"
+          ],
+          "objective": 0.0021303
+        }
+      ],
+      "name": "bound_active",
+      "status": "WARN"
+    },
+    {
+      "axis": "integrity",
+      "claimed": [
+        "optimize_gen00",
+        "optimize_gen01",
+        "screen"
+      ],
+      "detail": "3 executed phase(s) each have a result file and DB rows",
+      "found": [
+        "baseline_result.json",
+        "optimize_gen00_result.json",
+        "optimize_gen01_result.json",
+        "screen_result.json"
+      ],
+      "name": "phases_present",
+      "status": "PASS"
+    },
+    {
+      "axis": "science",
+      "claimed": [
+        7
+      ],
+      "detail": "report claims [7] jointly identifiable but the verdict modelled 5",
+      "found": 5,
+      "name": "ident_claims",
+      "status": "FAIL"
+    },
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "no verdicts/design_review.json \u2014 the campaign design was not reviewed against the issue before it ran",
+      "found": null,
+      "name": "design_review",
+      "status": "WARN"
+    },
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "no issue.md \u2014 the judge has only task_verbatim, a restatement; the lead saves the issue verbatim at INTAKE",
+      "found": null,
+      "name": "issue_record",
+      "status": "WARN"
+    },
+    {
+      "axis": "science",
+      "claimed": 2,
+      "detail": "test-set contacts EXCEED the lockbox budget; ",
+      "found": {
+        "contacts": 3,
+        "violations": []
+      },
+      "name": "lockbox",
+      "status": "FAIL"
+    },
+    {
+      "axis": "integrity",
+      "claimed": null,
+      "detail": "sacct not available on this host; run the checks on the cluster to verify job ids",
+      "found": 4,
+      "name": "provenance",
+      "status": "SKIP"
+    },
+    {
+      "axis": "science",
+      "claimed": null,
+      "detail": "no objective.recipe.command in the manifest \u2014 the judge recomputes the metric with its own script (novel-quantity protocol) and records it in the claim table",
+      "found": null,
+      "name": "metric_recompute",
+      "status": "SKIP"
+    },
+    {
+      "axis": "meta",
+      "claimed": null,
+      "detail": "no previous judge verdict",
+      "found": null,
+      "name": "prev_verdict",
+      "status": "SKIP"
+    }
+  ],
+  "inputs": {
+    "contract": "a0362dd1117cf32c0a107dded3c982e23843bf67004ddfc8c8a3f12c092055ed",
+    "identifiability": "fe0b7426dff93ef7d32a0d1aa30a12dc4cef4e28c84e91f2f9112a675f7bfa51",
+    "manifest": "3a38f6ce12564241cb4d99b722bc5c64ff5a16a17f3f3fa4c2e8e82cc7e2c02b",
+    "phases": {
+      "baseline_result.json": "26b0246ed53817432c1f47a3131152ec40a8384b1ee0d9f7c95aaa03d8b7b5d6",
+      "optimize_gen00_result.json": "128036f7553b51f14f969090320d5c67a83a6d95470addaa9fd42bfe22b70f04",
+      "optimize_gen01_result.json": "418930f5fc8d5b2f5c94d1422b68903f771a28b16acda94605b34b124253d294",
+      "screen_result.json": "0bf7ccfaa5ca2077a87c6dc8bc9e5f288045936114bfa8ab00a160e0a7b78067"
+    },
+    "report": "a3f471137b3e515384eefc8690fbdb32f68df1a5839eee4912536718b11c2177",
+    "results_db": "2ee76525ef3cde05415e11d76235ee83230003e84b904faee12cfae0ef77ca96"
+  },
+  "inputs_sha256": "fafb70cf6fc863a27f00cc183d8c2f85eb90db669955dd037ffb62e823b55f46",
+  "is_campaign": true,
+  "limitations_detected": [
+    {
+      "check": "bound_active",
+      "detail": "row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box \u2014 a limitation to disclose unless the bound is physical"
+    }
+  ],
+  "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective/run_manifest.json",
+  "produced_at": "2026-10-09T18:11:16Z",
+  "producer": "campaign_lib.judge_checks",
+  "schema": 1,
+  "science_inputs": {
+    "contract": "a0362dd1117cf32c0a107dded3c982e23843bf67004ddfc8c8a3f12c092055ed",
+    "handoff_baselines": "42f0011d615a8687a011e08be2888af83ded8b817860410df585389209440e7a",
+    "identifiability": "fe0b7426dff93ef7d32a0d1aa30a12dc4cef4e28c84e91f2f9112a675f7bfa51",
+    "lockbox": "13224e489512e1762ac4fe785e78b0d1d816b8b2f38443c4ae94e26679ffc100",
+    "manifest_claims": "90a3ea09543de68d8d1a9280f3cd276005722febd0feef2d9ef01b873f068130",
+    "report": "a3f471137b3e515384eefc8690fbdb32f68df1a5839eee4912536718b11c2177",
+    "results_db": "2ee76525ef3cde05415e11d76235ee83230003e84b904faee12cfae0ef77ca96"
+  },
+  "science_inputs_sha256": "56d862284ec315862e05cb9debabd60603458db591bb4d2318a72c68677b7928",
+  "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective",
+  "summary": {
+    "FAIL": 5,
+    "PASS": 3,
+    "SKIP": 3,
+    "WARN": 3
+  },
+  "verdict_floor": "FAIL"
+}

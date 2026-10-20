@@ -1,0 +1,26 @@
+{
+  "blockers": [],
+  "caveats": [
+    "Cs bound is 'assumed' (analogy to Cw2/Cw3)"
+  ],
+  "checks_run": [
+    "recompute_rmse_raw",
+    "re_extract_cf",
+    "refcheck",
+    "plot_viewed"
+  ],
+  "produced_at": "2026-10-03T06:10:00Z",
+  "producer": "cfd_analyst",
+  "producer_kind": "subagent",
+  "recomputed": {
+    "cf_rmse_calibrated_fine": 0.002281,
+    "cf_rmse_stock_fine": 0.002769
+  },
+  "role": "analyst",
+  "schema": 1,
+  "subject": {
+    "commit": "0b552fd",
+    "manifest_sha256": "65b78e50bca4d572ffeddecc3bc6e011c5b88fe2f33994cb4e64e522991d4fb8"
+  },
+  "verdict": "PASS"
+}

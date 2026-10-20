@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import re
 import shutil
@@ -40,11 +41,41 @@ except ImportError:
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEAMS_ROOT = REPO_ROOT / "agent_teams"
 SKILLS_ROOT = REPO_ROOT / "skills"
+OVERLAY_MANIFEST_FILENAME = "OVERLAY_MANIFEST.json"
+
+
+def _contrib_revision() -> dict:
+    """{commit, dirty} of this contrib checkout, or nulls when git is unavailable. Dirty matters: an install from an
+    uncommitted tree cannot be reproduced from the commit alone, and the file hashes are then the only record."""
+    try:
+        head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        status = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"], capture_output=True, text=True, timeout=10)
+        if head.returncode == 0:
+            return {"commit": head.stdout.strip(), "dirty": bool(status.stdout.strip())}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return {"commit": None, "dirty": None}
+# Repo documents a skill cites as its authority, copied INTO that skill's directory at install time. Only skills/,
+# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/STUDY_RECORD_SPEC.md` deferred to a file no
+# agent could open. The single source stays in docs/; the installed copy rides along with every copy of the skill.
+SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"]}
+
+
+def _copy_companion_docs(skill_name: str, destination: Path) -> None:
+    for doc in SKILL_COMPANION_DOCS.get(skill_name, []):
+        if not doc.is_file():
+            raise UnpackError(f"companion document missing for skill {skill_name}: {doc}")
+        shutil.copy2(doc, destination / doc.name)
 MCP_ROOT = REPO_ROOT / "mcp"
 OWNERSHIP_FILENAME = ".sciencehands-awesome-contrib.json"
 ACTIVE_TEAM_FILENAME = "_active_team.json"
 RESERVED_CONFIG_NAMES = {"default.yaml", ACTIVE_TEAM_FILENAME}
 SUPPORTED_OVERRIDE_KEYS = {"skills_dir", "prompt"}
+# The OpenHands SDK silently refuses to load a skill whose frontmatter
+# `description` is longer than this ("Description exceeds 1024 characters").
+SKILL_DESCRIPTION_MAX = 1024
+SKILL_DESCRIPTION_WARN = 900
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 
 
 class UnpackError(RuntimeError):
@@ -160,24 +191,99 @@ def _copy_tree_contents(source: Path, target: Path) -> None:
             shutil.copy2(child, destination)
 
 
-def _copy_common_skills(domain: str, target: Path) -> None:
+def _common_skill_dirs() -> dict[str, Path]:
+    """The shared skills by name: each directory directly under skills/_common that holds a SKILL.md, plus those in a
+    team sub-folder of it (e.g. skills/_common/cfd/). The sub-folder only groups files; which packs receive a skill is
+    decided below, exactly as for a skill at the top level. Only a directory holding a SKILL.md is a skill: a folder
+    git leaves behind after a move (holding only an ignored __pycache__/) must not install or collide."""
+    found: dict[str, Path] = {}
     common_root = SKILLS_ROOT / "_common"
-    for source in common_root.iterdir():
-        if not source.is_dir():
+    for entry in sorted(common_root.iterdir()) if common_root.is_dir() else []:
+        if not entry.is_dir():
             continue
-        name = source.name
-        include = domain == "cfd" and not name.startswith("hpc-")
-        include = include or (
-            domain in {"ml", "opt"}
-            and (name.startswith("hpc-") or name.endswith("-revise-from-feedback"))
-        )
+        children = [entry] if (entry / "SKILL.md").is_file() else [
+            d for d in sorted(entry.iterdir()) if d.is_dir() and (d / "SKILL.md").is_file()]
+        for source in children:
+            if source.name in found:
+                raise UnpackError(f"two shared skills named {source.name!r}: {found[source.name]} and {source}")
+            found[source.name] = source
+    return found
+
+
+def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = None) -> None:
+    """Copy the shared _common skills a pack receives. `allow` (team_config skill_packs[].common_skills) restricts
+    the copy to the named skills, so a pack is not loaded with shared skills it never uses."""
+    common = _common_skill_dirs()
+    if allow is not None:
+        missing = [n for n in allow if n not in common]
+        if missing:
+            raise UnpackError(f"common_skills names unknown _common skills: {missing}")
+    for name, source in common.items():
+        if allow is not None and name not in allow:
+            continue
+        # A pack that NAMES a shared skill in `common_skills` gets it whatever its prefix: an explicit opt-in
+        # is a stronger signal than a naming heuristic, and the prefix rule below cannot express "this skill is
+        # domain-general" (the ml/opt packs need the environment skill as much as the cfd packs do, and naming
+        # it `hpc-*` to satisfy the rule would both lie about its scope and exclude the cfd packs).
+        # Backwards compatible: packs that list nothing keep the prefix behaviour.
+        if allow is not None and name in allow:
+            include = True
+        else:
+            include = domain == "cfd" and not name.startswith("hpc-")
+            include = include or (
+                domain in {"ml", "opt"}
+                and (name.startswith("hpc-") or name.endswith("-revise-from-feedback"))
+            )
         if include:
             shutil.copytree(source, target / name, dirs_exist_ok=True)
+            _copy_companion_docs(name, target / name)
 
 
 def _validate_skill_tree(path: Path) -> None:
     if not list(path.rglob("SKILL.md")):
         raise UnpackError(f"skill target contains no SKILL.md: {path}")
+
+
+def _skill_description(skill_md: Path) -> str | None:
+    """Return a SKILL.md frontmatter ``description`` as the SDK sees it after YAML parsing.
+
+    A folded ``>`` block comes back with its line breaks folded into single
+    spaces (plus the trailing newline YAML keeps); that parsed string is what
+    the OpenHands SDK measures against its 1024-character limit.
+    """
+    _require_yaml()
+    match = _FRONTMATTER_RE.match(skill_md.read_text(encoding="utf-8"))
+    if not match:
+        return None
+    try:
+        data = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as error:
+        raise UnpackError(f"invalid SKILL.md frontmatter: {skill_md}: {error}") from error
+    if not isinstance(data, dict):
+        return None
+    description = data.get("description")
+    return description if isinstance(description, str) else None
+
+
+def _check_skill_descriptions(stage: Path, target: Path) -> None:
+    """Fail the install for any staged SKILL.md the SDK would refuse to load."""
+    for skill_md in sorted(target.rglob("SKILL.md")):
+        description = _skill_description(skill_md)
+        if description is None:
+            continue
+        length = len(description)
+        label = skill_md.relative_to(stage)
+        if length > SKILL_DESCRIPTION_MAX:
+            raise UnpackError(
+                f"skill description exceeds {SKILL_DESCRIPTION_MAX} characters "
+                f"({length}): {label} (the OpenHands SDK silently refuses to load such a skill)"
+            )
+        if length > SKILL_DESCRIPTION_WARN:
+            print(
+                f"WARNING: skill description is {length} characters "
+                f"(SDK limit {SKILL_DESCRIPTION_MAX}): {label}",
+                file=sys.stderr,
+            )
 
 
 def _source_revision() -> str | None:
@@ -368,6 +474,10 @@ def _prepare_stage(
         if not config_source.is_file():
             raise UnpackError(f"missing identity config: {config_source}")
         config_text = config_source.read_text(encoding="utf-8")
+        # The engine loads the prompt the INSTALLED config names, and only the prompt chosen above is installed. Write
+        # that choice into the config so the two cannot disagree: a hand-edited `prompt:` line, or a variation `prompt`
+        # override, used to point the engine at a file that was never copied.
+        config_text = _apply_scalar_override(config_text, "prompt", f"identity_classes/{prompt_source.name}")
         if "skills_dir" in identity_overrides:
             config_text = _apply_scalar_override(config_text, "skills_dir", identity_overrides["skills_dir"])
         config_target = config_target_dir / f"{name}.yaml"
@@ -398,13 +508,22 @@ def _prepare_stage(
         target = Path("skills") / target_name
         staged_target = stage / target
         _copy_tree_contents(source, staged_target)
-        _copy_common_skills(domain, staged_target)
-        gate = SKILLS_ROOT / "_gate" / f"gate-{domain}.sh"
-        if not gate.is_file():
-            raise UnpackError(f"missing gate script: {gate}")
+        allow = pack.get("common_skills")
+        if allow is not None and (not isinstance(allow, list) or not all(isinstance(x, str) for x in allow)):
+            raise UnpackError(f"skill_packs[{index}].common_skills must be a list of skill names")
+        _copy_common_skills(domain, staged_target, allow=allow)
+        # a team's own gate may sit in its sub-folder (skills/_gate/cfd/gate-cfd.sh)
+        gates = [SKILLS_ROOT / "_gate" / f"gate-{domain}.sh", SKILLS_ROOT / "_gate" / domain / f"gate-{domain}.sh"]
+        found = [g for g in gates if g.is_file()]
+        if not found:
+            raise UnpackError(f"missing gate script: {gates[0]} (or {gates[1]})")
+        if len(found) > 1:
+            raise UnpackError(f"gate script in two places: {gates[0]} and {gates[1]}; keep one")
+        gate = found[0]
         shutil.copy2(gate, staged_target / "gate.sh")
         os.chmod(staged_target / "gate.sh", 0o755)
         _validate_skill_tree(staged_target)
+        _check_skill_descriptions(stage, staged_target)
         installed.append(target)
 
     for index, skill in enumerate(manifest.get("skills", [])):
@@ -417,6 +536,8 @@ def _prepare_stage(
             raise UnpackError(f"missing skill: {source / 'SKILL.md'}")
         target = Path("skills") / target_name
         shutil.copytree(source, stage / target)
+        _copy_companion_docs(source.name, stage / target)
+        _check_skill_descriptions(stage, stage / target)
         installed.append(target)
 
     for index, server in enumerate(manifest.get("mcp_servers", [])):
@@ -462,6 +583,21 @@ def _prepare_stage(
     )
     installed.append(active_team_path)
 
+    # Provenance of the agent surface. Prompts are edited in place under fixed names (the .aa sub-agent prompts are
+    # shared by both arms of the aa/ba comparison), so a filename does not say what text ran. The hash of every
+    # installed prompt, config, skill text, library and gate script does. It sits in skills/, where any agent finds it
+    # two directories above a listed SKILL.md; the architect copies it into the study record (provenance/overlay.json).
+    overlay_path = Path("skills") / OVERLAY_MANIFEST_FILENAME
+    files = {}
+    for top in ("agents", "skills"):
+        for f in sorted((stage / top).rglob("*")):
+            if f.is_file() and f.suffix in {".j2", ".yaml", ".yml", ".md", ".py", ".sh"}:
+                files[f.relative_to(stage).as_posix()] = hashlib.sha256(f.read_bytes()).hexdigest()
+    overlay = {"schema": 1, "team": manifest["team"], "variation_id": variation_id,
+               "installed_identities": identities, "contrib": _contrib_revision(), "files": files}
+    (stage / overlay_path).write_text(json.dumps(overlay, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    installed.append(overlay_path)
+
     return installed
 
 
@@ -483,7 +619,10 @@ def _remove_owned(root: Path, ownership: dict[str, Any]) -> None:
 def _copy_path(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir() and not source.is_symlink():
-        shutil.copytree(source, target)
+        # Owned paths may nest (an individual skill installed inside a pack
+        # directory). Snapshots/restores copy deepest-first, so the later copy
+        # of the parent must merge into the directory the child already made.
+        shutil.copytree(source, target, dirs_exist_ok=True)
     else:
         shutil.copy2(source, target)
 

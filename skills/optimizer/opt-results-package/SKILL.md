@@ -11,7 +11,7 @@ description: >
   the state markers the cosolver reads. Domain-agnostic; the report never contains a number the trace
   cannot source.
 triggers: ["/opt-results-package", "opt_manifest", "optcheck", "package the result", "coupling recipe", "parameter card", "final report", "how do I report", "commit the parameters", "state marker"]
-version: 1.2.0
+version: 1.4.0
 ---
 # opt-results-package — the deliverable is the manifest plus the trace, not the prose
 
@@ -22,6 +22,8 @@ manifest, and your final text message. Anything not in one of those did not happ
 ```
 $SCRATCH/<study>/
   opt_manifest.json         # the single source of truth
+  skills_read.json          # every skill you opened (campaign_lib.py record_skill_read --role parameter_tuning_agent)
+  provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
   opt_trace.jsonl           # every evaluation, append-only
   checkpoints/              # optimizer state for resume/warm-start
   eval/                     # per-evaluation logs, incl. the initial point and the held-out runs
@@ -32,10 +34,12 @@ $SCRATCH/<study>/
 ## 2 — `opt_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
+  "skills_required": ["parameter_tuning_agent:<skill>", ...],   # the step skills this mode follows; optcheck FAILS one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },
-  "method": {"name","library","version","settings","rationale","rejected_alternatives"},
+  "method": {"name","library","version","settings","rationale","rejected_alternatives",
+             "gradient_check": {...} | {"status":"not_applicable","reason":...}},
   "budget": {...}, "budget_spent": {...}, "stop_reason": "<which rule fired>",
   "trace_path": "...", "initial": {...}, "best": {...},
   "proxy_agreement": {...} | null,
@@ -112,8 +116,13 @@ Concise, every number sourced:
 6. the robustness verdicts — flat/sharp directions, restart spread, parameter uncertainty, generalization gap;
 7. the tier-B result: `pending` with the coupling-recipe path, or the held-out score;
 8. the self-refutation you ran and what it showed;
-9. limitations — what this result does NOT establish;
-10. paths: manifest, trace, parameters, gate verdict.
+9. **which optimum you are claiming** — state plainly whether this is a LOCAL optimum (a converged point
+   from the starts you ran) or a claim about the GLOBAL one, and what supports it: the number of restarts,
+   how many converged to the same basin, and the spread of their final objectives. Derivative-free and
+   gradient methods return local optima; a single run supports nothing stronger, and "the optimum" with no
+   qualifier reads as a global claim you did not test;
+10. limitations — what this result does NOT establish;
+11. paths: manifest, trace, parameters, gate verdict.
 Quote the actual gate row and the objective's best/worst trace values — numbers you cannot type without
 having looked.
 
