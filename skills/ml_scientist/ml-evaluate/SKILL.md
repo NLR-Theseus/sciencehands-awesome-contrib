@@ -64,15 +64,19 @@ The scoring code is code, and it has been wrong before.
   deliverable will use. A separate re-implementation is allowed only as a cross-check, never as the source of
   the reported number.
 - Prefer an official scorer where the task provides one, exactly as specified, over your own reading of it.
+- When an official scorer, a benchmark's split or a hidden test judges the result, follow skill
+  `benchmark-evaluation` before any model work: anchor the scorer on a known answer, dry-run the format, and count
+  every look at the test.
 
 ## Tier B — the DELIVERABLE GATE (expensive) → decides the result
 Read `validation.aposteriori` from the domain contract; it has exactly two forms.
 
-**B-offline (`not_applicable`) — the task is scored offline.**
-The gate is the LOCKED held-out partition or the official scorer. Protocol: select on train/validation →
-**freeze the model and every choice** → score the locked partition ONCE → report. If a prescribed submission
-format exists, produce it exactly. Record `test_scored_n_times`. Extra looks are permitted only when declared
-and the number is then reported as optimistic.
+**B-offline (`not_applicable`) — the task is scored offline.** The gate is the LOCKED held-out partition or the
+official scorer. Protocol: select on train/validation → **freeze the model and every choice** → score the locked
+partition ONCE → report. If a prescribed submission format exists, produce it exactly. Record each look in
+`lockbox.json` before it (`campaign_lib.py lockbox-init` once first, then `lockbox-record ... --phase final`; skill
+`benchmark-evaluation` §5); `test_scored_n_times` is their count. Extra looks are permitted only when declared and
+the number is then reported as optimistic.
 
 **SIZE THE OFFLINE GATE TO THE UNIT COUNT** (`ml-data-discipline` §3b OWNS the protocol table — this is the
 bridge to it, not a copy). With plentiful independence units, the locked single partition IS the gate. When
@@ -106,6 +110,16 @@ right on average and inadmissible exactly where it matters. Therefore:
   single most damaging thing this agent can do, and the reason the gate exists.
 A tier-B failure with a diagnosed cause is a genuine, publishable-grade result. Say what failed, at what
 point, and what evidence would distinguish the competing explanations.
+
+## A prediction that is rolled forward is scored rolled forward
+When the deliverable steps itself forward (a forecast, a learned dynamical or reduced-order model), score it the
+way it will be used: from the task's initial states, feeding back its own predictions, over the task's horizon.
+When the rollout runs inside another system (a closure in a time-marching solver), that system's owner runs it
+(tier B in-system): you deliver the candidates for it. One-step (teacher-forced) error may drive the search (tier
+A); it is never the reported result. Report the error as a function of horizon, beside the persistence baseline
+(the state does not change) and the task's baseline at each horizon, and run at least one rollout past the training
+horizon: a model that grows without bound there is reported as unstable beyond that point. With no horizon in the
+task, use the one the deliverable implies and say so.
 
 ## Robust final selection (do not simply take the argmax)
 Selection metrics drift optimistic the longer a search runs. Before nominating a deliverable:

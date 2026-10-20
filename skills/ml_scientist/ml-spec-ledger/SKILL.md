@@ -60,9 +60,15 @@ conflict materially (the plan may predate the comment), follow level 1, flag the
 needs updating — a plan change is the architect's to make, not yours.
 
 ## 3 — A SPECIFIED value beats your ladder (this section cancels your defaults)
-- **Architecture specified → build it.** Do not substitute a lower rung because your heuristic prefers
+- **A model FORM specified → fit within it.** The form may be an architecture or an architecture family, an
+  equation shape with free coefficients or learned terms, a basis, or a feature set. It binds when the task, a
+  person's comment or the plan gives it, including "use the form of <a cited paper>" (§2); a form the
+  literature only suggests is a candidate you may choose, labelled CHOSEN with its citation. Fit its free
+  parts, never change its fixed parts, and do not substitute a lower rung because your heuristic prefers
   simplicity. You may ADD the trivial baseline and a simpler reference model as clearly-labelled extra rows —
-  that is always useful — but the deliverable is the specified architecture.
+  that is always useful — but the deliverable is the specified form. A form whose only unknowns are physical
+  coefficients fitted against an objective, with nothing learned, is a calibration, which belongs to the
+  team's calibration owner (`parameter_tuning_agent` unless the task names another, or assigns it to you).
 - **Training optimizer specified → use it.** The `ml-train-loop` §1 default table does not apply to a knob the
   task fixed. If it then fails to converge, that is a diagnosis to report (§5), not a licence to switch.
 - **A specified value is FROZEN**: it leaves the tuning space entirely, and it is not "improved". A frozen

@@ -54,7 +54,22 @@ python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimiz
         --contract $C --evaluator tools/evaluator.py --verdict identifiability_verdict.json --baseline handoffs/h-001.request.json
 #   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, health, next);
 #      `halted` = a FAIL row in `health` (campaign_lib.campaign_health) to fix before the next stretch
-python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>
+#   a suite with validation/guardrail cases (contract `validation`, `top_k`): drive checks the nominal and the best
+#   points at the target fidelity on the roles it names
+# after a stop, in this order (USAGE.md "After a stop"):
+python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase confirm --fidelity <target>  # if searched cheaper
+python3 $T role-check . --contract $C --evaluator tools/evaluator.py                                   # with role cases
+python3 $T identify-local . --contract $C                 # the study's identifiability_verdict.json by default
+python3 $T campaign-result . --contract $C                # else --uncertainty-gap "<why>"; --accept-guardrail <link>
+#   only with the owner's acceptance (give it to identify-local too)
+python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>  # if one exists
+python3 $T campaign-result . --contract $C                # again: it records the mesh effect
+#   stages / imported results (spec §6): campaign_lib.py import-piece <study> <name> --kind stage|study|published|provided
+#   --source <path|doi|url> --by <you> --params '<json>' [--values '<json>'] [--files a,b]; re-evaluate the
+#   parameters once here, after the stage's design review: write <name>_check.json = [{"eval_id": "<name>_check",
+#   "params": {...}}], then python3 $T run-points . --contract $C --evaluator tools/evaluator.py --design
+#   <name>_check.json --phase <name>_check --fidelity <this study's fidelity matching the import's, usually the target>; then
+#   campaign_lib.py verify-import . <name> --by <you> --eval-id <name>_check
 ```
 `ask` is idempotent while a generation is pending: a worker that crashed after submitting gets the SAME
 candidates back on resume. `tell` refuses a generation with a missing candidate row; record failures as

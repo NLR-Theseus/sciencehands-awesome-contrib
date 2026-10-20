@@ -227,6 +227,15 @@ else:
             has_spread = reps.get("objective_spread") is not None or rb.get("repeat_spread") is not None
             if has_spread and not (rb.get("spread_sources") or reps.get("spread_sources")):
                 warns.append("robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes")
+            if str(rb.get("status", "")).strip().lower() != "not_applicable":
+                pu = rb.get("parameter_uncertainty")
+                pu_ok = isinstance(pu, dict) and (has(pu.get("intervals")) or has(pu.get("correlated_directions")) or (
+                    str(pu.get("status", "")).strip().lower() in ("not_quantified", "not_determined", "skipped", "not_applicable")
+                    and has(pu.get("reason"))))
+                if pu is None:
+                    warns.append("UNCERTAINTY: robustness has no parameter_uncertainty (written before it was asked for?) — a reported optimum carries its uncertainty: the ranges near the optimum, or a status with its reason (opt-robustness §6)")
+                elif not pu_ok:
+                    fails.append("UNCERTAINTY: robustness.parameter_uncertainty states neither ranges nor a reason — a reported optimum carries its uncertainty (opt-robustness §6: the ranges near the optimum, or {\"status\": \"not_quantified\", \"reason\": ...})")
     # multi-objective / multi-condition: structure only — the gate never judges the trade-off,
     # it only refuses a single aggregate number that hides the per-condition behaviour.
     mo = as_dict(chosen.get("multi_objective"), "chosen.multi_objective")
@@ -304,6 +313,50 @@ else:
     except Exception as e:
         fails.append(f"OVERLAYPROV: provenance/overlay.json not valid JSON: {e}")
 
+# --- LOCKBOX / EVALANCHOR (skill benchmark-evaluation; the same rules as CAMPLOCKBOX and the CFD deliverable gate):
+# lockbox.json next to the manifest counts every look at a held-out or hidden test, a benchmark submission included;
+# a result judged by an official or hidden scorer needs a reproduced evaluation_anchor before its numbers count.
+_lbp = os.path.join(_base, "lockbox.json")
+if os.path.isfile(_lbp):
+    try:
+        _lb = _obj(json.load(open(_lbp))); _ln = len(_lb.get("contacts") or []); _lmx = _lb.get("max_contacts")
+        if isinstance(_lmx, int) and not isinstance(_lmx, bool) and _ln > _lmx:
+            fails.append(f"LOCKBOX: {_ln} held-out contacts recorded, budget {_lmx} — every look at a held-out or hidden test counts, a submission included")
+    except Exception as e:
+        fails.append(f"LOCKBOX: lockbox.json not valid JSON: {e}")
+_ep = _obj(m.get("evaluation_protocol")) or _obj(_obj(m.get("domain")).get("evaluation_protocol")) or _obj(_obj(m.get("plan")).get("evaluation_protocol"))
+if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
+    _ea = _obj(m.get("evaluation_anchor")) or _obj(_obj(m.get("domain")).get("evaluation_anchor")) or _obj(_obj(m.get("plan")).get("evaluation_anchor"))
+    if not _ea:
+        fails.append("EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (skill benchmark-evaluation)")
+    elif _ea.get("status") == "reproduced" and _ea.get("run_log"):
+        _rl = str(_ea.get("run_log"))
+        _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get("tol"), _ea.get("abs_tol")
+        _nm = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+        _bd = max(_tl * abs(_ex) if _ex else _tl, _at if _nm(_at) else 0.0) if (_nm(_ex) and _nm(_tl)) else None
+        if not os.path.isfile(_rl if os.path.isabs(_rl) else os.path.join(_base, _rl)):
+            fails.append(f"EVALANCHOR: the anchor's run_log {_rl} is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it")
+        elif _bd is not None and not (_nm(_go) and abs(_go - _ex) <= _bd):
+            fails.append(f"EVALANCHOR: the anchor says reproduced, but got {_go} vs expected {_ex} is beyond its own tolerance ({_bd}): it is a mismatch — find the cause first (benchmark-evaluation §2)")
+    elif _ea.get("status") in ("unanchored", "mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://", "https://")):
+        warns.append(f"EVALANCHOR: the scorer is {_ea.get('status')} ({str(_ea.get('reason'))[:120]}), accepted by the owner ({_ea.get('accepted')}): the report must say so")
+    else:
+        fails.append(f"EVALANCHOR: evaluation_anchor is {_ea.get('status')!r} — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a scorer that does not reproduce a known answer makes every later number suspect")
+
+# --- IMPORTCHECK (the same rule as the CFD deliverable gate): an imported piece is trusted after one check here
+_pdir = os.path.join(_base, "phases"); _imp = []
+for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
+    if not _fn.endswith("_result.json"):
+        continue
+    try:
+        _pd = json.load(open(os.path.join(_pdir, _fn)))
+    except Exception:
+        continue
+    if isinstance(_pd, dict) and _pd.get("producer") == "import" and not _pd.get("verified"):
+        _imp.append(_fn[:-len("_result.json")])
+if _imp:
+    warns.append(f"IMPORTCHECK: imported piece(s) {_imp} never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, opt_trace.jsonl or trace.jsonl>, or --reproduced <values> --run-log <log>), or say in the report that they are taken on trust")
+
 verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "opt_verdict.json")
 try:
@@ -344,7 +397,8 @@ selftest() {
            "constraints":["bounds"],"validation":{"aposteriori":"not_applicable"}},
  "chosen":{"params":{"a":$4},"constraints":{"bounds":"within, none active"},
            "held_out":{"conditions":"c3","objective":0.25,"eval_log":"$d/e2.log"},
-           "robustness":{"repeats":{"n":3,"objective_spread":0.004,"spread_sources":"noise"}},
+           "robustness":{"repeats":{"n":3,"objective_spread":0.004,"spread_sources":"noise"},
+                         "parameter_uncertainty":{"method":"local curvature","intervals":{"a":[1.8,2.2]}}},
            "aposteriori":{"status":"not_applicable"}}}
 JSON
   }
@@ -356,6 +410,14 @@ JSON
   # (2) well-formed -> must PASS
   _mk "$d/b.json" "objective_plateau" 0.2 2.0
   optcheck "$d/b.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
+
+  # (2b) a robustness block whose parameter uncertainty states neither ranges nor a reason -> must FAIL
+  python3 - "$d/b.json" "$d/u1.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["chosen"]["robustness"]["parameter_uncertainty"]={"method":"local curvature"}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  if optcheck "$d/u1.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an optimum with no stated uncertainty was allowed to PASS"; rc=1; fi
 
   # (3) iteration count presented as convergence -> must FAIL
   _mk "$d/c.json" "max_iterations" 0.2 2.0
@@ -444,7 +506,7 @@ PYX
   optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a complete overlay record did not PASS"; rc=1; }
 
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 16 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 17 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

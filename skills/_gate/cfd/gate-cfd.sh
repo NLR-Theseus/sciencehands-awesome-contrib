@@ -514,7 +514,7 @@ elif isinstance(camp,dict):
                 if not isinstance(c,dict): _prob.append("non-mapping entry"); continue
                 cid=c.get("id") or "<no id>"
                 if not c.get("id"): _prob.append("entry with no id")
-                if c.get("role") not in ("train","test"): _prob.append(f"{cid}: role must be train|test")
+                if c.get("role") not in ("train","validation","guardrail","test"): _prob.append(f"{cid}: role must be train|validation|guardrail|test")
                 if not str(c.get("validated_by","")).strip(): _prob.append(f"{cid}: no validated_by")
                 if not str(c.get("base_case","")).strip(): _prob.append(f"{cid}: no base_case path (a case with a validated_by must exist somewhere — the worker cannot stage from a name)")
                 _ref=c.get("reference") or {}
@@ -835,6 +835,31 @@ if _te is not None:
     emit("CAMPTEST", isinstance(_te,int) and _te<=1,
          f"test set evaluated {_te} time(s)" if (isinstance(_te,int) and _te<=1)
          else f"test set evaluated {_te} times — the test set is evaluated ONCE after theta* is frozen; repeated evaluation is test-peeking by instalments")
+# --- CAMPUNC: the result states its uncertainty (tuning_lib campaign-result writes the block: the parameters' ranges
+#     near the optimum from identify-local, or the reason they are not quantified; the reference's own floor). A result
+#     written before campaign-result stated it has no block: a WARN, as the spec's legacy tolerance says.
+_u=c.get("uncertainty")
+if _u is None:
+    warn("CAMPUNC","campaign_result has no uncertainty block (written before campaign-result stated it): run identify-local and campaign-result again")
+elif not isinstance(_u,dict):
+    emit("CAMPUNC", False, "campaign_result.uncertainty is not an object")
+else:
+    _up=_u.get("parameters") if isinstance(_u.get("parameters"),dict) else {}
+    _sp=lambda a,b: isinstance(a,dict) and isinstance(b,dict) and set(a)==set(b) and all((abs(float(a[k])-float(b[k]))<=1e-9*max(1.0,abs(float(a[k])),abs(float(b[k])))) if isinstance(a[k],(int,float)) and isinstance(b[k],(int,float)) else a[k]==b[k] for k in a)
+    _ap=_up.get("around_params"); _bpp=(c.get("best") or {}).get("parameters")
+    if _up.get("status")=="quantified" and _up.get("intervals") and isinstance(_ap,dict) and isinstance(_bpp,dict) and not _sp(_ap,_bpp):
+        emit("CAMPUNC", False, "the parameters' ranges were computed around another point than campaign_result.best: run identify-local and campaign-result again")
+    elif _up.get("status")=="quantified" and _up.get("intervals"):
+        _cs=lambda x: str(x).replace("\n"," ").replace("\r"," ").replace("\t"," ").replace("|","/")
+        emit("CAMPUNC", True, f"the parameters' ranges near the optimum are stated ({_cs(_up.get('basis'))}; delta {_cs(_up.get('delta'))}: {_cs(_up.get('delta_source'))})")
+    elif _up.get("status") in ("not_determined","not_quantified") and str(_up.get("reason") or "").strip():
+        warn("CAMPUNC", f"the parameters' uncertainty is {_up.get('status')}: {str(_up.get('reason')).replace(chr(10),' ').replace('|','/')[:160]} — the report must say so")
+    else:
+        emit("CAMPUNC", False, "the parameters' uncertainty is neither quantified nor explained: run tuning_lib.py identify-local, or give campaign-result --uncertainty-gap <why>")
+    _rf=_u.get("reference_floor") if isinstance(_u.get("reference_floor"),dict) else {}
+    _bo=(c.get("best") or {}).get("objective")
+    if isinstance(_rf.get("floor"),(int,float)) and isinstance(_bo,(int,float)) and not isinstance(_bo,bool) and _bo<_rf["floor"]:
+        warn("CAMPREFFLOOR", f"the best objective {_bo:.6g} is below the reference's own floor {_rf['floor']:.6g}: the result sits inside the reference's uncertainty, where an improvement is not resolved")
 # ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §4, §7, §8) =======================
 # The results_db.jsonl NEXT TO THE MANIFEST (or campaign_result.results_db when it is a §4 file) is the
 # only source of "best". These rows read it directly; without a §4 DB they WARN and point at the migration.
@@ -875,8 +900,15 @@ if _rows is None:
     warn("CAMPBOUNDS","no §4 results_db — near-bound incumbents not checked")
     warn("CAMPPHASES","no §4 results_db — phase files vs DB rows not checked")
 else:
-    _ct=_load(os.path.join(_base,"contracts","design.contract.json")) or {}
+    _ct=_load(os.path.join(_base,"contracts","design.contract.json")); _ct=_ct if isinstance(_ct,dict) else {}
+    _cfp=os.path.join(_base,"contracts","design.contract.json")
+    if os.path.isfile(_cfp) and not isinstance(_load(_cfp),dict): emit("CAMPCONTRACTREAD", False, "contracts/design.contract.json does not read as a JSON object: the role choice falls back to plan.campaign (as the judge's does), but the contract is the campaign's record; fix the file")
     _plan=d.get("plan") or {}; _camp=_plan.get("campaign") if isinstance(_plan.get("campaign"),dict) else {}
+    # the role cases the contract names decide how best is chosen (never the claim being checked)
+    _csrc=_ct or _camp   # as the judge (contract or plan_campaign): the contract file when it reads as an object, else the plan
+    _vcfg=_csrc.get("validation") if isinstance(_csrc.get("validation"),dict) else {}
+    _vroles=[r for r in ("validation","guardrail") if r in (_vcfg.get("roles") or [])]
+    _byval=bool(_vroles) and bool(_vcfg.get("select",True))   # null or 0 is no role choice, as the library reads it
     _best=c.get("best") or {}
     _bparams=_best.get("parameters") or _best.get("params")
     def _first(*xs):
@@ -892,7 +924,7 @@ else:
         best=None
         for r in rows:
             if (fid is not None and r.get("fidelity")!=fid) or r.get("feasible") is not True or not _isnum(r.get("objective")): continue
-            if r.get("phase") in ("final","aposteriori","baseline_check"): continue   # a held-out score is never the best
+            if r.get("phase") in ("final","aposteriori","baseline_check","validation"): continue   # held-out or role-check scores are never the best
             if best is None or r["objective"]<best["objective"]: best=r
         return best
     def _same_params(a,b):
@@ -903,6 +935,35 @@ else:
                 if abs(x-y)>1e-9*max(1.0,abs(x),abs(y)): return False
             elif x!=y: return False
         return True
+    def _validation_choice(rows,tf,bparams,bo,sel):
+        # the contract names role cases (contract.validation.roles; campaign_lib.validation_selection makes the same
+        # choice): with validation, best is the lowest validation score, with guardrail cases alone the lowest training
+        # score at the target fidelity, among the points that keep the guardrail cases (no worse than the nominal
+        # reference: the row with the contract's nominal parameters); its objective is that point's training score.
+        tol=float(_vcfg.get("guardrail_tol_frac") or 0.0) if _isnum(_vcfg.get("guardrail_tol_frac") or 0.0) else 0.0
+        by="validation" if "validation" in _vroles else "guardrail"
+        _ps=_csrc.get("parameters") if isinstance(_csrc.get("parameters"),dict) else {}
+        nom={k:v["nominal"] for k,v in _ps.items() if isinstance(v,dict) and _isnum(v.get("nominal"))}
+        ok=lambda r,f: r.get("fidelity")==f and r.get("feasible") is True and _isnum(r.get("objective"))
+        grows=[r for r in rows if ok(r,f"{tf}@guardrail")]
+        gref=next((r for r in reversed(grows) if nom and _same_params(r.get("params"),nom)),None)
+        cands=[]
+        for v in reversed([r for r in rows if ok(r,f"{tf}@{by}")]):
+            p=v.get("params")
+            if not isinstance(p,dict) or any(_same_params(p,x[0]) for x in cands): continue
+            tr=[r["objective"] for r in rows if ok(r,tf) and r.get("phase") not in ("final","aposteriori","baseline_check","validation") and _same_params(p,r.get("params"))]
+            if not tr: continue
+            g=next((r for r in reversed(grows) if _same_params(p,r.get("params"))),None)
+            br="guardrail" in _vroles and (gref is None or g is None or g["objective"]>gref["objective"]+tol*abs(gref["objective"]))
+            cands.append((p,v["objective"] if by=="validation" else min(tr),min(tr),br))
+        adm=[x for x in cands if not x[3]] or (cands if str((sel or {}).get("accepted") or "").startswith(("http://","https://")) else [])
+        what="validation score" if by=="validation" else "training score"
+        if not adm: return ("every checked point breaches a guardrail, and campaign_result.selection.accepted is not the link to the owner's acceptance" if cands
+                            else f"the contract chooses the result on its {by} cases, but no checked point has a {by} score")
+        ch=min(adm,key=lambda x:(x[1],x[2]))
+        if not _same_params(bparams,ch[0]): return f"campaign_result.best is not the lowest {what} among the admissible checked points (that point scores {ch[1]:.7g})"
+        if not _isnum(bo) or abs(float(bo)-ch[2])>1e-9*max(1.0,abs(ch[2])): return f"campaign_result.best.objective {bo!r} is not that point's training score at {tf} ({ch[2]:.7g})"
+        return None
     # --- CAMPDBMIN: campaign_result.best IS incumbent(db, target_fidelity); the screen is IN the DB; the screen's
     #     best was CONFIRMED at the target fidelity (#208: incumbent 2.4179e-3 while screen_morris_06 sat at 2.1303e-3)
     _prob=[]
@@ -911,7 +972,10 @@ else:
         _bf=_best.get("fidelity") or _tf
         inc=_inc(_rows,_bf)
         bo=_best.get("objective")
-        if inc is None: _prob.append(f"no feasible results_db row at fidelity {_bf!r}")
+        if _byval:
+            _vp=_validation_choice(_rows,_tf,_bparams,bo,c.get("selection") if isinstance(c.get("selection"),dict) else {})
+            if _vp: _prob.append(_vp)
+        elif inc is None: _prob.append(f"no feasible results_db row at fidelity {_bf!r}")
         elif not _isnum(bo) or abs(float(bo)-inc["objective"])>1e-9: _prob.append(f"incumbent {bo!r} but results_db min at {_bf} is {inc['objective']:.7g} ({inc['eval_id']}, phase {inc['phase']})")
         elif not _same_params(_bparams, inc.get("params")): _prob.append(f"best.parameters differ from the results_db minimum row {inc['eval_id']} at {_bf}")
         if _bf!=_tf: _prob.append(f"campaign_result.best is at fidelity {_bf!r} but the target fidelity is {_tf!r} — the final claim was never evaluated at the target fidelity (CONFIRM missing)")
@@ -922,9 +986,13 @@ else:
     _screen_planned=bool(_camp.get("screen")) or bool(_ct.get("screen"))
     if _screen_planned and not any(r.get("phase")=="screen" for r in _rows): _prob.append("plan.campaign.screen exists but results_db has NO phase='screen' rows — the screen never entered the campaign's results (the #208 defect)")
     _n_screen=sum(1 for r in _rows if r.get("phase")=="screen")
+    _dbwhat=(("the validation-selected point" if "validation" in _vroles else "the guardrail-admissible best") if _byval
+             else f"incumbent(results_db, {_tf})")
+    _dbfix=("re-run campaign-result: it derives the validation choice from the DB" if _byval else
+            "incumbent(db, fidelity) is the feasible DB minimum and there is NO other definition of best (§4); re-derive campaign_result.best from the DB")
     emit("CAMPDBMIN", not _prob,
-         f"campaign_result.best == incumbent(results_db, {_tf}) = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen) in {_dbsrc}" if not _prob
-         else f"{'; '.join(_prob[:3])} — incumbent(db, fidelity) is the feasible DB minimum and there is NO other definition of best (§4); re-derive campaign_result.best from the DB")
+         f"campaign_result.best == {_dbwhat} = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen) in {_dbsrc}" if not _prob
+         else f"{'; '.join(_prob[:3])} — {_dbfix}")
     # --- CAMPBOUNDS: the incumbent (at EVERY fidelity, i.e. any row better than the claimed best) off the bounds, or a recorded decision
     _nbf=_first((_ct.get("bounds_protocol") or {}).get("near_bound_frac"), (_camp.get("bounds_protocol") or {}).get("near_bound_frac"))
     _params=_ct.get("parameters") or _camp.get("parameters") or {}
@@ -948,7 +1016,7 @@ else:
             return out
         cands=[]
         if _bparams: cands.append(("campaign_result.best",_bparams,_best.get("objective")))
-        for fid in sorted({str(r.get("fidelity")) for r in _rows if r.get("fidelity")}):
+        for fid in sorted({str(r.get("fidelity")) for r in _rows if r.get("fidelity") and "@" not in str(r.get("fidelity"))}):
             inc=_inc(_rows,fid)
             if inc is not None: cands.append((f"{inc['eval_id']}@{fid}",inc.get("params"),inc.get("objective")))
         hits=[(n,o,_near(p)) for n,p,o in cands if _near(p)]
@@ -1896,6 +1964,31 @@ def _provenance_rows(d):
             if not (isinstance(_kat,dict) and _kat.get("path") and "PASS" in str(_kat.get("result","")).upper()):
                 _bsc.append(f"{q}: self_coded with no PASSING `known_answer_test` {{path,result}}")
         emit("ENVSELFCODED", not _bsc, f"{len(_sc)} self-coded routine(s), each with a reason and a passing known-answer test" if not _bsc else "; ".join(_bsc) + " - 'no library covers this case' means no library IMPLEMENTS the method, not that it is not installed here")
+    # --- IMPORTCHECK: an imported piece (campaign_lib.py import-piece) is trusted only after one check in this study
+    _pdir=os.path.join(_base,"phases"); _imp=[]
+    for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
+        if not _fn.endswith("_result.json"): continue
+        try: _pd=json.load(open(os.path.join(_pdir,_fn)))
+        except Exception: continue
+        if isinstance(_pd,dict) and _pd.get("producer")=="import" and not _pd.get("verified"): _imp.append(_fn[:-len("_result.json")])
+    if _imp: warn("IMPORTCHECK", f"imported piece(s) {_imp} never checked in this study: re-evaluate the imported parameters once and record it (campaign_lib.py verify-import), or say in the report that they are taken on trust")
+    # --- EVALANCHOR: a result judged by an official or hidden scorer (plan.evaluation_protocol.scorer, skill
+    # benchmark-evaluation) needs a reproduced evaluation_anchor: the scorer shown to return a known answer first.
+    _epl=d.get("plan") if isinstance(d.get("plan"),dict) else {}
+    _ep=d.get("evaluation_protocol") if isinstance(d.get("evaluation_protocol"),dict) else (_epl.get("evaluation_protocol") if isinstance(_epl.get("evaluation_protocol"),dict) else {})
+    if str(_ep.get("scorer","")).strip().lower() in ("official","hidden"):
+        _ea=next((x for x in (d.get("evaluation_anchor"), _epl.get("evaluation_anchor"), (d.get("domain") if isinstance(d.get("domain"),dict) else {}).get("evaluation_anchor")) if isinstance(x,dict) and x), {})
+        _s=lambda x: str(x).replace("\n"," ").replace("\r"," ").replace("\t"," ").replace("|","/")   # manifest text never forges a row
+        if not _ea: emit("EVALANCHOR", False, "the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any campaign or model step (skill benchmark-evaluation)")
+        elif _ea.get("status")=="reproduced" and _ea.get("run_log"):
+            _rl=str(_ea.get("run_log")); _ex,_go,_tl,_at=_ea.get("expected"),_ea.get("got"),_ea.get("tol"),_ea.get("abs_tol")
+            _num=lambda x: isinstance(x,(int,float)) and not isinstance(x,bool)
+            _bd=max(_tl*abs(_ex) if _ex else _tl, _at if _num(_at) else 0.0) if (_num(_ex) and _num(_tl)) else None
+            if not os.path.isfile(_rl if os.path.isabs(_rl) else os.path.join(_base,_rl)): emit("EVALANCHOR", False, f"the anchor's run_log {_s(_rl)} is not a file (relative to the manifest): a reproduced anchor points at the run that reproduced it")
+            elif _bd is not None and not (_num(_go) and abs(_go-_ex)<=_bd): emit("EVALANCHOR", False, f"the anchor says reproduced, but got {_s(_go)} vs expected {_s(_ex)} is beyond its own tolerance ({_s(_bd)}): it is a mismatch, find the cause first (benchmark-evaluation §2)")
+            else: emit("EVALANCHOR", True, f"scorer anchored ({_s(_ea.get('level'))}): expected {_s(_ea.get('expected'))}, got {_s(_ea.get('got'))}")
+        elif _ea.get("status") in ("unanchored","mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://","https://")): warn("EVALANCHOR", f"the scorer is {_s(_ea.get('status'))} ({_s(_ea.get('reason'))[:120]}), accepted by the owner ({_s(_ea.get('accepted'))}): the report must say so")
+        else: emit("EVALANCHOR", False, f"evaluation_anchor is {_ea.get('status')!r} — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a scorer that does not reproduce a known answer makes every later number suspect")
     # --- TEAMAPPROVAL: every approval point the task named (plan.team.approvals[].id, recorded by the architect) has its
     # go-ahead in approvals.json (campaign_lib.py record-approval: the link to the owner's comment, or why the guarded
     # step never ran). Kept out of the manifest, so recording one never makes a verdict stale. The run with the posted

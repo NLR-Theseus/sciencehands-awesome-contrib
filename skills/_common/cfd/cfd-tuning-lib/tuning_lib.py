@@ -79,8 +79,8 @@ FLAT_FRAC = 0.01                   # mu* <= 1% of the largest mu*  => NOT IDENTI
 FLAT_EIG_FRAC = 0.01               # |lambda_min| < 1% of |lambda_max| => flat joint direction
 DIRECTION_COMPONENT_MIN = 0.15     # eigenvector components below this are not reported
 NOT_IDENTIFIABLE = "NOT IDENTIFIABLE (fix at literature value)"
-STOP_RULE_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
-STOP_PRECEDENCE = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3}
+STOP_RULE_TYPES = ("target_met", "budget", "stall", "feasibility_collapse", "validation_stall")
+STOP_PRECEDENCE = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3, "validation_stall": 4}
 DEFAULT_LIBRARY_CALLS = ["tuning_lib.screen_design", "tuning_lib.identifiability", "tuning_lib.cmaes_ask",
                          "tuning_lib.cmaes_tell", "tuning_lib.stop_check", "tuning_lib.bound_report"]
 CONTRACT_REQUIRED = ("schema", "producer", "identity_class", "for_handoff", "produced_at", "parameters",
@@ -537,6 +537,182 @@ def identifiability(rows, parameters, active_frac=0.10, min_points_per_param=5, 
             "joint_identifiability": joint, "jointly_modelled_count": modelled}
 
 
+LOCAL_IDENT = "optimizer/local_identifiability.json"
+
+
+def _fit_pool(rows, fid):
+    """The rows identify-local fits at `fid`: the latest feasible training rows there (no held-out or role-check row)."""
+    train = [r for r in rows if r.get("phase") not in _LOCKBOX_PHASES and r.get("phase") != "validation"]
+    return [r for r in _latest_rows(train).values() if _is_feasible(r) and r.get("fidelity") == fid]
+
+
+def _pool_tag(pool):
+    return _point_tag(sorted(str(r.get("eval_id")) for r in pool))
+
+
+def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, min_points_per_param=5, delta=None,
+                          fixed=None, around=None, accept_breach=False):
+    """Step 3 of the identifiability ladder: are the parameters the screen kept still told apart NEAR THE OPTIMUM?
+    The centre is the reported result: `around` (parameters) when given, else the point the role cases choose
+    (contract.validation; `accept_breach` when the owner accepted a guardrail regression), else the incumbent at the target fidelity, else at `fidelity`; it needs a row at `fidelity`
+    (default the search fidelity). A full quadratic is fitted to the feasible rows at `fidelity` within radius_frac of
+    each free parameter's range from the centre (widened up to 3.4x when there are too few points) whose other
+    parameters equal the centre's. Free: the parameters the rows vary, minus `fixed` and the contract's
+    optimizer.fixed. Returns the Hessian's eigenstructure, the flat direction if any, the fitted minimum, and for each
+    free parameter the range over which the fitted objective stays within `delta` of that minimum with the others
+    re-optimized (its uncertainty at that tolerance), clipped to the bounds (`at_bound` names the clipped ones). delta
+    is given, else the repeat spread at the centre when it was evaluated more than once, else 1 % of its objective;
+    the result says which, and a delta that is not > 0 gives no ranges (status delta_unknown). A Hessian that is not
+    positive definite (not_determined), a fitted minimum beyond the bounds (at_bound) or outside the spread of the
+    fitted points (underdetermined) gives no ranges either. `pool` fingerprints the rows fitted: campaign-result
+    states the ranges only while they are unchanged."""
+    deps = ensure_deps()
+    np = deps["numpy"]
+    c = validate_contract(contract)
+    if delta is not None and not (isinstance(delta, (int, float)) and not isinstance(delta, bool)
+                                  and math.isfinite(delta) and delta > 0):
+        raise TuningError(f"delta must be a number > 0 (the objective rise you take as insignificant), got {delta!r}")
+    names, _nominal, lb, ub = _param_table(c["parameters"])
+    lb_a, ub_a = np.array(lb, dtype=float), np.array(ub, dtype=float)
+    fid = fidelity or c["optimizer"].get("screen_fidelity")
+    tf = c["optimizer"].get("target_fidelity")
+    train = [r for r in rows if r.get("phase") not in _LOCKBOX_PHASES and r.get("phase") != "validation"]
+    pool = _fit_pool(rows, fid)
+    by = "given" if around is not None else None
+    val = c.get("validation") or {}
+    if around is None and val.get("roles") and val.get("select", True):
+        clm = _campaign_lib()
+        vs = (clm.validation_selection(rows, c, accept_breach=bool(accept_breach))
+              if clm is not None and hasattr(clm, "validation_selection") else {})
+        if (vs or {}).get("chosen"):
+            around, by = dict(vs["chosen"]["params"]), f"the {vs.get('by') or 'validation'} cases' choice"
+    if around is None and tf and tf != fid:
+        it = incumbent(train, tf)
+        if it is not None and any(_params_equal(r.get("params"), it.get("params")) for r in pool):
+            around, by = dict(it["params"]), f"the incumbent at {tf}"
+    if around is not None:
+        at = [r for r in pool if _params_equal(r.get("params"), around)]
+        if not at:
+            raise TuningError(f"no feasible row at fidelity {fid!r} has the centre's parameters ({by}): evaluate them "
+                              "there, or give --fidelity")
+        inc = min(at, key=lambda r: float(r["objective"]))
+    else:
+        inc, by = incumbent(pool, fid), f"the incumbent at {fid}"
+    if inc is None:
+        raise TuningError(f"no feasible row at fidelity {fid!r}: nothing to examine")
+    fixed = set(fixed or []) | set((c.get("optimizer") or {}).get("fixed") or [])
+    X = np.array([_xvec(r, names, np) for r in pool])
+    Y = np.array([float(r["objective"]) for r in pool])
+    Xn = 2.0 * (X - lb_a) / (ub_a - lb_a) - 1.0
+    xi = 2.0 * (np.array(_xvec(inc, names, np)) - lb_a) / (ub_a - lb_a) - 1.0
+    fx = [i for i, n in enumerate(names) if n in fixed]
+    if fx:                                # rows that moved a fixed parameter belong to another problem: not this fit
+        keep = np.all(np.abs(Xn[:, fx] - xi[fx]) <= 1e-9, axis=1)
+        Xn, Y = Xn[keep], Y[keep]
+    free = [n for i, n in enumerate(names) if n not in fixed and float(np.ptp(Xn[:, i])) > 1e-9]
+    m = len(free)
+    idx = [names.index(n) for n in free]
+    n_coef = 1 + m + m * (m + 1) // 2
+    need = n_coef + int(min_points_per_param)
+    reps = [float(r["objective"]) for r in pool if _params_equal(r.get("params"), inc.get("params"))]
+    if delta is not None:
+        dlt, dsrc = float(delta), "given"
+    elif len(reps) >= 2 and max(reps) > min(reps):
+        dlt, dsrc = float(max(reps) - min(reps)), f"repeat spread at the centre ({len(reps)} evaluations)"
+    else:
+        dlt, dsrc = 0.01 * abs(float(inc["objective"])), "assumed: 1 % of the centre's objective (no repeats)"
+    out = {"schema": SCHEMA_VERSION, "producer": "tuning_lib.local_identifiability", "library_version": __version__,
+           "fidelity": fid, "incumbent": _row_summary(inc),
+           "centre": {"by": by, "eval_id": inc.get("eval_id"), "params": dict(inc.get("params") or {})},
+           "pool": {"n": len(pool), "tag": _pool_tag(pool)}, "free": free, "fixed": sorted(fixed), "points_required": need, "n_points_used": 0,
+           "radius_frac": None, "delta": dlt, "delta_source": dsrc, "eigenvalues": None, "condition_number": None,
+           "flat_direction": None, "fit_minimum": None, "intervals": None, "at_bound": [], "status": None,
+           "recommendation": None}
+    if m == 0:
+        out.update(status="no_free_parameters", recommendation="no parameter varies among the rows: nothing to examine")
+        return out
+    sel, rad = None, None
+    for k in range(4):
+        r_ = radius_frac * (1.5 ** k)
+        s_ = np.where(np.max(np.abs(Xn[:, idx] - xi[idx]), axis=1) <= 2.0 * r_)[0]
+        if len(s_) >= need:
+            sel, rad = s_, r_
+            break
+    if sel is None:
+        out.update(status="underdetermined", recommendation=(
+            f"fewer than {need} feasible points near the centre: evaluate a small design around it (e.g. `run-points` "
+            f"with {need} points within {radius_frac:g} of each range) before claiming the parameters are determined there"))
+        return out
+    D = Xn[sel][:, idx] - xi[idx]
+    cols = [np.ones(len(sel))] + [D[:, i] for i in range(m)]
+    pairs = [(i, j) for i in range(m) for j in range(i, m)]
+    cols += [(0.5 if i == j else 1.0) * D[:, i] * D[:, j] for i, j in pairs]
+    A = np.column_stack(cols)
+    coef, _res, rank, _sv = np.linalg.lstsq(A, Y[sel], rcond=None)
+    out.update(n_points_used=int(len(sel)), radius_frac=rad)
+    if rank < A.shape[1]:
+        out.update(status="underdetermined", recommendation=(
+            f"the {len(sel)} points near the centre do not span a quadratic in {free} (rank {int(rank)} < "
+            f"{A.shape[1]}): add points spread around it"))
+        return out
+    H = np.zeros((m, m))
+    for q, (i, j) in enumerate(pairs):
+        H[i, j] = H[j, i] = coef[1 + m + q]
+    ev, evec = np.linalg.eigh(H)
+    lam_max = float(np.max(np.abs(ev)))
+    order = np.argsort(np.abs(ev))
+    lam_min = float(np.abs(ev[order[0]]))
+    out.update(eigenvalues=[float(v) for v in ev], condition_number=float(lam_max / max(lam_min, 1e-300)))
+    if lam_min < FLAT_EIG_FRAC * lam_max:
+        vec = evec[:, order[0]]
+        out["flat_direction"] = {free[i]: float(vec[i]) for i in range(m) if abs(vec[i]) > DIRECTION_COMPONENT_MIN}
+    if float(np.min(ev)) <= 0 or out["flat_direction"]:
+        out.update(status="not_determined", recommendation=(
+            f"near the optimum the objective is flat or not a minimum along {out['flat_direction'] or 'a direction'}"
+            " (Hessian eigenvalues " + ", ".join(f"{v:.3g}" for v in ev) + "): those parameters are not told apart "
+            "there; report the combination, not the individual values, or fix one at its cited value"))
+        return out
+    g = np.array(coef[1:1 + m], dtype=float)
+    cov = np.linalg.inv(H)
+    dx = -cov.dot(g)                      # the fitted minimum, from the centre, in [-1, 1] coordinates
+    half = (ub_a[idx] - lb_a[idx]) / 2.0
+    xs = xi[idx] + dx
+    phys = lb_a[idx] + (xs + 1.0) * half
+    out["fit_minimum"] = {"params": {n: float(v) for n, v in zip(free, phys)},
+                          "objective": float(coef[0] - 0.5 * g.dot(cov).dot(g)),
+                          "shift_from_centre": {n: float(d * h) for n, d, h in zip(free, dx, half)}}
+    beyond = [n for n, v in zip(free, xs) if v < -1.0 - 1e-12 or v > 1.0 + 1e-12]
+    spread = np.max(np.abs(D), axis=0)
+    if beyond and bool(np.all(np.abs(np.clip(xs, -1.0, 1.0) - xi[idx]) <= spread + 1e-12)):
+        out.update(status="at_bound", at_bound=beyond, recommendation=(
+            f"the fitted minimum lies beyond the bounds of {beyond}: the optimum sits on the bound, where the curvature "
+            "gives no range; report the bound as active (bounds_protocol) and say so"))
+        return out
+    if beyond or bool(np.any(np.abs(dx) > spread + 1e-12)):
+        out.update(status="underdetermined", recommendation=(
+            "the fitted minimum lies outside the spread of the points used (" + ", ".join(
+                f"{n}={v:.4g}" for n, v in out["fit_minimum"]["params"].items()) + "): the optimum is not where the "
+            "points are; evaluate around it, then run identify-local again"))
+        return out
+    if not dlt > 0:
+        out.update(status="delta_unknown", recommendation=(
+            f"the centre's objective is {float(inc['objective']):.3g}, so 1 % of it is no tolerance: give --delta (the "
+            "objective rise you take as insignificant, with its source) or evaluate the centre again for a repeat spread"))
+        return out
+    w = np.sqrt(2.0 * dlt * np.clip(np.diag(cov), 0.0, None)) * half
+    iv, atb = {}, []
+    for n, k, p_, w_ in zip(free, idx, phys, w):
+        lo, hi = float(p_ - w_), float(p_ + w_)
+        if lo < float(lb_a[k]) or hi > float(ub_a[k]):
+            atb.append(n)
+        iv[n] = [max(lo, float(lb_a[k])), min(hi, float(ub_a[k]))]
+    out.update(intervals=iv, at_bound=atb, status="computed", recommendation=(
+        f"all {m} free parameters are determined near the optimum (condition number {out['condition_number']:.2e}); "
+        f"each range keeps the fitted objective within {dlt:.3g} of its minimum ({dsrc})"
+        + (f"; clipped at the bounds: {atb}" if atb else "")))
+    return out
+
+
 # ============================================================================ batch size
 def batch_size(n_params, array_width=None):
     """popsize = max(4 + floor(3 ln n), 8), rounded UP to a multiple of array_width when given."""
@@ -815,7 +991,7 @@ def stop_check(contract, rows, state=None, baseline=None):
     """Evaluate the contract's stop_rules against the results_db. Delegates to campaign_lib.stop_check when present.
 
     Returns {"stop": bool, "action": "continue"|"restart"|"stop", "rule_id", "reason", "checked": [...],
-    "incumbent": {...}}. Precedence: target_met, feasibility_collapse, budget, stall. `state` may be the
+    "incumbent": {...}}. Precedence: target_met, feasibility_collapse, budget, stall, validation_stall. `state` may be the
     live ask/tell state or its sidecar dict (restarts_used / restarts drive the stall window).
     """
     if isinstance(rows, (str, Path)):
@@ -851,6 +1027,9 @@ def _stop_check_impl(contract, rows, meta, baseline):
         t, rid = rule.get("type"), rule.get("id")
         if t not in STOP_RULE_TYPES:
             raise TuningError(f"stop rule {rid!r} has unknown type {t!r}")
+        if t == "validation_stall":
+            raise TuningError(f"stop rule {rid!r}: validation_stall needs campaign_lib next to tuning_lib (it reads the "
+                              "role checks); without it the rule would never fire")
         fired, detail = False, {"id": rid, "type": t}
         if t == "target_met":
             thr = _check_target_rule(rule, baseline)
@@ -1000,7 +1179,8 @@ def validate_contract(contract, baseline=None):
         raise TuningError("every stop rule needs a unique non-empty id")
     need = {"target_met": ("fidelity", "basis", "threshold"), "budget": ("max_generations",),
             "stall": ("window", "min_rel_improvement", "max_restarts"),
-            "feasibility_collapse": ("min_feasible_fraction",)}
+            "feasibility_collapse": ("min_feasible_fraction",),
+            "validation_stall": ("window", "min_rel_improvement")}
     for r in rules:
         t = r.get("type")
         if t not in need:
@@ -1012,6 +1192,24 @@ def validate_contract(contract, baseline=None):
             _check_target_rule(r, baseline)
             if r["fidelity"] not in fids:
                 raise TuningError(f"stop rule {r['id']!r}: fidelity {r['fidelity']!r} is not one the contract names {sorted(x for x in fids if x)}")
+    val = doc.get("validation")
+    if val is not None:          # optional: the suite's cases that choose (validation) and guard (guardrail)
+        if not isinstance(val, dict):
+            raise TuningError("validation must be an object: {roles, select, guardrail_tol_frac, top_k}")
+        vr = val.get("roles")
+        if not isinstance(vr, list) or not vr or any(r not in CHECK_ROLES for r in vr):
+            raise TuningError(f"validation.roles must list one or both of {CHECK_ROLES}: the suite's cases that choose and guard")
+        if "select" in val and not isinstance(val["select"], bool):
+            raise TuningError("validation.select must be true or false")
+        gt = val.get("guardrail_tol_frac", 0.0)
+        if not (isinstance(gt, (int, float)) and not isinstance(gt, bool) and gt >= 0):
+            raise TuningError("validation.guardrail_tol_frac must be a number >= 0")
+        tk = val.get("top_k", VALIDATION_TOP_K)
+        if not (isinstance(tk, int) and not isinstance(tk, bool) and tk >= 1):
+            raise TuningError("validation.top_k must be an integer >= 1: how many of the best points at the target "
+                              "fidelity the role checks cover")
+    if any(r.get("type") == "validation_stall" for r in rules) and "validation" not in ((val or {}).get("roles") or []):
+        raise TuningError("a validation_stall stop rule needs contract.validation with the 'validation' role")
     anc = doc["anchor"]
     for f in ("quantity", "fidelity", "expected", "tol_frac"):
         if f not in anc:
@@ -1275,8 +1473,16 @@ def _next_step(contract, status, root=None):
     steps = []
     if sf and tf and sf != tf:
         steps.append(f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})")
+    if (contract.get("validation") or {}).get("roles"):
+        steps.append("role-check: tuning_lib.py role-check (the best points at the target fidelity on the role cases the "
+                     "contract names)")
+    steps.append("uncertainty: tuning_lib.py identify-local --verdict identifiability_verdict.json (are the parameters "
+                 "still told apart near the optimum, and over what range)")
+    steps.append("campaign-result (the reported best, chosen on the role cases when the contract names them, with its "
+                 "uncertainty)")
     if finer:
-        steps.append(f"final check: tuning_lib.py confirm --phase final_check --fidelity {finer} (once, on the mesh finer than production)")
+        steps.append(f"final check: tuning_lib.py confirm --phase final_check --fidelity {finer} (once, on the mesh finer "
+                     "than production); then campaign-result again, which records the mesh effect")
     return "; then ".join(steps) if steps else "CONFIRM as the contract's confirmation block says"
 
 
@@ -1292,14 +1498,56 @@ def _health(cl, root, contract):
         return {"rows": [], "fail": [], "warn": ["HEALTHERROR"], "halt": False, "error": f"{type(e).__name__}: {e}"[:300]}
 
 
-def _in_flight(cl, root):
-    """A batch whose job was submitted and not yet harvested (campaign_lib's checkpoint): a halt waits until it is in."""
+def _role_key(cl, root, role, cands):
+    """A role check's checkpoint key: this role's own submitted batch when one is in flight (resumed even after a partial
+    harvest changed what is due), else a new key from the points due."""
+    try:
+        ck = cl.checkpoint_read(root) if hasattr(cl, "checkpoint_read") else None
+    except Exception:                     # noqa: BLE001 - an unreadable checkpoint: a new batch
+        ck = None
+    if isinstance(ck, dict) and ck.get("status") == "submitted" and str(ck.get("key", "")).startswith(f"{role}@"):
+        return ck["key"]
+    return f"{role}@{_point_tag(sorted(e for e, _ in cands))}"
+
+
+def _role_order(cl, root, roles):
+    """The roles in the order role-check runs them: the one whose batch is in flight first (it is harvested before
+    anything new is submitted), then CHECK_ROLES order. Returns (roles, the in-flight role or None)."""
+    try:
+        ck = cl.checkpoint_read(root) if hasattr(cl, "checkpoint_read") else None
+    except Exception:                     # noqa: BLE001 - an unreadable checkpoint: nothing in flight
+        ck = None
+    infl = None
+    if isinstance(ck, dict) and ck.get("status") == "submitted":
+        infl = next((r for r in CHECK_ROLES if str(ck.get("key", "")).startswith(f"{r}@")), None)
+    return sorted(roles, key=lambda r: (r != infl, CHECK_ROLES.index(r))), infl
+
+
+def _should_halt(health, state, cl, root, contract, rows):
+    """A FAIL health row halts the loop before another evaluation, once no batch of its own is in flight (that one is
+    harvested first); a run that has already stopped halts at once."""
+    if not (health and health.get("halt")) or state.get("pending"):
+        return False
+    return bool(state.get("stop_reason")) or not _own_batch_in_flight(cl, root, contract, rows)
+
+
+def _own_batch_in_flight(cl, root, contract, rows):
+    """A batch of THIS loop's, submitted and not yet harvested (campaign_lib's checkpoint), that the loop resumes: a due
+    confirmation or a due role check (the pending generation is the state's own). A halt waits for it; a batch the loop
+    would not resume (e.g. a CLI `confirm`) does not hold the halt off, and is left for its owner."""
     fn = getattr(cl, "checkpoint_read", None)
     try:
         ck = fn(root) if fn else None
     except Exception:                     # noqa: BLE001 - an unreadable checkpoint is not a batch in flight
         return False
-    return isinstance(ck, dict) and ck.get("status") == "submitted"
+    if not (isinstance(ck, dict) and ck.get("status") == "submitted"):
+        return False
+    key = ck.get("key", ck.get("generation"))
+    due = confirmation_due(contract, rows)
+    if due.get("due") and key == f"confirm_after_gen{int(due['generations_done']):02d}":
+        return True
+    vd = validation_due(contract, rows)
+    return any(str(key).startswith(f"{role}@") for role in CHECK_ROLES if any(rr == role for rr, _, _ in vd))
 
 
 def _cl_required(what):
@@ -1568,8 +1816,8 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
     status, ran = None, 0
     health = _health(cl, root, c)
     while True:
-        if health and health.get("halt") and not state["pending"] and not _in_flight(cl, root):
-            # a FAIL row: more evaluations would only spend the budget (a batch already in flight is harvested first)
+        if _should_halt(health, state, cl, root, c, read()):
+            # a FAIL row: more evaluations would only spend the budget (a batch of its own in flight is harvested first)
             status = "halted"
             break
         if state.get("stop_reason"):
@@ -1602,6 +1850,21 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
                     last = sc
                 health = _health(cl, root, c)
                 continue
+        if not state["pending"] and validation_due(c, read()):
+            # a confirmed point on the validation and guardrail cases (contract.validation), before the next generation
+            vr = role_check(root, c, ev, producer=producer, deadline_s=remaining(),
+                            resume_only=bool(health and health.get("halt")), **hooks)
+            if vr["status"] == "pending":
+                status, report["pending_job"] = "pending", vr["job_id"]
+                break
+            report.setdefault("validations", []).append({"checked": vr["checked"]})
+            sc = stop_check(c, read(), state=state, baseline=baseline)   # validation_stall may now hold
+            if sc["stop"]:
+                state["stop_reason"] = _stop_text(sc)
+                save_state(state, sp)
+                last = sc
+            health = _health(cl, root, c)
+            continue
         if max_generations is not None and ran >= int(max_generations):
             status = "stretch_done"
             break
@@ -1641,7 +1904,7 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
 
 
 def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_fidelity=None, producer="cfd_worker",
-            deadline_s=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60):
+            deadline_s=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json"):
     """Run the incumbent at `from_fidelity` (default the screen fidelity), and up to top_k - 1 runners-up with
     different parameters, ONCE at `fidelity` as phase `phase`: `confirm` at the target fidelity after a provisional
     stop, `final_check` on the finer mesh after a single-fidelity campaign. A point already evaluated at `fidelity` is
@@ -1661,6 +1924,15 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
             picks.append(dict(r["params"]))
         if len(picks) >= int(top_k):
             break
+    if phase == "final_check":          # the final check runs the REPORTED result once it is written (validation
+        try:                              # cases may have chosen another point than the training incumbent)
+            mp_ = Path(manifest) if Path(manifest).is_absolute() else root / manifest
+            bp = ((json.loads(mp_.read_text()).get("campaign_result") or {}).get("best") or {})
+            bp = bp.get("parameters")
+        except Exception:                 # noqa: BLE001 - no manifest yet: the incumbent
+            bp = None
+        if isinstance(bp, dict) and bp:
+            picks = [dict(bp)]
     if not picks:
         raise TuningError(f"no feasible results_db row at fidelity {src!r} to confirm")
     done = lambda p: any(r.get("fidelity") == fidelity and _params_equal(p, r.get("params")) for r in rows)  # noqa: E731
@@ -1906,6 +2178,139 @@ def anchor_check(study_root, contract, evaluator, *, producer="cfd_worker", dead
                     "FIX THE EVALUATOR (wrong sample, column, normalisation or case), then anchor-check again"}
 
 
+CHECK_ROLES = ("validation", "guardrail")
+VALIDATION_TOP_K = 3                # the best points at the target fidelity a role check covers (contract.validation.top_k)
+ROLE_CHECK_TRIES = 2                # a failed role check is re-run once; after that it is reported as failed
+
+
+def _takes_roles(ev):
+    import inspect
+    try:
+        sp = inspect.signature(ev.stage).parameters
+    except (TypeError, ValueError):
+        return False
+    return "roles" in sp or any(v.kind == v.VAR_KEYWORD for v in sp.values())
+
+
+def _point_tag(obj):
+    import hashlib
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:10]
+
+
+def validation_due(contract, rows):
+    """The role checks still missing: [(role, eval_id, params)] for the nominal parameters and the best
+    contract.validation.top_k (default 3) points at the target fidelity, on each role the contract names. The points are
+    the training rows there, whatever their phase: after a single-fidelity search the search's own best rows, after a
+    multi-fidelity one the confirmed points. A point with a feasible row on a role's cases (any eval_id) is checked; a
+    failed check is re-run once under a new eval_id (`<id>_r1`), and after ROLE_CHECK_TRIES failures it is left as
+    failed (campaign-result then names it). Empty when the contract names no role or nothing is left to run."""
+    c = contract if isinstance(contract, dict) else {}
+    val = c.get("validation") or {}
+    roles = [r for r in CHECK_ROLES if r in (val.get("roles") or [])]
+    if not roles:
+        return []
+    tf = (c.get("optimizer") or {}).get("target_fidelity")
+    k = int(val.get("top_k") or VALIDATION_TOP_K)
+    nominal = {n: v["nominal"] for n, v in (c.get("parameters") or {}).items() if isinstance(v, dict) and "nominal" in v}
+    ranked = sorted((r for r in _latest_rows(rows).values() if r.get("fidelity") == tf and _is_feasible(r)
+                     and r.get("phase") not in _LOCKBOX_PHASES and r.get("phase") != "validation"
+                     and isinstance(r.get("params"), dict)), key=lambda r: float(r["objective"]))
+    points = []
+    for r in ranked:
+        if len(points) >= k:
+            break
+        if not _params_equal(r["params"], nominal) and not any(_params_equal(r["params"], p) for p in points):
+            points.append(dict(r["params"]))
+    ids = {r.get("eval_id") for r in rows}
+    out = []
+    for role in roles:
+        rf = f"{tf}@{role}"
+        for p, base in ([(nominal, f"{role}_nominal")] if nominal else []) + [(q, f"{role}_{_point_tag(q)}") for q in points]:
+            at = [r for r in rows if r.get("fidelity") == rf and _params_equal(r.get("params"), p)]
+            if any(_is_feasible(r) for r in at) or len(at) >= ROLE_CHECK_TRIES:
+                continue                  # checked; or failed ROLE_CHECK_TRIES times: reported as failed, not run again
+            eid, n = base, 0
+            while eid in ids:
+                n += 1
+                eid = f"{base}_r{n}"
+            out.append((role, eid, p))
+    return out
+
+
+def role_check(study_root, contract, evaluator, *, producer="cfd_worker", deadline_s=None, submit_fn=None, poll_fn=None,
+               sleep_fn=None, interval_s=60, resume_only=False):
+    """Score the nominal parameters and the best points at the target fidelity (validation_due) on the suite's validation and
+    guardrail cases (contract.validation.roles), each once, at the target fidelity: the cases that choose and guard,
+    never part of the objective. One batch per role: rows phase `validation`, fidelity `<target>@<role>`, eval_id
+    `<role>_nominal` / `<role>_<sha10 of the parameters>`; then phases/validation_result.json. The evaluator stages a
+    role's cases with stage(..., roles=(role,)) and names them in roles.json (cfd-evaluator-build step 4b). After a
+    pending return, call it again: it resumes the same job. One deadline covers all its batches. Returns {status: done |
+    pending | deadline (no time left for the next batch), checked (the eval_ids that ran), job_id}."""
+    cl = _cl_required("role_check")
+    root = Path(study_root)
+    c = validate_contract(contract)
+    if not (c.get("validation") or {}).get("roles"):
+        raise TuningError("the contract has no validation block (validation.roles): nothing to check")
+    ev = load_evaluator(evaluator)
+    if not _takes_roles(ev):
+        raise TuningError("the evaluator's stage() takes no `roles`, so it cannot stage the validation or guardrail cases: "
+                          "give it stage(study_root, eval_id, params, fidelity, roles=(\"train\",)) (cfd-evaluator-build step 4b)")
+    tf = c["optimizer"]["target_fidelity"]
+    db = root / "results_db.jsonl"
+    todo = validation_due(c, db_rows(db) if db.is_file() else [])
+    post = str(getattr(ev, "POST_CMD", "") or "").strip() or None
+    fn = getattr(ev, "array_kwargs", None)
+    kw = fn(tf) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
+    prefix = str(getattr(ev, "JOB_PREFIX", "") or "opt")
+    import time as _tm
+    t_end = None if deadline_s is None else _tm.monotonic() + float(deadline_s)
+    checked = []
+    for _pass in range(ROLE_CHECK_TRIES + 1):  # a failed check is due again once: run until nothing is left to run
+        todo = validation_due(c, db_rows(db) if db.is_file() else [])
+        roles, infl = _role_order(cl, root, [r for r in CHECK_ROLES if any(x[0] == r for x in todo)])
+        if resume_only:                    # a halted loop only harvests the batch already in flight
+            roles = [r for r in roles if r == infl]
+        if not roles:
+            break
+        for role in roles:
+            cands = [(e, p) for rr, e, p in todo if rr == role]
+
+            def stage(r, e, p, role=role):
+                try:
+                    d = ev.stage(r, e, p, tf, roles=(role,))
+                except TuningError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the evaluator's own failure: a refusal, not a traceback
+                    raise TuningError(f"the evaluator's stage() failed for the {role} cases: {type(exc).__name__}: {exc}") from exc
+                try:
+                    ok = role in json.loads((Path(d) / "roles.json").read_text())
+                except Exception:         # noqa: BLE001
+                    ok = False
+                if not ok:
+                    raise TuningError(f"the evaluator staged {d} without roles.json naming {role!r}: it would score the "
+                                      f"training cases as {role} — make stage() honour roles and write roles.json "
+                                      "(cfd-evaluator-build step 4b)")
+                return d
+            rem = None if t_end is None else max(0.0, t_end - _tm.monotonic())
+            if rem is not None and rem <= 0:
+                return {"status": "deadline", "checked": checked, "job_id": None,
+                        "next": "role-check again: the time ran out before the next batch"}
+            res = cl.run_generation(root, None, cands, fidelity=f"{tf}@{role}", stage_fn=stage, run_cmd=ev.RUN_CMD,
+                                    post_cmd=post, score_fn=None if post else getattr(ev, "score", None),
+                                    job_name=f"{prefix}_{role[:3]}", array_kwargs=dict(kw or {}), phase="validation",
+                                    checkpoint_key=_role_key(cl, root, role, cands), deadline_s=rem,
+                                    submit_fn=submit_fn, poll_fn=poll_fn, sleep_fn=sleep_fn, interval_s=interval_s)
+            if res["status"] == "pending":
+                return {"status": "pending", "job_id": res["job_id"], "role": role, "checked": checked,
+                        "next": "role-check again: it resumes this job"}
+            checked += [r_.get("eval_id") for r_ in res.get("rows") or []]
+        if resume_only:
+            break
+    if checked:
+        cl.record_phase_from_db(root, "validation", producer=producer)
+    return {"status": "done", "checked": checked, "job_id": None}
+
+
 def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cfd_worker", deadline_s=None,
                submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json"):
     """The held-out evaluation, ONCE, after the parameters are frozen (spec §9: phase `final`, a lockbox contact).
@@ -2040,12 +2445,20 @@ def abandon_batch(study_root, *, reason, alive_fn=None):
             "next": "run the design (or drive / confirm) again: its points are re-run"}
 
 
-def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
+def campaign_result(study_root, contract, *, manifest="run_manifest.json", accept_guardrail=None, uncertainty_gap=None):
     """Write the manifest's campaign_result from the files, never by hand: best = incumbent(results_db,
     target_fidelity) with its parameters, stop_reason from the optimizer state (or the driver report), generations
     (best objective and failure rate of each, from the state history) and the DB path. Keys already there that this
     does not compute (anchor_result, test_evaluations, bounds_decision, plot) are kept. Idempotent: the manifest is
-    rewritten only when the block changes, so a re-run never stales a verdict that hashed it. Returns the block."""
+    rewritten only when the block changes, so a re-run never stales a verdict that hashed it. Returns the block.
+    With contract.validation (select, the default), best is the point the role cases chose (campaign_lib
+    validation_selection: the lowest validation score, or with guardrail cases alone the lowest training score, among
+    the checked points that keep the guardrail cases), recorded in `selection`; it refuses when no point was checked, or when every one regresses on a guardrail and `accept_guardrail` (the link to the
+    owner's acceptance) is not given. `uncertainty` states what is known about the result's uncertainty: the
+    parameters' ranges near the optimum (optimizer/local_identifiability.json, `identify-local`) or, without it, the
+    reason given as `uncertainty_gap`; the repeat spread of the best; the reference's own floor (the contract
+    objective's reference_floor, else campaign_lib.reference_floor of plan.campaign.objective); the mesh effect at the
+    final check. The gate (CAMPUNC) fails a result whose parameter uncertainty is neither quantified nor explained."""
     root = Path(study_root)
     c = validate_contract(contract)
     mp = Path(manifest) if Path(manifest).is_absolute() else root / manifest
@@ -2060,6 +2473,37 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
     inc = incumbent(rows, tf)
     if inc is None:
         raise TuningError(f"no feasible results_db row at the target fidelity {tf!r}: nothing to report as best")
+    sel = None
+    val = c.get("validation") or {}
+    if val.get("roles") and val.get("select", True):
+        due_now = validation_due(c, rows)
+        if due_now:
+            raise TuningError(f"{len(due_now)} role check(s) are still due ({[e for _r, e, _p in due_now][:6]}, re-runs of "
+                              "failed ones included): run role-check again before campaign-result")
+        clm = _campaign_lib()
+        if clm is None or not hasattr(clm, "validation_selection"):
+            raise TuningError("the contract chooses the result on the validation cases, but campaign_lib.validation_selection "
+                              "is not available next to tuning_lib")
+        if accept_guardrail is not None and not re.match(r"https?://\S+$", str(accept_guardrail).strip()):
+            raise TuningError("--accept-guardrail must be the link to the owner's comment accepting the regression")
+        vs = clm.validation_selection(rows, c, accept_breach=bool(accept_guardrail))
+        if vs["status"] == "no_candidate":
+            failed = [r.get("eval_id") for r in rows if str(r.get("fidelity", "")).startswith(f"{tf}@") and not _is_feasible(r)]
+            raise TuningError(f"the contract chooses the result on its role cases (contract.validation), but {vs['reason']}"
+                              + (f"; these role checks failed: {failed[:6]} (role-check re-runs a failed check once; "
+                                 "after that, fix the evaluator's role cases and run them by hand)" if failed else ""))
+        if vs["status"] == "all_breach":
+            why = sorted({str(x["breach"]) for x in vs["candidates"] if x.get("breach")})
+            raise TuningError(f"no checked point keeps the guardrail cases ({'; '.join(why)[:300]}): the owner decides; ask "
+                              "them, and with their acceptance pass --accept-guardrail <link to their comment>")
+        ch = vs["chosen"]
+        inc = {"eval_id": ch["eval_id"], "objective": ch["objective"], "params": ch["params"]}
+        sel = {"by": vs.get("by") or "validation", "status": vs["status"], "reason": vs["reason"], "validation": ch["validation"],
+               "guardrail": ch["guardrail"],
+               "candidates": [{k: x[k] for k in ("eval_id", "objective", "validation", "guardrail", "breach")}
+                              for x in vs["candidates"]]}
+        if vs["status"] == "chosen_accepted":
+            sel["accepted"] = str(accept_guardrail).strip()
     sp = root / DRIVE_STATE
     state = load_state(sp) if sp.is_file() else None
     try:
@@ -2084,6 +2528,57 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json"):
     block.update({"best": {"eval_id": inc["eval_id"], "fidelity": tf, "objective": inc["objective"],
                            "parameters": dict(inc.get("params") or {})},
                   "stop_reason": stop, "generations": gens, "results_db": dbrel, "written_by": "tuning_lib.campaign_result"})
+    if sel:
+        block["selection"] = sel
+    else:
+        block.pop("selection", None)
+    unc = {}
+    li = _load_json(root / LOCAL_IDENT) if (root / LOCAL_IDENT).is_file() else None
+    gap = str(uncertainty_gap) if uncertainty_gap else None
+    if isinstance(li, dict) and li.get("status"):
+        cen = (li.get("centre") or {}).get("params")
+        if not isinstance(cen, dict) or not _params_equal(cen, inc.get("params")):
+            unc["parameters"] = {"status": "not_quantified", "basis": LOCAL_IDENT, "reason": (
+                f"{LOCAL_IDENT} was computed around {(li.get('centre') or li.get('incumbent') or {}).get('eval_id')}, not "
+                f"the reported best {inc['eval_id']}: run identify-local again with --around '{json.dumps(inc.get('params'))}'"
+                + (f"; {gap}" if gap else ""))}
+        elif not isinstance(li.get("pool"), dict):
+            unc["parameters"] = {"status": "not_quantified", "basis": LOCAL_IDENT, "reason": (
+                f"{LOCAL_IDENT} predates the fingerprint of the rows it fitted: run identify-local again"
+                + (f"; {gap}" if gap else ""))}
+        elif li["pool"].get("tag") != _pool_tag(_fit_pool(rows, li.get("fidelity"))):
+            unc["parameters"] = {"status": "not_quantified", "basis": LOCAL_IDENT, "reason": (
+                f"the rows identify-local fitted at {li.get('fidelity')} changed since it ran ({li['pool'].get('n')} -> "
+                f"{len(_fit_pool(rows, li.get('fidelity')))} rows): run it again" + (f"; {gap}" if gap else ""))}
+        elif li["status"] == "computed":
+            unc["parameters"] = {"status": "quantified", "intervals": li.get("intervals"), "at_bound": li.get("at_bound") or [],
+                                 "fit_minimum": li.get("fit_minimum"), "delta": li.get("delta"),
+                                 "delta_source": li.get("delta_source"), "around": (li.get("centre") or {}).get("eval_id"),
+                                 "around_params": cen, "basis": LOCAL_IDENT}
+        elif li["status"] == "not_determined":
+            unc["parameters"] = {"status": "not_determined", "flat_direction": li.get("flat_direction"),
+                                 "reason": li.get("recommendation"), "basis": LOCAL_IDENT}
+        else:                             # underdetermined, at_bound, delta_unknown, no_free_parameters: its own reason
+            unc["parameters"] = {"status": "not_quantified", "basis": LOCAL_IDENT,
+                                 "reason": gap or f"identify-local {li['status']}: {li.get('recommendation')}"}
+    else:
+        unc["parameters"] = {"status": "not_quantified", "reason": gap}
+    reps = [float(r["objective"]) for r in rows if r.get("fidelity") == tf and _is_feasible(r)
+            and r.get("phase") not in _LOCKBOX_PHASES and _params_equal(r.get("params"), inc.get("params"))]
+    unc["repeat_spread"] = {"n": len(reps), "spread": max(reps) - min(reps)} if len(reps) >= 2 else None
+    rf = (c.get("objective") or {}).get("reference_floor")
+    if isinstance(rf, dict) and rf.get("value") is not None:
+        unc["reference_floor"] = {"floor": rf.get("value"), "basis": rf.get("source") or "contract objective"}
+    else:
+        clm2 = _campaign_lib()
+        camp = ((man.get("plan") or {}).get("campaign") or {}) if isinstance(man.get("plan"), dict) else {}
+        unc["reference_floor"] = (clm2.reference_floor(camp.get("objective"), camp.get("suite")) if clm2 is not None
+                                  and hasattr(clm2, "reference_floor") else None)
+    fc = [float(r["objective"]) for r in rows if r.get("phase") == "final_check" and _is_feasible(r)
+          and _params_equal(r.get("params"), inc.get("params"))]
+    unc["mesh_effect"] = ({"final_check": fc[-1], "rel_change": abs(fc[-1] - float(inc["objective"])) / abs(fc[-1])}
+                          if fc and fc[-1] else None)
+    block["uncertainty"] = unc
     try:
         a_doc = json.loads((root / "phases" / "anchor_result.json").read_text())
     except Exception:                     # noqa: BLE001
@@ -2322,8 +2817,10 @@ def main(argv=None):
     p.add_argument("--top-k", type=int, default=1); p.add_argument("--from-fidelity")
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
     p.add_argument("--producer", default="cfd_worker")
+    p.add_argument("--manifest", default="run_manifest.json", help="the manifest whose campaign_result.best a final_check runs")
     p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), phase=a.phase, fidelity=a.fidelity,
                                               top_k=a.top_k, from_fidelity=a.from_fidelity, producer=a.producer,
+                                              manifest=a.manifest,
                                               interval_s=a.poll_s,
                                               deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("drive-script", help="write the one-task batch script that runs `drive` for a stretch")
@@ -2356,7 +2853,41 @@ def main(argv=None):
                                                  deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
-    p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest))))
+    p.add_argument("--accept-guardrail", help="the link to the owner's comment accepting a guardrail regression")
+    p.add_argument("--uncertainty-gap", help="why the parameters' uncertainty is not quantified (no identify-local)")
+    p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest),
+                                                      accept_guardrail=a.accept_guardrail,
+                                                      uncertainty_gap=a.uncertainty_gap)))
+    p = sub.add_parser("identify-local", help="identifiability near the optimum and each parameter's range (step 3)")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--fidelity")
+    p.add_argument("--delta", type=float); p.add_argument("--radius-frac", type=float, default=0.15)
+    p.add_argument("--verdict", help="identifiability_verdict.json (default: the study's own): its fixed_not_identifiable stay fixed")
+    p.add_argument("--around", help="the centre's parameters as JSON (default: the reported result)")
+    p.add_argument("--accept-guardrail", help="the link to the owner's acceptance, as given to campaign-result")
+    p.add_argument("--out", default=LOCAL_IDENT)
+
+    def _cli_identify_local(a):
+        root = Path(a.study_root)
+        vp = _rel(a, a.verdict) if a.verdict else (root / "identifiability_verdict.json")
+        if a.verdict and not Path(vp).is_file():
+            raise TuningError(f"--verdict {a.verdict}: no such file (without --verdict the study's own is used when present)")
+        fx = (_load_json(vp) or {}).get("fixed_not_identifiable") if Path(vp).is_file() else None
+        if a.accept_guardrail is not None and not re.match(r"https?://\S+$", str(a.accept_guardrail).strip()):
+            raise TuningError("--accept-guardrail must be the link to the owner's comment accepting the regression")
+        res = local_identifiability(db_rows(root / "results_db.jsonl"), _rel(a, a.contract), fidelity=a.fidelity,
+                                    radius_frac=a.radius_frac, delta=a.delta, fixed=fx,
+                                    accept_breach=bool(a.accept_guardrail),
+                                    around=json.loads(a.around) if a.around else None)
+        outp = Path(a.out) if Path(a.out).is_absolute() else root / a.out
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_text(json.dumps(res, indent=2) + "\n")
+        _emit(res)
+    p.set_defaults(fn=_cli_identify_local)
+    p = sub.add_parser("role-check", help="score the confirmed points on the validation and guardrail cases (contract.validation)")
+    p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
+    p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
+    p.set_defaults(fn=lambda a: _emit(role_check(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), interval_s=a.poll_s,
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("anchor-check", help="run the nominal point through the evaluator once and compare with the contract's anchor")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
@@ -2910,6 +3441,12 @@ def _selftest():
         check(rh2["status"] == "halted" and rh2["generations_run"] == 0 and "HEALTHLOCKBOX" in rh2["health"]["fail"]
               and len(db_rows(ds_h / "results_db.jsonl")) == n_rows_h and "health" in rh2["next"],
               "a FAIL health row (a held-out case touched) halts the driver before it spends another evaluation")
+        _campaign_lib().checkpoint_write(ds_h, {"key": "confirm@fine#cli", "generation": None, "status": "submitted",
+                                                "job_id": "999", "eval_ids": ["confirm_cli_00"], "case_dirs": []})
+        rh4 = drive(ds_h, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks)
+        check(rh4["status"] == "halted" and rh4["generations_run"] == 0
+              and _campaign_lib().checkpoint_read(ds_h)["key"] == "confirm@fine#cli",
+              "a batch the driver did not start (a CLI confirm) does not hold off the halt, and is left for its owner")
         ds_h3 = new_study("drive_h3")
         (ds_h3 / "lockbox.json").write_text(json.dumps({"schema": 1, "max_contacts": 1, "test_cases": ["optimize_gen01_00"],
                                                          "allowed_phases": ["final"], "contacts": []}))
@@ -2917,6 +3454,397 @@ def _selftest():
         check(rh3["status"] == "halted" and rh3["generations_run"] == 2
               and rh3["generations"][-1]["health"]["fail"] == ["HEALTHLOCKBOX"],
               "a FAIL that appears after a generation ends the stretch there: the next generation is not run")
+        # validation and guardrail cases: checked after each confirmation, they choose the result and guard it
+        class _EvV(_Ev):
+            def stage(self, root, eid, prm, fidelity, roles=("train",)):
+                d = super().stage(root, eid, prm, fidelity)
+                (Path(d) / "roles.json").write_text(json.dumps(list(roles)))
+                return d
+
+            def score(self, case_dir):
+                out = super().score(case_dir)
+                rl = json.loads((Path(case_dir) / "roles.json").read_text())
+                if "validation" in rl:
+                    out["objective"] *= 1.2
+                elif "guardrail" in rl:
+                    out["objective"] *= 0.5
+                return out
+
+        class _EvG(_EvV):                 # a correction that helps the training cases and hurts the guardrail cases
+            def score(self, case_dir):
+                out = super().score(case_dir)
+                if "guardrail" in json.loads((Path(case_dir) / "roles.json").read_text()):
+                    out["objective"] = 1.0 / out["objective"]
+                return out
+        c_v = json.loads(json.dumps(c_pc))
+        c_v["validation"] = {"roles": ["validation", "guardrail"], "select": True, "guardrail_tol_frac": 0.0}
+        raises(lambda: validate_contract(dict(c_v, validation={"roles": ["dev"]})),
+               "validation.roles names only the validation and guardrail roles")
+        raises(lambda: validate_contract(dict(c_pc, stop_rules=c_pc["stop_rules"] + [
+            {"id": "VS", "type": "validation_stall", "window": 2, "min_rel_improvement": 0.01}])),
+               "a validation_stall rule needs the contract's validation block")
+        ds_v = new_study("drive_val")
+        rv = drive(ds_v, c_v, _EvV(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, **hooks)
+        db_v = db_rows(ds_v / "results_db.jsonl")
+        vrows = [r for r in db_v if r["phase"] == "validation"]
+        conf_v = {json.dumps(r["params"], sort_keys=True) for r in db_v if r["phase"] == "confirm_periodic"}
+        check(rv["status"] == "stopped" and bool(conf_v) and bool(rv.get("validations"))
+              and {r["fidelity"] for r in vrows} == {"fine@validation", "fine@guardrail"}
+              and (ds_v / "phases" / "validation_result.json").is_file(),
+              "drive checks the nominal reference and the best confirmed points on the validation and guardrail cases")
+        clv = _campaign_lib()
+        role_check(ds_v, c_v, _EvV(planted_quadratic), **hooks)       # any confirmation left, as the next steps say
+        db_v2 = db_rows(ds_v / "results_db.jsonl")
+        vr2 = [r for r in db_v2 if r["fidelity"] == "fine@validation"]
+        nom_v = {n: v["nominal"] for n, v in c_v["parameters"].items()}
+        check(not validation_due(c_v, db_v2) and len({json.dumps(r["params"], sort_keys=True) for r in vr2}) == len(vr2)
+              and any(_params_equal(r["params"], nom_v) for r in vr2),
+              "after role-check nothing is due: the nominal and the best points at the target fidelity, each checked once")
+        _one = [{"eval_id": f"o{i}", "phase": "optimize", "generation": 0, "fidelity": "fine", "feasible": True,
+                 "status": "converged", "objective": 1.0 + i,
+                 "params": dict(nom_v, Cb1=bounds["Cb1"][0] + 0.1 * (i + 1) * (bounds["Cb1"][1] - bounds["Cb1"][0]))}
+                for i in range(5)]
+        due1 = validation_due(c_v, _one)
+        check(len(due1) == 8 and {e for _r, e, _p in due1} >= {"validation_nominal", "guardrail_nominal"}
+              and all(any(_params_equal(p, r["params"]) for r in _one[:3]) for _r, e, p in due1 if not e.endswith("_nominal")),
+              "with one fidelity (no confirm rows) the search's own best rows at the target fidelity are due, 3 per role")
+        check(not validation_due(c_v, _one + [{"eval_id": f"{_r}_rerun_{i}", "phase": "validation", "fidelity": f"fine@{_r}",
+                                               "params": p, "objective": 1.0, "feasible": True, "status": "converged"}
+                                              for i, (_r, e, p) in enumerate(due1)]),
+              "a point checked under any eval_id (a re-run) is not due again")
+        _fail = {"eval_id": "guardrail_nominal", "phase": "validation", "fidelity": "fine@guardrail", "params": nom_v,
+                 "objective": None, "feasible": False, "status": "failed"}
+        check(("guardrail", "guardrail_nominal_r1") in {(r_, e) for r_, e, _p in validation_due(c_v, _one + [_fail])},
+              "a failed role check is due again, once, under a new eval_id")
+        check(not any(e.startswith("guardrail_nominal") for _r, e, _p in
+                      validation_due(c_v, _one + [_fail, dict(_fail, eval_id="guardrail_nominal_r1")])),
+              "... and after a second failure it is not run again (campaign-result names it)")
+        _ob = td / "own_batch"
+        _ob.mkdir()
+        _clo = _campaign_lib()
+        _clo.checkpoint_write(_ob, {"key": "validation@abc", "generation": None, "status": "submitted", "job_id": "1",
+                                    "eval_ids": ["validation_x"], "case_dirs": []})
+        _own1 = _own_batch_in_flight(_clo, _ob, c_v, _one)
+        _clo.checkpoint_write(_ob, {"key": "confirm@fine#cli", "generation": None, "status": "submitted", "job_id": "1",
+                                    "eval_ids": ["c"], "case_dirs": []})
+        check(_own1 and not _own_batch_in_flight(_clo, _ob, c_v, _one),
+              "the loop's own role-check batch holds a halt until it is harvested; a batch it did not start does not")
+        check(_role_key(_clo, _ob, "validation", [("validation_y", {})]).startswith("validation@")
+              and _role_key(_clo, _ob, "validation", [("validation_y", {})]) != "confirm@fine#cli",
+              "a new role-check batch gets its own key while another batch's checkpoint stands")
+        _clo.checkpoint_write(_ob, {"key": "guardrail@OLD", "generation": None, "status": "submitted", "job_id": "2",
+                                    "eval_ids": ["guardrail_x"], "case_dirs": []})
+        check(_role_key(_clo, _ob, "guardrail", [("guardrail_y", {})]) == "guardrail@OLD"
+              and _role_order(_clo, _ob, ["validation", "guardrail"]) == (["guardrail", "validation"], "guardrail"),
+              "role-check resumes its own role's batch under its key, and runs that role first")
+        check(not _should_halt({"halt": True}, {"pending": {}}, _clo, _ob, c_v, _one)
+              and _should_halt({"halt": True}, {"pending": {}, "stop_reason": "STOP-B"}, _clo, _ob, c_v, _one)
+              and not _should_halt({"halt": False}, {"pending": {}}, _clo, _ob, c_v, []),
+              "a FAIL waits for the loop's own batch in flight, but a stopped run halts at once")
+        import shutil as _sh2
+        ds_r = td / "role_retry"
+        _sh2.copytree(ds_v, ds_r)
+        (ds_r / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r / "results_db.jsonl")
+                                                       if r["phase"] != "validation"))
+
+        class _EvF(_EvV):                 # the nominal's guardrail case fails once, then runs
+            def __init__(self, fn):
+                super().__init__(fn)
+                self.failed = 0
+
+            def score(self, case_dir):
+                if Path(case_dir).name == "guardrail_nominal" and not self.failed:
+                    self.failed += 1
+                    return {"objective": None, "feasible": False, "status": "failed"}
+                return super().score(case_dir)
+        try:
+            campaign_result(ds_r, c_v)
+            _dmsg = ""
+        except TuningError as e_:
+            _dmsg = str(e_)
+        check("still due" in _dmsg, f"campaign-result refuses while role checks are due: {_dmsg[:120]}")
+        rr = role_check(ds_r, c_v, _EvF(planted_quadratic), **hooks)
+        check(rr["status"] == "done" and {"guardrail_nominal", "guardrail_nominal_r1"} <= set(rr["checked"])
+              and not validation_due(c_v, db_rows(ds_r / "results_db.jsonl")),
+              "one role-check call re-runs a failed check (as _r1), reports the ids that ran, and returns when nothing is due")
+        ds_r2 = td / "role_stale"
+        _sh2.copytree(ds_v, ds_r2)
+        (ds_r2 / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r2 / "results_db.jsonl")
+                                                        if r["phase"] != "validation"))
+        _cd_old = _EvV(planted_quadratic).stage(ds_r2, "guardrail_old", nom_v, "fine", roles=("guardrail",))
+        jobs["n"]["9999"] = 1
+        _campaign_lib().checkpoint_write(ds_r2, {"key": "guardrail@STALE", "generation": None, "status": "submitted",
+                                                 "job_id": "9999", "eval_ids": ["guardrail_old"], "case_dirs": [_cd_old],
+                                                 "params": [nom_v], "fidelity": "fine@guardrail"})
+        rr2 = role_check(ds_r2, c_v, _EvV(planted_quadratic), **hooks)
+        check(rr2["status"] == "done" and "guardrail_old" in rr2["checked"]
+              and not validation_due(c_v, db_rows(ds_r2 / "results_db.jsonl")),
+              "role-check harvests its role's stale batch first, under its own key, and reports the ids that actually ran")
+        ds_r3 = td / "role_halt"
+        _sh2.copytree(ds_v, ds_r3)
+        (ds_r3 / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r3 / "results_db.jsonl")
+                                                        if r["phase"] != "validation"))
+        _cd3 = _EvV(planted_quadratic).stage(ds_r3, "guardrail_old", nom_v, "fine", roles=("guardrail",))
+        jobs["n"]["9998"] = 1
+        _campaign_lib().checkpoint_write(ds_r3, {"key": "guardrail@STALE", "generation": None, "status": "submitted",
+                                                 "job_id": "9998", "eval_ids": ["guardrail_old"], "case_dirs": [_cd3],
+                                                 "params": [nom_v], "fidelity": "fine@guardrail"})
+        _n_sub = jobs["submits"]
+        rr3 = role_check(ds_r3, c_v, _EvV(planted_quadratic), resume_only=True, **hooks)
+        check(rr3["status"] == "done" and rr3["checked"] == ["guardrail_old"] and jobs["submits"] == _n_sub
+              and not any(r["fidelity"] == "fine@validation" for r in db_rows(ds_r3 / "results_db.jsonl")),
+              "a halted loop's role-check only harvests the batch in flight: nothing new is submitted")
+        ds_r4 = td / "role_deadline"
+        _sh2.copytree(ds_v, ds_r4)
+        (ds_r4 / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r4 / "results_db.jsonl")
+                                                        if r["phase"] != "validation"))
+        _n_sub4 = jobs["submits"]
+        rr4 = role_check(ds_r4, c_v, _EvV(planted_quadratic), deadline_s=0, **hooks)
+        check(rr4["status"] == "deadline" and jobs["submits"] == _n_sub4,
+              "with no time left role-check submits no new batch and says so (one deadline covers all its batches)")
+        ds_r5 = td / "role_deadline_share"
+        _sh2.copytree(ds_v, ds_r5)
+        (ds_r5 / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r5 / "results_db.jsonl")
+                                                        if r["phase"] != "validation"))
+        _clm5, _seen5 = _campaign_lib(), []
+        _rg5 = _clm5.run_generation
+
+        def _rg_spy(*a_, **k_):
+            _seen5.append(k_.get("deadline_s"))
+            return _rg5(*a_, **k_)
+        _clm5.run_generation = _rg_spy
+        try:
+            rr5 = role_check(ds_r5, c_v, _EvV(planted_quadratic), deadline_s=3600, **hooks)
+        finally:
+            _clm5.run_generation = _rg5
+        check(rr5["status"] == "done" and len(_seen5) >= 2 and all(s is not None and s < 3600 for s in _seen5)
+              and _seen5 == sorted(_seen5, reverse=True),
+              f"each role-check batch gets what is left of the one deadline, never the whole of it again: {_seen5}")
+        cr_v = campaign_result(ds_v, c_v)
+        vs_v = clv.validation_selection(db_rows(ds_v / "results_db.jsonl"), c_v)
+        check((cr_v.get("selection") or {}).get("by") == "validation" and cr_v["best"]["fidelity"] == "fine"
+              and _params_equal(cr_v["best"]["parameters"], vs_v["chosen"]["params"]),
+              "campaign-result reports the point the validation cases chose, and says so in `selection`")
+        confirm(ds_v, c_v, _EvV(planted_quadratic), phase="final_check", fidelity="finer", **hooks)
+        fcr = [r for r in db_rows(ds_v / "results_db.jsonl") if r["phase"] == "final_check"]
+        check(bool(fcr) and _params_equal(fcr[-1]["params"], cr_v["best"]["parameters"]),
+              "the final check runs the reported result (the validation-chosen point)")
+        ds_g = new_study("drive_grd")
+        drive(ds_g, c_v, _EvG(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, **hooks)
+        role_check(ds_g, c_v, _EvG(planted_quadratic), **hooks)
+        raises(lambda: campaign_result(ds_g, c_v), "campaign-result refuses when every confirmed point regresses on the guardrail cases")
+        try:
+            campaign_result(ds_g, c_v)
+            _bmsg = ""
+        except TuningError as e_:
+            _bmsg = str(e_)
+        check("> nominal" in _bmsg, f"the refusal names why each point breaches: {_bmsg[:160]}")
+        raises(lambda: campaign_result(ds_g, c_v, accept_guardrail="yes"), "... and takes only a link as the owner's acceptance")
+        cr_g = campaign_result(ds_g, c_v, accept_guardrail="https://github.com/o/r/issues/4#issuecomment-2")
+        check(cr_g["selection"]["status"] == "chosen_accepted" and cr_g["selection"]["accepted"].startswith("https://"),
+              "... and records the owner's acceptance when it is given")
+        li_g = local_identifiability(db_rows(ds_g / "results_db.jsonl"), c_v, fixed=verdict["fixed_not_identifiable"],
+                                     accept_breach=True, delta=1e-6)
+        check(_params_equal(li_g["centre"]["params"], cr_g["best"]["parameters"]),
+              "with the owner's acceptance, identify-local centres on the accepted point campaign-result reports")
+        raises(lambda: role_check(ds_v, c_v, _Ev(planted_quadratic), **hooks),
+               "role-check refuses an evaluator that cannot stage the validation and guardrail cases")
+        # identifiability near the optimum (step 3) and the stated uncertainty
+        li_a = local_identifiability(db_rows(ds / "results_db.jsonl"), cq, fixed=verdict["fixed_not_identifiable"])
+        t_phys = {n: bounds[n][0] + t[n] * (bounds[n][1] - bounds[n][0]) for n in free}
+        check(li_a["status"] == "computed" and sorted(li_a["free"]) == sorted(free)
+              and all(li_a["intervals"][n][0] <= t_phys[n] <= li_a["intervals"][n][1] for n in free),
+              f"near the planted optimum both free parameters are determined and their ranges hold it ({li_a.get('intervals')})")
+        flat_rows = []
+        for i_, n1 in enumerate((-0.2, -0.1, 0.0, 0.1, 0.2)):
+            for j_, n2 in enumerate((-0.2, -0.1, 0.0, 0.1, 0.2)):
+                p_ = dict(nominal)
+                p_["Cb1"] = bounds["Cb1"][0] + (n1 + 1.0) / 2.0 * (bounds["Cb1"][1] - bounds["Cb1"][0])
+                p_["Cw2"] = bounds["Cw2"][0] + (n2 + 1.0) / 2.0 * (bounds["Cw2"][1] - bounds["Cw2"][0])
+                flat_rows.append({"eval_id": f"fl_{i_}{j_}", "phase": "optimize", "generation": 0, "fidelity": "coarse",
+                                  "params": p_, "objective": 2.0e-3 + 3.0e-3 * (n1 + n2) ** 2, "feasible": True,
+                                  "status": "converged"})
+        li_f = local_identifiability(flat_rows, cq)
+        check(li_f["status"] == "not_determined" and set(li_f["flat_direction"] or {}) == {"Cb1", "Cw2"}
+              and li_f["intervals"] is None,
+              "a valley along Cb1 + Cw2 = const near the optimum is reported as not determined, with no ranges")
+        (ds / "optimizer" / "local_identifiability.json").write_text(json.dumps(li_a))
+        cr_u = campaign_result(ds, cq)
+        check(cr_u["uncertainty"]["parameters"]["status"] == "quantified" and "repeat_spread" in cr_u["uncertainty"],
+              "campaign-result states the parameters' ranges from identify-local")
+        _lip = ds / "optimizer" / "local_identifiability.json"
+        li_off = json.loads(json.dumps(li_a))
+        li_off["centre"]["params"] = dict(li_off["centre"]["params"], Cb1=li_off["centre"]["params"]["Cb1"] * 1.01)
+        _lip.write_text(json.dumps(li_off))
+        cr_off = campaign_result(ds, cq)["uncertainty"]["parameters"]
+        check(cr_off["status"] == "not_quantified" and "not the reported best" in cr_off["reason"],
+              "ranges computed around another point than the reported best are not stated as its uncertainty")
+        _lip.write_text(json.dumps(dict(li_a, status="underdetermined", intervals=None,
+                                        recommendation="fewer than 21 feasible points near the centre")))
+        cr_ud = campaign_result(ds, cq)["uncertainty"]["parameters"]
+        check(cr_ud["status"] == "not_quantified" and "fewer than 21" in (cr_ud["reason"] or ""),
+              "identify-local's own reason is carried over when it finds too few points (the gate then warns, not fails)")
+        _lip.write_text(json.dumps(dict(li_a, pool=dict(li_a["pool"], tag="stale"))))
+        check("changed since" in (campaign_result(ds, cq)["uncertainty"]["parameters"]["reason"] or ""),
+              "ranges whose fitted rows have changed since are not stated")
+        _lip.write_text(json.dumps(li_a))
+        import shutil as _sh
+        dsm = td / "ds_mesh"
+        _sh.copytree(ds, dsm)
+        confirm(dsm, cq, _Ev(planted_quadratic), phase="final_check", fidelity="finer", **hooks)
+        cr_m = campaign_result(dsm, cq)
+        check(cr_m["uncertainty"]["parameters"]["status"] == "quantified" and cr_m["uncertainty"]["mesh_effect"] is not None,
+              "campaign-result again after the final check keeps the ranges (the fitted rows are unchanged) and records "
+              "the mesh effect")
+        _bm = next(r for r in db_rows(dsm / "results_db.jsonl") if r["eval_id"] == cr_m["best"]["eval_id"])
+        db_append(dsm / "results_db.jsonl", dict(_bm, eval_id="final_x", phase="final", objective=float(_bm["objective"]) * 1.5))
+        check(campaign_result(dsm, cq)["uncertainty"]["repeat_spread"] == cr_m["uncertainty"]["repeat_spread"],
+              "a held-out (final) score is never counted as a repeat of the best")
+        import io as _io
+        import contextlib as _cx
+        (td / "cq.json").write_text(json.dumps(cq))
+        _fx_extra = next(n for n in cq["parameters"] if n not in ((cq.get("optimizer") or {}).get("fixed") or []))
+        (dsm / "identifiability_verdict.json").write_text(json.dumps({"fixed_not_identifiable": [_fx_extra]}))
+        with _cx.redirect_stdout(_io.StringIO()):
+            rc_d = main(["identify-local", str(dsm), "--contract", str(td / "cq.json"), "--delta", "1e-6",
+                         "--out", str(td / "li_cli.json")])
+        check(rc_d == 0 and _fx_extra in json.loads((td / "li_cli.json").read_text())["fixed"],
+              "the identify-local CLI takes the study's identifiability_verdict.json by default")
+        with _cx.redirect_stdout(_io.StringIO()), _cx.redirect_stderr(_io.StringIO()):
+            rc_m = main(["identify-local", str(dsm), "--contract", str(td / "cq.json"), "--verdict", "no_such_verdict.json",
+                         "--out", str(td / "li_cli2.json")])
+        check(rc_m == 2 and not (td / "li_cli2.json").exists(),
+              "an explicit --verdict that does not exist is refused, never silently ignored")
+
+        def _grid(f, c1=0.0, c2=0.0, step=0.1, extra=None, tag="g"):
+            out_ = []
+            for i_, n1 in enumerate((-2, -1, 0, 1, 2)):
+                for j_, n2 in enumerate((-2, -1, 0, 1, 2)):
+                    u1, u2 = c1 + step * n1, c2 + step * n2
+                    p_ = dict(nominal, **(extra or {}))
+                    p_["Cb1"] = bounds["Cb1"][0] + (u1 + 1.0) / 2.0 * (bounds["Cb1"][1] - bounds["Cb1"][0])
+                    p_["Cw2"] = bounds["Cw2"][0] + (u2 + 1.0) / 2.0 * (bounds["Cw2"][1] - bounds["Cw2"][0])
+                    out_.append({"eval_id": f"{tag}{i_}{j_}", "phase": "optimize", "generation": 0, "fidelity": "coarse",
+                                 "params": p_, "objective": f(u1, u2), "feasible": True, "status": "converged"})
+            return out_
+        _phys = lambda n, u: bounds[n][0] + (u + 1.0) / 2.0 * (bounds[n][1] - bounds[n][0])  # noqa: E731
+        li_o = local_identifiability(_grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.04) ** 2 + (u2 - 0.04) ** 2)), cq, delta=1e-6)
+        check(li_o["status"] == "computed" and all(li_o["intervals"][n][0] <= _phys(n, 0.04) <= li_o["intervals"][n][1]
+                                                   and not li_o["intervals"][n][0] <= _phys(n, 0.0) <= li_o["intervals"][n][1]
+                                                   for n in ("Cb1", "Cw2")),
+              f"the ranges are centred on the fitted minimum (0.04), not on the best sampled point (0.0): {li_o.get('intervals')}")
+        li_z = local_identifiability(_grid(lambda u1, u2: 3e-3 * (u1 ** 2 + u2 ** 2)), cq)
+        check(li_z["status"] == "delta_unknown" and li_z["intervals"] is None,
+              "an objective of 0 at the optimum gives no 1 % tolerance: no ranges until a delta is given")
+        raises(lambda: local_identifiability(_grid(lambda u1, u2: 1.0 + u1 ** 2 + u2 ** 2), cq, delta=-0.1),
+               "a delta that is not > 0 is refused")
+        _w = 2.0 * (2.0 * 1e-6 / 4e-3) ** 0.5               # [-1, 1] units: sqrt(2 delta / H), both sides
+        check(all(abs((li_o["intervals"][n][1] - li_o["intervals"][n][0]) - _w * (bounds[n][1] - bounds[n][0]) / 2.0)
+                  < 1e-9 * (bounds[n][1] - bounds[n][0]) for n in ("Cb1", "Cw2"))
+              and abs(li_o["fit_minimum"]["objective"] - 1e-3) < 1e-12
+              and all(abs(li_o["fit_minimum"]["params"][n] - _phys(n, 0.04)) < 1e-9 for n in ("Cb1", "Cw2")),
+              "the ranges have the known width 2 sqrt(2 delta / H) and the fitted minimum its known place and value")
+        _gr = _grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.04) ** 2 + (u2 - 0.04) ** 2))
+        _c0 = min(_gr, key=lambda r: r["objective"])
+        li_r = local_identifiability(_gr + [dict(_c0, eval_id="rep", objective=_c0["objective"] + 2e-6)], cq)
+        check(abs(li_r["delta"] - 2e-6) < 1e-15 and "repeat spread" in li_r["delta_source"],
+              "with the centre evaluated twice, delta is their spread")
+        li_e = local_identifiability(_grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.8) ** 2 + u2 ** 2)), cq, delta=1e-6)
+        check(li_e["status"] == "underdetermined" and "outside the spread" in li_e["recommendation"],
+              "a fitted minimum beyond the spread of the points (inside the bounds) gives no range: evaluate around it")
+        li_s = local_identifiability(_grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.15) ** 2 + u2 ** 2), step=0.02), cq, delta=1e-6)
+        check(li_s["status"] == "underdetermined",
+              "points spread +-0.04 do not support a fitted minimum 0.11 away, though it is inside the selection box")
+        li_b2 = local_identifiability(_grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 1.3) ** 2 + u2 ** 2), c1=0.2), cq, delta=1e-6)
+        check(li_b2["status"] == "underdetermined",
+              "a fitted minimum beyond a bound the points never reach is not reported as the bound being active")
+        _ga = _grid(lambda u1, u2: 1e-3 + 2e-3 * (u1 ** 2 + u2 ** 2))
+        _p22 = next(r for r in _ga if r["eval_id"] == "g22")["params"]
+        _p23 = next(r for r in _ga if r["eval_id"] == "g23")["params"]
+        _nomp = {n: v["nominal"] for n, v in cq["parameters"].items()}
+        _cva = dict(cq, validation={"roles": ["validation", "guardrail"], "select": True, "guardrail_tol_frac": 0.0})
+
+        def _rr(eid, ph, fid, p, obj):
+            return {"eval_id": eid, "phase": ph, "generation": None, "fidelity": fid, "params": p, "objective": obj,
+                    "feasible": True, "status": "converged"}
+        _acc = _ga + [_rr("cf22", "confirm", "fine", _p22, 1e-3), _rr("cf23", "confirm", "fine", _p23, 2e-3),
+                      _rr("vn", "validation", "fine@validation", _nomp, 1.0), _rr("v22", "validation", "fine@validation", _p22, 0.9),
+                      _rr("v23", "validation", "fine@validation", _p23, 0.5), _rr("gn", "validation", "fine@guardrail", _nomp, 0.5),
+                      _rr("g22g", "validation", "fine@guardrail", _p22, 0.9), _rr("g23g", "validation", "fine@guardrail", _p23, 0.9)]
+        check(_params_equal(local_identifiability(_acc, _cva, delta=1e-6, accept_breach=True)["centre"]["params"], _p23)
+              and _params_equal(local_identifiability(_acc, _cva, delta=1e-6)["centre"]["params"], _p22),
+              "with the owner's acceptance identify-local centres on the accepted point (best validation), else on the incumbent")
+        _lip.write_text(json.dumps({k: v for k, v in li_a.items() if k != "pool"}))
+        check("predates" in (campaign_result(ds, cq)["uncertainty"]["parameters"]["reason"] or ""),
+              "an identify-local file without the fitted-rows fingerprint is not stated: run it again")
+        _lip.write_text(json.dumps(li_a))
+        li_b = local_identifiability(_grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 1.1) ** 2 + u2 ** 2), c1=0.8, step=0.05), cq,
+                                     delta=1e-6)
+        check(li_b["status"] == "at_bound" and "Cb1" in li_b["at_bound"] and li_b["intervals"] is None,
+              "a fitted minimum beyond a bound gives no range: the bound is active")
+        _fx0 = sorted(verdict["fixed_not_identifiable"])[0]
+        _bx = cq["parameters"][_fx0]["bounds"]
+        _alt = _bx[0] + 0.9 * (_bx[1] - _bx[0])
+        _clean = _grid(lambda u1, u2: 1e-3 + 2e-3 * (u1 ** 2 + u2 ** 2))
+        _dirty = [dict(r, eval_id="x" + r["eval_id"], objective=1.0 + 50.0 * i_, params=dict(r["params"], **{_fx0: _alt}))
+                  for i_, r in enumerate(_clean[:6])]
+        li_x = local_identifiability(_clean + _dirty, dict(cq, optimizer=dict(cq["optimizer"], fixed=[_fx0])), delta=1e-6)
+        check(li_x["status"] == "computed" and all(abs(v - 4e-3) < 1e-9 for v in li_x["eigenvalues"]),
+              f"rows that moved a fixed parameter (contract optimizer.fixed) stay out of the fit: {li_x.get('eigenvalues')}")
+        cr_n = campaign_result(ds_v, c_v, uncertainty_gap="identify-local underdetermined: too few points near the optimum")
+        check(cr_n["uncertainty"]["parameters"] == {"status": "not_quantified",
+                                                    "reason": "identify-local underdetermined: too few points near the optimum"},
+              "without identify-local the uncertainty is a stated gap, with its reason")
+        # the driver end to end: a constraint (infeasible rows carry their objective) and named objectives
+        lim_cb1 = bounds["Cb1"][0] + 0.15 * (bounds["Cb1"][1] - bounds["Cb1"][0])
+
+        class _EvC(_Ev):
+            def score(self, case_dir):
+                out = super().score(case_dir)
+                if json.loads((Path(case_dir) / "in.json").read_text())["params"]["Cb1"] > lim_cb1:
+                    out["feasible"] = False       # the constraint is violated: recorded, never ranked
+                return out
+        ds_k = new_study("drive_con")
+        cq_k = json.loads(json.dumps(cq))
+        for r_ in cq_k["stop_rules"]:
+            if r_.get("type") == "feasibility_collapse":
+                r_["min_feasible_fraction"] = 0.01        # let the search run on with a few feasible points
+        rk = drive(ds_k, cq_k, _EvC(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12,
+                   max_generations=3, **hooks)
+        db_k = db_rows(ds_k / "results_db.jsonl")
+        inc_k = incumbent(db_k, "coarse")
+        pen_k = [h for h in load_state(ds_k / DRIVE_STATE)["history"] if h["told"] and h["n_feasible"] < h["n"]]
+        check(bool(pen_k) and all(abs(h["penalty"] - PENALTY_FACTOR * max(
+            r["objective"] for r in db_k if r["phase"] == "optimize" and r["generation"] == h["generation"] and r["feasible"]))
+            < 1e-12 for h in pen_k),
+              "a generation with violated constraints is told the penalty (1.10 x its worst feasible objective) for them")
+        check(rk["status"] in ("stopped", "stretch_done") and inc_k["params"]["Cb1"] <= lim_cb1 + 1e-12
+              and any(not r["feasible"] and r["objective"] is not None for r in db_k)
+              and inc_k["objective"] > f_opt,
+              "with a constraint the driver's best is feasible and pays for the constraint (the planted optimum is outside)")
+
+        class _EvP(_Ev):
+            def score(self, case_dir):
+                out = super().score(case_dir)
+                p_ = json.loads((Path(case_dir) / "in.json").read_text())["params"]
+                out["objectives"] = {"fit": out["objective"],
+                                     "move": sum(abs(p_[n] - x0[n]) / (bounds[n][1] - bounds[n][0]) for n in free)}
+                return out
+        ds_p = new_study("drive_par")
+        drive(ds_p, cq, _EvP(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12, max_generations=2, **hooks)
+        rows_p = [r for r in db_rows(ds_p / "results_db.jsonl") if r["phase"] == "optimize"]
+        front_p = _campaign_lib().pareto_front(rows_p, ["fit", "move"])
+        _fid = {r["eval_id"] for r in front_p}
+        _dom = lambda a_, b_: (all(a_["objectives"][k] <= b_["objectives"][k] for k in ("fit", "move"))  # noqa: E731
+                               and any(a_["objectives"][k] < b_["objectives"][k] for k in ("fit", "move")))
+        check(bool(rows_p) and all("objectives" in r for r in rows_p) and bool(front_p)
+              and min(rows_p, key=lambda r: r["objectives"]["fit"])["eval_id"] in _fid
+              and min(rows_p, key=lambda r: r["objectives"]["move"])["eval_id"] in _fid
+              and not any(_dom(a_, b_) for a_ in front_p for b_ in front_p)
+              and all(any(_dom(f_, r) for f_ in front_p) for r in rows_p
+                      if r["eval_id"] not in _fid and not any(_params_equal(r["params"], f_["params"]) for f_ in front_p)),
+              "the scorer's named objectives reach the results DB through the driver; the front holds each objective's best, "
+              "no front point dominates another, and every other point is dominated")
         # the lock is atomic, owned by a token, and released only by its owner; a dead holder's lock is taken over
         lp = td / "lk" / "drive.lock"
         lk = _take_lock(lp, 60)

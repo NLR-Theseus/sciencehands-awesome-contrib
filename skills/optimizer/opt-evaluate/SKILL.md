@@ -39,6 +39,9 @@ relative to the parameters already in use.
 - **Validate the ARTIFACT, not a replica.** Score the parameters through the same code path the deliverable
   will use. A separate re-implementation is a cross-check, never the source of the reported number.
 - Use the task's official scorer where one exists, exactly as specified.
+- When an official scorer, a benchmark's split or a hidden test judges the result, follow skill
+  `benchmark-evaluation` before any search work: anchor the scorer on a known answer, dry-run the format, and count
+  every look at the test.
 - These check what the objective RETURNS. The checks on how it was BUILT — invariance under a change
   that cannot matter, and each quantity's share of the total — are `opt-objective-design` §9.
 
@@ -68,9 +71,18 @@ honest and useful; a dressed-up cap is neither.
 Read `validation.aposteriori` from the contract.
 
 **B-offline (`not_applicable`).** Freeze the parameters selected on the tuning conditions, then evaluate the
-**held-out conditions** once and report that. Tuning on every available condition leaves nothing to
-demonstrate generalization: a parameter set that is only good where it was tuned is a fit, not a calibration.
-Record how many conditions were held out and which.
+**held-out conditions** once and report that (one contact in `lockbox.json`, recorded before it: skill
+`benchmark-evaluation` §5; a campaign's `tuning_lib.py final-eval` records its own). Tuning on every available
+condition leaves nothing to demonstrate generalization: a parameter set that is only good where it was tuned is a
+fit, not a calibration. Record how many conditions were held out and which.
+
+**Several conditions have four roles.** A search over several conditions (cases, operating points, datasets) gives
+each one a role, from the task's split when it gives one: `train` conditions make the objective; `validation`
+conditions choose among the confirmed candidates and may stop the search, and never enter the objective;
+`guardrail` conditions must not get worse than the nominal parameters (a constraint, checked like validation);
+`test` conditions are scored once, at the end. Never select on test, never put validation or guardrail conditions
+into the objective, and never report a candidate that regresses on a guardrail without the owner's recorded
+acceptance. In a design contract this is the `validation` block (`tuning_lib.py role-check`; spec §6).
 
 **B-in-system (`required`).** The gate is the physical/system quantity the task names, compared with the
 reference, with the parameters embedded in the real system. **You do not run it.** You deliver the best 1–3
@@ -88,6 +100,14 @@ objective omits the feedback the parameters actually participate in, weights the
 is evaluated on states the tuned system will never occupy. Therefore: the search runs on tier A, the
 deliverable is judged on tier B, and **a parameter set that fails tier B is a FAILED deliverable, reported
 honestly with its diagnosis.** It is never upgraded on its tier-A value.
+
+**An optimum found on a surrogate is a candidate.** When the search ran on a stand-in (a trained surrogate, a
+cheaper fidelity, an offline formula) for a model the task treats as the truth, evaluate the best few candidates on
+that model of record (a solver: ask the team's simulation owner to run them as a piece) and report those values: a
+surrogate's ranking is least reliable exactly near its optimum. When no model of record can be run (the surrogate
+IS the task's objective), report the optimum's distance to the surrogate's training data (e.g. the
+nearest-neighbour distance in a scaled input space, from its owner), keep the search inside that data's range
+unless the task says otherwise, and write EXTRAPOLATION when the optimum lies outside it.
 
 ## Robust final selection over a flat or noisy landscape
 - If several candidates lie within the objective's measured noise, they are **tied**. Break the tie on

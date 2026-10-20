@@ -287,11 +287,58 @@ def harvest_generation(manifest, extract_fn):
 
 
 # ----------------------------------------------------------------------------- objective
+def _sigma_of(sigma, name):
+    if not _is_finite(sigma) or float(sigma) <= 0:
+        raise CampaignError(f"quantity {name!r}: normalization 'uncertainty' needs the reference's 'uncertainty' (sigma > 0, "
+                            "with its source)")
+    return float(sigma)
+
+
+def reference_floor(objective, suite=None):
+    """The objective value a model scores when it agrees with the reference to within the reference's own uncertainty:
+    1.0 for a quantity normalized by its uncertainty, sigma/|scale| for one normalized otherwise but given an
+    uncertainty (a suite case's reference_uncertainty wins); the weighted mean over quantities within a case, then the
+    objective's `aggregate` (mean, rms, max) over a suite's training cases, as aggregate_suite combines them. An
+    improvement below it is not resolved. Returns {floor, basis}; floor is None when a quantity carries no
+    uncertainty."""
+    quants = (objective or {}).get("quantities") if isinstance(objective, dict) else None
+    if not isinstance(quants, dict) or not quants:
+        return {"floor": None, "basis": "no objective quantities"}
+    agg = objective.get("aggregate") or "mean"
+    if agg not in ("mean", "rms", "max"):
+        return {"floor": None, "basis": f"aggregate {agg!r} is not mean|rms|max"}
+    cases = [c for c in (suite or []) if isinstance(c, dict) and c.get("role", "train") == "train"] or [None]
+    vals = []
+    for case in cases:
+        num = den = 0.0
+        for name, q in quants.items():
+            norm = q.get("normalization")
+            ref = float((case or {}).get("reference", {}).get(name, q.get("reference", 0.0)) or 0.0)
+            sig = ((case or {}).get("reference_uncertainty") or {}).get(name, q.get("uncertainty"))
+            if not (_is_finite(sig) and float(sig) > 0):
+                return {"floor": None, "basis": f"quantity {name!r} carries no reference uncertainty"}
+            if norm == "uncertainty":
+                term = 1.0
+            else:
+                scale = ref if norm == "reference" else (float(norm) if _is_finite(norm) else None)
+                if not scale:
+                    return {"floor": None, "basis": f"quantity {name!r}: no usable scale"}
+                term = float(sig) / abs(scale)
+            w = float(q.get("weight", 1.0))
+            num, den = num + w * term, den + w
+        vals.append(num / den if den else 0.0)
+    floor = (sum(vals) / len(vals) if agg == "mean" else (sum(v * v for v in vals) / len(vals)) ** 0.5 if agg == "rms"
+             else max(vals))
+    return {"floor": floor, "basis": f"the reference's own uncertainty, in the objective's units ({agg} over "
+                                     f"{len(vals)} case(s))"}
+
+
 def aggregate(rows, objective):
     """Assemble ONE scalar from the harvested rows, per a DECLARED objective spec.
 
     objective = {
-      "quantities": {name: {"reference": float, "normalization": float|"reference",
+      "quantities": {name: {"reference": float, "normalization": float|"reference"|"uncertainty",
+                            "uncertainty": float (sigma: required for "uncertainty", optional otherwise),
                             "source": "<where the reference/normalization came from>",
                             "weight": float}},
       "aggregate": "mean" | "rms" | "max",
@@ -343,7 +390,8 @@ def aggregate(rows, objective):
                 raise CampaignError(
                     f"case {r['task_id']} is 'ok' but is missing quantity {name!r}")
             norm = q["normalization"]
-            scale = float(q["reference"]) if norm == "reference" else float(norm)
+            scale = (float(q["reference"]) if norm == "reference" else
+                     _sigma_of(q.get("uncertainty"), name) if norm == "uncertainty" else float(norm))
             if scale == 0:
                 raise CampaignError(f"quantity {name!r} has a zero normalization")
             w = float(q.get("weight", 1.0))
@@ -437,7 +485,7 @@ def completed_task_ids(db_path, generation):
 #
 # suite = [ {"id": "pehill_re5600",
 #            "base_case": "/path/to/validated/case",
-#            "role": "train" | "test",
+#            "role": "train" | "validation" | "guardrail" | "test",
 #            "reference": {"<quantity>": <value>, ...},   # per-case reference
 #            "validated_by": "<gate verdict / commit that validated this case>",
 #            "anchor": {"<quantity>": <known value>},     # optional, per case
@@ -472,8 +520,8 @@ def validate_suite(suite, quantities, *, roles=("train", "test"), require_paths=
         if cid in seen:
             raise CampaignError(f"duplicate suite id {cid!r} -- ids key the task mapping")
         seen.add(cid)
-        if c.get("role") not in ("train", "test"):
-            raise CampaignError(f"case {cid!r}: role must be 'train' or 'test' (got {c.get('role')!r})")
+        if c.get("role") not in CASE_ROLES:
+            raise CampaignError(f"case {cid!r}: role must be one of {CASE_ROLES} (got {c.get('role')!r})")
         if not str(c.get("validated_by", "")).strip():
             raise CampaignError(
                 f"case {cid!r} has no 'validated_by' -- name the gate verdict/commit that "
@@ -592,7 +640,8 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
 
     Each case's error uses THAT case's reference (from the suite), normalized per the
     objective's `normalization` ("reference" means that case's own reference). The
-    objective's `aggregate` then combines across cases. Use `roles=("train",)` for the
+    objective's `aggregate` then combines across cases (`normalization: "uncertainty"` divides by sigma: the
+    case's `reference_uncertainty`, else the quantity's `uncertainty`). Use `roles=("train",)` for the
     search and evaluate the test cases ONCE, separately -- a parameter set chosen with
     any sight of the test cases is not a result.
     """
@@ -655,7 +704,8 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
                         f"param set {pi} case {cid!r} is 'ok' but missing quantity {name!r}")
                 ref = float(by_id[cid]["reference"][name])
                 norm = q["normalization"]
-                scale = ref if norm == "reference" else float(norm)
+                sig = (by_id[cid].get("reference_uncertainty") or {}).get(name, q.get("uncertainty"))
+                scale = ref if norm == "reference" else _sigma_of(sig, f"{cid}:{name}") if norm == "uncertainty" else float(norm)
                 if scale == 0:
                     raise CampaignError(
                         f"case {cid!r} quantity {name!r}: zero normalization "
@@ -720,7 +770,7 @@ INTEGRITY_CHECKS = ("manifest", "contract", "screen_rows", "phases_present", "bo
                     "design_review", "issue_record", "db_without_campaign")
 SCIENCE_CHECKS = ("db_min", "stop_rederived", "bound_active", "ident_claims", "lockbox", "metric_recompute")
 PRODUCER_KINDS = ("subagent", "cosolver", "human")
-STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
+STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse", "validation_stall")
 JUDGE_CAMPAIGN_CHECKS = ("db_min", "stop_rederived")
 
 
@@ -827,6 +877,12 @@ def db_append(db_path, row):
 
 # Phases that touch held-out (lockbox) cases: their rows are a TEST score, never a candidate for "best".
 LOCKBOX_PHASES = ("final", "aposteriori", "baseline_check")
+# Case roles in a suite: `train` cases make the objective; `validation` cases choose among candidates and may stop the
+# search; `guardrail` cases must not get worse than the nominal parameters; `test` cases are scored once (lockbox).
+# Validation and guardrail rows are phase CHECK_PHASE with fidelity role_fidelity(target, role): their own objective.
+CASE_ROLES = ("train", "validation", "guardrail", "test")
+CHECK_ROLES = ("validation", "guardrail")
+CHECK_PHASE = "validation"
 
 
 def incumbent(db_rows, fidelity):
@@ -842,8 +898,8 @@ def incumbent(db_rows, fidelity):
     for r in db_rows:
         if (fidelity is not None and r.get("fidelity") != fidelity) or r.get("feasible") is not True:
             continue
-        if r.get("phase") in LOCKBOX_PHASES:   # a held-out score is never the calibrated best
-            continue
+        if r.get("phase") in LOCKBOX_PHASES or r.get("phase") == CHECK_PHASE:   # a held-out or role-check score is
+            continue                                                            # never the calibrated best
         o = r.get("objective")
         if not _is_finite(o):
             continue
@@ -874,6 +930,96 @@ def db_range(db_rows, fidelity):
 
 
 # ----------------------------------------------------------------------------- §6 stop rules
+def role_fidelity(fidelity, role):
+    """The fidelity label of a row scored on the `role` cases (validation, guardrail): its own objective, so it never
+    competes with training rows at `fidelity` (incumbent, confirmations and stop rules all compare by fidelity)."""
+    return f"{fidelity}@{role}"
+
+
+def check_roles(contract):
+    """The role checks a contract asks for: the validation/guardrail roles contract.validation.roles names, in that
+    order. Nothing is defaulted: a role the contract does not name is neither checked nor used to choose."""
+    val = contract.get("validation") if isinstance(contract, dict) else None
+    named = val.get("roles") if isinstance(val, dict) else None
+    return [r for r in CHECK_ROLES if r in (named or [])]
+
+
+def nominal_params(contract):
+    """The contract's nominal parameter values {name: nominal}: the reference the role checks compare with. A row
+    with these parameters is the nominal reference, whatever its eval_id (a re-run included). {} when none is named."""
+    ps = contract.get("parameters") if isinstance(contract, dict) else None
+    return {k: v["nominal"] for k, v in (ps or {}).items() if isinstance(v, dict) and _is_finite(v.get("nominal"))}
+
+
+def _is_nominal(row, nominal):
+    return bool(nominal) and _health_same_params(row.get("params"), nominal)
+
+
+def validation_selection(db_rows, contract, accept_breach=False):
+    """Choose the deliverable among the points checked on the role cases the contract names (check_roles): with
+    `validation`, the lowest validation score; with `guardrail` alone, the lowest training score at the target
+    fidelity; with `guardrail` named, only among the points whose guardrail score is not worse than the nominal
+    reference's (the row with the contract's nominal parameters) by more than validation.guardrail_tol_frac. Ties keep
+    the better training score. Only points with a training row at the target fidelity count. Returns {status: chosen
+    | chosen_accepted | no_candidate | all_breach, by, chosen, candidates, reason}; chosen = {params, eval_id,
+    objective (training, target fidelity), validation, guardrail, breach}. With every point in breach, nothing is
+    chosen unless `accept_breach` (the owner accepted it: their decision is recorded)."""
+    c = contract if isinstance(contract, dict) else {}
+    val = c.get("validation") if isinstance(c.get("validation"), dict) else {}
+    tf = (c.get("optimizer") or {}).get("target_fidelity")
+    tol = float(val.get("guardrail_tol_frac") or 0.0) if _is_finite(val.get("guardrail_tol_frac") or 0.0) else 0.0
+    roles = check_roles(c)
+    if not roles:
+        return {"status": "no_candidate", "by": None, "chosen": None, "candidates": [],
+                "reason": "the contract names no validation or guardrail role (contract.validation.roles)"}
+    by = "validation" if "validation" in roles else "guardrail"
+    nom = nominal_params(c)
+
+    def ok_row(r, fid):
+        return r.get("fidelity") == fid and r.get("feasible") is True and _is_finite(r.get("objective"))
+    grows = [r for r in db_rows if ok_row(r, role_fidelity(tf, "guardrail"))]
+    gref = next((r for r in reversed(grows) if _is_nominal(r, nom)), None)      # the latest check of the reference
+    srows = [r for r in db_rows if ok_row(r, role_fidelity(tf, by))]
+    train = [r for r in db_rows if ok_row(r, tf) and r.get("phase") not in LOCKBOX_PHASES and r.get("phase") != CHECK_PHASE]
+    cands = []
+    for v in reversed(srows):                  # the latest check of a point counts
+        p = v.get("params")
+        if not isinstance(p, dict) or any(_health_same_params(p, x["params"]) for x in cands):
+            continue
+        tr = [r for r in train if _health_same_params(p, r.get("params"))]
+        if not tr:
+            continue
+        t_best = min(tr, key=lambda r: float(r["objective"]))
+        g = next((r for r in reversed(grows) if _health_same_params(p, r.get("params"))), None)
+        breach = None
+        if "guardrail" in roles:
+            if gref is None:
+                breach = "no guardrail reference (the contract's nominal parameters on the guardrail cases)"
+            elif g is None:
+                breach = "guardrail not checked"
+            else:
+                ref = float(gref["objective"])
+                if float(g["objective"]) > ref + tol * abs(ref):
+                    breach = f"guardrail {float(g['objective']):.6g} > nominal {ref:.6g} (tolerance {tol:g})"
+        cands.append({"params": dict(p), "eval_id": t_best["eval_id"], "objective": float(t_best["objective"]),
+                      "validation": float(v["objective"]) if by == "validation" else None,
+                      "validation_eval_id": v.get("eval_id") if by == "validation" else None,
+                      "guardrail": float(g["objective"]) if g else None, "breach": breach})
+    if not cands:
+        return {"status": "no_candidate", "by": by, "chosen": None, "candidates": [],
+                "reason": f"no point with a training row at {tf!r} has a {by} score: run role-check"}
+    ok = [x for x in cands if not x["breach"]]
+    if not ok and not accept_breach:
+        return {"status": "all_breach", "by": by, "chosen": None, "candidates": cands,
+                "reason": "every checked point breaches a guardrail: the owner decides"}
+    pool = ok or cands
+    ch = min(pool, key=(lambda x: (x["validation"], x["objective"])) if by == "validation" else (lambda x: x["objective"]))
+    what = "validation score" if by == "validation" else "training score among the guardrail-checked points"
+    return {"status": "chosen" if ok else "chosen_accepted", "by": by, "chosen": ch, "candidates": cands,
+            "reason": (f"lowest {what}: {len(ok)} admissible of {len(cands)} checked point(s)" if ok else
+                       f"every checked point breaches a guardrail; the owner accepted the lowest {what}")}
+
+
 _BASIS_TOKEN = re.compile(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -992,7 +1138,9 @@ def stop_check(contract, db_rows, state=None, baseline=None):
                            `window` generations; fires only once `max_restarts` restarts are
                            used, otherwise action is "restart".
       feasibility_collapse feasible fraction of THIS generation's rows < min_feasible_fraction.
-    Precedence of `rule_id`/`reason`: target_met, feasibility_collapse, budget, stall.
+      validation_stall     the best validation score (role checks at the target fidelity, the nominal reference excluded) improved by
+                           < min_rel_improvement over the last `window` role-check batches (one batch, one job, is one check).
+    Precedence of `rule_id`/`reason`: target_met, feasibility_collapse, budget, stall, validation_stall.
 
     Returns {"stop": bool, "action": "continue"|"restart"|"stop", "rule_id", "reason",
              "checked": [per-rule detail dicts], "incumbent": DB incumbent row at the optimizer's
@@ -1162,6 +1310,38 @@ def stop_check(contract, db_rows, state=None, baseline=None):
                     restart_reason = (f"{rid}: incumbent improved {100 * rel:.2f}% (< {100 * mri:g}%) over the last "
                                       f"{w} generations; restart {restarts + 1}/{mr}")
 
+        elif typ == "validation_stall":
+            w, mri = rule.get("window"), rule.get("min_rel_improvement")
+            if not isinstance(w, int) or isinstance(w, bool) or w < 1:
+                raise CampaignError(f"{rid}: validation_stall needs an integer window >= 1")
+            if not _is_finite(mri) or mri < 0:
+                raise CampaignError(f"{rid}: validation_stall needs min_rel_improvement >= 0")
+            _vf = role_fidelity(((contract or {}).get("optimizer") or {}).get("target_fidelity"), "validation")
+            _nom = nominal_params(contract)
+            seq, _last = [], None
+            for r in db_rows:                # one role-check batch (one job) is one check: its best point counts
+                if not (r.get("phase") == CHECK_PHASE and r.get("fidelity") == _vf and r.get("feasible") is True
+                        and _is_finite(r.get("objective")) and not _is_nominal(r, _nom)):
+                    continue
+                j = re.sub(r"_\d+$", "", str(r["job_id"])) if r.get("job_id") else None   # an array: <job>_<task>
+                if seq and ((j is not None and j == _last) or re.search(r"_r\d+$", str(r.get("eval_id", "")))):
+                    seq[-1] = min(seq[-1], float(r["objective"]))   # the same batch, or a re-run of its failed point
+                else:
+                    seq.append(float(r["objective"]))
+                _last = j
+            detail.update({"window": w, "min_rel_improvement": mri, "validation_checks": len(seq)})
+            if len(seq) > w:
+                ref, cur = min(seq[:-w]), min(seq)
+                rel = (ref - cur) / abs(ref) if ref else 0.0
+                detail["rel_improvement_over_window"] = rel
+                if rel < mri:
+                    detail["fired"] = True
+                    fired.append(rid)
+                    reasons[rid] = (f"{rid}: the validation score improved {100 * rel:.2f}% (< {100 * mri:g}%) over the "
+                                    f"last {w} checks")
+            else:
+                detail["note"] = f"{len(seq)} validation check(s); the rule needs more than {w}"
+
         else:  # feasibility_collapse
             mf = rule.get("min_feasible_fraction")
             if not _is_finite(mf) or not 0 < mf <= 1:
@@ -1191,7 +1371,7 @@ def stop_check(contract, db_rows, state=None, baseline=None):
         flags.append(f"optimizer incumbent_obj {float(s_inc):.7g} is worse than the DB incumbent "
                      f"{db_inc['objective']:.7g} ({db_inc['eval_id']}, {db_inc['phase']}) — the campaign's best is "
                      "the DB minimum, not the optimizer's internal best")
-    order = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3}
+    order = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3, "validation_stall": 4}
     first = min(fired, key=lambda rid: order[evaluated[rid]["type"]]) if fired else None
     action = "stop" if fired else ("restart" if restart_advised else "continue")
     reason = "; ".join(reasons[r] for r in sorted(fired, key=lambda rid: order[evaluated[rid]["type"]])) \
@@ -1272,6 +1452,10 @@ def write_phase_result(study_root, phase, payload):
         raise CampaignError("phase result needs a 'producer' — a result nobody owns cannot be re-run or questioned")
     if "phase" in payload and payload["phase"] != phase:
         raise CampaignError(f"payload.phase {payload['phase']!r} != {phase!r}")
+    old = _json_or_none(phase_result_path(study_root, phase))
+    if isinstance(old, dict) and old.get("producer") == "import" and payload.get("producer") != "import":
+        raise CampaignError(f"{phase_result_path(study_root, phase)} is an imported piece (import_piece): a phase of "
+                            "this study needs its own name, and an import is never overwritten")
     doc = dict(payload)
     doc["schema"] = SCHEMA_VERSION
     doc["phase"] = phase
@@ -1924,7 +2108,8 @@ def record_approval(study_root, approval_id, *, by, link=None, skipped=None):
 
 
 # ----------------------------------------------------------------------------- campaign health while it runs
-HEALTH_ROWS = ("HEALTHRECORDS", "HEALTHANCHOR", "HEALTHLOCKBOX", "HEALTHFAILURES", "HEALTHBOUNDS", "HEALTHFIDELITY")
+HEALTH_ROWS = ("HEALTHRECORDS", "HEALTHANCHOR", "HEALTHLOCKBOX", "HEALTHFAILURES", "HEALTHBOUNDS", "HEALTHFIDELITY",
+               "HEALTHGUARDRAIL")
 _AUTO_BOUNDS_DECISIONS = ("reported_not_widened", "none_needed")   # what record_phase_from_db writes by itself
 _HEALTH_NOISE = 1e-3   # a relative difference below 0.1 % between two confirmed points is treated as noise
 
@@ -1971,6 +2156,8 @@ def campaign_health(study_root, contract=None):
                      automatic record (the end gate accepts that record; mid-run is the moment to decide)
       HEALTHFIDELITY WARN: among the points confirmed at the target fidelity, the search fidelity's best is beaten there
                      by another confirmed point (beyond 0.1 %): the fidelities disagree near the optimum
+      HEALTHGUARDRAIL WARN: the latest point checked on the guardrail cases is worse there than the nominal parameters
+                     (beyond validation.guardrail_tol_frac): it cannot be the deliverable unless the owner accepts it
     It never raises on a bad record: a record it cannot read is itself a row."""
     root = Path(study_root)
     out = []
@@ -2199,9 +2386,220 @@ def campaign_health(study_root, contract=None):
             else:
                 add("HEALTHFIDELITY", "PASS", f"of {len(pts)} points confirmed at {tf}, the best at {sf} ({bs[0]}) is also "
                                            "the best there")
+    # HEALTHGUARDRAIL
+    vcfg = c.get("validation") if isinstance(c.get("validation"), dict) else {}
+    gtol = vcfg.get("guardrail_tol_frac") or 0.0
+    gtol = float(gtol) if _is_finite(gtol) else 0.0
+    _gtf = (c.get("optimizer") or {}).get("target_fidelity")
+    _gnom = nominal_params(c)
+    gl = [r for r in rows if (r.get("fidelity") == role_fidelity(_gtf, "guardrail") if _gtf
+                              else str(r.get("fidelity", "")).endswith("@guardrail"))
+          and r.get("feasible") is True and _is_finite(r.get("objective"))]
+    gref = next((r for r in reversed(gl) if _is_nominal(r, _gnom)), None)
+    gpts = [r for r in gl if not _is_nominal(r, _gnom)]
+    if "guardrail" not in check_roles(c):
+        add("HEALTHGUARDRAIL", "N/A", "the contract names no guardrail role")
+    elif not gl:
+        add("HEALTHGUARDRAIL", "N/A", "no guardrail cases checked")
+    elif gref is None:
+        add("HEALTHGUARDRAIL", "WARN", "guardrail rows but no reference: no row with the contract's nominal parameters "
+            "on the guardrail cases (role-check runs it first)" + ("" if _gnom else "; the contract names no nominal "
+                                                                   "parameters"))
+    elif not gpts:
+        add("HEALTHGUARDRAIL", "N/A", "only the nominal reference checked so far")
+    else:
+        last, ref = gpts[-1], float(gref["objective"])
+        lim = ref + gtol * abs(ref)
+        if float(last["objective"]) > lim:
+            add("HEALTHGUARDRAIL", "WARN", f"{last['eval_id']}: guardrail score {float(last['objective']):.6g} is worse than "
+                f"the nominal parameters' {ref:.6g} (tolerance {gtol:g}): the latest checked point regresses where it must "
+                "not, so it cannot be the deliverable unless the owner accepts it")
+        else:
+            add("HEALTHGUARDRAIL", "PASS", f"the latest checked point keeps the guardrail cases ({float(last['objective']):.6g} "
+                                         f"<= {lim:.6g})")
     fail = [r["id"] for r in out if r["status"] == "FAIL"]
     warn = [r["id"] for r in out if r["status"] == "WARN"]
     return {"rows": out, "fail": fail, "warn": warn, "halt": bool(fail), "checked_at": _utcnow()}
+
+
+# ----------------------------------------------------------------------------- imported pieces and the Pareto front
+IMPORT_KINDS = ("study", "stage", "published", "provided")
+_DB_PHASE_NAMES = ("anchor", "screen", "confirm", "confirm_periodic", "final_check", "final", "validation", "aposteriori")
+
+
+def _root_path(root, p):
+    """A path handed to the library: relative to the study root when it exists there, else as given (the current
+    directory). Returns (the resolved path, the path to record: relative to the root when inside it, else absolute)."""
+    q = Path(str(p))
+    if not q.is_absolute() and (Path(root) / q).exists():
+        q = Path(root) / q
+    q = q.resolve()
+    try:
+        return q, str(q.relative_to(Path(root).resolve()))
+    except ValueError:
+        return q, str(q)
+
+
+def import_piece(study_root, phase, *, source, kind, by, files=(), params=None, values=None, summary=None):
+    """Bring a result someone else already produced into this study as a recorded phase, instead of re-running it: an
+    earlier stage of this study or another study (`stage`, `study`), a published model or parameter set (`published`),
+    or a file the task provides (`provided`). Writes phases/<phase>_result.json (producer `import`) with the source,
+    each file's sha256 (paths taken from the study root first; recorded relative to it when inside it, else absolute),
+    the imported parameters and values, and `verified: null`. `values` are the import's numbers that must hold here:
+    give only those this study measures the same way (verify_import compares every one). An import is trusted only
+    after one check in THIS study reproduces it (verify_import); until then the gates warn. A held-out phase, a name
+    the library writes from results-DB rows or one this study's DB already uses is refused, and an existing record is
+    never rewritten (write_phase_result refuses to overwrite an import)."""
+    root = Path(study_root)
+    used = {r.get("phase") for r in read_db(root / "results_db.jsonl")}
+    if not isinstance(phase, str) or not _PHASE_NAME.fullmatch(phase) or phase in _DB_PHASE_NAMES \
+            or phase in LOCKBOX_PHASES or phase in used or re.fullmatch(r"optimize_gen\d+", phase):
+        raise CampaignError(f"phase {phase!r}: an import needs its own name (not a held-out phase {LOCKBOX_PHASES}, not "
+                            f"one written from results-DB rows {_DB_PHASE_NAMES} or optimize_genNN, not a phase this "
+                            "study's DB uses)")
+    if kind not in IMPORT_KINDS:
+        raise CampaignError(f"kind must be one of {IMPORT_KINDS}")
+    if not str(source or "").strip() or not str(by or "").strip():
+        raise CampaignError("an import needs its source (a path, a DOI or a URL) and who imported it")
+    if phase_result_path(study_root, phase).is_file():
+        raise CampaignError(f"{phase_result_path(study_root, phase)} exists — an import is a record; use a new name")
+    fl = []
+    for f in files or ():
+        p, shown = _root_path(root, f)
+        if not p.is_file():
+            raise CampaignError(f"imported file not found: {f} (a relative path is taken from the study root first)")
+        fl.append({"path": shown, "sha256": sha256_file(p)})
+    if params is not None and not (isinstance(params, dict) and params):
+        raise CampaignError("params must be a non-empty mapping when given")
+    if values is not None and not (isinstance(values, dict) and values and all(_is_finite(v) for v in values.values())):
+        raise CampaignError("values must be a non-empty mapping {name: number} when given: the numbers that must hold here")
+    return write_phase_result(study_root, phase, {
+        "producer": "import", "by": str(by),
+        "imported": {"kind": kind, "source": str(source), "files": fl, "params": dict(params) if params else None,
+                     "values": dict(values) if values else None, "summary": summary},
+        "verified": None})
+
+
+TRACE_FILES = ("results_db.jsonl", "opt_trace.jsonl", "trace.jsonl")
+
+
+def verify_import(study_root, phase, *, by, eval_id=None, reproduced=None, run_log=None, tol_frac=0.01, abs_tol=0.0,
+                  trace=None):
+    """Record the check that an imported piece holds in THIS study, refusing one that does not match. Either the eval_id
+    of a row that re-evaluated the imported parameters here (in `trace`, else results_db.jsonl, opt_trace.jsonl or
+    trace.jsonl): its parameters include the imported ones with their values (a stage that adds parameters still
+    matches), and every imported value is compared, `objective` with the row's objective and any other with the row's
+    `objectives[name]` (a value the row does not show is refused: reproduce it instead); or values reproduced here with
+    the run log that produced them (taken from the study root first, hashed into the record), covering every value
+    the import carries. A value matches within tol_frac of its size, or within abs_tol (for values near zero)."""
+    root = Path(study_root)
+    p = phase_result_path(study_root, phase)
+    doc = _json_or_none(p)
+    if not isinstance(doc, dict) or doc.get("producer") != "import":
+        raise CampaignError(f"{p} is not an imported piece (import_piece writes one)")
+    imp = doc.get("imported") or {}
+    vals = {k: v for k, v in (imp.get("values") or {}).items() if _is_finite(v)}
+    tol, atol = float(tol_frac), float(abs_tol or 0.0)
+
+    def close(a, b):
+        return abs(float(a) - float(b)) <= max(tol * abs(float(b)), atol)
+    if eval_id:
+        ipar = imp.get("params")
+        if not ipar:
+            raise CampaignError("the import carries no params, so no row can show it re-evaluated the imported piece: "
+                                "verify it with reproduced values and their run log")
+        srcs = [trace] if trace else list(TRACE_FILES)
+        row, src = None, None
+        for s_ in srcs:
+            if trace:                      # an explicit file, taken from the study root first; it must be in this study
+                pth, shown = _root_path(root, s_)
+                if Path(shown).is_absolute():
+                    raise CampaignError(f"--trace {s_} is outside the study: the check must be a row of THIS study")
+            else:                          # the study's own files only, never one in the current directory
+                pth, shown = root / s_, s_
+            row = next((r for r in reversed(read_db(pth)) if r.get("eval_id") == eval_id), None)
+            if row is not None:
+                src = shown
+                break
+        if row is None:
+            raise CampaignError(f"no row {eval_id!r} in {srcs}: re-evaluate the imported parameters here first")
+        rp = row.get("params") if isinstance(row.get("params"), dict) else {}
+        if not all(k in rp and _health_same_params({k: rp[k]}, {k: v}) for k, v in ipar.items()):
+            raise CampaignError(f"row {eval_id!r} evaluated other values of the imported parameters {sorted(ipar)}")
+        if row.get("feasible") is not True:
+            raise CampaignError(f"row {eval_id!r} is not feasible: the imported piece did not hold here")
+        got = {k: (row.get("objective") if k == "objective" else (row.get("objectives") or {}).get(k)) for k in vals}
+        blind = sorted(k for k, g in got.items() if not _is_finite(g))
+        if blind:
+            raise CampaignError(f"row {eval_id!r} does not show the imported value(s) {blind} (a scorer's `objectives` "
+                                "would): verify them with reproduced values and their run log")
+        bad = {k: (got[k], vals[k]) for k in vals if not close(got[k], vals[k])}
+        if bad:
+            raise CampaignError(f"row {eval_id!r} differs from the import beyond {tol:g}: {bad} (here, imported) — the "
+                                "piece does not hold here as imported; find out why before using it")
+        check = {"eval_id": eval_id, "source": src, "objective": row.get("objective"), "fidelity": row.get("fidelity"),
+                 "imported_objective": vals.get("objective"), "compared": {k: [got[k], vals[k]] for k in vals},
+                 "tol_frac": tol, "abs_tol": atol}
+    elif isinstance(reproduced, dict) and reproduced:
+        rl, rl_shown = _root_path(root, run_log) if str(run_log or "").strip() else (None, None)
+        if rl is None or not rl.is_file():
+            raise CampaignError(f"reproduced values need the run log that produced them, a file (got {run_log!r})")
+        if not vals:
+            raise CampaignError("the import carries no numeric values to reproduce: verify it with the eval_id of a row "
+                                "that re-evaluated its parameters")
+        missing = sorted(k for k in vals if not _is_finite(reproduced.get(k)))
+        if missing:
+            raise CampaignError(f"reproduce every value the import carries: {missing} missing (import only the values "
+                                "this study measures the same way)")
+        bad = {k: (reproduced[k], vals[k]) for k in vals if not close(reproduced[k], vals[k])}
+        if bad:
+            raise CampaignError(f"reproduced values differ from the imported ones beyond {tol:g}: {bad} — the piece does "
+                                "not hold here; find out why before using it")
+        check = {"reproduced": {k: reproduced[k] for k in vals}, "run_log": rl_shown, "run_log_sha256": sha256_file(rl),
+                 "tol_frac": tol, "abs_tol": atol}
+    else:
+        raise CampaignError("give eval_id (a row that re-evaluated the imported parameters here) or reproduced values "
+                            "with their run_log")
+    doc["verified"] = dict(check, by=str(by), at=_utcnow())
+    _write_json_atomic(p, doc)
+    return doc
+
+
+def pareto_front(rows, objectives, senses=None, fidelity=None):
+    """The non-dominated feasible rows over named objectives: each row's `objectives` mapping, which the scorer writes
+    beside the scalar `objective` (rows from several studies or stages may be pooled). Held-out and role-check rows
+    (LOCKBOX_PHASES, CHECK_PHASE) never enter; the rows must be at one fidelity (`fidelity` picks it, and is needed when
+    they are not); a point evaluated more than once counts by its latest row, so a failed re-check takes it off the
+    front. `senses`: {name: "min"|"max"} over the named objectives, default min. A front built from scalarized
+    campaigns (one per weight or bound) is only as dense as the scalarizations that ran: say how many. Returns the
+    front's rows (one per parameter set), sorted on the first objective."""
+    names = list(objectives or [])
+    if len(names) < 2:
+        raise CampaignError("a Pareto front needs at least two named objectives")
+    bad = {n: s for n, s in (senses or {}).items() if s not in ("min", "max")}
+    if bad:
+        raise CampaignError(f"senses must be 'min' or 'max': {bad}")
+    unknown = sorted(set(senses or {}) - set(names))
+    if unknown:
+        raise CampaignError(f"senses name {unknown}, which are not among the objectives {names}")
+    sg = {n: (-1.0 if (senses or {}).get(n, "min") == "max" else 1.0) for n in names}
+    cand = [r for r in rows if isinstance(r, dict) and r.get("phase") not in LOCKBOX_PHASES
+            and r.get("phase") != CHECK_PHASE and (fidelity is None or r.get("fidelity") == fidelity)]
+    latest = []
+    for r in reversed(cand):                   # a point's latest row at a fidelity counts, a failed one (no objectives) too
+        if not any(r.get("fidelity") == x.get("fidelity") and _health_same_params(r.get("params"), x.get("params"))
+                   for x in latest):
+            latest.append(r)
+    use = [r for r in latest if r.get("feasible") is True and isinstance(r.get("objectives"), dict)
+           and all(_is_finite(r["objectives"].get(n)) for n in names)]
+    fids = sorted({str(r.get("fidelity")) for r in use})
+    if len(fids) > 1:
+        raise CampaignError(f"the rows are at several fidelities {fids}: a cheap fidelity's number must not stand in for "
+                            "an expensive one's — give fidelity=")
+    pts = [(r, [sg[n] * float(r["objectives"][n]) for n in names]) for r in use]
+    front = [r for r, v in pts if not any(all(a <= b for a, b in zip(w, v)) and any(a < b for a, b in zip(w, v))
+                                          for _, w in pts)]
+    return sorted(front, key=lambda r: sg[names[0]] * float(r["objectives"][names[0]]))
 
 
 # ----------------------------------------------------------------------------- §5 job scripts from SITE FACTS
@@ -2685,6 +3083,8 @@ def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
                "wall_s": (d or {}).get("wall_s") if isinstance(d, dict) else None}
         if status == "ok":
             row["feasible"] = bool(d.get("feasible", True))
+            if isinstance(d.get("objectives"), dict):     # several named objectives beside the scalar one
+                row["objectives"] = d["objectives"]
         if detail:
             row["detail"] = detail
         out.append(row)
@@ -2816,6 +3216,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
                "job_id": f"{job_id}_{eval_ids.index(eid)}", "wall_s": sc.get("wall_s"), "case_dir": str(c), "ts": _utcnow()}
         if row["status"] == "failed":
             row["objective"], row["feasible"] = None, False
+        if isinstance(sc.get("objectives"), dict):         # several named objectives (a Pareto study) travel with the row
+            row["objectives"] = {k: float(v) for k, v in sc["objectives"].items() if _is_finite(v)}
         db_append(root / "results_db.jsonl", row); rows.append(row)
     # `require_sensitivity={param: spec}` (give it on the FIRST generation / the screen): every parameter that
     # varied must have moved the objective. Enforced here, after the rows are in the DB, so it costs the caller
@@ -2861,7 +3263,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
 
     Checks (each {"name", "status": PASS|FAIL|WARN|SKIP, "found", "claimed", "detail"}):
       manifest        manifest present and valid
-      db_min          campaign_result.best == incumbent(results_db, target_fidelity) over the WHOLE DB
+      db_min          campaign_result.best == incumbent(results_db, target_fidelity) over the WHOLE DB (or, when the
+                      contract selects by validation, the point validation_selection chose)
       screen_rows     the screen entered the DB
       stop_rederived  stop_check() against the contract; any threshold/basis/fidelity flag is a FAIL
       bounds_report   rows at/better than the incumbent on a bound need a recorded bounds_decision
@@ -2892,6 +3295,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     contract = _json_or_none(root / "contracts" / "design.contract.json")
     if contract == "INVALID":
         add("contract", "FAIL", detail="contracts/design.contract.json is not valid JSON"); contract = None
+    elif contract is not None and not isinstance(contract, dict):
+        add("contract", "FAIL", detail="contracts/design.contract.json is not a JSON object"); contract = None
     plan_campaign = (man.get("plan") or {}).get("campaign") or {}
     is_campaign = bool(man.get("campaign_result")) or (man.get("plan") or {}).get("mode") == "E"
     if rows and not is_campaign:
@@ -2904,14 +3309,32 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
 
     if is_campaign:
         opt = (contract or {}).get("optimizer") or plan_campaign.get("optimizer") or {}
-        tf = opt.get("target_fidelity")
+        _cr0 = man.get("campaign_result") or {}      # the gate's chain: contract, plan, plan.fidelities, the result, best
+        tf = next((x for x in (((contract or {}).get("optimizer") or {}).get("target_fidelity"),
+                                (plan_campaign.get("optimizer") or {}).get("target_fidelity"),
+                                (plan_campaign.get("fidelities") or {}).get("target"), _cr0.get("target_fidelity"),
+                                (_cr0.get("best") or {}).get("fidelity")) if x), None)
         if not rows:
             add("db_min", "FAIL", detail="results_db.jsonl missing or empty on a campaign deliverable")
         else:
             inc = incumbent(rows, tf)
             best = (man.get("campaign_result") or {}).get("best") or {}
             claimed, claimed_id = best.get("objective"), best.get("eval_id")
-            if inc is None:
+            sel = (man.get("campaign_result") or {}).get("selection")
+            _vc = contract or plan_campaign
+            if check_roles(_vc) and (_vc.get("validation") or {}).get("select", True):
+                vs = validation_selection(rows, dict(_vc, optimizer=dict(_vc.get("optimizer") or {}, target_fidelity=tf)),
+                                          accept_breach=str((sel or {}).get("accepted") or "").startswith(("http://", "https://")))
+                ch = vs.get("chosen") or {}
+                ok = (vs.get("status") in ("chosen", "chosen_accepted") and _health_same_params(ch.get("params"), best.get("parameters"))
+                      and _is_finite(claimed) and abs(float(claimed) - float(ch["objective"])) <= 1e-9 * max(1.0, abs(float(ch["objective"]))))
+                add("db_min", "PASS" if ok else "FAIL",
+                    found={"eval_id": ch.get("eval_id"), "objective": ch.get("objective"), "validation": ch.get("validation"),
+                           "fidelity": tf},
+                    claimed={"eval_id": claimed_id, "objective": claimed},
+                    detail="campaign_result.best is the point the validation cases chose (contract.validation)" if ok else
+                    f"campaign_result.best is not the validation-selected point: {vs.get('reason')}")
+            elif inc is None:
                 add("db_min", "FAIL", claimed={"eval_id": claimed_id, "objective": claimed},
                     detail=f"no feasible row at target fidelity {tf!r}")
             else:
@@ -2944,7 +3367,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                 try:
                     params = contract.get("parameters") or {}
                     nf = (contract.get("bounds_protocol") or {}).get("near_bound_frac", 0.05)
-                    br = bound_report(rows, params, nf) if params else []
+                    br = bound_report([r for r in rows if r.get("phase") not in LOCKBOX_PHASES and r.get("phase") != CHECK_PHASE],
+                                      params, nf) if params else []
                     thresh = inc["objective"] if inc is not None else None
                     relevant = [b for b in br if thresh is None or (_is_finite(b.get("objective")) and float(b["objective"]) <= float(thresh))]
                     decisions = {}
@@ -3567,7 +3991,7 @@ def _selftest():
         check("duplicate id raises", raises(lambda: validate_suite(
             bad_suite(lambda s: s[1].__setitem__("id", "pehill")), ["xr"])))
         check("bad role raises", raises(lambda: validate_suite(
-            bad_suite(lambda s: s[0].__setitem__("role", "validation")), ["xr"])))
+            bad_suite(lambda s: s[0].__setitem__("role", "dev")), ["xr"])))
         check("missing base_case dir raises", raises(lambda: validate_suite(
             bad_suite(lambda s: s[0].__setitem__("base_case", "/nope")), ["xr"])))
         check("empty suite raises", raises(lambda: validate_suite([], ["xr"])))
@@ -4823,6 +5247,297 @@ def _selftest():
               raises(lambda: write_handoff_request(ar_, "h-001", frm="lead", to_identity_class="cfd_worker",
                                                    question="q", inputs={"x": 1}, deliverable="d", kind="advice")))
 
+    # case roles: train fits, validation chooses and may stop, guardrail must not regress, test is scored once
+        _suite = [{"id": "a", "role": "train", "validated_by": "g", "reference": {"q": 1}},
+                  {"id": "b", "role": "validation", "validated_by": "g", "reference": {"q": 1}},
+                  {"id": "c", "role": "guardrail", "validated_by": "g", "reference": {"q": 1}}]
+        check("validation and guardrail roles are accepted and kept out of the training cases",
+              [x["id"] for x in validate_suite(_suite, ["q"], require_paths=False)] == ["a"]
+              and [x["id"] for x in validate_suite(_suite, ["q"], roles=("validation",), require_paths=False)] == ["b"])
+        vc = {"optimizer": {"screen_fidelity": "coarse", "target_fidelity": "fine"},
+              "parameters": {"a": {"nominal": 0.5, "bounds": [0.0, 1.0]}, "b": {"nominal": 0.5, "bounds": [0.0, 1.0]}},
+              "validation": {"roles": ["validation", "guardrail"], "select": True, "guardrail_tol_frac": 0.0},
+              "stop_rules": [{"id": "VS", "type": "validation_stall", "window": 2, "min_rel_improvement": 0.01}]}
+        P_ = lambda a_: {"a": a_, "b": 0.5}  # noqa: E731
+        vrows_ = [_row("c1", "confirm_periodic", None, 0.80, P_(0.3), fid="fine"),
+                  _row("c2", "confirm_periodic", None, 0.70, P_(0.6), fid="fine"),
+                  _row("validation_nominal", "validation", None, 1.00, P_(0.5), fid="fine@validation"),
+                  _row("guardrail_nominal", "validation", None, 0.50, P_(0.5), fid="fine@guardrail"),
+                  _row("validation_x1", "validation", None, 0.90, P_(0.3), fid="fine@validation"),
+                  _row("guardrail_x1", "validation", None, 0.49, P_(0.3), fid="fine@guardrail"),
+                  _row("validation_x2", "validation", None, 0.95, P_(0.6), fid="fine@validation"),
+                  _row("guardrail_x2", "validation", None, 0.40, P_(0.6), fid="fine@guardrail")]
+        vs_ = validation_selection(vrows_, vc)
+        check("validation chooses: the training best (c2, 0.70) loses to the better validation score (c1, 0.90 < 0.95)",
+              vs_["status"] == "chosen" and vs_["chosen"]["eval_id"] == "c1" and vs_["chosen"]["validation"] == 0.90, vs_)
+        vs_b = validation_selection([dict(r, objective=0.60) if r["eval_id"] == "guardrail_x1" else r for r in vrows_], vc)
+        check("a guardrail regression excludes the point (c1: 0.60 > nominal 0.50), so c2 is chosen",
+              vs_b["chosen"]["eval_id"] == "c2" and any(x["breach"] for x in vs_b["candidates"]), vs_b)
+        vrows_c = [dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r for r in vrows_]
+        check("every point breaching a guardrail chooses nothing until the owner accepts it",
+              validation_selection(vrows_c, vc)["status"] == "all_breach"
+              and validation_selection(vrows_c, vc, accept_breach=True)["chosen"]["eval_id"] == "c1")
+        check("validation and guardrail rows never compete as the training best (guardrail_x2 0.40 < c2 0.70)",
+              incumbent(vrows_, None)["eval_id"] == "c2" and incumbent(vrows_, "fine")["eval_id"] == "c2")
+        _vs_rule = lambda rows_: [d for d in stop_check(vc, rows_, state={})["checked"] if d["id"] == "VS"][0]  # noqa: E731
+        check("validation_stall fires when the validation score stops improving (0.90, 0.95, 0.905)",
+              _vs_rule(vrows_ + [_row("validation_x3", "validation", None, 0.905, P_(0.7), fid="fine@validation")])["fired"])
+        check("... and not while it still improves (0.90, 0.95, 0.80)",
+              not _vs_rule(vrows_ + [_row("validation_x4", "validation", None, 0.80, P_(0.8), fid="fine@validation")])["fired"])
+        hr8 = root / "health8"
+        hr8.mkdir()
+        for r_ in [dict(r, objective=0.60) if r["eval_id"] == "guardrail_x2" else r for r in vrows_]:
+            db_append(hr8 / "results_db.jsonl", r_)
+        h11 = campaign_health(hr8, contract=vc)
+        check("the latest checked point regressing on the guardrail cases -> GUARDRAIL WARN, not a halt",
+              st_(h11)["HEALTHGUARDRAIL"] == "WARN" and not h11["halt"], h11)
+        hr9 = root / "health9"
+        hr9.mkdir()
+        for r_ in ([dict(r, objective=0.60) if r["eval_id"] == "guardrail_x2" else r for r in vrows_
+                    if r["eval_id"] != "guardrail_nominal"]
+                   + [_row("guardrail_nominal_r1", "validation", None, 0.50, P_(0.5), fid="fine@guardrail")]):
+            db_append(hr9 / "results_db.jsonl", r_)
+        check("the reference is found by its parameters and is never the 'latest checked point' (a nominal re-run last)",
+              st_(campaign_health(hr9, contract=vc))["HEALTHGUARDRAIL"] == "WARN")
+        jrb = root / "judge_roles"
+        (jrb / "contracts").mkdir(parents=True)
+        for r_ in [dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r for r in vrows_]:
+            db_append(jrb / "results_db.jsonl", r_)
+        (jrb / "contracts" / "design.contract.json").write_text(json.dumps(vc))
+        _jm = {"plan": {"mode": "E"},
+               "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                   "selection": {"by": "validation", "accepted": True}, "results_db": "results_db.jsonl"}}
+        (jrb / "run_manifest.json").write_text(json.dumps(_jm))
+        _jd1 = {c_["name"]: c_ for c_ in judge_checks(jrb, report=None)["checks"]}
+        _jm["campaign_result"]["selection"]["accepted"] = "https://x.org/c/1"
+        (jrb / "run_manifest.json").write_text(json.dumps(_jm))
+        _jd2 = {c_["name"]: c_ for c_ in judge_checks(jrb, report=None)["checks"]}
+        jrc = root / "judge_plan_fid"
+        (jrc / "contracts").mkdir(parents=True)
+        for r_ in vrows_:
+            db_append(jrc / "results_db.jsonl", r_)
+        (jrc / "contracts" / "design.contract.json").write_text(json.dumps({k: v for k, v in vc.items() if k != "optimizer"}))
+        (jrc / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E", "campaign": {"optimizer": vc["optimizer"]}},
+            "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                "selection": {"by": "validation"}, "results_db": "results_db.jsonl"}}))
+        _jd3 = {c_["name"]: c_ for c_ in judge_checks(jrc, report=None)["checks"]}
+        jrd = root / "judge_list_contract"
+        (jrd / "contracts").mkdir(parents=True)
+        for r_ in vrows_:
+            db_append(jrd / "results_db.jsonl", r_)
+        (jrd / "contracts" / "design.contract.json").write_text("[1]")
+        (jrd / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E", "campaign": vc},
+            "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                "selection": {"by": "validation"}, "results_db": "results_db.jsonl"}}))
+        _jd4 = {c_["name"]: c_ for c_ in judge_checks(jrd, report=None)["checks"]}
+        check("a contract file that is a list is reported and the plan decides, never a crash",
+              _jd4["contract"]["status"] == "FAIL" and _jd4["db_min"]["status"] == "PASS", (_jd4.get("contract"), _jd4.get("db_min")))
+        check("a contract with no optimizer block: the judge takes the target fidelity from the plan, as the gate, and "
+              "accepts the validation choice", _jd3["db_min"]["status"] == "PASS", _jd3.get("db_min"))
+        check("the judge takes only a link as the owner's acceptance of a guardrail regression (true is none)",
+              _jd1["db_min"]["status"] == "FAIL" and _jd2["db_min"]["status"] == "PASS", (_jd1.get("db_min"), _jd2.get("db_min")))
+        check("a contract that names no guardrail role gets no guardrail health row",
+              st_(campaign_health(hr9, contract=dict(vc, validation={"roles": ["validation"]})))["HEALTHGUARDRAIL"] == "N/A")
+        vs_r = validation_selection([dict(r, eval_id="guardrail_nominal_r1") if r["eval_id"] == "guardrail_nominal" else r
+                                     for r in vrows_], vc)
+        check("the nominal reference is the row with the contract's nominal parameters, whatever its eval_id (a re-run)",
+              vs_r["status"] == "chosen" and vs_r["chosen"]["eval_id"] == "c1", vs_r)
+        vs_v1 = validation_selection([dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r
+                                      for r in vrows_], dict(vc, validation={"roles": ["validation"]}))
+        check("a validation-only contract ignores guardrail rows left in the DB", vs_v1["status"] == "chosen"
+              and vs_v1["by"] == "validation" and vs_v1["chosen"]["eval_id"] == "c1", vs_v1)
+        vs_g1 = validation_selection(vrows_, dict(vc, validation={"roles": ["guardrail"]}))
+        check("a guardrail-only contract chooses the best training score among the points that keep the guardrail",
+              vs_g1["status"] == "chosen" and vs_g1["by"] == "guardrail" and vs_g1["chosen"]["eval_id"] == "c2", vs_g1)
+        check("a contract that names no role chooses nothing",
+              validation_selection(vrows_, dict(vc, validation={}))["status"] == "no_candidate")
+        vc1 = dict(vc, stop_rules=[{"id": "VS", "type": "validation_stall", "window": 1, "min_rel_improvement": 0.01}])
+        _r_vs = [_row("validation_y0", "validation", None, 0.5, P_(0.9), fid="coarse@validation"),
+                 _row("validation_y1", "validation", None, 0.9, P_(0.8), fid="fine@validation"),
+                 _row("validation_y2", "validation", None, 0.6, P_(0.7), fid="fine@validation")]
+        def _rg_stage(r_, e_, p_):
+            d_ = Path(r_) / "runs" / e_
+            d_.mkdir(parents=True, exist_ok=True)
+            (d_ / "p.json").write_text(json.dumps(p_))
+            return str(d_)
+        vgr = root / "role_batch"
+        vgr.mkdir()
+        _vsc = {"validation_b0": 0.60, "validation_b1": 0.65, "validation_b2": 0.70}
+        run_generation(vgr, None, [(e_, P_(0.1 + 0.1 * i)) for i, e_ in enumerate(_vsc)], fidelity="fine@validation",
+                       stage_fn=_rg_stage, run_cmd="x", job_name="val", phase="validation", checkpoint_key="validation@t",
+                       score_fn=lambda c_: {"objective": _vsc[Path(c_).name], "feasible": True, "status": "ok"},
+                       submit_fn=lambda s: "5151", poll_fn=lambda j: {0: "COMPLETED", 1: "COMPLETED", 2: "COMPLETED"},
+                       sleep_fn=lambda s: None)
+        _vb1 = read_db(vgr / "results_db.jsonl")
+        check("one real role-check batch (an array: job ids 5151_0, 5151_1, ...) is one check: a healthy first batch "
+              "does not stall", _vb1[0]["job_id"] == "5151_0"
+              and not _vs_rule([r for r in vrows_ if r["fidelity"] != "fine@validation"] + _vb1)["fired"])
+        check("the nominal reference never counts as a check (a nominal scoring 0.1 does not stall 0.90 -> 0.80)",
+              not _vs_rule([dict(r, objective=0.1) if r["eval_id"] == "validation_nominal" else r for r in vrows_]
+                           + [_row("validation_x5", "validation", None, 0.80, P_(0.8), fid="fine@validation")])["fired"])
+        check("validation_stall reads only the target fidelity's validation rows (a coarse 0.5 does not stall 0.9 -> 0.6)",
+              not [d for d in stop_check(vc1, _r_vs, state={})["checked"] if d["id"] == "VS"][0]["fired"])
+        _r_rr = [dict(_row(f"validation_q{i}", "validation", None, v_, P_(0.1 + 0.1 * i), fid="fine@validation"),
+                      job_id=f"7054_{i}") for i, v_ in enumerate((0.90, 0.95, 0.97))]
+        _r_rr.append(dict(_row("validation_q3_r1", "validation", None, 0.905, P_(0.4), fid="fine@validation"), job_id="7056_0"))
+        check("a failed point's re-run belongs to its batch: one check, not two (window 1 does not stall)",
+              not [d for d in stop_check(vc1, _r_rr, state={})["checked"] if d["id"] == "VS"][0]["fired"])
+
+    # reference uncertainty, imported pieces, the Pareto front
+        _ob = {"quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty", "uncertainty": 0.1, "source": "exp"}},
+               "aggregate": "mean", "failure_policy": {"mode": "skip"}}
+        _ag = aggregate([{"task_id": "a", "status": "ok", "parameters": {}, "quantities": {"xr": 6.2}}], _ob)
+        check("normalization 'uncertainty' reads the error in units of the reference's sigma (0.2 / 0.1 = 2)",
+              abs(_ag["objective"] - 2.0) < 1e-12, _ag)
+        check("... and refuses a quantity with no sigma", raises(lambda: aggregate(
+            [{"task_id": "a", "status": "ok", "parameters": {}, "quantities": {"xr": 6.2}}],
+            {**_ob, "quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty", "source": "exp"}}})))
+        check("the floor is 1 sigma in those units, sigma/|ref| for a reference-normalized quantity, unknown without sigma",
+              reference_floor(_ob)["floor"] == 1.0
+              and abs(reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "reference",
+                                                              "uncertainty": 0.12}}})["floor"] - 0.02) < 1e-12
+              and reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "reference"}}})["floor"] is None)
+        _sf = {"quantities": {"q": {"normalization": "reference", "source": "s"}}, "aggregate": "rms"}
+        _st = [{"id": "a", "role": "train", "reference": {"q": 1.0}, "reference_uncertainty": {"q": 0.1}},
+               {"id": "b", "role": "train", "reference": {"q": 10.0}, "reference_uncertainty": {"q": 0.1}}]
+        check("the floor combines a suite's cases as the objective does (rms and max of 0.1 and 0.01)",
+              abs(reference_floor(_sf, _st)["floor"] - ((0.1 ** 2 + 0.01 ** 2) / 2) ** 0.5) < 1e-12
+              and reference_floor(dict(_sf, aggregate="max"), _st)["floor"] == 0.1)
+        check("... and an uncertainty-normalized quantity with no sigma has no floor",
+              reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty"}}})["floor"] is None)
+        ip = root / "imports"
+        ip.mkdir()
+        (ip / "stage_a.json").write_text('{"best": 1}')
+        _P = {"a": 0.4, "b": 0.5}
+        check("an import cannot take a name the library writes from DB rows",
+              raises(lambda: import_piece(ip, "screen", source="x", kind="study", by="lead")))
+        import_piece(ip, "stage_a", source="stages/a/run_manifest.json", kind="stage", by="lead",
+                     files=[ip / "stage_a.json"], params=_P, values={"objective": 0.5})
+        _im = json.loads((ip / "phases" / "stage_a_result.json").read_text())
+        check("an import is recorded with its source, file hashes and parameters, unverified",
+              _im["producer"] == "import" and _im["verified"] is None and len(_im["imported"]["files"][0]["sha256"]) == 64, _im)
+        check("an imported file's path is kept relative to the study root", _im["imported"]["files"][0]["path"] == "stage_a.json", _im)
+        check("an import is a record: it is not written twice",
+              raises(lambda: import_piece(ip, "stage_a", source="x", kind="stage", by="lead")))
+        db_append(ip / "results_db.jsonl", _row("chk_other", "import_check", None, 0.502, {"a": 0.9, "b": 0.5}))
+        db_append(ip / "results_db.jsonl", _row("chk", "import_check", None, 0.502, _P))
+        db_append(ip / "results_db.jsonl", _row("chk_far", "import_check", None, 50.0, _P))
+        (ip / "r.log").write_text("reproduced\n")
+        check("an import cannot take a held-out phase name, or one this study's DB already uses",
+              raises(lambda: import_piece(ip, "baseline_check", source="x", kind="study", by="lead"))
+              and raises(lambda: import_piece(ip, "import_check", source="x", kind="study", by="lead")))
+        check("verify_import refuses a re-evaluation whose objective differs from the imported one (50 vs 0.5)",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", eval_id="chk_far")))
+        check("verify_import refuses a row that evaluated other parameters",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", eval_id="chk_other")))
+        check("verify_import refuses reproduced values that differ beyond the tolerance",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", reproduced={"objective": 0.6}, run_log="r.log")))
+        _vi = verify_import(ip, "stage_a", by="lead", eval_id="chk")
+        check("a re-evaluation here verifies the import", _vi["verified"]["eval_id"] == "chk"
+              and _vi["verified"]["imported_objective"] == 0.5, _vi)
+        import_piece(ip, "stage_b", source="doi:10.1/x", kind="published", by="lead", values={"objective": 0.5, "cd": 1.2})
+        check("an import with no params cannot be verified by a row", raises(lambda: verify_import(ip, "stage_b", by="lead", eval_id="chk")))
+        check("reproduced values must cover every value the import carries",
+              raises(lambda: verify_import(ip, "stage_b", by="lead", reproduced={"objective": 0.5}, run_log="r.log")))
+        check("... and need a run log that exists", raises(lambda: verify_import(
+            ip, "stage_b", by="lead", reproduced={"objective": 0.5, "cd": 1.2}, run_log="missing.log")))
+        _vb = verify_import(ip, "stage_b", by="lead", reproduced={"objective": 0.5, "cd": 1.2}, run_log="r.log")
+        check("... and record the log's hash", len(_vb["verified"]["run_log_sha256"]) == 64, _vb)
+        itr = root / "imports_trace"
+        itr.mkdir()
+        import_piece(itr, "prior", source="doi:10.1/y", kind="published", by="opt", params=_P)
+        (itr / "trace.jsonl").write_text(json.dumps({"eval_id": "t1", "params": _P, "objective": 0.4, "feasible": True}) + "\n")
+        check("an optimizer study verifies an import from its trace.jsonl",
+              verify_import(itr, "prior", by="opt", eval_id="t1")["verified"]["source"] == "trace.jsonl")
+        _oth = root / "other_study"
+        _oth.mkdir()
+        (_oth / "results_db.jsonl").write_text(json.dumps(_row("x9", "screen", None, 0.3, {"a": 0.4, "b": 0.5})) + "\n")
+        import_piece(itr, "prior2", source="s", kind="study", by="opt", params={"a": 0.4}, values={"objective": 0.3})
+        _cwd0 = os.getcwd()
+        try:
+            os.chdir(_oth)
+            check("verify_import reads THIS study's files, never a results DB in the current directory",
+                  raises(lambda: verify_import(itr, "prior2", by="opt", eval_id="x9")))
+        finally:
+            os.chdir(_cwd0)
+        check("... and an explicit trace outside the study is refused",
+              raises(lambda: verify_import(itr, "prior2", by="opt", eval_id="x9", trace=str(_oth / "results_db.jsonl"))))
+        ito = root / "imports_opt"
+        ito.mkdir()
+        import_piece(ito, "prior", source="doi:10.1/y", kind="published", by="opt", params={"a": 0.4},
+                     values={"objective": 0.3, "cd": 1.2})
+        (ito / "opt_trace.jsonl").write_text(
+            json.dumps({"eval_id": "t0", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True}) + "\n"
+            + json.dumps({"eval_id": "t1", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True,
+                          "objectives": {"cd": 1.5}}) + "\n"
+            + json.dumps({"eval_id": "t2", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True,
+                          "objectives": {"cd": 1.2}}) + "\n")
+        check("an imported value the row does not show is refused (reproduce it instead)",
+              raises(lambda: verify_import(ito, "prior", by="opt", eval_id="t0")))
+        check("every imported value is compared, not only the objective (cd 1.5 vs 1.2)",
+              raises(lambda: verify_import(ito, "prior", by="opt", eval_id="t1")))
+        _vo = verify_import(ito, "prior", by="opt", eval_id="t2")["verified"]
+        check("an optimizer's opt_trace.jsonl row with more parameters than the import (a later stage) verifies it",
+              _vo["source"] == "opt_trace.jsonl" and _vo["compared"]["cd"] == [1.2, 1.2], _vo)
+        check("imported values must be numbers",
+              raises(lambda: import_piece(ito, "prior_s", source="x", kind="published", by="opt", values={"objective": "0.5"})))
+        import_piece(ip, "stage_p", source="s", kind="stage", by="lead", files=["stage_a.json"])
+        check("a relative imported file is taken from the study root, and recorded relative to it",
+              json.loads((ip / "phases" / "stage_p_result.json").read_text())["imported"]["files"][0]["path"] == "stage_a.json")
+        check("a later phase of the same name never overwrites an import",
+              raises(lambda: write_phase_result(ip, "stage_p", {"producer": "cfd_worker"})))
+        _pr = [dict(_row(f"p{i}", "optimize", 0, 1.0, {"a": 0.1 * i, "b": 0.5}), objectives={"f1": f1, "f2": f2})
+               for i, (f1, f2) in enumerate(((1, 3), (2, 2), (3, 1), (2.5, 2.5), (0.5, 4)))]
+        _pr.append(dict(_row("p9", "optimize", 0, None, {"a": 0.95, "b": 0.5}), feasible=False, status="failed",
+                        objectives={"f1": 0.0, "f2": 0.0}))
+        _pf = pareto_front(_pr, ["f1", "f2"])
+        check("the Pareto front keeps the non-dominated feasible points (drops (2.5, 2.5) and the failed one)",
+              [r["eval_id"] for r in _pf] == ["p4", "p0", "p1", "p2"], [r["eval_id"] for r in _pf])
+        check("a front needs two named objectives", raises(lambda: pareto_front(_pr, ["f1"])))
+        _pm = _pr[:3] + [dict(_row("v1", "validation", None, 0.1, {"a": 0.33, "b": 0.5}, fid="coarse"),
+                              objectives={"f1": 0.01, "f2": 0.01}),
+                         dict(_row("fin", "final", None, 0.1, {"a": 0.34, "b": 0.5}), objectives={"f1": 0.01, "f2": 0.01})]
+        check("held-out and role-check rows never enter the front",
+              [r["eval_id"] for r in pareto_front(_pm, ["f1", "f2"], fidelity="coarse")] == ["p0", "p1", "p2"])
+        _pf2 = _pr[:3] + [dict(_row("p0f", "confirm", None, 5.0, {"a": 0.0, "b": 0.5}, fid="fine"),
+                               objectives={"f1": 5.0, "f2": 5.0})]
+        check("rows at several fidelities need fidelity= (a cheap number must not stand in for an expensive one)",
+              raises(lambda: pareto_front(_pf2, ["f1", "f2"]))
+              and [r["eval_id"] for r in pareto_front(_pf2, ["f1", "f2"], fidelity="fine")] == ["p0f"])
+        check("a sense other than min or max is refused",
+              raises(lambda: pareto_front(_pr, ["f1", "f2"], senses={"f2": "maximize"})))
+        pgr = root / "pareto_rg"
+        pgr.mkdir()
+
+        def _p_stage(r_, e_, p_):
+            d_ = Path(r_) / "runs" / e_
+            d_.mkdir(parents=True, exist_ok=True)
+            (d_ / "p.json").write_text(json.dumps(p_))
+            return str(d_)
+
+        def _p_score(c_):
+            a_ = json.loads((Path(c_) / "p.json").read_text())["a"]
+            if Path(c_).name.startswith("g1_"):
+                return {"objective": None, "feasible": False, "status": "failed"}
+            return {"objective": a_, "feasible": True, "status": "ok", "objectives": {"f1": a_, "f2": 1.0 - a_}}
+        for g_, pts_ in ((0, [0.1, 0.2, 0.3]), (1, [0.2])):
+            run_generation(pgr, g_, [(f"g{g_}_{i}", {"a": a_, "b": 0.5}) for i, a_ in enumerate(pts_)], fidelity="coarse",
+                           stage_fn=_p_stage, run_cmd="x", job_name=f"p{g_}", score_fn=_p_score, submit_fn=lambda s: "77",
+                           poll_fn=lambda j, n=len(pts_): {i: "COMPLETED" for i in range(n)}, sleep_fn=lambda s: None)
+        _prg = read_db(pgr / "results_db.jsonl")
+        check("a point whose real re-check failed (a harvested failure row carries no objectives) leaves the front",
+              "objectives" not in _prg[-1] and sorted(r["params"]["a"] for r in pareto_front(_prg, ["f1", "f2"])) == [0.1, 0.3])
+        check("a sense for an objective not on the front is refused (a misspelt name would minimize what should be maximized)",
+              raises(lambda: pareto_front(_pr, ["f1", "f2"], senses={"Lift": "max"})))
+        _pl = _pr + [dict(_row("p1r", "optimize", 1, None, {"a": 0.1, "b": 0.5}), feasible=False, status="failed",
+                          objectives={"f1": 2, "f2": 2})]
+        check("a point whose latest re-check failed leaves the front (and (2.5, 2.5) is no longer dominated)",
+              [r["eval_id"] for r in pareto_front(_pl, ["f1", "f2"])] == ["p4", "p0", "p3", "p2"])
+        _hd = root / "harvest_obj"
+        _hd.mkdir()
+        (_hd / "score.json").write_text(json.dumps({"objective": 1.5, "objectives": {"f1": 1.0, "f2": 2.0}}))
+        check("a scorer's named objectives reach the harvested row", harvest_scores([_hd])[0].get("objectives") == {"f1": 1.0, "f2": 2.0})
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -4907,7 +5622,8 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
     _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase",
-                    "phase-result", "require-phase", "lockbox-init", "record-approval", "lockbox-acknowledge")
+                    "phase-result", "require-phase", "lockbox-init", "record-approval", "lockbox-acknowledge",
+                    "import-piece", "verify-import")
 
     def _json_arg(v):
         """A JSON argument given inline ('{...}') or as a file path."""
@@ -4983,6 +5699,14 @@ if __name__ == "__main__":
                 doc_p = lockbox_init(root, int(arg), test_cases=[t for t in (_o("--test-cases") or "").split(",") if t],
                                      allowed_phases=tuple(x for x in (_o("--allowed-phases") or "baseline_check,final").split(",") if x))
                 print(f"wrote {doc_p}")
+            elif cmd == "import-piece":   # import-piece <study_root> <phase> --kind K --source S --by B [--files a,b] [--params J] [--values J]
+                print(f"wrote {import_piece(root, arg, source=_o('--source'), kind=_o('--kind'), by=_o('--by'), files=_list('--files'), params=_json_arg(_o('--params')) if _o('--params') else None, values=_json_arg(_o('--values')) if _o('--values') else None, summary=_o('--summary'))}")
+            elif cmd == "verify-import":   # verify-import <study_root> <phase> --by B (--eval-id E [--trace T] | --reproduced J --run-log L) [--tol-frac x] [--abs-tol y]
+                _d = verify_import(root, arg, by=_o("--by"), eval_id=_o("--eval-id"),
+                                   reproduced=_json_arg(_o("--reproduced")) if _o("--reproduced") else None,
+                                   run_log=_o("--run-log"), tol_frac=float(_o("--tol-frac") or 0.01),
+                                   abs_tol=float(_o("--abs-tol") or 0.0), trace=_o("--trace"))
+                print(f"verified {arg}: {_d['verified']}")
             elif cmd == "record-approval":   # record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>
                 print(f"wrote {record_approval(root, arg, by=_o('--by'), link=_o('--link'), skipped=_o('--skipped'))}")
             elif cmd == "lockbox-acknowledge":   # lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <url> --by <you>

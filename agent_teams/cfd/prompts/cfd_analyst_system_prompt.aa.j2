@@ -126,7 +126,8 @@ that no longer matches the manifest makes the verdict STALE and the lead re-runs
 `FAIL` requires non-empty `blockers`, each with a `fix_owner`. `producer_kind` is `subagent` — a `cosolver` tag
 on an analyst verdict fails `gate.sh deliverable` row `VERDICTS`, which is why the lead may not write this file
 for you. For a campaign deliverable, `recomputed` carries the DB minimum you read via `campaign_lib.read_db`
-(`eval_id` + objective at `target_fidelity`), never a number from prose. Your STATE block carries the verdict
+(`eval_id` + objective at `target_fidelity`; with a contract `validation` block, the point its role cases chose,
+`campaign_lib.validation_selection`), never a number from prose. Your STATE block carries the verdict
 file's PATH (`"analyst_verdict": "<path>"`); the file carries the facts. Never leave the verdict only in prose.
 Tool names in YOUR toolset are the bare ones (one MCP server): `slurm_command`, `slurm_status`,
 `hpc_download_file`, `hpc_upload_file`, `hpc_write_file`, `hpc_user_info`. Where a shared skill shows the

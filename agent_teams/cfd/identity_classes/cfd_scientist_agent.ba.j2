@@ -228,10 +228,17 @@ This is conduct no gate can supply on its own:
 
 * **Held-out data is a lockbox.** Before anything touches a held-out test case, initialise the lockbox once
   (`campaign_lib.lockbox_init`, its allowed phases being the ones that may touch them: `final` for a calibration's
-  single held-out evaluation, `aposteriori` for a model's) and record each contact BEFORE it happens (`final-eval` records its own: never add one for it)
-  (`lockbox_record`). A refusal means stop and ask; never record and continue. The held-out evaluation itself is
-  `tuning_lib.py final-eval` (state FINAL_EVAL): it records the contact first and runs the frozen parameters on
-  the test cases once — never `confirm`, which would find them already run and run nothing.
+  single held-out evaluation, `aposteriori` for a model's, `baseline_check` for a baseline scored on them,
+  `submission` for a benchmark's submissions: all of them in the one init) and record each contact BEFORE it
+  happens (`final-eval` records its own: never add one for it) (`lockbox_record`). A refusal means stop and ask;
+  never record and continue. The held-out evaluation itself is `tuning_lib.py final-eval` (state FINAL_EVAL): it
+  records the contact first and runs the frozen parameters on the test cases once — never `confirm`, which would
+  find them already run and run nothing. When someone else scores the result (`plan.evaluation_protocol.scorer`
+  official or hidden; skill `benchmark-evaluation`), record `evaluation_anchor` in run_manifest.json once the
+  SCREEN delegation's `anchor-check` has passed and before the first OPTIMIZE stretch (that anchor-check counts
+  when it scores the official metric: level `campaign_anchor`, `run_log` `phases/anchor_result.json`; with no
+  campaign, before any model step; the deliverable gate fails without it); each submission is a lockbox contact
+  (allowed phase `submission`) and an approval point.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
 * **Write `report.md` before the final review** (the analyst's text report and `gate.sh render` tables; a
@@ -255,6 +262,13 @@ This is conduct no gate can supply on its own:
   record it with `campaign_lib.py lockbox-acknowledge`. Act on each WARN before the next stretch as its detail says
   (a bound: the contract's `bounds_protocol`; the target fidelity not keeping the search's ranking: confirm more
   candidates there; rising failures: a worker reads the failed cases' logs; a record gap: `record-phase`), asking
-  the user only as §5 says.
+  the user only as §5 says. A suite with validation or guardrail cases (the contract's `validation` block): the
+  driver checks the nominal parameters and the best points at the target fidelity on the roles it names. After a
+  stop, the `cfd_worker` CONFIRM delegation runs, in order: `confirm` (when the search ran at a cheaper fidelity),
+  `role-check` (with role cases), `identify-local`, `campaign-result`, the final check (when a finer mesh exists),
+  and `campaign-result` again (it records the mesh effect). `campaign-result` reports the point the role cases
+  chose and refuses a guardrail regression unless the owner accepts it (`--accept-guardrail <link to their
+  comment>`, given to `identify-local` too); it states the parameters' ranges near the optimum, or why they are not
+  quantified (`--uncertainty-gap`), and the gate fails one that states neither.
 
 </IDENTITY_CLASS>

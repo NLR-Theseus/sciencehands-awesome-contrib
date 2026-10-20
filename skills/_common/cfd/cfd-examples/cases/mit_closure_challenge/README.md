@@ -38,8 +38,9 @@ the zero-coefficient degeneracy anchor. `warm_start_proxy.md` — the September 
 `flatPlate` (SST Cf(x=2) 0.00318, 7.7 % below the dataset's SA run, 14 % below Schlichting; stock-SST reference, not an
 absolute threshold). Both are SST conversions of the dataset's SA cases.
 
-**Lockbox.** Test contacts allowed: the baseline check (done) and the final submission; `lockbox_init(max_contacts=2,
-test_cases=<8 names>, allowed_phases=["baseline_check","final"])`.
+**Lockbox.** Test contacts allowed: the baseline check (done) and the final submission; `campaign_lib.py
+lockbox-init <study> 2 --test-cases <the 8 names, comma-separated> --allowed-phases baseline_check,final` (add
+`submission`, and a contact to the budget, if a score also goes to the organizers).
 
 **Search set (12):** hills alpha_05_7071_{2024,4048}, alpha_10_9000_{2024,4048}, alpha_15_10929_{2024,4048}; ducts
 AR_1/3/5/10_Ret_180; CBFS, PH_Breuer. Validation (5): alpha_05_10071_{2024,4048}, alpha_15_7929_{2024,4048}, AR_7_Ret_180.

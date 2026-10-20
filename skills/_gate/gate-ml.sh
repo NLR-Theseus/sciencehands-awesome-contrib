@@ -80,6 +80,16 @@ else:
     for c in ("trivial_baseline", "shuffled_target"):
         if not has(ctrl.get(c)):
             fails.append(f"control '{c}' not recorded — run it, or record it as {{\"status\":\"not_applicable\",\"reason\":...}} (presence is required; whether its value is acceptable is your judgement)")
+    if str(split.get("kind", "")).strip().lower() in ("temporal", "time", "time_series", "forecast"):
+        _cz = ctrl.get("causality")
+        if not has(_cz):
+            fails.append("control 'causality' not recorded — a temporal split needs the truncation test (ml-data-discipline §6): features recomputed from the series cut at the prediction time must equal the ones the pipeline used")
+        elif isinstance(_cz, dict) and isinstance(_cz.get("max_abs_diff"), (int, float)) and not isinstance(_cz.get("max_abs_diff"), bool) and abs(_cz["max_abs_diff"]) > 0:
+            _ctol = _cz.get("tol")
+            if not (isinstance(_ctol, (int, float)) and not isinstance(_ctol, bool) and _ctol >= 0 and has(_cz.get("tol_reason"))):
+                fails.append(f"control 'causality' found differences (max_abs_diff {_cz['max_abs_diff']}) and records no tolerance — if they are rounding (e.g. float32 features), record causality.tol with tol_reason; otherwise features use the future: fix the leak before any score counts")
+            elif abs(_cz["max_abs_diff"]) > _ctol:
+                fails.append(f"control 'causality' found differences beyond its recorded tolerance (max_abs_diff {_cz['max_abs_diff']} > tol {_ctol}): features use the future — fix the leak before any score counts")
     tip = split.get("test_ids_path")
     if has(tip) and not os.path.exists(tip):
         fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
@@ -364,6 +374,50 @@ else:
             fails.append("OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes")
     except Exception as e:
         fails.append(f"OVERLAYPROV: provenance/overlay.json not valid JSON: {e}")
+
+# --- LOCKBOX / EVALANCHOR (skill benchmark-evaluation; the same rules as CAMPLOCKBOX and the CFD deliverable gate):
+# lockbox.json next to the manifest counts every look at a held-out or hidden test, a benchmark submission included;
+# a result judged by an official or hidden scorer needs a reproduced evaluation_anchor before its numbers count.
+_lbp = os.path.join(_base, "lockbox.json")
+if os.path.isfile(_lbp):
+    try:
+        _lb = _obj(json.load(open(_lbp))); _ln = len(_lb.get("contacts") or []); _lmx = _lb.get("max_contacts")
+        if isinstance(_lmx, int) and not isinstance(_lmx, bool) and _ln > _lmx:
+            fails.append(f"LOCKBOX: {_ln} held-out contacts recorded, budget {_lmx} — every look at a held-out or hidden test counts, a submission included")
+    except Exception as e:
+        fails.append(f"LOCKBOX: lockbox.json not valid JSON: {e}")
+_ep = _obj(m.get("evaluation_protocol")) or _obj(_obj(m.get("domain")).get("evaluation_protocol")) or _obj(_obj(m.get("plan")).get("evaluation_protocol"))
+if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
+    _ea = _obj(m.get("evaluation_anchor")) or _obj(_obj(m.get("domain")).get("evaluation_anchor")) or _obj(_obj(m.get("plan")).get("evaluation_anchor"))
+    if not _ea:
+        fails.append("EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (skill benchmark-evaluation)")
+    elif _ea.get("status") == "reproduced" and _ea.get("run_log"):
+        _rl = str(_ea.get("run_log"))
+        _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get("tol"), _ea.get("abs_tol")
+        _nm = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
+        _bd = max(_tl * abs(_ex) if _ex else _tl, _at if _nm(_at) else 0.0) if (_nm(_ex) and _nm(_tl)) else None
+        if not os.path.isfile(_rl if os.path.isabs(_rl) else os.path.join(_base, _rl)):
+            fails.append(f"EVALANCHOR: the anchor's run_log {_rl} is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it")
+        elif _bd is not None and not (_nm(_go) and abs(_go - _ex) <= _bd):
+            fails.append(f"EVALANCHOR: the anchor says reproduced, but got {_go} vs expected {_ex} is beyond its own tolerance ({_bd}): it is a mismatch — find the cause first (benchmark-evaluation §2)")
+    elif _ea.get("status") in ("unanchored", "mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://", "https://")):
+        warns.append(f"EVALANCHOR: the scorer is {_ea.get('status')} ({str(_ea.get('reason'))[:120]}), accepted by the owner ({_ea.get('accepted')}): the report must say so")
+    else:
+        fails.append(f"EVALANCHOR: evaluation_anchor is {_ea.get('status')!r} — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a scorer that does not reproduce a known answer makes every later number suspect")
+
+# --- IMPORTCHECK (the same rule as the CFD deliverable gate): an imported piece is trusted after one check here
+_pdir = os.path.join(_base, "phases"); _imp = []
+for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
+    if not _fn.endswith("_result.json"):
+        continue
+    try:
+        _pd = json.load(open(os.path.join(_pdir, _fn)))
+    except Exception:
+        continue
+    if isinstance(_pd, dict) and _pd.get("producer") == "import" and not _pd.get("verified"):
+        _imp.append(_fn[:-len("_result.json")])
+if _imp:
+    warns.append(f"IMPORTCHECK: imported piece(s) {_imp} never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, opt_trace.jsonl or trace.jsonl>, or --reproduced <values> --run-log <log>), or say in the report that they are taken on trust")
 
 verdict = {"gate": "mlcheck", "pass": not fails, "fails": fails, "warns": warns}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ml_verdict.json")

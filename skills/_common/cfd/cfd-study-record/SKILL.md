@@ -109,8 +109,8 @@ include `db_min` and `stop_rederived`.
 **`results_db.jsonl`** — one object per line, append-only, never rewritten, via `campaign_lib.db_append`:
 `eval_id, phase (anchor|screen|optimize|confirm|aposteriori|...), generation, fidelity, params {}, objective,
 feasible, status, job_id, wall_s, case_dir, ts`. `campaign_lib.incumbent(db, fidelity)` = the feasible row with
-the minimum `objective` at that fidelity, over the WHOLE DB including the screen — **there is no other definition
-of "best"**. A failed case is `objective: null, feasible: false, status: "failed"`. Fidelity names come from the
+the minimum `objective` at that fidelity, over the WHOLE DB including the screen — **there is no other definition of "best"** (with a contract `validation` block, the reported best is
+the point its role cases chose (`campaign_result.selection`; `campaign-result` writes it, CAMPDBMIN checks it)). A failed case is `objective: null, feasible: false, status: "failed"`. Fidelity names come from the
 contract; the final claim is at `contract.optimizer.target_fidelity`.
 
 **`handoffs/h-NNN.request.json`** (requester) — `schema: 1, id, status (requested|answered|consumed|NEEDS_INFO),

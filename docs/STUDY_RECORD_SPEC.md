@@ -373,6 +373,9 @@ Rules, enforced by `campaign_lib`:
 - `fidelity` names come from the contract (`coarse`, `fine`, ...); the target fidelity for the final claim is
   `contract.optimizer.target_fidelity`.
 - The anchor row is `phase: "anchor"`.
+- A row scored on the suite's validation or guardrail cases is `phase: "validation"` with fidelity
+  `<target>@validation` or `<target>@guardrail` (`campaign_lib.role_fidelity`): its own objective, so it never
+  competes as the best, a confirmation or a stop-rule value (`tuning_lib.py role-check`; §6 `validation`).
 
 ---
 
@@ -489,6 +492,49 @@ an `assumed` bound on the final incumbent is a judge caveat.
 `model_form`, `training`, `deployment` (how the model enters the solver; runtime-read or compiled), `aposteriori`
 (which held-out QoI, which tolerance), `library_calls` into `ml_lib`.
 
+**Case roles and the optional `validation` block.** A suite's cases carry a role: `train` (the objective),
+`validation` (chooses among the checked points and may stop the search: stop rule `validation_stall`), `guardrail`
+(must not get worse than the nominal parameters, beyond `guardrail_tol_frac`), `test` (scored once, lockbox). The
+contract's `validation: {"roles": [...], "select": true, "guardrail_tol_frac": 0.0, "top_k": 3}` makes
+`tuning_lib.drive` score, on the roles it names and only those, the nominal parameters once as the reference and
+the best `top_k` points at the target fidelity, whatever their phase: after a single-fidelity search the search's
+own best rows, after a multi-fidelity one the confirmed points (`role-check`). The nominal reference is the row
+with the contract's nominal parameters, whatever its eval_id, and a point with any row on a role's cases counts as
+checked (a re-run included); a failed check is re-run once under a new eval_id, then reported as failed.
+`validation_stall` counts role-check batches, not rows. `campaign-result` then reports the lowest validation score,
+or with guardrail cases alone the lowest training score, among the points that keep the guardrail cases
+(`campaign_result.selection`); the judge and CAMPDBMIN recompute that choice from the contract, never from the
+claim. It refuses when every point regresses on a guardrail unless the owner's acceptance link is given
+(`--accept-guardrail`); the final check runs that reported point. The split is the task's: its own roles win (spec
+ledger).
+
+**Several contracts in one study: stages.** A task that runs in stages (calibrate one set of parameters, then
+another; fit a model, then calibrate around it) gives each stage its own sub-study, `stages/<k>_<name>/`, with its
+own contract, results DB, phases and manifest: the driver, the health check and the gates run on it as on any
+study, so no stage's rows compete with another's. The next stage brings the previous one's result in with
+`campaign_lib.py import-piece <next stage> <name> --kind stage --source <the previous stage's run_manifest.json>
+--by <you> --params <its best> --files <that manifest>`, re-evaluates it once there and records that with `verify-import`; its
+contract then starts from, or fixes, those parameters. The parent study lists the stages in order (`plan.stages`)
+and reports what the task names, usually the last stage's result. An approval point between stages is the task's to
+name.
+
+**Imported pieces.** A result produced elsewhere (another study, a published model or parameter set, a file the
+task provides) enters a study the same way: `import-piece` records the source, its files' sha256 and the imported
+values as `phases/<name>_result.json` (producer `import`), and `verify-import` records the check that it holds
+here: a row that re-evaluated its parameters (the results DB, or an optimizer study's `opt_trace.jsonl` or
+`trace.jsonl`; its parameters include the imported ones) matching every value it carries, or every value it carries
+reproduced with the run log. An unverified import warns (IMPORTCHECK).
+
+**Uncertainty.** `campaign-result` states it in `campaign_result.uncertainty`: the parameters' ranges near the
+optimum (`tuning_lib.py identify-local`, step 3 of the identifiability ladder: are the screened parameters still
+told apart there?) or the reason they are not quantified (`--uncertainty-gap`); the repeat spread of the best; the
+reference's own floor (an objective normalized by the reference's uncertainty, `normalization: "uncertainty"`, or
+the contract objective's `reference_floor`); the mesh effect at the final check. Run `identify-local` before
+`campaign-result`, and `campaign-result` again after the final check. identify-local's other outcomes (too few
+points near the optimum, a fitted minimum outside the points or beyond a bound, no usable delta) are carried as the
+reason; ranges computed around another point than the reported best, or from rows that have changed since, are not
+stated. A result with neither ranges nor a reason fails CAMPUNC.
+
 ---
 
 ## 7. Phase result files
@@ -498,11 +544,12 @@ refuses to start without the previous phase's file (`campaign_lib.require_phase`
 
 Phase names, one meaning each: `screen` (the space-filling design, `run-points`); `optimize_genNN` (generation NN,
 `drive`); `confirm_periodic` (a scheduled check of a new incumbent at the target fidelity, `drive`); `confirm` (the
-incumbent at the target fidelity after a stop decided at a cheaper one, `confirm`); `final_check` (the result ONCE on
-the mesh finer than production, `confirm`); `final` (the held-out cases, once, after θ* is frozen — a lockbox phase);
-`aposteriori` (a model's held-out test). The judge's "final review" (`stage: "final"`) is a verdict, not a phase.
-`campaign_lib.py record-phase` writes it from the phase's results-DB rows (counts, `db_range`, best and, given the
-design contract, the `bounds_decision`); add the fields only the executor knows through `--extra`.
+incumbent at the target fidelity after a stop decided at a cheaper one, `confirm`); `final_check` (the result ONCE
+on the mesh finer than production, `confirm`); `final` (the held-out cases, once, after θ* is frozen — a lockbox
+phase); `aposteriori` (a model's held-out test); `validation` (the role checks, `role-check`, fidelity
+`<target>@<role>`). The judge's "final review" (`stage: "final"`) is a verdict, not a phase. `campaign_lib.py
+record-phase` writes it from the phase's results-DB rows (counts, `db_range`, best and, given the design contract,
+the `bounds_decision`); add the fields only the executor knows through `--extra`.
 
 ```json
 {
@@ -529,10 +576,13 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 | plancheck | `MESHFID` | `mesh.production` is recorded and the target fidelity is not the production mesh, a search fidelity that is a mesh level agrees with the production mesh within `mesh.tolerance_pct` (two meshes that agree are one fidelity), or a search fidelity that is not a mesh level has no `optimizer.fidelity_reason` |
 | plancheck | `CAMPSTOPFID` | a `target_met` stop rule lacks `fidelity`, or its `threshold` differs from its `basis` by more than 1 % |
 | plancheck | `HANDOFFSEQ` | a design handoff was requested before `phases/baseline_result.json` existed |
-| campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity`, or the screen rows are absent from the DB |
+| campaigncheck | `CAMPDBMIN` | `campaign_result.best` is not the `results_db` minimum at `target_fidelity` (or, when the contract names role cases, the point they choose: the lowest validation score, or with guardrail cases alone the lowest training score, among the checked points that keep the guardrail cases; decided from the contract file, else `plan.campaign`, never from `campaign_result.selection`), or the screen rows are absent from the DB |
 | campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
 | campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` is recorded but no `results_db` row runs `campaign_result.best` on it (WARN when the change there is at or above min(tolerance, claimed improvement / 10)) |
+| campaigncheck | `CAMPCONTRACTREAD` | `contracts/design.contract.json` exists but does not read as a JSON object (the role choice then falls back to `plan.campaign`, as the judge's does) |
+| campaigncheck | `CAMPUNC` | `campaign_result.uncertainty.parameters` neither quantified (ranges near the optimum, `identify-local`) nor explained (a reason: WARN), or stated around another point than `best` (`around_params`); WARN when the block is absent (a result written before it) |
+| campaigncheck | `CAMPREFFLOOR` | never; WARN when the best objective is below the reference's own floor (`uncertainty.reference_floor`): the improvement is not resolved |
 | campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
 | campaigncheck --running | `HEALTHRECORDS` | a results-DB row is unreadable or wrong in a scientific key (WARN: a phase file missing or without rows, or a declared screen absent from the DB while the search runs) |
 | campaigncheck --running | `HEALTHANCHOR` | the contract's anchor FAILED, or screen or search rows exist with no anchor at all (WARN: an anchor row with no recorded verdict) |
@@ -540,7 +590,10 @@ design contract, the `bounds_decision`); add the fields only the executor knows 
 | campaigncheck --running | `HEALTHFAILURES` | never; WARN when half or more of the latest generation failed or was infeasible, or that rate reached 20 % and more than twice the earlier rate (or the screen's reached 20 %) |
 | campaigncheck --running | `HEALTHBOUNDS` | never; WARN when the incumbent sits within `near_bound_frac` of a bound with no decision beyond the library's automatic record |
 | campaigncheck --running | `HEALTHFIDELITY` | never; WARN when, among the points confirmed at the target fidelity, the search fidelity's best is beaten there by another (by more than 0.1 %) |
+| campaigncheck --running | `HEALTHGUARDRAIL` | never; WARN when the latest point checked on the guardrail cases is worse there than the nominal parameters (beyond `validation.guardrail_tol_frac`), or when guardrail rows exist but none has the contract's nominal parameters (no reference) |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale; a `PASS_WITH_LIMITATIONS` without `limitations[]`, or (with the posted text) a limitation id not disclosed in it |
+| deliverable | `IMPORTCHECK` | never; WARN for an imported piece (`import-piece`, producer `import`) with no check in this study (`verify-import`); the ML and optimizer gates warn the same way |
+| deliverable | `EVALANCHOR` | the result is judged by an official or hidden scorer (`plan.evaluation_protocol.scorer`) and no `evaluation_anchor` with `status: reproduced`, its `run_log` a file next to the manifest and `got` within its tolerance (`tol` relative to `expected`, absolute when `expected` is 0, with an optional `abs_tol` floor) is recorded (WARN: `unanchored` or `mismatch` with a reason and the owner's acceptance link; skill `benchmark-evaluation`); the ML and optimizer gates carry the same row, and LOCKBOX (contacts beyond `lockbox.json`'s budget) |
 | deliverable | `TEAMAPPROVAL` | in the run with the posted text, an approval point the task named (`plan.team.approvals[].id`) has no go-ahead in `approvals.json` (`record-approval`: the owner's comment link, or why the step never ran); INFO in earlier runs; no row when the task named none |
 | deliverable | `DESIGNREVIEW` | (campaign) `verdicts/design_review.json` is REVISE, not `stage: design`, written by the lead, or reviewed another contract than `contracts/design.contract.json`; WARN when absent |
 | deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, a flipped verdict on unchanged inputs without `change_reason`, or a verdict that does not follow its `axes` (§3.1); WARN when the runner file is absent |

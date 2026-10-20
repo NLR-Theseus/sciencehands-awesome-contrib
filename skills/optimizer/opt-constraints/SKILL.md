@@ -43,8 +43,12 @@ accident.
    boundary where good solutions usually live.
 
 ## 3 — Feasibility is a tracked quantity
-Every trace row carries `feasible` and the constraint values. Report the **feasibility rate** over the run and
-its trend. Interpretation:
+Every trace row carries `feasible` and the constraint values. With the campaign driver, the scorer marks a
+violated constraint in `score.json` (`"feasible": false` beside the objective, which it keeps); the row is
+never ranked as the best, and CMA-ES is told the driver's fixed penalty for it, 1.10 x the generation's worst
+feasible objective (recorded in its history): a declared choice. A problem that needs another scale puts the
+constraint into the scorer's objective with its own declared penalty (§2). Report the **feasibility rate**
+over the run and its trend. Interpretation:
 - Rate near zero → the bounds, the parametrization, or the constraint definition is wrong. Fix that before
   blaming the optimizer; a search that cannot find feasible points is not searching.
 - Rate falling as the search proceeds → the optimum is being approached from inside toward a constraint

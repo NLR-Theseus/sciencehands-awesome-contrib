@@ -34,8 +34,10 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    approach the work, or points where someone must approve before it goes on), record that part verbatim too, with
    each approval point, its owner and the step it guards → `plan.team`, each approval with an id (A1, A2, ...): the
    lead stops before that step until the owner's go-ahead and records it with `campaign_lib.py record-approval`
-   (approvals.json, outside the manifest). (This is the architect's only intake step; authoring the OpenFOAM case
-   from the spec is the worker's `cfd-requirements`/`cfd-foamagent` job, not the architect's.)
+   (approvals.json, outside the manifest). If an official scorer, a benchmark's split or a hidden test judges the
+   result, record `plan.evaluation_protocol` (skill `benchmark-evaluation` §1) and plan anchoring the scorer (§2)
+   as a step before any campaign or model step. (This is the architect's only intake step; authoring the OpenFOAM
+   case from the spec is the worker's `cfd-requirements`/`cfd-foamagent` job, not the architect's.)
 2. **Environment & service recon** (skill `cfd-site-recon`). Probe the ACTIVE site + services; never reason
    them. → `plan.environment`.
 3. **MODE classification.** Keyed on what is PROVIDED (a path you verified with `ls`), not the case name:
@@ -100,6 +102,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
   "task_verbatim": "...",                       // the delegated text, unaltered
   "team": {"verbatim": "...",                  // only when the task names its team (step 1)
      "approvals": [{"id": "A1", "point": "...", "owner": "@...", "before_step": "BUILD"}] },  // go-aheads: approvals.json
+  "evaluation_protocol": {"scorer": "official", "metric": "...", "anchors": [], "test_axis": {}},  // benchmark only
   "environment": {                              // job 1 — READ, never reasoned (cfd-site-recon)
      "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",

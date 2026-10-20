@@ -33,7 +33,7 @@ by name; they read contract slots. That indirection is the whole generality mech
 | `validation.aposteriori` | `not_applicable` \| `required` — see §2 | **the TASK** |
 | `reference` | the yardstick the deliverable is compared against, with its citation | literature / provided data |
 | `data_domains` | `training`, `validation`, `application` — see §3 | task + data |
-| `evaluation_protocol` | an OFFICIAL scorer? a prescribed split? a submission format? | task |
+| `evaluation_protocol` | who scores (`self` / `official` / `hidden`), the official metric, the format, published scores, what the test generalizes over, the submission budget, timing: field by field in skill `benchmark-evaluation` | task, then the benchmark's documentation |
 | `resources` | datasets / repos / code the task points at, as LOCAL paths | task |
 | `constraints` (list) | the NAMES of the checks the deliverable must record — the gate requires one `validity` entry per name | derived from `required_symmetries` + `admissibility` |
 

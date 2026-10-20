@@ -108,8 +108,9 @@ split at all, say that plainly — a small-group dataset limits what any result 
 - **Select on train/validation. Freeze. Then score test — once.** Test exists to estimate what you would
   get on new data; every extra look spends that estimate. Repeated peeking is how a search overfits the
   test set as surely as the training set.
-- If you must re-score test after a change, say so explicitly in the manifest (`test_scored_n_times`) and
-  treat the number as optimistic. Silence here is the dishonest move, not the re-scoring.
+- If you must re-score test after a change, record the look in `lockbox.json` like the first (`test_scored_n_times`
+  is their count), say so explicitly in the manifest, and treat the number as optimistic. Silence here is the
+  dishonest move, not the re-scoring.
 - The lockbox is separate from the deliverable gate: if the contract requires an in-system result, THAT is
   the gate and the locked test set is only the last offline checkpoint before it.
 
@@ -186,7 +187,7 @@ to use, and the target-transform bias that survives a perfect split, are `ml-fea
 Record `leakage_checks` as one entry per mode: `pass | fail+fix | not_applicable+reason`. "Not assessed" is
 an admissible entry only with a stated reason; it is never left blank.
 
-## 6 — Three cheap controls that catch most of §5 (run them; they cost minutes)
+## 6 — Four cheap controls that catch most of §5 (run them; they cost minutes)
 - **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
   / the existing physical or empirical model). Report it beside every model score, always. A model that does
   not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
@@ -208,8 +209,15 @@ an admissible entry only with a stated reason; it is never left blank.
   The cost is a few minutes, it needs no labels, and it converts "I hope the split generalizes" into a
   measured statement. Record `adversarial_validation: {auc, top_features, run_log}` — or
   `{"status":"not_applicable","reason":...}` when the split is a plain random one and no shift is claimed.
-All three go in the manifest with their run logs, or as a recorded `not_applicable` with its reason. They are the
-ML analogue of a known-answer test.
+- **Causality** (time-ordered data: a temporal split, a forecast). Every feature at prediction time t must be
+  computable from data up to t: no centred windows, no smoothing or normalization statistics over the whole series,
+  no lag of the target that peeks ahead. Prove it with the **truncation test**: for a sample of prediction times,
+  recompute the features from the series cut at t and compare them with the features the pipeline used; any
+  difference is a leak from the future. Record `causality: {n_points, max_abs_diff, run_log}`: zero, or within a
+  tolerance you record with its reason when the features are computed in reduced precision (`tol`, `tol_reason`;
+  the gate fails a difference above it, or any difference with none), or `{"status":"not_applicable","reason":...}`
+  for data with no time order. All four go in the manifest with their run logs, or as a recorded `not_applicable`
+  with its reason. They are the ML analogue of a known-answer test.
 
 ## 7 — Determinism and provenance
 Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
@@ -231,6 +239,7 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
         readiness: {features_present: true|false, units_reconciled: true|false,
                     unit_count_matches_contract: true|false, parse_failures: <n>},
         controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log} | {status: "not_applicable", reason},
+                  causality: {n_points, max_abs_diff, tol, tol_reason, run_log} | {status: "not_applicable", reason},
                    adversarial_validation: {auc, top_features, run_log} | {status:"not_applicable", reason}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }

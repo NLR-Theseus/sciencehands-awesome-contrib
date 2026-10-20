@@ -124,19 +124,20 @@ Then back to the library: `harvest_generation` → `aggregate` → `record`. Res
 are retried deliberately.
 
 ## Step 4b — if the plan carries a SUITE, use the suite API
-**With the driver:** make ONE evaluation directory per parameter set that holds the N sub-cases: `evaluator.stage()`
-stages each flow's case (on that flow's production mesh when `fidelity` is `production`, on its finer mesh when it is
-`finer`: the suite's fidelity names; a suite on trusted meshes has only `production`) under
+**With the driver:** make ONE evaluation directory per parameter set that holds the N sub-cases:
+`evaluator.stage()` stages each flow's case (on that flow's production mesh when `fidelity` is `production`, on its
+finer mesh when it is `finer`: the suite's fidelity names; a suite on trusted meshes has only `production`) under
 it, `RUN_CMD` runs them (a loop, or one task per flow inside the job), and `POST_CMD` scores them with
-`aggregate_suite` into the ONE `score.json` the driver reads. The contract's `anchor` is the aggregate at the nominal
-parameters; anchor every flow separately here with `validate_anchor` before any generation. **Held-out flows:**
-`stage(study_root, eval_id, params, fidelity, roles=("train",))` — the search always stages the training flows;
-`tuning_lib.py final-eval` calls it ONCE with `roles=("test",)`, and the score then aggregates those flows
-(`aggregate_suite(..., roles=roles)`; write them as `roles.json` in the evaluation directory — `final-eval` refuses a
-stager that does not, since it would score the training flows — and let `POST_CMD` read it). **MPI per evaluation:**
-`array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": 1}` for a case run with `mpirun -np N`.
-A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the single-case ones:
-`load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
+`aggregate_suite` into the ONE `score.json` the driver reads. The contract's `anchor` is the aggregate at the
+nominal parameters; anchor every flow separately here with `validate_anchor` before any generation. **Held-out
+flows:** `stage(study_root, eval_id, params, fidelity, roles=("train",))` — the search always stages the training
+flows; `tuning_lib.py final-eval` calls it ONCE with `roles=("test",)`, `tuning_lib.py role-check` with
+`roles=("validation",)` or `roles=("guardrail",)` for those cases (contract `validation`), and the score then
+aggregates those flows (`aggregate_suite(..., roles=roles)`; write them as `roles.json` in the evaluation directory
+— `final-eval` refuses a stager that does not, since it would score the training flows — and let `POST_CMD` read
+it). **MPI per evaluation:** `array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": 1}` for a case run
+with `mpirun -np N`. A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the
+single-case ones: `load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
 `harvest_suite_generation` → `aggregate_suite(..., roles=("train",))`. The array becomes `n_params × m_cases`.
 
 * **`validate_suite` first, and let it refuse.** A case with no `validated_by` is a case nobody validated.

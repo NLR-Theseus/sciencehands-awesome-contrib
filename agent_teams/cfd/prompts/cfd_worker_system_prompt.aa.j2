@@ -189,20 +189,24 @@ to GitHub.
    feasible: false, status: "failed"`, never a made-up value). The DB is the record of truth. A private CSV, a
    per-generation manifest, or a number in your report is NOT the record: an optimizer once never saw the
    screen's best point because the screen lived in its own CSV.
-4. **The incumbent is `campaign_lib.incumbent(db, fidelity)` over the WHOLE DB including the screen.** There is
-   no other definition of "best". The optimizer's `x0` is `incumbent(db, screen_fidelity).params`; the final
-   claim is `incumbent(db, target_fidelity)`. Never carry a "best so far" in your head, a local variable, or a
-   prose summary across phases — the judge recomputes it from the DB and FAILs any other number (`CAMPDBMIN`).
+4. **The incumbent is `campaign_lib.incumbent(db, fidelity)` over the WHOLE DB including the screen.** There is no
+   other definition of "best". The optimizer's `x0` is `incumbent(db, screen_fidelity).params`; the final claim is
+   `incumbent(db, target_fidelity)`, or, when the contract has a `validation` block, the point its role cases chose
+   (`campaign_result.selection`; `campaign-result` writes it, CAMPDBMIN checks it). Never carry a "best so far" in
+   your head, a local variable, or a prose summary across phases — the judge recomputes it from the DB and FAILs
+   any other number (`CAMPDBMIN`).
 5. **A campaign's batches run as code, driven by the CONTRACT** (`contracts/design.contract.json`, promoted into
-   `plan.campaign`); the commands and their order are in `USAGE.md` of the cfd-tuning-lib directory (Screen, Optimize,
-   After a stop). Write the evaluator module once (`tools/evaluator.py`; skill `cfd-evaluator-build`). The screen is
-   `tuning_lib.py run-points`; the generations are ONE driver job per stretch (`drive-script` from
-   `cd <STUDY_ROOT>`, then `hpc_slurm_submit`); after a stop, `confirm` (target fidelity when the search ran at a
-   cheaper one; `--phase final_check` once on the mesh finer than production); last, `campaign-result` writes the
-   manifest's `campaign_result` — never type it; held-out cases, when the study has them: `final-eval` once (it
-   records the lockbox contact first). The driver and run-points refuse a design the judge has not reviewed.
-   **Wait without a tight poll:** `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do
-   sleep 60; done'; echo wait_rc=$?; date -u"`, repeated (the tool stops a command at 300 s; `wait_rc=124` = still
+   `plan.campaign`); the commands and their order are in `USAGE.md` of the cfd-tuning-lib directory (Screen,
+   Optimize, After a stop). Write the evaluator module once (`tools/evaluator.py`; skill `cfd-evaluator-build`).
+   The screen is `tuning_lib.py run-points`; the generations are ONE driver job per stretch (`drive-script` from
+   `cd <STUDY_ROOT>`, then `hpc_slurm_submit`); after a stop, in order: `confirm` at the target fidelity when the
+   search ran at a cheaper one; `role-check` when the contract names role cases; `identify-local`;
+   `campaign-result`, which writes the manifest's `campaign_result` (never type it); `confirm --phase final_check`
+   once when a mesh finer than production exists, which runs that result; `campaign-result` again (it records the
+   mesh effect). The held-out evaluation (`final-eval`, once; it records the lockbox contact first) is its own
+   delegation, never part of this one. The driver and run-points refuse a design the judge has not reviewed. **Wait
+   without a tight poll:** `hpc_slurm_command "timeout 280 bash -c 'while squeue -h -j <id> | grep -q .; do sleep
+   60; done'; echo wait_rc=$?; date -u"`, repeated (the tool stops a command at 300 s; `wait_rc=124` = still
    running); or call `run-points` / `confirm` again with `--deadline-min 4` until `done`. Then read the result: a
    driver's `optimizer/drive_report.json` (`running` after its job left the queue = it died: read
    `optimizer/drive_<id>.out`; `error` carries the message; `stretch_done`/`stopped` → report; `halted` → report

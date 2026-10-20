@@ -33,7 +33,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 |---|---|---|
 | `case` | <case_dir> <model> | CASE, MODEL, LIBS, THERMOMODEL, TRANSPORTMODEL, VISCMODEL, RESIDCTRL, PATCHBC, QOIPATCH, CYCLIC, WALLPATCH, SAMPLEFMT, CPKEYS, FOAMHEADER, CHURN |
 | `plancheck` | <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | PLAN, PLANJSON, PLANMODE, PLANENV, PLANEXEC, PLANOFVER, ENVDECL, OVERLAYPROV, PLANSKILLS, PLANASK, PLANPHYS, PLANEXPECT, PLANACCEPT, CAMPBLOCK, CAMPPARAM, CAMPOBJ, CAMPFAIL, CAMPSPLIT, CAMPIDENT, CAMPBUDGET, CAMPSUITE, CAMPANCHOR, TOOLS, CAMPCONTRACT, MESHFID, CAMPSTOPFID, HANDOFFSEQ |
-| `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX |
+| `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPUNC, CAMPREFFLOOR, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, CAMPCONTRACTREAD, MESHFINAL, CAMPLOCKBOX |
 | `litcheck` | <literature.json> | LIT, LITJSON, LITAVAIL, LITFORM, LITTIER, LITCITE, LITVERIFIED, LITREF, LITEMPTY |
 | `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
 | `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] | MESH, MESHCELLS, MESHILLEGAL, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
@@ -51,7 +51,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `magnitude` | <model_csv>... [reference_csv] | MAGNITUDE |
 | `meshindep` | <tol%> <coarse> <medium> [fine] | MESHINDEP |
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
-| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
+| `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, IMPORTCHECK, EVALANCHOR, TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
 | `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |
@@ -70,6 +70,9 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 - data.split.… not recorded (how was the data partitioned?)
 - data.leakage_checks not recorded — each mode needs pass/fail/not_applicable+reason
 - control '…' not recorded — run it, or record it as {"status":"not_applicable","reason":...} (presence is required; whether its value is acceptable is your judgement)
+- control 'causality' not recorded — a temporal split needs the truncation test (ml-data-discipline §6): features recomputed from the series cut at the prediction time must
+- control 'causality' found differences (max_abs_diff …) and records no tolerance — if they are rounding (e.g. float32 features), record causality.tol with tol_reason; othe
+- control 'causality' found differences beyond its recorded tolerance (max_abs_diff … > tol …): features use the future — fix the leak before any score counts
 - data.split.test_ids_path does not exist on disk: … (the locked partition is unverifiable)
 - protocol '…' but data.split.folds_path not recorded — the realized folds are the lockbox on this route and every candidate must be scored on the same ones
 - data.split.folds_path does not exist on disk: … (the folds are unverifiable, so equal-footing across candidates is unverifiable)
@@ -118,6 +121,12 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 - SKILLREAD: declared but never opened:
 - OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes
 - OVERLAYPROV: provenance/overlay.json not valid JSON: …
+- LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
+- LOCKBOX: lockbox.json not valid JSON: …
+- EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (sk
+- EVALANCHOR: the anchor's run_log … is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor says reproduced, but got … vs expected … is beyond its own tolerance (…): it is a mismatch — find the cause first (benchmark-evaluation §2)
+- EVALANCHOR: evaluation_anchor is … — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a sco
 
 It WARNs (does not fail) when:
 
@@ -143,6 +152,8 @@ It WARNs (does not fail) when:
 - validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable
 - SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened
 - OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran
+- EVALANCHOR: the scorer is … (…), accepted by the owner (…): the report must say so
+- IMPORTCHECK: imported piece(s) … never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, o
 
 ### `gate-opt.sh` — parameter_tuning_agent
 
@@ -182,6 +193,7 @@ It WARNs (does not fail) when:
 - declared constraint '…' not recorded for the chosen set
 - chosen param '…'=… is OUTSIDE its own declared bounds … (was a transform left un-inverted?)
 - no robustness block (opt-robustness) — record it, or record … (presence is required; whether the spread is acceptable is your judgement)
+- UNCERTAINTY: robustness.parameter_uncertainty states neither ranges nor a reason — a reported optimum carries its uncertainty (opt-robustness §6: the ranges near the opti
 - multi_objective.reading must be one of constrained | scalarized | front
 - scalarized objectives with no declared weights -> the preference is invented and invisible
 - multi_objective.reading is 'front' but no front is recorded
@@ -195,6 +207,12 @@ It WARNs (does not fail) when:
 - SKILLREAD: declared but never opened:
 - OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes
 - OVERLAYPROV: provenance/overlay.json not valid JSON: …
+- LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
+- LOCKBOX: lockbox.json not valid JSON: …
+- EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (sk
+- EVALANCHOR: the anchor's run_log … is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor says reproduced, but got … vs expected … is beyond its own tolerance (…): it is a mismatch — find the cause first (benchmark-evaluation §2)
+- EVALANCHOR: evaluation_anchor is … — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a sco
 
 It WARNs (does not fail) when:
 
@@ -205,6 +223,7 @@ It WARNs (does not fail) when:
 - optimizer did not converge (budget-limited) — honest, but the optimum is provisional
 - chosen.params is not a name->value mapping — bounds self-consistency cannot be checked
 - robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes
+- UNCERTAINTY: robustness has no parameter_uncertainty (written before it was asked for?) — a reported optimum carries its uncertainty: the ranges near the optimum, or a st
 - no per-condition values recorded — an aggregate can hide a failure at a single condition
 - per-condition values recorded but no worst_condition named
 - offline-scored deliverable with no held_out result — tuning conditions alone cannot show generality
@@ -212,3 +231,5 @@ It WARNs (does not fail) when:
 - validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable
 - SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened
 - OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran
+- EVALANCHOR: the scorer is … (…), accepted by the owner (…): the report must say so
+- IMPORTCHECK: imported piece(s) … never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, o

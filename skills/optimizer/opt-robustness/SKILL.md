@@ -75,7 +75,12 @@ across restarts and leave-one-out re-tunes (§2, §4); an objective-threshold re
 whose objective lies within the noise of the best); a local curvature estimate around the optimum; or a
 posterior if the budget allows. Also report **correlated directions** — pairs or combinations that trade off
 against each other, so only their combination is determined. A single point estimate with no uncertainty
-misrepresents what was learned.
+misrepresents what was learned. Check again NEAR THE OPTIMUM (step 3 of the identifiability ladder):
+parameters the screen kept can turn flat there. In a campaign, `tuning_lib.py identify-local` fits the
+curvature on the points around the optimum and gives each parameter's range, which `campaign-result` states. A
+reported optimum always carries its uncertainty: the ranges, or `{"status": "not_quantified", "reason": ...}`
+(`not_applicable` with its reason when nothing was calibrated); the gates (UNCERTAINTY, CAMPUNC) fail one that
+states neither, and the optimizer gate warns when the field is missing.
 
 Close the loop with the pre-search screen: `opt-problem-triage` §C ran an identifiability ladder and recorded
 which rung it reached. **The variables it flagged as non-identifiable or redundant must appear here as such**
@@ -97,7 +102,8 @@ robustness: { repeats: {n, objective_mean, objective_spread},
               local_sensitivity: [{var, perturbation, objective_delta, verdict: "sharp|flat"}],
               leave_one_condition_out: [{condition, optimum_shift, objective_delta}],
               generalization: {tuning_objective, held_out_objective, initial_point_held_out, gap},
-              parameter_uncertainty: {method, intervals: {...}, correlated_directions: [...]},
+              parameter_uncertainty: {method, intervals: {...}, correlated_directions: [...]}
+                                     | {status: "not_quantified" | "not_applicable", reason},
               failure_modes: [{condition, symptom, loud_or_silent, guard}] }
 ```
 Every entry carries its `eval_log` or trace ids. An item deliberately skipped is recorded as skipped with the

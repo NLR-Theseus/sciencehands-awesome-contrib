@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 401),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 458),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 204),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 256),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -46,7 +46,7 @@ SUITES = [
     ("gate-ml selftest", ["bash", str(SK / "_gate/gate-ml.sh"), "selftest"],
      r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 20),
     ("gate-opt selftest", ["bash", str(SK / "_gate/gate-opt.sh"), "selftest"],
-     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 16),
+     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 17),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
      r">>> FIXTURE TEST PASS", None),
     ("gate-cfd logs", ["bash", str(SK / "_gate/cfd/tests/run_gate_logs.sh")],
@@ -853,6 +853,300 @@ class RunningCampaignCheck(unittest.TestCase):
         rc, rows, out = self._gate(d / "run_manifest.json", "--running")
         self.assertEqual(rows.get("HEALTHLOCKBOX", ("missing",))[0], "FAIL", out)
         self.assertEqual(rc, 1, out)
+
+
+class BenchmarkEvaluationRows(unittest.TestCase):
+    """skill benchmark-evaluation, for any owner: a result judged by an official or hidden scorer needs a reproduced
+    evaluation_anchor (EVALANCHOR), and every look at a held-out or hidden test is a lockbox contact (LOCKBOX) — in
+    both specialist gates and the CFD deliverable gate. The skill ships to every agent that owns or judges results."""
+
+    ANCHOR = {"level": "provided_baseline", "expected": 0.1036, "got": 0.10363, "status": "reproduced", "run_log": "logs/anchor.log"}
+
+    def _spec(self, gate, check, manifest, doc, lockbox=None):
+        with tempfile.TemporaryDirectory() as td_:
+            study = Path(td_)
+            (study / "logs").mkdir()
+            (study / "logs" / "anchor.log").write_text("anchor run\n")
+            (study / manifest).write_text(json.dumps(doc))
+            if lockbox is not None:
+                (study / "lockbox.json").write_text(json.dumps(lockbox))
+            return _run(["bash", str(SK / "_gate" / gate), check, str(study / manifest)])[1]
+
+    def test_specialist_gates(self):
+        for gate, check, manifest in (("gate-ml.sh", "mlcheck", "ml_manifest.json"), ("gate-opt.sh", "optcheck", "opt_manifest.json")):
+            with self.subTest(gate=gate):
+                hidden = {"domain": {"evaluation_protocol": {"scorer": "hidden"}}}
+                self.assertIn("EVALANCHOR: the result is judged", self._spec(gate, check, manifest, hidden))
+                self.assertIn("EVALANCHOR: evaluation_anchor is 'mismatch'",
+                              self._spec(gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, status="mismatch"))))
+                ok = dict(hidden, evaluation_anchor=self.ANCHOR)
+                self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, ok))
+                beside = {"domain": {"evaluation_protocol": {"scorer": "hidden"}, "evaluation_anchor": self.ANCHOR}}
+                self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, beside))
+                self.assertIn("EVALANCHOR: the anchor's run_log", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, run_log="logs/missing.log"))))
+                self.assertIn("beyond its own tol", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol=0.01, got=0.25))))
+                self.assertIn("beyond its own tol", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol=0.01, got=float("nan")))))
+                self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, dict(hidden, evaluation_anchor=dict(
+                    self.ANCHOR, tol=0.01))))
+                self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, dict(hidden, evaluation_anchor=dict(
+                    self.ANCHOR, expected=0.0, got=1e-17, tol=1e-6))))
+                gap = dict(hidden, evaluation_anchor={"status": "unanchored", "reason": "no baseline is published",
+                                                      "accepted": "https://github.com/o/r/issues/3#issuecomment-1"})
+                out_gap = self._spec(gate, check, manifest, gap)
+                self.assertIn("EVALANCHOR: the scorer is unanchored", out_gap)
+                self.assertNotIn("FAIL " + check + ": EVALANCHOR", out_gap)
+                self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, {"domain": {"evaluation_protocol": "own held-out set"}}))
+                self.assertIn("LOCKBOX: 2 held-out contacts recorded, budget 1",
+                              self._spec(gate, check, manifest, ok, lockbox={"max_contacts": 1, "contacts": [{}, {}]}))
+                self.assertNotIn("LOCKBOX", self._spec(gate, check, manifest, ok, lockbox={"max_contacts": 2, "contacts": [{}]}))
+
+    def test_cfd_deliverable_gate(self):
+        def gate(doc):
+            with tempfile.TemporaryDirectory() as td_:
+                (Path(td_) / "logs").mkdir()
+                (Path(td_) / "logs" / "anchor.log").write_text("anchor run\n")
+                man = Path(td_) / "run_manifest.json"
+                man.write_text(json.dumps(doc))
+                return subprocess.run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(man)],
+                                      capture_output=True, text=True).stdout
+        plan = {"mode": "C", "evaluation_protocol": {"scorer": "official"}}
+        self.assertRegex(gate({"plan": plan, "models": {}}), r"(?m)^  EVALANCHOR\s+FAIL")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": self.ANCHOR}), r"(?m)^  EVALANCHOR\s+PASS")
+        self.assertRegex(gate({"plan": dict(plan, evaluation_anchor=self.ANCHOR), "models": {}}), r"(?m)^  EVALANCHOR\s+PASS")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol=0.01, got=0.25)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol=0.01, got=float("nan"))}),
+                         r"(?m)^  EVALANCHOR\s+FAIL")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, expected=0.0, got=1e-17,
+                                                                                         tol=1e-6)}), r"(?m)^  EVALANCHOR\s+PASS")
+        forged = gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, level="x\nFAKE\tPASS\tforged")})
+        self.assertRegex(forged, r"(?m)^  EVALANCHOR\s+PASS")
+        self.assertNotRegex(forged, r"(?m)^  FAKE\s")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, run_log="logs/none.log")}),
+                         r"(?m)^  EVALANCHOR\s+FAIL")
+        self.assertNotIn("EVALANCHOR", gate({"plan": {"mode": "C"}, "models": {}}))
+        acc = {"status": "mismatch", "reason": "the published number used another code version", "accepted": "https://x.org/c/2"}
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": acc}), r"(?m)^  EVALANCHOR\s+WARN")
+
+    def test_skill_ships_to_owners_and_the_judge(self):
+        import yaml
+        packs = {p.get("source"): p for p in (yaml.safe_load((REPO / "agent_teams" / "cfd" / "team_config.yaml").read_text())
+                                               .get("skill_packs") or [])}
+        for src in ("ml_scientist", "optimizer", "cfd_judge"):
+            with self.subTest(pack=src):
+                self.assertIn("benchmark-evaluation", packs[src].get("common_skills") or [])
+        lead = {s.get("target") for s in (yaml.safe_load((REPO / "agent_teams" / "cfd" / "team_config.yaml").read_text())
+                                          .get("skills") or [])}
+        self.assertIn("cosolver/benchmark-evaluation", lead)   # the CFD lead records the anchor and owns submissions
+        for skill in ("ml_scientist/ml-domain-ingest", "optimizer/opt-domain-ingest", "ml_scientist/ml-evaluate",
+                      "optimizer/opt-evaluate", "cfd_architect/cfd-plan"):
+            with self.subTest(skill=skill):
+                self.assertIn("benchmark-evaluation", (SK / skill / "SKILL.md").read_text())
+
+
+class CaseRolesInTheGate(unittest.TestCase):
+    """A suite's validation and guardrail cases (contract.validation): campaigncheck's CAMPDBMIN accepts the
+    validation-selected best, and only it, when campaign_result.selection says so (campaign_lib.validation_selection
+    makes the same choice; its selftest covers the guardrail and the acceptance)."""
+
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
+
+    @staticmethod
+    def _row(eid, phase, obj, a, fid):
+        return {"eval_id": eid, "phase": phase, "generation": None, "fidelity": fid, "params": {"a": a, "b": 0.5},
+                "objective": obj, "feasible": True, "status": "converged", "job_id": None, "wall_s": 1.0,
+                "case_dir": eid, "ts": "2026-01-01T00:00:00Z"}
+
+    def _campdbmin(self, best_eid, roles=("validation", "guardrail"), gbad=False, sel=None, contract=None,
+                   select="absent", row="CAMPDBMIN"):
+        rows = [self._row("c1", "confirm", 0.80, 0.3, "fine"), self._row("c2", "confirm", 0.70, 0.6, "fine"),
+                self._row("validation_nominal", "validation", 1.00, 0.5, "fine@validation"),
+                self._row("guardrail_nominal", "validation", 0.50, 0.5, "fine@guardrail"),
+                self._row("validation_x1", "validation", 0.90, 0.3, "fine@validation"),
+                self._row("guardrail_x1", "validation", 0.9 if gbad else 0.49, 0.3, "fine@guardrail"),
+                self._row("validation_x2", "validation", 0.95, 0.6, "fine@validation"),
+                self._row("guardrail_x2", "validation", 0.9 if gbad == "both" else 0.40, 0.6, "fine@guardrail")]
+        obj, a = {"c1": (0.80, 0.3), "c2": (0.70, 0.6)}[best_eid]
+        man = {"plan": {"campaign": {"optimizer": {"screen_fidelity": "fine", "target_fidelity": "fine"},
+                                     "validation": dict({"roles": list(roles), "guardrail_tol_frac": 0.0},
+                                                    **({} if select == "absent" else {"select": select})),
+                                     "parameters": {"a": {"nominal": 0.5}, "b": {"nominal": 0.5}}}},
+               "campaign_result": {"best": {"eval_id": best_eid, "fidelity": "fine", "objective": obj,
+                                            "parameters": {"a": a, "b": 0.5}},
+                                   "results_db": "results_db.jsonl"}}
+        if sel is not False:
+            man["campaign_result"]["selection"] = sel or {"by": "validation"}
+        with tempfile.TemporaryDirectory() as td_:
+            d = Path(td_)
+            (d / "run_manifest.json").write_text(json.dumps(man))
+            (d / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            if contract is not None:
+                (d / "contracts").mkdir()
+                (d / "contracts" / "design.contract.json").write_text(
+                    contract if isinstance(contract, str) else json.dumps(contract))
+            out = subprocess.run(["bash", str(self.GATE), "campaigncheck", str(d / "run_manifest.json")],
+                                 capture_output=True, text=True).stdout
+        m = re.search(rf"(?m)^  {row}\s+(PASS|FAIL)\s?(.*)$", out)
+        return (m.group(1), m.group(2)) if m else ("missing", out)
+
+    def test_campdbmin_follows_the_validation_choice(self):
+        st, msg = self._campdbmin("c1")                  # c1 scores 0.90 on validation, c2 0.95
+        self.assertEqual(st, "PASS", msg)
+        self.assertIn("validation-selected point", msg)
+        st, msg = self._campdbmin("c2")                  # the training best, not the validation choice
+        self.assertEqual(st, "FAIL", msg)
+        self.assertIn("lowest validation score", msg)
+
+    def test_campdbmin_decides_from_the_contract_and_takes_only_a_link(self):
+        self.assertEqual(self._campdbmin("c1", sel=False)[0], "PASS")   # no selection block: the contract still decides
+        self.assertEqual(self._campdbmin("c2", sel=False)[0], "FAIL")
+        st, msg = self._campdbmin("c1", gbad="both", sel={"by": "validation", "accepted": True})
+        self.assertEqual(st, "FAIL", msg)                               # every point breaches; `true` is no acceptance
+        self.assertIn("not the link", msg)
+        st, msg = self._campdbmin("c1", gbad="both", sel={"by": "validation", "accepted": "https://x.org/c/1"})
+        self.assertEqual(st, "PASS", msg)
+
+    def test_campdbmin_reads_the_contract_file_as_the_judge_does(self):
+        cfile = {"optimizer": {"screen_fidelity": "fine", "target_fidelity": "fine"},
+                 "validation": {"roles": ["validation"], "guardrail_tol_frac": 0.0},
+                 "parameters": {"a": {"nominal": 0.5}, "b": {"nominal": 0.5}}}
+        st, msg = self._campdbmin("c1", gbad=True, contract=cfile)     # the file names validation only: no guardrail
+        self.assertEqual(st, "PASS", msg)
+        st, msg = self._campdbmin("c1", contract="{not json")          # unreadable: the plan's roles decide, as the judge
+        self.assertEqual(st, "PASS", msg)
+
+    def test_contract_file_that_does_not_read_and_a_null_select(self):
+        self.assertEqual(self._campdbmin("c1", contract="{not json", row="CAMPCONTRACTREAD")[0], "FAIL")
+        self.assertEqual(self._campdbmin("c1", contract={"optimizer": {"target_fidelity": "fine"}}, row="CAMPCONTRACTREAD")[0],
+                         "missing")
+        self.assertNotEqual(self._campdbmin("c1", contract={"optimizer": {"target_fidelity": "fine"}})[0], "missing")
+        self.assertEqual(self._campdbmin("c1", contract="[1]", row="CAMPCONTRACTREAD")[0], "FAIL")
+        st, msg = self._campdbmin("c1", contract="[1]")      # a list: reported, the plan decides, no crash
+        self.assertEqual(st, "PASS", msg)
+        st, msg = self._campdbmin("c2", select=None)     # select null: no role choice (as the library): best is the incumbent
+        self.assertEqual(st, "PASS", msg)
+
+    def test_campdbmin_uses_only_the_roles_the_contract_names(self):
+        st, msg = self._campdbmin("c1", gbad=True)       # c1 regresses on the guardrail: c2 is the choice
+        self.assertEqual(st, "FAIL", msg)
+        st, msg = self._campdbmin("c1", roles=["validation"], gbad=True)   # guardrail rows left in the DB do not count
+        self.assertEqual(st, "PASS", msg)
+
+
+class CausalityControl(unittest.TestCase):
+    """A temporal split needs the truncation test (ml-data-discipline §6): mlcheck fails without it, and fails when
+    it found features that use the future."""
+
+    def _mlcheck(self, controls):
+        with tempfile.TemporaryDirectory() as td_:
+            m = Path(td_) / "ml_manifest.json"
+            m.write_text(json.dumps({"data": {"split": {"kind": "temporal"}, "controls": controls}}))
+            return _run(["bash", str(SK / "_gate" / "gate-ml.sh"), "mlcheck", str(m)])[1]
+
+    def test_temporal_split_needs_the_truncation_test(self):
+        base = {"trivial_baseline": {"value": 1.0, "run_log": "a.log"}, "shuffled_target": {"value": 1.0, "run_log": "a.log"}}
+        self.assertIn("control 'causality' not recorded", self._mlcheck(base))
+        self.assertIn("use the future", self._mlcheck(dict(base, causality={"n_points": 50, "max_abs_diff": 0.3, "run_log": "c.log"})))
+        out = self._mlcheck(dict(base, causality={"n_points": 50, "max_abs_diff": 0.0, "run_log": "c.log"}))
+        self.assertNotIn("control 'causality'", out)
+        f32 = {"n_points": 50, "max_abs_diff": 2.3e-7, "run_log": "c.log"}
+        self.assertIn("records no tolerance", self._mlcheck(dict(base, causality=f32)))
+        ok = dict(f32, tol=1e-6, tol_reason="float32 features of magnitude ~100")
+        self.assertNotIn("control 'causality'", self._mlcheck(dict(base, causality=ok)))
+        self.assertIn("beyond its recorded tolerance", self._mlcheck(dict(base, causality=dict(ok, tol=1e-8))))
+
+
+class UncertaintyAndImports(unittest.TestCase):
+    """campaigncheck's CAMPUNC: a result states its parameters' uncertainty (ranges, or a reason that warns), and a
+    result with neither fails; CAMPREFFLOOR warns below the reference's own floor. The deliverable gate and both
+    specialist gates warn for an imported piece never checked in the study (IMPORTCHECK)."""
+
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
+    IMP = {"phase": "stage_a", "producer": "import", "imported": {"kind": "stage", "source": "s"}, "verified": None}
+
+    @staticmethod
+    def _study(d, manifest, doc, extra):
+        (d / manifest).write_text(json.dumps(doc))
+        for rel, x in (extra or {}).items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_text(json.dumps(x))
+        return d / manifest
+
+    def _rows(self, man, extra=None):
+        with tempfile.TemporaryDirectory() as td_:
+            m = self._study(Path(td_), "run_manifest.json", man, extra)
+            mode = "campaigncheck" if "campaign_result" in man else "deliverable"
+            out = subprocess.run(["bash", str(self.GATE), mode, str(m)], capture_output=True, text=True).stdout
+        return {m_.group(1): m_.group(2) for m_ in re.finditer(r"(?m)^  (\S+)\s+(PASS|FAIL|WARN|N/A|INFO)", out)}
+
+    def _camp(self, unc, best_obj=0.5):
+        cr = {"best": {"eval_id": "x", "fidelity": "fine", "objective": best_obj, "parameters": {"a": 1.0}}}
+        if unc is not None:
+            cr["uncertainty"] = unc
+        return self._rows({"plan": {"campaign": {"optimizer": {"target_fidelity": "fine"}}}, "campaign_result": cr})
+
+    def test_campunc(self):
+        q = {"parameters": {"status": "quantified", "intervals": {"a": [0.9, 1.1]}, "basis": "optimizer/local_identifiability.json"}}
+        self.assertEqual(self._camp(q).get("CAMPUNC"), "PASS")
+        gap = {"parameters": {"status": "not_quantified", "reason": "too few points near the optimum"}}
+        self.assertEqual(self._camp(gap).get("CAMPUNC"), "WARN")
+        self.assertEqual(self._camp({"parameters": {"status": "not_quantified", "reason": None}}).get("CAMPUNC"), "FAIL")
+        self.assertEqual(self._camp(None).get("CAMPUNC"), "WARN")          # a result written before the block
+        floor = dict(q, reference_floor={"floor": 1.0, "basis": "sigma"})
+        self.assertEqual(self._camp(floor, best_obj=0.5).get("CAMPREFFLOOR"), "WARN")
+        self.assertNotIn("CAMPREFFLOOR", self._camp(floor, best_obj=1.5))
+
+    def test_campunc_free_text_cannot_forge_a_row(self):
+        gap = {"parameters": {"status": "not_quantified", "reason": "line one\nFAKE|PASS|forged"}}
+        cr = {"best": {"eval_id": "x", "fidelity": "fine", "objective": 0.5, "parameters": {"a": 1.0}}, "uncertainty": gap}
+        with tempfile.TemporaryDirectory() as td_:
+            m = self._study(Path(td_), "run_manifest.json",
+                            {"plan": {"campaign": {"optimizer": {"target_fidelity": "fine"}}}, "campaign_result": cr}, None)
+            out = subprocess.run(["bash", str(self.GATE), "campaigncheck", str(m)], capture_output=True, text=True).stdout
+        self.assertRegex(out, r"(?m)^  CAMPUNC\s+WARN")
+        self.assertNotRegex(out, r"(?m)^  FAKE\s")
+        q = {"parameters": {"status": "quantified", "intervals": {"a": [0.9, 1.1]}, "basis": "x\nFAKE|PASS|forged"}}
+        cr2 = dict(cr, uncertainty=q)
+        with tempfile.TemporaryDirectory() as td_:
+            m = self._study(Path(td_), "run_manifest.json",
+                            {"plan": {"campaign": {"optimizer": {"target_fidelity": "fine"}}}, "campaign_result": cr2}, None)
+            out = subprocess.run(["bash", str(self.GATE), "campaigncheck", str(m)], capture_output=True, text=True).stdout
+        self.assertRegex(out, r"(?m)^  CAMPUNC\s+PASS")
+        self.assertNotRegex(out, r"(?m)^  FAKE\s")
+
+    def test_campunc_ranges_around_another_point(self):
+        q = {"parameters": {"status": "quantified", "intervals": {"a": [0.9, 1.1]}, "around_params": {"a": 1.0}}}
+        self.assertEqual(self._camp(q).get("CAMPUNC"), "PASS")
+        q["parameters"]["around_params"] = {"a": 0.7}
+        self.assertEqual(self._camp(q).get("CAMPUNC"), "FAIL")
+
+    def test_optimizer_uncertainty(self):
+        def opt(rb):
+            with tempfile.TemporaryDirectory() as td_:
+                m = self._study(Path(td_), "opt_manifest.json", {"chosen": {"robustness": rb}}, None)
+                return _run(["bash", str(SK / "_gate" / "gate-opt.sh"), "optcheck", str(m)])[1]
+        base = {"repeats": {"n": 3, "objective_spread": 0.004, "spread_sources": "noise"}}
+        self.assertIn("UNCERTAINTY: robustness has no parameter_uncertainty", opt(base))
+        self.assertNotIn("FAIL optcheck: UNCERTAINTY", opt(base))
+        na = dict(base, parameter_uncertainty={"status": "not_applicable", "reason": "a design task: no calibrated parameters"})
+        self.assertNotIn("UNCERTAINTY", opt(na))
+        self.assertIn("UNCERTAINTY: robustness.parameter_uncertainty states neither",
+                      opt(dict(base, parameter_uncertainty={"method": "local curvature"})))
+
+    def test_importcheck(self):
+        doc = {"plan": {"mode": "C"}, "models": {}}
+        self.assertEqual(self._rows(doc, {"phases/stage_a_result.json": self.IMP}).get("IMPORTCHECK"), "WARN")
+        done = dict(self.IMP, verified={"eval_id": "chk", "by": "lead"})
+        self.assertNotIn("IMPORTCHECK", self._rows(doc, {"phases/stage_a_result.json": done}))
+        for gate, check, manifest in (("gate-ml.sh", "mlcheck", "ml_manifest.json"), ("gate-opt.sh", "optcheck", "opt_manifest.json")):
+            for imp, seen in ((self.IMP, True), (done, False)):
+                with self.subTest(gate=gate, verified=not seen), tempfile.TemporaryDirectory() as td_:
+                    m = self._study(Path(td_), manifest, {}, {"phases/stage_a_result.json": imp})
+                    out = _run(["bash", str(SK / "_gate" / gate), check, str(m)])[1]
+                    (self.assertIn if seen else self.assertNotIn)("IMPORTCHECK: imported piece(s) ['stage_a']", out)
 
 
 class NonCampaignDeliverable(unittest.TestCase):

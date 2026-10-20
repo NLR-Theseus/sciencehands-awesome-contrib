@@ -45,6 +45,12 @@ Silently summing objectives encodes a preference the task never gave you, and it
 - Then name the point you would choose and why, and say what it gives up. A recommendation with its cost
   stated is useful; a recommendation with the cost hidden is not.
 - Every point on the reported front is a real evaluated row in the trace, like any other value.
+- **With the campaign driver** (`tuning_lib.drive`, which minimizes one scalar): the scorer writes the named
+  objectives beside the scalar (`score.json`: `objectives: {name: value}`, carried into every results-DB row);
+  run one scalarized campaign per weight or bound, each in its own sub-study folder (`stages/<k>_<name>/`, the
+  spec §6 layout; no import between them), and collect the front from their rows at one fidelity with
+  `campaign_lib.pareto_front(rows, [names], fidelity=<target>)` (held-out and role-check rows never enter).
+  Say how many scalarizations ran: a front is only as dense as they are.
 
 ## 4 — Several CONDITIONS are several objectives (the case that gets missed)
 Parameters that must work across multiple operating conditions, cases, or regimes are a multi-objective

@@ -55,6 +55,11 @@ LIBS = [
             ("lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <the user's comment> --by <you>",
              "record the user's acceptance of rows that touched a held-out case: mid-run they stop halting the driver; "
              "the end gate still reports them"),
+            ("import-piece <study_root> <name> --kind stage|study|published|provided --source <path|doi|url> --by <you> [--files a,b] [--params <json>] [--values <json>]",
+             "bring a result produced elsewhere in as phases/<name>_result.json (producer import), unverified"),
+            ("verify-import <study_root> <name> --by <you> (--eval-id <row> [--trace <file>] | --reproduced <json> --run-log <log>) [--tol-frac x] [--abs-tol y]",
+             "record the check that an imported piece holds in this study: a row (results_db.jsonl, opt_trace.jsonl or "
+             "trace.jsonl) matching every value it carries, or every value reproduced with its run log"),
             ("campaign-health <study_root> [--contract <design.contract.json>] [--json]",
              "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity); exit 1 on a FAIL row"),
             ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
@@ -136,18 +141,25 @@ LIBS = [
              "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
              "optimizer/drive_report.json with `health` (campaign_lib.campaign_health); a FAIL row ends the stretch as halted"),
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
-             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
+             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
             ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
              "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
             ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
              "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final); the evaluator's stage() takes roles and writes roles.json"),
-            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
+            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--fidelity <f>] [--deadline-min <m>]",
              "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
             ("abandon-batch <study_root> --reason <why>",
              "after `scancel`: mark the in-flight batch abandoned (refused while Slurm shows the job alive) so the study can go on"),
-            ("campaign-result <study_root> --contract <c>",
-             "write the manifest's campaign_result (best = incumbent at target, stop_reason, generations) from the files"),
+            ("identify-local <study_root> --contract <c> [--verdict <identifiability_verdict.json>] [--delta <d>] [--fidelity <f>] [--around <json>] [--accept-guardrail <link>]",
+             "step 3 of the identifiability ladder: the curvature near the optimum, a flat direction if any, and each "
+             "parameter's range; writes optimizer/local_identifiability.json, which campaign-result states"),
+            ("campaign-result <study_root> --contract <c> [--accept-guardrail <link>] [--uncertainty-gap <why>]",
+             "write the manifest's campaign_result (best = incumbent at target, or the validation choice with contract "
+             "`validation`; stop_reason, generations) from the files"),
+            ("role-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
+             "score the nominal parameters and each confirmed point once on the validation and guardrail cases (phase "
+             "validation, fidelity <target>@<role>); drive runs it after each confirmation"),
             ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
              "--contract <c> --evaluator <e> [--python <py>] [--env-line <line>]... [drive options]",
              "write the one-task batch script that runs `drive`; its deadline is the wall time minus 10 minutes"),
@@ -180,9 +192,11 @@ LIBS = [
   values is refused: a re-screen is `screen --id-prefix s2`, `run-points`, then `identify --id-prefix s2`.
 - **A batch you cancelled:** `scancel <job>`, then `abandon-batch <study_root> --reason "..."`; the next call re-runs
   its points. One batch at a time: drive, confirm and run-points all refuse to start over a batch in flight.
-- **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity, and
-  `confirm --phase final_check --fidelity <finer mesh>` once whenever a mesh finer than production exists (both with
-  `--deadline-min 4`, repeated until `done`); then `campaign-result` writes the manifest's `campaign_result`.
+- **After a stop, in order:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper
+  fidelity; `role-check` when the contract names role cases (`validation`); `identify-local`; `campaign-result`,
+  which writes the manifest's `campaign_result`; `confirm --phase final_check --fidelity <finer mesh>` once
+  whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
+  the mesh effect). The batch commands take `--deadline-min 4`, repeated until `done`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
   `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
@@ -336,7 +350,7 @@ def _clean(t):
 
 def _doc1(f):
     d = (f.__doc__ or "").strip()
-    return _clean(d.split("\n\n")[0])[:200] if d else "(no docstring)"
+    return _clean(d.split("\n\n")[0])[:200].rstrip() if d else "(no docstring)"
 
 
 def lib_card(cfg):

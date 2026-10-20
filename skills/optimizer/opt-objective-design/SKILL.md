@@ -79,9 +79,12 @@ worth the effort — **the value of the objective means something**:
   residual *pattern* answers it: structured residuals mean model error, scattered ones mean noise.
 - `χ²/dof ≪ 1` — over-stated uncertainties, or you are fitting noise.
 
-This also performs §3's normalization automatically and defensibly, which is why it is the right default
-whenever uncertainties exist. When they do not: say so, use a stated proxy scale, and **never silently use
-1** — an implicit `σ=1` on a quantity measured in inconvenient units is exactly the domination failure of §3.
+This also performs §3's normalization automatically and defensibly, which is why it is the right default whenever
+uncertainties exist. When they do not: say so, use a stated proxy scale, and **never silently use 1** — an implicit
+`σ=1` on a quantity measured in inconvenient units is exactly the domination failure of §3. In a campaign objective
+(`campaign_lib` aggregate) this is `normalization: "uncertainty"` with the quantity's `uncertainty` (σ, with its
+source); the objective's floor, the value a model inside the reference's own error scores, is recorded with the
+result (`campaign_result.uncertainty.reference_floor`), and an improvement below it is not resolved.
 
 **Correlated errors.** Neighbouring points of a measured profile or a time series are not independent.
 Treating N correlated points as N independent observations inflates the effective sample size and makes

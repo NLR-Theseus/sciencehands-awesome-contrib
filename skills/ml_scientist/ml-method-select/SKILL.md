@@ -14,7 +14,7 @@ version: 1.2.0
 ---
 # ml-method-select — the smallest form that can express the science, constrained by construction
 
-> **If the task SPECIFIED the model form, this ladder does not apply to that choice.** Build what was
+> **If the model form is SPECIFIED (task, comment, plan: `ml-spec-ledger` §3), the ladder does not apply to it.** Build what was
 > specified (`ml-spec-ledger` §3). The ladder then still earns its keep as a source of *reference* rows — the
 > trivial baseline and one simpler model, clearly labelled as extras — so the specified choice can be judged
 > against something. Climbing the ladder is for deciding what is unspecified, never for overruling a decision

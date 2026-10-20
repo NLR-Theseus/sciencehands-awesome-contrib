@@ -35,7 +35,7 @@ read. They never mention a science by name; they read contract slots.
 | `deliverable_gate` | what the DELIVERABLE is judged on — see §2 | **the TASK** |
 | `validation.aposteriori` | `not_applicable` \| `required` — see §2 | **the TASK** |
 | `reference` | the yardstick the deliverable is compared against, cited | literature / provided data |
-| `evaluation_protocol` | an OFFICIAL scorer? a prescribed submission? a fixed condition set? | task |
+| `evaluation_protocol` | a fixed condition set? who scores (`self` / `official` / `hidden`), the official metric, the format, published scores, what the test generalizes over, the submission budget, timing: field by field in skill `benchmark-evaluation` | task, then the benchmark's documentation |
 | `resources` | datasets / repos / objective code the task points at, as LOCAL paths | task |
 
 Write it to `opt_manifest.json.domain`. Record `decision_variables` in the machine-checkable shape

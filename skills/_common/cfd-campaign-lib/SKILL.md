@@ -170,8 +170,8 @@ cl.db_range(rows, "coarse")                  # {min, min_eval_id, max, n} for th
 `db_append` validates the §4 row (every key present and typed), is append-only, refuses a duplicate `eval_id`,
 refuses a `status: "failed"` row that carries an objective (a failed case is `objective: null, feasible: false` —
 never a made-up value) and refuses `feasible: true` with no objective. The optimizer's internal best is NOT the
-campaign's best: `campaign_result.best` must equal `incumbent(db, target_fidelity)` or `gate.sh campaigncheck
-CAMPDBMIN` fails.
+campaign's best: `campaign_result.best` must equal `incumbent(db, target_fidelity)` (with a contract `validation` block: the point
+the role cases chose, `validation_selection`) or `gate.sh campaigncheck CAMPDBMIN` fails.
 
 **§6 stop rules and bounds**
 ```python
