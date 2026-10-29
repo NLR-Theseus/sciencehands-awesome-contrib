@@ -138,7 +138,10 @@ sciencehands-awesome-contrib/
 ├── mcp/                                  # standalone MCP server implementations
 │   ├── hpc/
 │   │   ├── mcp_server.py
-│   │   └── ... 
+│   │   └── ...
+│   └── iri/                             # IRI facility APIs: resources, jobs, files, accounts
+│       ├── mcp_server.py
+│       └── README.md
 ├── docs/
 ├── scripts/
 │   ├── unpack.sh                          # flatten skills or install a ScienceHands team
@@ -153,6 +156,10 @@ sciencehands-awesome-contrib/
 ```
 
 Each leaf skill directory contains a `SKILL.md` entry point and the supporting files needed for that workflow.
+
+The [IRI MCP server](mcp/iri/README.md) provides an HPC-style workflow over
+facility REST APIs, with resource discovery, file transfers, job management,
+projects, and allocations. It is opt-in; existing team MCP configurations are unchanged.
 
 ---
 
