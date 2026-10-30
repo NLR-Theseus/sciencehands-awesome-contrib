@@ -37,6 +37,7 @@ import os
 import re
 import shlex
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Dict, Optional, Tuple
 
 from fastmcp import FastMCP
@@ -49,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 mcp = FastMCP("hpc", mask_error_details=False)
 parent_dir = Path(__file__).resolve().parent
+_ca_bundle_dir: TemporaryDirectory | None = None
 
 
 def _env_int(name: str, default: int) -> int:
@@ -123,6 +125,7 @@ def _setup_corporate_ssl() -> None:
     PATH, SHELL, TERM, USER are inherited) — CORPORATE_SSL_PATH is not visible
     at module-import time even if the parent shell had it exported.
     """
+    global _ca_bundle_dir
     corporate_ssl_path = os.getenv("CORPORATE_SSL_PATH")
     if not corporate_ssl_path:
         return
@@ -132,11 +135,13 @@ def _setup_corporate_ssl() -> None:
         return
 
     default_ca_bundle = Path(certifi.where()).resolve()
-    merged_ca_bundle = parent_dir / ".merged-ca-bundle.pem"
 
     # Keep public roots and append the corporate root/intermediate certs.
     default_pem = default_ca_bundle.read_text(encoding="utf-8")
     corporate_pem = corporate_ssl_file.read_text(encoding="utf-8")
+    # Keep the bundle alive for this process without writing into installed code.
+    _ca_bundle_dir = TemporaryDirectory(prefix="hpc-ca-")
+    merged_ca_bundle = Path(_ca_bundle_dir.name) / "ca-bundle.pem"
     merged_ca_bundle.write_text(
         f"{default_pem.rstrip()}\n\n{corporate_pem.strip()}\n",
         encoding="utf-8",
