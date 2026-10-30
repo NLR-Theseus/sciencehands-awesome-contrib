@@ -1,9 +1,9 @@
 role: cosolver
 
 shared: &shared
-  # Optional LiteLLM aliases. Identity classes may override either field.
-  #model: litellm_proxy/gpt-5-mini
-  #condenser_model: litellm_proxy/gpt-5-mini
+  model: litellm_proxy/gpt-5.4
+  condenser_model: litellm_proxy/gpt-5-mini
+  condenser_prompt: cosolver_summarizing_prompt.aa.j2
   system_prompt:
     filename: system_prompt.aa.j2
     kwargs:
@@ -11,12 +11,10 @@ shared: &shared
       github_research_filename: github_research.aa.j2
       version_control_filename: version_control.aa.j2
       communication_filename: communication.aa.j2
-  skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal
   - name: file_editor
   - name: delegate
-  #- name: task_tracker
 
 ### MCP servers
 

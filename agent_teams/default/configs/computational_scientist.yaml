@@ -1,22 +1,22 @@
 # Identity Class — a recruitable capability template for a persistent AI team member.
 # Surfaced by list_available_roles (matched by the presence of the `identity_class` key,
 # not by filename) and built by ScienceHandsAgent.
-identity_class: hpc_agent
+identity_class: computational_scientist_agent
 description: >
   Expert in managing high-performance computing (HPC) environments and orchestrating computational science simulations and machine learning tasks requiring CPU/GPU compute nodes.
 consult_on: Machine learning tasks requiring GPU compute nodes on HPC, HPC simulation, SLURM
 known_limitations: 
 
-prompt: identity_classes/hpc_agent.aa.j2
+prompt: identity_classes/computational_scientist_agent.aa.j2
 
 # No dedicated skill pack yet (common/hpc-skills has platform reference material but
 # isn't wired as an installable skill_pack) — inherits the base cosolver skills.
-#skills_dir: []
+skills_dir: [skills/hpc-run, skills/pytorch-lightning]
 
 openhands_tools:
 - name: terminal
 - name: file_editor
-- name: task_tracker
+- name: delegate
 
 hpc_docker: &hpc_docker
   command: bash
@@ -25,7 +25,7 @@ hpc_docker: &hpc_docker
     - >-
       set -a && source /run/secrets/secrets.env && set +a
       && cd /workspace && /agent-server/.venv/bin/python -u {package_root}/thes_mcp/third_party/hpc/mcp_server.py
-  timeout: 60
+  timeout: 300
 
 hpc_no_docker: &hpc_no_docker
   command: bash
@@ -35,7 +35,7 @@ hpc_no_docker: &hpc_no_docker
       export PROJECT_ROOT="{project_root}"
       && cd "{project_root}"
       && .venv/bin/python -u {package_root}/thes_mcp/third_party/hpc/mcp_server.py
-  timeout: 60
+  timeout: 300
 
 # merged onto the cosolver default profile
 mcpServers:

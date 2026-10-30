@@ -33,7 +33,8 @@ prompt: identity_classes/data_analysis_agent.aa.j2
 openhands_tools:
   - name: terminal
   - name: file_editor
-skills_dir: skills/exploratory-data-analysis   # or [] for no skills
+
+skills_dir: [skills/exploratory-data-analysis, skills/statistical-analysis, skills/statistical-power]   # or [] for no skills
 # mcpServers:
 #   data_tools: { command: ..., args: [...], tools: {...} }
 # model                 - working-agent LiteLLM alias

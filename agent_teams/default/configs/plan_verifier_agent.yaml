@@ -33,6 +33,7 @@ prompt: identity_classes/plan_verifier_agent.aa.j2
 openhands_tools:
   - name: terminal
   - name: file_editor
+
 skills_dir: skills/plan_verifier   # or [] for no skills
 # mcpServers:
 #   lit_search: { command: ..., args: [...], tools: {...} }
