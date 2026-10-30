@@ -140,6 +140,81 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             text=True,
         )
 
+    def test_default_variations_install_list_valued_skills(self) -> None:
+        import yaml
+
+        for variation in ("SH_DEFAULT_TEAM_0", "SH_DEFAULT_TEAM_1"):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                completed = self._run(
+                    "--team", "default", "--variation", variation,
+                    "--sciencehands-root", str(target),
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                config_dir = target / "agents/config/cosolver"
+                config = yaml.safe_load((config_dir / "data_analysis_agent.yaml").read_text())
+                self.assertEqual(config["skills_dir"], [
+                    "skills/exploratory-data-analysis",
+                    "skills/statistical-analysis",
+                    "skills/statistical-power",
+                ])
+                for path in config["skills_dir"] + ["skills/plan_verifier"]:
+                    self.assertTrue((target / path / "SKILL.md").is_file())
+                self.assertEqual(
+                    (config_dir / "default.yaml").read_text(),
+                    "role: cosolver\noriginal: true\n",
+                )
+                self.assertEqual(
+                    (config_dir / "plan_verifier_agent.yaml").exists(),
+                    variation == "SH_DEFAULT_TEAM_0",
+                )
+
+    def test_identity_skills_dir_yaml_forms_are_validated(self) -> None:
+        module = _load_unpack_module()
+        cases = [
+            ("skills_dir: skills/probe\n", None),
+            ("skills_dir: [skills/probe] # inline list\n", None),
+            ("skills_dir:\n  - skills/probe\n", None),
+            ("skills_dir: []\n", None),
+            ("# skills_dir: skills/missing\n", None),
+            ("skills_dir: [skills/probe, skills/missing]\n", "does not resolve: skills/missing"),
+            ("skills_dir:\n  - skills/probe\n  - skills/missing\n", "does not resolve: skills/missing"),
+            ("skills_dir: [../outside]\n", "safe relative path"),
+            ("skills_dir: [/outside]\n", "safe relative path"),
+            ("skills_dir: [skills/probe, 123]\n", "non-empty string"),
+            ("skills_dir: ['']\n", "non-empty string"),
+            ("skills_dir: null\n", "must be a string or list"),
+            ("skills_dir: false\n", "must be a string or list"),
+            ("skills_dir: {path: skills/probe}\n", "must be a string or list"),
+            ("skills_dir: [\n", "invalid identity config"),
+        ]
+        for skills_text, error in cases:
+            with self.subTest(skills_text=skills_text), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                team = root / "team"
+                team.mkdir()
+                (team / "role.yaml").write_text("role: cosolver\n")
+                (team / "probe.yaml").write_text("identity_class: probe\n" + skills_text)
+                (team / "probe.j2").write_text("Probe prompt\n")
+                skill = root / "skills/probe"
+                skill.mkdir(parents=True)
+                (skill / "SKILL.md").write_text("# Probe\n")
+                manifest = {
+                    "team": "probe", "role": "cosolver", "role_config": "role.yaml",
+                    "identity_classes": {"probe": {"config": "probe.yaml", "prompt": "probe.j2"}},
+                    "skills": [{"source": "probe", "target": "probe"}],
+                }
+                with mock.patch.object(module, "SKILLS_ROOT", root / "skills"):
+                    if error:
+                        with self.assertRaisesRegex(module.UnpackError, error):
+                            module._prepare_stage(
+                                team, manifest, "probe", {"identities": ["probe"]}, root / "stage",
+                            )
+                    else:
+                        module._prepare_stage(
+                            team, manifest, "probe", {"identities": ["probe"]}, root / "stage",
+                        )
+
     def test_cfd_variation_is_materialized_alongside_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             target = self._target(Path(tmp_dir))
