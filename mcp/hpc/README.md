@@ -109,6 +109,9 @@ with Python’s default trust store (`certifi`) and sets
 `REQUESTS_CA_BUNDLE`/`SSL_CERT_FILE` for the process before creating the SFAPI
 client. This is the fix for the common "corporate-ca.pem" case when the
 standard CA bundle does not trust your organization’s certificates.
+The merged bundle lives in a private temporary directory for the server process
+and is cleaned up on normal exit. The server source directory can be read-only;
+no certificate files are written there.
 
 If the file is missing or the bundle is incomplete, the server logs a warning
 and continues with the default CA set; in that case, fix the file path or export
