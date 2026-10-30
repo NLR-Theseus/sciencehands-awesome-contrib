@@ -73,6 +73,29 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
                 self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
 
+    def test_cfd_variations_install_shared_hpc_skill_in_specialist_packs(self) -> None:
+        source = REPO_ROOT / "skills" / "_common" / "hpc-run"
+        source_files = {
+            path.relative_to(source): path.read_bytes()
+            for path in source.rglob("*") if path.is_file()
+        }
+        self.assertIn(Path("SKILL.md"), source_files)
+        for variation in ("SH_CFD_TEAM_0", "SH_CFD_TEAM_0_BA", "SH_CFD_TEAM_1"):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                completed = self._run(
+                    "--team", "cfd", "--variation", variation,
+                    "--sciencehands-root", str(target), "--mode", "copy",
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                for pack in ("ml_scientist", "optimizer"):
+                    installed = target / "skills" / pack / "hpc-run"
+                    installed_files = {
+                        path.relative_to(installed): path.read_bytes()
+                        for path in installed.rglob("*") if path.is_file()
+                    }
+                    self.assertEqual(installed_files, source_files, pack)
+
     def test_subagent_prompts_name_tools_for_their_server_count(self) -> None:
         # With one MCP server a sub-agent's tools keep their bare names; with two or more, fastmcp prefixes each with its
         # server's name (hpc_slurm_command, odr_conduct_deep_research). A prompt that teaches the wrong form sends every
