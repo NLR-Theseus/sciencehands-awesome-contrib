@@ -10,11 +10,11 @@ known_limitations: the reviewer itself possesses knowledge gaps; these should be
 # --- capability overlay ---
 prompt: identity_classes/reviewer_agent.aa.j2
 
-# A Reviewer Agent is a leaf specialist: it reads, synthesizes, and writes a report.
-# It must NOT sub-delegate, so drop the base `delegate` tool (spawning sub-agents is both
-# inappropriate for this task and a hang risk while their MCP servers start). It keeps
-# `terminal` (git/ls) and `file_editor` (write the report).
+omit_prompt_includes:
+  - coding_filename
+
 openhands_tools:
   - name: terminal
   - name: file_editor
-#skills_dir: skills/reviewer   # or [] for no skills
+
+skills_dir: [skills/scholar-evaluation]   # or [] for no skills
