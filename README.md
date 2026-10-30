@@ -90,6 +90,10 @@ variation can be supplied without `--team`; the installer searches all teams.
 The default team variation is `SH_DEFAULT_TEAM_0`. The installer uses the first
 declared variation when `--team` is supplied without `--variation`.
 
+Identity configs accept `skills_dir` as a single relative path or a YAML list
+(inline or block style). Every listed path must be installed by the team.
+Use `skills_dir: []` for no skills, or omit the field to inherit the base config.
+
 To restore the original role config and remove the managed overlay:
 
 ```bash

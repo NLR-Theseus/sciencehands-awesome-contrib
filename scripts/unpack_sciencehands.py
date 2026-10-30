@@ -564,7 +564,18 @@ def _prepare_stage(
     for name in identities:
         installed_config = stage / config_target_dir / f"{name}.yaml"
         identity_text = installed_config.read_text(encoding="utf-8")
-        for value in _yaml_scalar_values(identity_text, "skills_dir"):
+        try:
+            identity_config = yaml.safe_load(identity_text)
+        except yaml.YAMLError as error:
+            raise UnpackError(f"invalid identity config '{name}': {error}") from error
+        if not isinstance(identity_config, dict):
+            raise UnpackError(f"identity config '{name}' must be a mapping")
+        skills_dirs = identity_config.get("skills_dir", [])
+        if isinstance(skills_dirs, str):
+            skills_dirs = [skills_dirs]
+        if not isinstance(skills_dirs, list):
+            raise UnpackError(f"identity '{name}' skills_dir must be a string or list of strings")
+        for value in skills_dirs:
             skills_path = _relative_path(value, f"identity '{name}' skills_dir")
             if not (stage / skills_path).is_dir():
                 raise UnpackError(f"identity '{name}' skills_dir does not resolve: {skills_path}")

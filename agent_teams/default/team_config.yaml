@@ -47,6 +47,8 @@ skills:
     target: statistical-power
   - source: literature-search
     target: literature-search
+  - source: plan_verifier/plan-verify
+    target: plan_verifier
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/
 # tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
