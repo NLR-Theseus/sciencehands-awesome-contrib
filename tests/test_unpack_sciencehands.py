@@ -42,7 +42,37 @@ class ScienceHandsUnpackTests(unittest.TestCase):
 
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn("cfd-case-setup", completed.stdout)
+        names = [line.split()[0] for line in completed.stdout.splitlines() if line.startswith("  ")]
+        self.assertEqual(names.count("launch-hpc-job"), 1)
+        self.assertEqual(names.count("hpc-run"), 1)
         self.assertNotIn("./unpack.sh", (REPO_ROOT / "README.md").read_text())
+
+    def test_flattened_hpc_skills_are_distinct(self) -> None:
+        for mode in ("copy", "symlink"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                target = Path(tmp) / "skills"
+                completed = subprocess.run(
+                    ["./scripts/unpack.sh", "--target", str(target), "--mode", mode],
+                    cwd=REPO_ROOT, check=False, capture_output=True, text=True,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                for name, source in (
+                    ("launch-hpc-job", REPO_ROOT / "skills" / "launch-hpc-job"),
+                    ("hpc-run", REPO_ROOT / "skills" / "_common" / "hpc-run"),
+                ):
+                    installed = target / name
+                    self.assertEqual(installed.is_symlink(), mode == "symlink")
+                    source_files = {
+                        path.relative_to(source): path.read_bytes()
+                        for path in source.rglob("*") if path.is_file()
+                    }
+                    installed_files = {
+                        path.relative_to(installed): path.read_bytes()
+                        for path in installed.rglob("*") if path.is_file()
+                    }
+                    self.assertEqual(installed_files, source_files)
+                    self.assertIn(f"name: {name}\n", (installed / "SKILL.md").read_text())
+                    self.assertIn(f'"/{name}"', (installed / "SKILL.md").read_text())
 
     def test_installed_config_names_the_installed_identity_prompt(self) -> None:
         # The engine loads the prompt the installed config names; only the prompt the variation chose is copied.
@@ -191,6 +221,23 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                     (config_dir / "plan_verifier_agent.yaml").exists(),
                     variation == "SH_DEFAULT_TEAM_0",
                 )
+                computational = yaml.safe_load(
+                    (config_dir / "computational_scientist_agent.yaml").read_text()
+                )
+                self.assertEqual(computational["skills_dir"], [
+                    "skills/launch-hpc-job", "skills/pytorch-lightning",
+                ])
+                source = REPO_ROOT / "skills" / "launch-hpc-job"
+                installed = target / "skills" / "launch-hpc-job"
+                self.assertEqual(
+                    {path.relative_to(installed): path.read_bytes()
+                     for path in installed.rglob("*") if path.is_file()},
+                    {path.relative_to(source): path.read_bytes()
+                     for path in source.rglob("*") if path.is_file()},
+                )
+                prompt = target / "agents/prompts/cosolver" / computational["prompt"]
+                self.assertIn("`launch-hpc-job`", prompt.read_text())
+                self.assertFalse((target / "skills" / "hpc-run").exists())
 
     def test_identity_skills_dir_yaml_forms_are_validated(self) -> None:
         module = _load_unpack_module()

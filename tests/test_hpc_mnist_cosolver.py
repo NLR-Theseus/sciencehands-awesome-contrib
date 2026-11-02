@@ -1,4 +1,4 @@
-"""Opt-in live hpc-run test plus offline checks. See the repository README."""
+"""Opt-in live launch-hpc-job test plus offline checks. See the repository README."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ SYSTEM_PROMPT = """You are a ScienceHands cosolver in a standalone HPC integrati
 {% include identity_class_prompt_filename %}
 The human has authorized this test. There is no GitHub issue or team intake
 workflow in this harness. All tools and skills from your identity remain available.
-Use the installed hpc-run skill and HPC MCP
+Use the installed launch-hpc-job skill and HPC MCP
 tools to execute the user's task. Never read credentials or print the environment.
 Only use the local workspace and the unique remote run directory for this test.
 Do not modify the supplied training payload or fabricate results.
@@ -132,7 +132,7 @@ def docker_llm_url(url: str | None) -> str | None:
 
 
 def task_prompt(workspace: Path) -> str:
-    return f"""Use hpc-run to run the supplied mnist_gpu.py on Perlmutter.
+    return f"""Use launch-hpc-job to run the supplied mnist_gpu.py on Perlmutter.
 Read the skill and its references before submitting. Resolve hpc_user_info first.
 The MCP profile uses the GPU constraint and debug QoS; use its account verbatim.
 Use a unique $SCRATCH/sciencehands-mnist/{workspace.name} directory.
@@ -304,7 +304,7 @@ class HPCMNISTLiveTest(unittest.TestCase):
         # Unlike build_mcp_config(), this is the path create() uses to merge identities.
         mcp_config = builder._build_mcp()
         self.assertEqual(set(mcp_config["mcpServers"]), {"hpc"})
-        self.assertIn("hpc-run", {skill.name for skill in builder._build_agent_context().skills})
+        self.assertIn("launch-hpc-job", {skill.name for skill in builder._build_agent_context().skills})
         (workspace / "mcp.json").write_text(json.dumps(mcp_config), encoding="utf-8")
         events: list[dict] = []
         job_ids: set[str] = set()
@@ -517,7 +517,7 @@ class HPCMNISTOfflineTests(unittest.TestCase):
             self.assertEqual(builder.execution_environment, "default")
             self.assertEqual(
                 {skill.name for skill in builder._build_agent_context().skills},
-                {"hpc-run", "pytorch-lightning"},
+                {"launch-hpc-job", "pytorch-lightning"},
             )
             self.assertEqual(
                 [tool.name for tool in builder._build_tools()],
@@ -533,7 +533,7 @@ class HPCMNISTOfflineTests(unittest.TestCase):
                 prompt.lstrip("/")
             ).render(**kwargs)
             self.assertIn("Computational Scientist Agent", rendered)
-            self.assertIn("hpc-run", rendered)
+            self.assertIn("launch-hpc-job", rendered)
             config = builder._build_mcp()
             self.assertEqual(set(config["mcpServers"]), {"hpc"})
             command = config["mcpServers"]["hpc"]["args"][-1]
@@ -551,7 +551,7 @@ class HPCMNISTOfflineTests(unittest.TestCase):
             ))
             self.assertEqual(agent.mcp_config, config)
             self.assertEqual(
-                {skill.name for skill in agent.agent_context.skills}, {"hpc-run", "pytorch-lightning"}
+                {skill.name for skill in agent.agent_context.skills}, {"launch-hpc-job", "pytorch-lightning"}
             )
 
     def test_docker_mounts_preserve_secrets_and_map_host_paths(self) -> None:
