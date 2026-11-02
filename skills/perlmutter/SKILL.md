@@ -1,5 +1,6 @@
 ---
 name: perlmutter
+triggers: ["/perlmutter", "Perlmutter", "iris.nersc.gov", "NERSC allocation", "NERSC QOS"]
 description: >
   NERSC Perlmutter supercomputer (Lawrence Berkeley National Lab). Use when
   submitting Slurm jobs on Perlmutter, choosing CPU vs GPU node types (-C cpu
