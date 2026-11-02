@@ -35,8 +35,8 @@ skills:
     target: exploratory-data-analysis
   - source: experimental-design
     target: experimental-design
-  - source: hpc-run
-    target: hpc-run
+  - source: launch-hpc-job
+    target: launch-hpc-job
   - source: pytorch-lightning
     target: pytorch-lightning
   - source: scholar-evaluation

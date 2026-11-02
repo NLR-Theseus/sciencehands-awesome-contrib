@@ -11,7 +11,7 @@ prompt: identity_classes/computational_scientist_agent.aa.j2
 
 # No dedicated skill pack yet (common/hpc-skills has platform reference material but
 # isn't wired as an installable skill_pack) — inherits the base cosolver skills.
-skills_dir: [skills/hpc-run, skills/pytorch-lightning]
+skills_dir: [skills/launch-hpc-job, skills/pytorch-lightning]
 
 openhands_tools:
 - name: terminal

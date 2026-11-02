@@ -1,5 +1,6 @@
 ---
 name: machine-learning
+triggers: ["/machine-learning", "machine learning", "scientific ML", "model consultation", "design a training protocol"]
 description: "Apply the Machine Learning Agent role to scientific ML tasks: decide whether the deliverable is a model or a value, select ownership or consultation, design representations and training protocols, specify model contracts, and validate model results. Use for model design, training, evaluation, scientific ML, CFD+ML, or model consultation."
 ---
 

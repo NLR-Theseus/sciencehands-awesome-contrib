@@ -1,9 +1,9 @@
 ---
-name: hpc-run
+name: launch-hpc-job
 description: >
   Instructions to help write, submit, monitor, and retrieve an HPC NERSC batch job via the hpc MCP tools for ANY compute: a CPU / GPU training / optimization job, or an OpenFOAM parallel run.
 compatibility: Requires an NERSC allocation, SFAPI key, and the sciencehands-awesome-contrib/mcp/hpc MCP stdio server accessible in-process to the agent.
-triggers: ["/hpc-run", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results", "run on Perlmutter"]
+triggers: ["/launch-hpc-job", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results", "run on Perlmutter"]
 version: 1.1.0
 ---
 

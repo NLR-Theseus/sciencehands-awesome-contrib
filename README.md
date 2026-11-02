@@ -21,6 +21,8 @@ The skill catalog lives in `skills/` and is organized by domain and role. The cu
 - `optimizer/` — optimization and robustness assessment skills
 - `plan_verifier/` — plan validation and verification support
 - `exploratory-data-analysis/` — scientific data analysis helper material
+- `launch-hpc-job/` — NERSC batch-job submission, monitoring, and retrieval for the default team;
+  distinct from the CFD team's shared `_common/hpc-run/` skill
 - `_common/` — shared support skills (environment, HPC, and the campaign library and revise-from-feedback skill that
   the ML and optimizer packs also use); `_common/cfd/` groups the shared skills used only through the CFD team
   (study record, tuning, ML and post-processing libraries, casebook, examples). The sub-folder only groups files:
@@ -158,6 +160,11 @@ sciencehands-awesome-contrib/
 
 Each leaf skill directory contains a `SKILL.md` entry point and the supporting files needed for that workflow.
 
+Top-level skills declare a `/<skill-name>` trigger and task-specific phrases for
+automatic instruction injection by the ScienceHands/OpenHands SDK. Their metadata
+is also listed for on-demand discovery. The installer tests verify these triggers
+with the SDK, including case-insensitive matching and unique trigger phrases.
+
 ---
 
 ## Team installation notes
@@ -176,7 +183,7 @@ This is the behavior that the repo currently enforces in `scripts/unpack_science
 
 [`tests/test_hpc_mnist_cosolver.py`](tests/test_hpc_mnist_cosolver.py) exercises a
 ScienceHands **cosolver** with the contributed `computational_scientist_agent`
-identity, the current `hpc-run` skill, and this checkout's HPC MCP server. It runs
+identity, the current `launch-hpc-job` skill, and this checkout's HPC MCP server. It runs
 in a **DockerWorkspace**, in a fresh bind-mounted workspace, with a standalone
 test prompt instead of GitHub issue intake. The identity overlay is copied
 byte-for-byte: all declared skills (including `pytorch-lightning`), tools
