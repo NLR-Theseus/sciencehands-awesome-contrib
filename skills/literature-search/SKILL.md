@@ -1,5 +1,6 @@
 ---
 name: literature-search
+triggers: ["/literature-search", "literature search", "find research papers", "search scientific literature", "explore citation networks"]
 description: Search scientific literature across arXiv, PubMed, Semantic Scholar, and Google Scholar. Use when finding papers, reviewing research topics, building bibliographies, or exploring citation networks.
 ---
 

@@ -31,6 +31,46 @@ def _load_unpack_module():
 
 
 class ScienceHandsUnpackTests(unittest.TestCase):
+    def test_top_level_skills_have_working_triggers(self) -> None:
+        import yaml
+        from openhands.sdk.context.skills import Skill
+
+        examples = {
+            "experimental-design": "Plan a factorial design for this experiment.",
+            "exploratory-data-analysis": "Perform exploratory data analysis on this CSV.",
+            "launch-hpc-job": "Use sbatch to submit the job.",
+            "literature-search": "Find research papers on this topic.",
+            "machine-learning": "Design a machine learning model for these measurements.",
+            "peer-review": "Review this manuscript for reproducibility.",
+            "perlmutter": "Check the NERSC allocation.",
+            "pytorch-lightning": "Implement a LightningModule for this model.",
+            "scholar-evaluation": "Evaluate this research idea using the supplied evidence.",
+            "scientific-writing": "Write a scientific report from these results.",
+            "statistical-analysis": "Compare groups and report effect sizes.",
+            "statistical-power": "Calculate the minimum detectable effect.",
+        }
+        paths = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
+        self.assertEqual({path.parent.name for path in paths}, set(examples))
+        trigger_owners = {}
+        for path in paths:
+            with self.subTest(skill=path.parent.name):
+                metadata = yaml.safe_load(path.read_text().split("---", 2)[1])
+                self.assertIsInstance(metadata["triggers"], list)
+                self.assertTrue(metadata["triggers"])
+                skill = Skill.load(path)
+                self.assertEqual(skill.name, path.parent.name)
+                for trigger in metadata["triggers"]:
+                    self.assertIsInstance(trigger, str)
+                    self.assertTrue(trigger.strip())
+                    normalized = " ".join(trigger.lower().split())
+                    self.assertNotIn(normalized, trigger_owners, trigger_owners.get(normalized))
+                    trigger_owners[normalized] = skill.name
+                    self.assertTrue(skill.match_trigger(trigger))
+                self.assertTrue(skill.match_trigger(f"/{skill.name}"))
+                self.assertTrue(skill.match_trigger(examples[skill.name]))
+                self.assertTrue(skill.match_trigger(examples[skill.name].upper()))
+                self.assertFalse(skill.match_trigger("Hello, what can you help me with?"))
+
     def test_shell_entry_point_lists_repository_skills(self) -> None:
         completed = subprocess.run(
             ["./scripts/unpack.sh", "--list"],

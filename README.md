@@ -160,6 +160,11 @@ sciencehands-awesome-contrib/
 
 Each leaf skill directory contains a `SKILL.md` entry point and the supporting files needed for that workflow.
 
+Top-level skills declare a `/<skill-name>` trigger and task-specific phrases for
+automatic instruction injection by the ScienceHands/OpenHands SDK. Their metadata
+is also listed for on-demand discovery. The installer tests verify these triggers
+with the SDK, including case-insensitive matching and unique trigger phrases.
+
 ---
 
 ## Team installation notes

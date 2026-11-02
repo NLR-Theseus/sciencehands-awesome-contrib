@@ -1,5 +1,6 @@
 ---
 name: scientific-writing
+triggers: ["/scientific-writing", "scientific writing", "draft a manuscript", "revise this manuscript", "write a scientific report", "manuscript submission preparation"]
 description: Drafts, revises, and audits scientific manuscripts or reports with explicit evidence provenance, reporting-guideline coverage, authorship accountability, confidentiality controls, and local consistency checks. Use for manuscript sections, references, declarations, tables, figures, or submission preparation when scientific accuracy and traceability matter.
 license: MIT
 compatibility: Requires Python 3.11+ only for optional dependency-free local CLIs; core guidance is platform-neutral. Bundled tools are offline and require no API keys.
