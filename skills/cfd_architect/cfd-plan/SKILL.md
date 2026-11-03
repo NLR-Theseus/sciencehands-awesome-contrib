@@ -78,7 +78,14 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    `plan.known_risks`.
 10. **Sizing + deliverable spec.** cells/ranks(~10k/rank)/wall-time/queue; the exact plots/format/comparison/
     conclusion. → `plan.sizing`, `plan.deliverable_spec`.
-11. **Assemble steps + acceptance criteria, then EMIT + SELF-GATE (do not skip).** Write the plan into
+11. **Assemble steps + acceptance criteria, then EMIT + SELF-GATE (do not skip).** Size each step so the
+    lead can hand it to workers as tasks of about 20–60 minutes (with its expected outputs and success criteria):
+    split a larger one,
+    and end a step that launches cluster runs at its submission, unless the runs end inside a task's time box
+    (about an hour; the long waiting is the cluster's, not an agent's).
+    Steps and approval points the task text gives are kept, in order; split any that is too big into smaller
+    steps inside it. A task step that says to check something before going on is the lead's own check, not an
+    approval point, unless the task asks to show or ask the person. Write the plan into
     `run_manifest.json` (skill `cfd-run-manifest`) using the **EXACT schema keys below** — put site facts at
     `plan.environment.{site,launcher,scratch,verified_by}`, model/wall at
     `plan.physics_and_modeling.{turbulence,wall_treatment}`, and the acceptance criteria in the top-level
@@ -89,7 +96,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
     Then run `bash $SCRATCH/gate.sh plancheck <manifest.json>` and **iterate until it is ALL-PASS.** You may
     NOT return `plan_ready` while any `plancheck` row FAILs — fix the exact FAILing block and re-run. Return
     `plan_ready` + the manifest path ONLY when plancheck is all-PASS; return `NEEDS_INFO` (and do NOT hand off)
-    if `must_ask` is non-empty.
+    if `must_ask` is non-empty. A step budget or return-by time reached first → return `plan_partial` (what is
+    done, what remains); the lead delegates the rest.
 
 ## The plan.json schema (a `plan` block + an `acceptance` block in run_manifest.json)
 ```

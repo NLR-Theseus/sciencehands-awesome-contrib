@@ -331,12 +331,18 @@ if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
         fails.append("EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (skill benchmark-evaluation)")
     elif _ea.get("status") == "reproduced" and _ea.get("run_log"):
         _rl = str(_ea.get("run_log"))
-        _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get("tol"), _ea.get("abs_tol")
-        _nm = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
-        _bd = max(_tl * abs(_ex) if _ex else _tl, _at if _nm(_at) else 0.0) if (_nm(_ex) and _nm(_tl)) else None
+        _tk = "tol" if _ea.get("tol") is not None else "tol_frac"   # anchor-check's phases/anchor_result.json says tol_frac
+        _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get(_tk), _ea.get("abs_tol")
+        _nm = lambda x: (isinstance(x, float) and x == x and abs(x) != float("inf")) or (isinstance(x, int) and not isinstance(x, bool) and abs(x) < 1e300)  # noqa: E731
+        _miss = ([k for k, v in (("expected", _ex), ("got", _go)) if not _nm(v)]
+                 + [k for k in ("tol", "tol_frac", "abs_tol") if _ea.get(k) is not None and not (_nm(_ea.get(k)) and _ea.get(k) >= 0)]
+                 + (["tol (or abs_tol)"] if _tl is None and _at is None else []))
+        _bd = None if _miss else max((_tl * abs(_ex) if _ex else _tl) if _nm(_tl) else 0.0, _at if _nm(_at) else 0.0)
         if not os.path.isfile(_rl if os.path.isabs(_rl) else os.path.join(_base, _rl)):
-            fails.append(f"EVALANCHOR: the anchor's run_log {_rl} is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it")
-        elif _bd is not None and not (_nm(_go) and abs(_go - _ex) <= _bd):
+            fails.append(f"EVALANCHOR: the anchor's run_log {_rl} is not a file (a path relative to the manifest, or absolute) — a reproduced anchor points at the run that reproduced it")
+        elif _miss:
+            fails.append(f"EVALANCHOR: the anchor says reproduced, but {', '.join(_miss)} {'is' if len(_miss) == 1 else 'are'} not recorded as {'a number' if len(_miss) == 1 else 'numbers'} (finite; a tolerance >= 0) — record expected and got as numbers, with tol (relative; tol_frac is read when tol is absent) or abs_tol, so the claim can be checked (benchmark-evaluation §2)")
+        elif not abs(_go - _ex) <= _bd:
             fails.append(f"EVALANCHOR: the anchor says reproduced, but got {_go} vs expected {_ex} is beyond its own tolerance ({_bd}): it is a mismatch — find the cause first (benchmark-evaluation §2)")
     elif _ea.get("status") in ("unanchored", "mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://", "https://")):
         warns.append(f"EVALANCHOR: the scorer is {_ea.get('status')} ({str(_ea.get('reason'))[:120]}), accepted by the owner ({_ea.get('accepted')}): the report must say so")

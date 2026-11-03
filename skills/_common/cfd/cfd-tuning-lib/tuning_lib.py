@@ -2245,7 +2245,9 @@ def role_check(study_root, contract, evaluator, *, producer="cfd_worker", deadli
     `<role>_nominal` / `<role>_<sha10 of the parameters>`; then phases/validation_result.json. The evaluator stages a
     role's cases with stage(..., roles=(role,)) and names them in roles.json (cfd-evaluator-build step 4b). After a
     pending return, call it again: it resumes the same job. One deadline covers all its batches. Returns {status: done |
-    pending | deadline (no time left for the next batch), checked (the eval_ids that ran), job_id}."""
+    pending | deadline (no time left for the next batch) | incomplete (checks still due after its passes, listed in
+    `due`: call it again; the validation phase file is written only when nothing is due; `resume_only` harvests the
+    batch in flight and returns done, writing the phase file only when nothing is due), checked (the eval_ids that ran), job_id}."""
     cl = _cl_required("role_check")
     root = Path(study_root)
     c = validate_contract(contract)
@@ -2306,7 +2308,11 @@ def role_check(study_root, contract, evaluator, *, producer="cfd_worker", deadli
             checked += [r_.get("eval_id") for r_ in res.get("rows") or []]
         if resume_only:
             break
-    if checked:
+    left = validation_due(c, db_rows(db) if db.is_file() else [])
+    if left and not resume_only:           # rare (a stale batch plus failures in both roles): never report done early
+        return {"status": "incomplete", "checked": checked, "job_id": None, "due": [e for _r, e, _p in left],
+                "next": f"role-check again: {len(left)} check(s) still due"}
+    if checked and not left:
         cl.record_phase_from_db(root, "validation", producer=producer)
     return {"status": "done", "checked": checked, "job_id": None}
 
@@ -2588,10 +2594,14 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
                                   "tol_frac": a_doc.get("tol_frac"), "source": "phases/anchor_result.json"}
     block.pop("written_at", None)
     if man.get("campaign_result") != block:
-        man["campaign_result"] = block
-        tmp = mp.with_name(mp.name + ".tmp")
-        tmp.write_text(json.dumps(man, indent=2) + "\n")
-        os.replace(tmp, mp)
+        cl = _campaign_lib()
+        if cl is not None and hasattr(cl, "manifest_merge"):   # locked: a task in the same wave may be merging too
+            cl.manifest_merge(mp, {"campaign_result": block}, replace=("campaign_result",))
+        else:
+            man["campaign_result"] = block
+            tmp = mp.with_name(mp.name + ".tmp")
+            tmp.write_text(json.dumps(man, indent=2) + "\n")
+            os.replace(tmp, mp)
     return block
 
 
@@ -3580,6 +3590,23 @@ def _selftest():
         check(rr2["status"] == "done" and "guardrail_old" in rr2["checked"]
               and not validation_due(c_v, db_rows(ds_r2 / "results_db.jsonl")),
               "role-check harvests its role's stale batch first, under its own key, and reports the ids that actually ran")
+        ds_ri = td / "role_incomplete"
+        _sh2.copytree(ds_v, ds_ri)
+        (ds_ri / "phases" / "validation_result.json").unlink(missing_ok=True)
+        _vd_real, _extra = validation_due, {"n": 0}
+
+        def _vd_more(contract, rows):        # one more check falls due after every pass: the passes run out first
+            _extra["n"] += 1
+            return _vd_real(contract, rows) + [("validation", f"validation_extra_{_extra['n']:02d}", dict(nom_v))]
+        globals()["validation_due"] = _vd_more
+        try:
+            rri = role_check(ds_ri, c_v, _EvV(planted_quadratic), **hooks)
+        finally:
+            globals()["validation_due"] = _vd_real
+        check(rri["status"] == "incomplete" and rri["due"] and "role-check again" in rri["next"]
+              and any(e.startswith("validation_extra_") for e in rri["checked"])
+              and not (ds_ri / "phases" / "validation_result.json").exists(),
+              "role-check that still has checks due after its passes says incomplete, lists them, and never says done")
         ds_r3 = td / "role_halt"
         _sh2.copytree(ds_v, ds_r3)
         (ds_r3 / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in db_rows(ds_r3 / "results_db.jsonl")

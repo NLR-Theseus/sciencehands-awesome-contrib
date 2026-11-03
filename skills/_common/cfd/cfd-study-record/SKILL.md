@@ -71,11 +71,12 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 ```
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
 2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db)
-3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
-4. write phase/verdict/handoff files the transition produces
-5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
-6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
-   to 2 for it; otherwise end the turn
+3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
+4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
+5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
+   history with this turn's cost every turn); commit the repo copy (only the lead commits)
+6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
+   of the turn, go back to 2 for it; otherwise end the turn
 ```
 
 Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUESTED until the response file exists),
@@ -152,8 +153,8 @@ judge checks prose identifiability claims against.
   Write the file, then point at it.
 - Read before you act: STATE.json, then the verdict / phase / handoff files the current state depends on.
   A sub-agent reads the previous verdict file before claiming to be the "first" pass.
-- One phase per delegation (an optimizer stretch, one driver job, is one phase); the result file is written
-  BEFORE the sub-agent returns.
+- One task per delegation, a bounded piece of one phase (skill `work-breakdown`; an optimizer stretch, one driver
+  job, is one task); the task the brief names as closing the phase writes the result file BEFORE it returns.
 - Every evaluation of every phase is a DB row; private CSVs and per-generation manifests are not the record.
 - Consult transport: a helper identity needs ITS OWN tracking issue (the engine routes one cosolver per issue). The
   requester asks the coadvisor (with `message_coadvisor`, `cosolver_message_coadvisor` where tools carry the server

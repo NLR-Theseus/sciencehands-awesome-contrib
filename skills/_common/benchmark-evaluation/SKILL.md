@@ -46,16 +46,20 @@ a format or a budget.
 2. **A published baseline method**, reproduced and scored (in a simulation study: the baseline run, scored with the
    official metric). For a campaign whose objective is the official metric, the campaign's anchor check
    (`tuning_lib.py anchor-check`, phases/anchor_result.json) IS this anchor: record it once, with `level:
-   campaign_anchor` and that file as `run_log`.
+   campaign_anchor`, `status: reproduced`, that file as `run_log`, and `expected`, `got` and `tol_frac` copied
+   from its `rows[0]` (not its row `status`).
 3. **Nothing published:** the metric's known-answer tests (`ml-evaluate`: perfect, constant, permuted).
 
 With a `hidden` scorer you cannot run, anchor your local copy of the metric on the data you have (level 1 or 2 on
 the validation split, else level 3); spend a submission on the baseline only if the budget allows it and the task
 does not forbid it. Record `evaluation_anchor: {level, expected, got, rel_error, tol, source, run_log, status}` in
-your manifest, at its top level or beside the `evaluation_protocol` it anchors (the gates read either; `tol` is
-relative to `expected`, like `rel_error`, and absolute when `expected` is 0, with an optional `abs_tol` floor; a
-`reproduced` anchor outside it, or whose `run_log` is not a file, fails). **A mismatch stops the work:** the data,
-the scorer call, the units or the format is wrong, and every later number would inherit it. Find the cause first,
+your manifest, at its top level or beside the `evaluation_protocol` it anchors (the gates read either; `expected`,
+`got` and the tolerance are numbers, a tolerance >= 0; `tol` — or `tol_frac`, as `anchor-check` writes it; `tol`
+wins when both are given — is relative to `expected`,
+like `rel_error`, and absolute when `expected` is 0, with an optional `abs_tol` floor, or `abs_tol` alone; a
+`reproduced` anchor outside it, without a numeric tolerance, or whose `run_log` is not a file, fails). **A mismatch
+stops the work:** the data, the scorer call, the units or the format is wrong, and every later number would inherit
+it. Find the cause first,
 and blame the model last. When nothing can be reproduced at a reasonable cost, or a mismatch stays unexplained
 after a cheap check, the owner decides: record `status: unanchored` (or `mismatch`) with the `reason` and the link
 to their decision as `accepted`. The gate then warns, and the report says the scores are unanchored: an honest gap

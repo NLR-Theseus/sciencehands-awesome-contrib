@@ -137,8 +137,12 @@ aggregates those flows (`aggregate_suite(..., roles=roles)`; write them as `role
 — `final-eval` refuses a stager that does not, since it would score the training flows — and let `POST_CMD` read
 it). **MPI per evaluation:** `array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": 1}` for a case run
 with `mpirun -np N`. A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the
-single-case ones: `load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` →
-`harvest_suite_generation` → `aggregate_suite(..., roles=("train",))`. The array becomes `n_params × m_cases`.
+single-case ones. With the driver, the suite lives inside each evaluation as above (one array task per parameter
+set; give the task the cores to run its flows side by side, or they run one after another): `load_suite` and
+`validate_suite` before staging, `aggregate_suite(..., roles=("train",))` in `POST_CMD`. Without the driver:
+`load_suite` → `validate_suite` → `stage_suite_generation(..., roles=("train",))` → `harvest_suite_generation` →
+`aggregate_suite(..., roles=("train",))`; that array is `n_params × m_cases` tasks, so keep it within the site's
+`MaxArraySize` (`scontrol show config`) or split it.
 
 * **`validate_suite` first, and let it refuse.** A case with no `validated_by` is a case nobody validated.
 * **Anchor EVERY case in the suite**, not just one. A broken ruler on one of ten flows poisons the whole objective

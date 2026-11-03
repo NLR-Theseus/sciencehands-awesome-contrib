@@ -172,13 +172,16 @@ no library *implements the method*, not that it is not installed here. See skill
 ## Read / write protocol (do this — do NOT reconstruct facts from memory)
 - **READ:** `slurm_command("cat <SCRATCH>/<study>/run_manifest.json")` or `hpc_download_file` (the worker sees this as hpc_slurm_command / hpc_hpc_download_file)
   to learn exactly what is done, which CSVs exist, and which gates passed — before you act.
-- **WRITE (merge, never clobber):** read it, update only your keys, write it back with
-  `hpc_write_file`. **cfd_architect writes `plan` + `acceptance`** (first, before compute);
-  **cfd_worker writes `mesh` + `models.<model>`** — incl. the SETUP-auditability `ras_model` +
-  `wall_functions`, `fix_log`/`repair_summary`, and the `gate_residualfloor`/`gate_meshindep`/`gate_yplus`
-  results; **cfd_analyst writes `reference` + `deliverable`** — the per-QoI `{ref,sa,kepsilon,komega}`
-  maps (machine-extracted from the QoI CSVs, NEVER hand-typed) + the `provenance` run-identity block.
-  The judge writes nothing — it only reads + re-verifies. Keep it valid JSON.
+- **WRITE (merge, never clobber):** put only your keys in a small JSON file (`STUDY_ROOT/manifest_parts/<your task
+  id>.json`) and merge it on the cluster: `python3 <STUDY_ROOT>/tools/campaign_lib.py manifest-merge
+  <SCRATCH>/<study>/run_manifest.json <part.json>`. It locks the manifest, so tasks that finish at the same time never
+  lose each other's keys, and prints any key it overwrote (one that is not yours belongs to another writer: say so).
+  Never write the whole manifest back with `hpc_write_file` (only the architect's first write, before the toolkit is
+  staged, may). **cfd_architect writes `plan` + `acceptance`** (first, before compute); **cfd_worker writes `mesh` +
+  `models.<model>`** — incl. the SETUP-auditability `ras_model` + `wall_functions`, `fix_log`/`repair_summary`, and
+  the `gate_residualfloor`/`gate_meshindep`/`gate_yplus` results; **cfd_analyst writes `reference` + `deliverable`** —
+  the per-QoI `{ref,sa,kepsilon,komega}` maps (machine-extracted from the QoI CSVs, NEVER hand-typed) + the
+  `provenance` run-identity block. The judge writes nothing — it only reads + re-verifies. Keep it valid JSON.
 - Put **absolute paths** (or repo-relative for committed artifacts) for every artifact so any other agent can find it.
 
 ## Before posting — the anti-confabulation workflow (single source of truth)

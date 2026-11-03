@@ -77,13 +77,14 @@ or ask the user.**
   a result.
 
 ## 6. Waiting on a job longer than your turn
-- Within a turn, wait only for jobs that finish well inside it, one status check at a time — never a long
-  `sleep` loop.
+- Within a turn, wait only for a short job (requested wall time about 30 minutes or less, RUNNING when checked; a
+  cfd_worker: one that ends inside its task's time box),
+  with the time-printing wait command in skill `hpc-run` step 5 — never the same status call in a loop.
 - For anything longer, make the job self-completing: it writes its results and a `DONE` (or `FAILED`) marker file
-  itself. Record the job id and the expected finish time in your study, ask on your issue, tagging the owner, for a
-  comment after that time to resume you, then end the turn: a comment you post does not re-invoke you; a person's
-  next comment, or a coadvisor message (`message_cosolver`), does. On that turn, check the marker and the
-  scheduler's exit state before anything else.
+  itself. Record the job id and the expected finish time in your study (and in your reply when a person's message started
+  the turn), then end the
+  turn: a comment you post does not re-invoke you; a person's next comment, or a coadvisor message
+  (`message_cosolver`), does. On that turn, check the marker and the scheduler's exit state before anything else.
 
 ## 7. Many units: arrays
 - One array per sweep. Each task reads its unit from an index file (unit id, configuration, seed) and writes its

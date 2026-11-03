@@ -75,6 +75,8 @@ LIBS = [
              "write phases/<phase>_result.json for a phase with no DB rows of its own (e.g. baseline: producer, objective_<fid>, solve_s_<fid>, cores_per_case)"),
             ("require-phase <study_root> <phase>",
              "exit 2 unless phases/<phase>_result.json exists (the precondition check before a phase starts)"),
+            ("manifest-merge <run_manifest.json> <part.json|'{...}'>",
+             "merge your keys into the run manifest under a lock (objects key by key); prints any key it overwrote"),
             ("lockbox-init <study_root> <max_contacts> --test-cases <a,b> [--allowed-phases final[,baseline_check]]",
              "create lockbox.json once: the held-out budget, the test case names, the phases allowed to touch them"),
         ],
@@ -83,6 +85,8 @@ LIBS = [
 - **Read the results DB / find the best row:** `read_db(db_path)` returns the rows; `incumbent(db_rows, fidelity)`
   returns the best feasible row at that fidelity. (`db_rows` is a parameter name here, not a function.)
 - **Append a result row:** `db_append(db_path, row)` (validated by `validate_db_row(row)`).
+- **Write your keys into the run manifest:** `manifest_merge(manifest, part)` (CLI `manifest-merge`), never a
+  read-modify-write of the whole file: tasks of one wave may write it at the same time.
 - **Never type a timestamp into the record.** State transitions: `advance_state(study_root, new_state, by=...)`
   (CLI `advance-state`). Phase files from the DB rows: `record_phase_from_db(study_root, phase, producer=...)`
   (CLI `record-phase`; pass the design contract to record the bounds decision). Consults:
@@ -100,6 +104,7 @@ LIBS = [
                                                      "x0_from_db", "eval_basis", "migrate_legacy_db"]),
             ("State and phase records", ["advance_state", "record_phase_from_db", "read_state", "write_state",
                                          "write_phase_result", "phase_result_path", "require_phase", "record"]),
+            ("The run manifest", ["manifest_merge"]),
             ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path"]),
             ("Running a generation on the cluster", ["run_generation", "stage_generation", "warm_start_case",
                                                      "set_controldict", "write_run_script", "write_array_script",
@@ -159,7 +164,8 @@ LIBS = [
              "`validation`; stop_reason, generations) from the files"),
             ("role-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
              "score the nominal parameters and each confirmed point once on the validation and guardrail cases (phase "
-             "validation, fidelity <target>@<role>); drive runs it after each confirmation"),
+             "validation, fidelity <target>@<role>); drive runs it after each confirmation; `incomplete` lists the "
+             "checks still due: run it again"),
             ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
              "--contract <c> --evaluator <e> [--python <py>] [--env-line <line>]... [drive options]",
              "write the one-task batch script that runs `drive`; its deadline is the wall time minus 10 minutes"),
@@ -174,7 +180,10 @@ LIBS = [
 - **Optimize (the normal path): ONE driver job per stretch.** The evaluator module (`tools/evaluator.py`:
   `evaluator.stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `evaluator.score(case_dir)`,
   optional `evaluator.array_kwargs(fidelity)`) is written once in the evaluator-build phase. Then `drive-script` writes the batch script,
-  submit it, wait for it, and read `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
+  submit it, wait for it when it ends within your wait limit (a cfd_worker: its task's time box; else about
+  30 minutes; otherwise hand it off and read it once its job
+  has ended), and read
+  `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
   `pending` | `halted`, the generations, the confirmations, the stop, `health` and `next`). `health` is
   `campaign_lib.campaign_health` after each generation: a FAIL row (unreadable records, no anchor, a held-out case
   touched) halts the stretch before another evaluation; WARN rows (a record gap, rising failures, the incumbent at a
@@ -196,7 +205,10 @@ LIBS = [
   fidelity; `role-check` when the contract names role cases (`validation`); `identify-local`; `campaign-result`,
   which writes the manifest's `campaign_result`; `confirm --phase final_check --fidelity <finer mesh>` once
   whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
-  the mesh effect). The batch commands take `--deadline-min 4`, repeated until `done`.
+  the mesh effect). The batch commands take `--deadline-min 4`, repeated until `done`. Points evaluated at the
+  target fidelity after `role-check` (e.g. in a single-fidelity campaign, the small design `identify-local` asks for
+  around the optimum) can change
+  the best points: run `role-check` again before `campaign-result`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
   `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by

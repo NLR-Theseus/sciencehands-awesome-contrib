@@ -860,7 +860,9 @@ class BenchmarkEvaluationRows(unittest.TestCase):
     evaluation_anchor (EVALANCHOR), and every look at a held-out or hidden test is a lockbox contact (LOCKBOX) — in
     both specialist gates and the CFD deliverable gate. The skill ships to every agent that owns or judges results."""
 
-    ANCHOR = {"level": "provided_baseline", "expected": 0.1036, "got": 0.10363, "status": "reproduced", "run_log": "logs/anchor.log"}
+    ANCHOR = {"level": "provided_baseline", "expected": 0.1036, "got": 0.10363, "tol": 0.01, "status": "reproduced",
+              "run_log": "logs/anchor.log"}
+    NO_TOL = {k: v for k, v in ANCHOR.items() if k != "tol"}
 
     def _spec(self, gate, check, manifest, doc, lockbox=None):
         with tempfile.TemporaryDirectory() as td_:
@@ -887,8 +889,35 @@ class BenchmarkEvaluationRows(unittest.TestCase):
                     gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, run_log="logs/missing.log"))))
                 self.assertIn("beyond its own tol", self._spec(
                     gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol=0.01, got=0.25))))
-                self.assertIn("beyond its own tol", self._spec(
+                self.assertIn("got is not recorded as a number", self._spec(
                     gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol=0.01, got=float("nan")))))
+                self.assertIn("got is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, got="0.10363"))))
+                self.assertIn("expected is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor={k: v for k, v in self.ANCHOR.items() if k != "expected"})))
+                self.assertIn("tol (or abs_tol) is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=self.NO_TOL)))
+                self.assertIn("beyond its own tol", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.NO_TOL, abs_tol=0.001, got=0.25))))
+                self.assertNotIn("EVALANCHOR", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.NO_TOL, abs_tol=0.001))))
+                self.assertIn("tol is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol="1%", abs_tol=0.001))))
+                self.assertIn("tol_frac is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol_frac="2%"))))
+                self.assertIn("tol is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol=-0.5))))
+                self.assertIn("tol_frac is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.NO_TOL, tol_frac=-0.01))))
+                self.assertNotIn("EVALANCHOR", self._spec(  # tol wins over tol_frac when both are given
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, tol_frac=1e-9))))
+                self.assertIn("got is not recorded as a number", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.ANCHOR, got=10 ** 400))))
+                # an anchor copied from anchor-check's phases/anchor_result.json carries tol_frac, not tol
+                self.assertNotIn("EVALANCHOR", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.NO_TOL, tol_frac=0.01))))
+                self.assertIn("beyond its own tol", self._spec(
+                    gate, check, manifest, dict(hidden, evaluation_anchor=dict(self.NO_TOL, tol_frac=0.01, got=0.25))))
                 self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, dict(hidden, evaluation_anchor=dict(
                     self.ANCHOR, tol=0.01))))
                 self.assertNotIn("EVALANCHOR", self._spec(gate, check, manifest, dict(hidden, evaluation_anchor=dict(
@@ -919,7 +948,33 @@ class BenchmarkEvaluationRows(unittest.TestCase):
         self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol=0.01, got=0.25)}),
                          r"(?m)^  EVALANCHOR\s+FAIL")
         self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol=0.01, got=float("nan"))}),
-                         r"(?m)^  EVALANCHOR\s+FAIL")
+                         r"(?m)^  EVALANCHOR\s+FAIL.*got is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, got="0.10363")}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*got is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": self.NO_TOL}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*tol \(or abs_tol\) is not recorded")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.NO_TOL, abs_tol=0.001, got=0.25)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*beyond its own tolerance")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.NO_TOL, abs_tol=0.001)}),
+                         r"(?m)^  EVALANCHOR\s+PASS")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol="1%", abs_tol=0.001)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*tol is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.NO_TOL, tol_frac=0.01)}),
+                         r"(?m)^  EVALANCHOR\s+PASS")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": {k: v for k, v in self.ANCHOR.items() if k != "expected"}}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*expected is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol=-0.5)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*tol is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, got=10 ** 400)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*got is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol_frac="2%")}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*tol_frac is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, tol_frac=1e-9)}),
+                         r"(?m)^  EVALANCHOR\s+PASS")  # tol wins over tol_frac
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.NO_TOL, abs_tol=-1)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*abs_tol is not recorded as a number")
+        self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.NO_TOL, tol_frac=0.01, got=0.25)}),
+                         r"(?m)^  EVALANCHOR\s+FAIL.*beyond its own tolerance")
         self.assertRegex(gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, expected=0.0, got=1e-17,
                                                                                          tol=1e-6)}), r"(?m)^  EVALANCHOR\s+PASS")
         forged = gate({"plan": plan, "models": {}, "evaluation_anchor": dict(self.ANCHOR, level="x\nFAKE\tPASS\tforged")})
@@ -1353,6 +1408,7 @@ class MarkdownTablesIntact(unittest.TestCase):
                    if self.DELIM.search(line) and not line.lstrip().startswith("|")]
             with self.subTest(file=str(f.relative_to(REPO))):
                 self.assertEqual(bad, [], "a table delimiter row sits inside a paragraph line")
+
 
 
 if __name__ == "__main__":

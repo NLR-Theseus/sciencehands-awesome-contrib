@@ -93,6 +93,10 @@ skills:
   # the submissions, so it needs the benchmark rule the deliverable gate's EVALANCHOR points at.
   - source: _common/benchmark-evaluation
     target: cosolver/benchmark-evaluation
+  # How the lead splits worker work into tasks (work orders, waves, the worker pool and its lanes, tasks.md). Only
+  # the lead delegates, so it lives at the top level of skills/ (a _common skill would reach every cfd pack).
+  - source: work-breakdown
+    target: cosolver/work-breakdown
   # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
   # every cfd-domain pack via _common/, but the opt/ml packs receive only the
   # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
@@ -125,7 +129,9 @@ mcp_servers:
 variations:
   SH_CFD_TEAM_0:
     description: >
-      Full CFD team: all five identity classes enabled, no overrides.
+      Full CFD team: all five identity classes enabled, no overrides. RETIRED for now (2026-10-24): the shared
+      worker prompt and skills follow the task-based work breakdown (skill work-breakdown), which only the .ba lead
+      knows; install SH_CFD_TEAM_0_BA.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent

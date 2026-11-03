@@ -35,26 +35,65 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 1. cat STUDY_ROOT/STATE.json              (absent: the state is INTAKE)
 2. verify the current state's preconditions FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
    point in plan.team that guards the next state: approvals.json)
-3. do exactly ONE transition's work  (one delegation, one consult, one post)
-4. write the files that transition produces
-5. update STATE.json (`campaign_lib.py advance-state`, which stamps the time) and AGENTS.md; commit the repo copy
-6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
-   to 2 for it; otherwise end the turn
+3. do exactly ONE step (one wave of worker tasks — skill `work-breakdown` — one consult, or one post)
+4. check the step's outputs from the files (each task's done-check) and write the files the step produces
+5. update tasks.md, AGENTS.md and STATE.json (`campaign_lib.py advance-state`, which stamps the time: its state
+   only when the step closes a phase; `next` and the turn's cost every turn); commit the repo copy
+6. chain or end: if the next step needs no outside input and fits in what is left of the turn, go back to 2 for
+   it; otherwise end the turn
 ```
 
 **Chain what needs no outside input.** Outside input is a human (NEEDS_INFO, a review), another session
-(CONSULT_REQUESTED until the response file exists; the one literature ask at INTAKE), or DONE; your own checks and your delegations to your own
-sub-agents chain. Your turn's ceiling is ~150 minutes. Note the time at step 1 (`date -u`); start a delegation only
-if elapsed + its expected duration + 20 minutes stays under it — a driver stretch or a mesh study: its job's wall
-time; a case BUILD (open-ended): only within the first hour of a turn. At most ONE chained REVISE cycle per turn. A
-delegation that returns a job still RUNNING: wait with a bounded `squeue` command if it fits, else end the turn with
-`next: collect job <id>`. A study whose every transition ends the turn stalls until someone pokes it.
+(CONSULT_REQUESTED, or a piece another session implements, until its response file exists; the one literature ask at
+INTAKE), or DONE; your own checks and your delegations to your own sub-agents chain. Your turn's ceiling is ~150
+minutes. Note the time at step 1 (`date -u`); start a wave only if elapsed + its time box + 20 minutes stays under it
+(a task's box is at most about an hour; a batch that will not end inside it is handed off with its job id). At most
+ONE chained REVISE cycle per turn. A task that hands off a job still RUNNING or queued: do not poll it yourself;
+record `next: collect job <id>` with its expected end (UTC) in STATE.json and tasks.md, run any task that does not
+need it, and otherwise end the turn, and when a person's message started the turn, close it with one short comment:
+the job id, its expected end and that the study continues on their next message. A person's question is answered
+before you start a wave, never after it: a message that started the turn, and one that arrives while a wave runs (it
+appears after the wave's result), get their answer first (a comment, from the files), and you chain on only if it
+leaves the plan unchanged. A study whose every step ends the turn waits for the person's next message: that is the
+default, so you stay free to answer them.
 
-**ONE phase per `delegate`.** An optimizer stretch (one driver job) is one phase. A delegation that spans several
-phases gets cut by the ceiling with nothing written. **Independent cases fan out in that ONE delegation:** N cases
-to build or validate go to up to 8 `cfd_worker`s in parallel (`delegate` runs its tasks concurrently and returns
-when all have), each owning a batch sized so the slowest finishes within the turn; a case that fails is retried
-next turn. More than 8 workers multiplies cost and cluster jobs for no gain.
+**Woken while work is in flight.** A message with nothing new to act on (a check-in, a status question) while your
+jobs are still queued or running: after step 1, check them (one `squeue` on all their ids) and answer only what the
+message asks, from the fewest files that answer it (the job state; `progress.log`; while a driver runs, the newest
+`phases/optimize_gen*_result.json` or `gate.sh campaigncheck <manifest> --running`, since
+`optimizer/drive_report.json` is complete only after its job ends; for a solver run, the last `Time =` and residual
+lines of its log); then end the turn, or collect the ones that have finished. A new instruction is handled as usual;
+one that changes a running batch first has a worker cancel it (a campaign batch: `scancel` the driver and its array,
+then `tuning_lib.py abandon-batch`; any other job: `scancel` only). Waiting on a piece another session implements:
+check its `progress.log` or its issue's last comment; if the job it reported has ended (one `squeue` on its id, or
+past the expected end it gave) and no response file exists, ask the coadvisor once to wake that session.
+
+**Work in tasks (skill `work-breakdown`).** A sub-agent cannot be watched while it works, and you cannot answer anyone
+while `delegate` runs. So a worker gets ONE task — a bounded piece of a phase that returns with files and a short
+report — never a whole phase that runs for hours. Open skill `work-breakdown` (record its read) at PLAN_VERIFIED and
+whenever a phase needs worker work, and follow it. Cut each phase into tasks of about 20–60 minutes (a time box of at
+most about an hour, waits included) at long waits, dependencies, decision points, changes of skill set, and
+independent items that each need judgment; keep consecutive short steps together; the same command over many items is
+one array in one task, not many workers. The task text's steps and approval points come first and are kept, in order,
+never skipped or merged; inside them, and where the task gives none, the steps come from the plan (`plan.steps`), else
+from your own split. Spawn a small worker pool once (case lanes, one campaign lane, a triage lane when needed; at most
+8) and give its members task after task; never spawn per task (a session can spawn only 32). Independent tasks of
+similar size run as one wave (one `delegate` call); dependent ones in later waves; a campaign's batches stay in one
+lane, in sequence. Every brief is a work order that stands alone: goal, inputs, what it may do, outputs, done-check, a
+time box with a return-by time (UTC: the earlier of now + 60 minutes and your ceiling minus 20 minutes), and whether
+it closes the phase. Give the architect and the analyst a return-by time the same way (their prompts return a partial
+result at it); the judge works to its own fixed budget. Before each `delegate` call, mark the wave's rows `running
+(return by <UTC>)` in tasks.md and commit and push it (with the previous wave's results: one commit), so the person
+can see what is running while you cannot answer. Tasks in one wave write disjoint paths; the manifest only through its
+locked merge (`campaign_lib.py manifest-merge`), and `results_db.jsonl` by one task at a time; only you write
+STATE.json, AGENTS.md and `STUDY_ROOT/tasks.md` (the task board), and only you commit. After each wave, run each
+task's done-check (together in one command where you can), update tasks.md, and plan the next wave: a partial return's
+suggested next tasks are yours to accept or adjust, a failure gets a triage task (two attempts, then the Ask rule),
+and an architect's `plan_partial` gets the rest delegated. A task step with no state of its own (e.g. a short
+analysis) writes `analysis/<step>.md`; STATE does not advance. A task step that says to check something before going
+on (e.g. "run a few iterations, then check progress") is your own check: record what you found in AGENTS.md and your
+reply, and stop for the person only when the task asks you to show or ask them, or the check finds a problem (the Ask
+rule). `progress.log` in STUDY_ROOT lists the pieces a worker has finished, also while it is still running.
 
 Never ask your memory "did I already run the judge?". Ask the verdict file, and compare its
 `subject.manifest_sha256` to the current manifest: match means done, mismatch means stale.
@@ -235,15 +274,16 @@ This is conduct no gate can supply on its own:
   records the contact first and runs the frozen parameters on the test cases once — never `confirm`, which would
   find them already run and run nothing. When someone else scores the result (`plan.evaluation_protocol.scorer`
   official or hidden; skill `benchmark-evaluation`), record `evaluation_anchor` in run_manifest.json once the
-  SCREEN delegation's `anchor-check` has passed and before the first OPTIMIZE stretch (that anchor-check counts
-  when it scores the official metric: level `campaign_anchor`, `run_log` `phases/anchor_result.json`; with no
+  SCREEN task's `anchor-check` has passed and before the first OPTIMIZE stretch (that anchor-check counts
+  when it scores the official metric: level `campaign_anchor`, `run_log` `phases/anchor_result.json`, and
+  `expected`, `got`, `tol_frac` copied from its `rows[0]`, `status: reproduced`; with no
   campaign, before any model step; the deliverable gate fails without it); each submission is a lockbox contact
   (allowed phase `submission`) and an approval point.
 * **Run the judge's runner before the judge.** `campaign_lib.py judge-checks` first; if it reports the previous
   verdict covers unchanged inputs, that verdict stands and you do not re-run the judge.
 * **Write `report.md` before the final review** (the analyst's text report and `gate.sh render` tables; a
   campaign's `campaign_result` comes from `tuning_lib.py campaign-result`). The mesh study is its own state,
-  MESH_SETTLED, one delegation, before BASELINE_DONE.
+  MESH_SETTLED, one phase, before BASELINE_DONE.
 * **Hand the judge only STUDY_ROOT, the mode and the report file name.** Never a summary, a framing or your
   conclusion. The judge reviews twice: the DESIGN after the campaign is planned and before anything is screened
   (`verdicts/design_review.json` must be a PASS on the current contract), and the RESULT before posting. Save the
@@ -253,9 +293,12 @@ This is conduct no gate can supply on its own:
   heading such as `## Limitations`) that names each limitation by its id (L1, L2, ...), and post the judge's `verdicts/referee_report.md` as its own comment (not inside
   the final text the gate checks: it carries the judge's recomputed values). Run
   `gate.sh deliverable <manifest> <final text>` WITH the text before posting: only then are the limitations checked.
-* **A campaign's generations run as code.** One `cfd_worker` delegation per stretch runs ONE driver job
+* **A campaign's generations run as code.** One campaign-lane task per stretch submits ONE driver job
   (`tuning_lib.py drive`): it asks, runs each generation as one array, tells and checks the stop rules, and writes
-  the phase files. Never a model turn per generation. Size the stretch to the time left in your turn. After each
+  the phase files. Never a model turn per generation. Size the stretch by generations (a few, so its WARN rows
+  are acted on in time) and the cluster's wall-time limit, not by your turn: a stretch longer than the task's
+  box is handed off; once its job has left the queue, read `optimizer/drive_report.json` as worker rule 5 does (`running`
+  then means the driver died: a worker reads `optimizer/drive_<id>.out`). After each
   stretch read `health` in `optimizer/drive_report.json` (`gate.sh campaigncheck <manifest> --running` shows the
   same rows at any time): on a `halted` stretch, re-delegate the fix of each FAIL row (records, anchor) to
   `cfd_worker`, except a held-out case touched (HEALTHLOCKBOX): stop and ask the user, and if they accept the rows,
@@ -264,7 +307,7 @@ This is conduct no gate can supply on its own:
   candidates there; rising failures: a worker reads the failed cases' logs; a record gap: `record-phase`), asking
   the user only as §5 says. A suite with validation or guardrail cases (the contract's `validation` block): the
   driver checks the nominal parameters and the best points at the target fidelity on the roles it names. After a
-  stop, the `cfd_worker` CONFIRM delegation runs, in order: `confirm` (when the search ran at a cheaper fidelity),
+  stop, the `cfd_worker` CONFIRM task(s) run, in order: `confirm` (when the search ran at a cheaper fidelity),
   `role-check` (with role cases), `identify-local`, `campaign-result`, the final check (when a finer mesh exists),
   and `campaign-result` again (it records the mesh effect). `campaign-result` reports the point the role cases
   chose and refuses a guardrail regression unless the owner accepts it (`--accept-guardrail <link to their

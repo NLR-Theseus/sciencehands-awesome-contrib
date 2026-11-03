@@ -257,7 +257,8 @@ runParallel "$app"                        # writes log.$app; srun -n == numberOf
 
 ### Step 5 — Monitor the job / array
 
-Poll with `hpc_slurm_status` on the job_id until the job (or all array tasks) leave the queue.
+Wait only as your prompt's hard rule 2 allows (the time-printing wait command in skill `hpc-run` step 5); otherwise
+return the job_id, and the lead collects it later (`collect results for job <id>`).
 
 - **Do not declare timeout prematurely.** Steady RANS may take 30–120 min; transient hours.
 - Tail progress with `hpc_slurm_command` on `log.<solver>` periodically. Declare a stall only

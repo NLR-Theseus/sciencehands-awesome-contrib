@@ -28,8 +28,13 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
+├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
+├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
+├── progress.log                   one line per finished piece of a long step (UTC time, who, piece, result,
+│                                  file or job id); append-only: the live trace of a sub-agent nobody can watch
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
+├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
 ├── verdicts/                      one file per review role (§3)
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
 │   ├── plan_verify_verdict.json   plan_verifier (when on the team)
@@ -99,23 +104,23 @@ from the clock and appends the history entry; the example times below are illust
 | State | Owner of the transition | Enters when | Writes |
 |---|---|---|---|
 | `INTAKE` | lead | issue received | STATE, AGENTS.md, `issue.md` (the issue text verbatim), branch + draft PR |
-| `PLAN` | lead → cfd_architect | intake done; the literature review read (`literature/review.md`, the `literature_agent`'s report the coadvisor linked; none after one ask: say so) | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json`, `literature/review.md` when there is one |
+| `PLAN` | lead → cfd_architect | intake done; the literature review read (`literature/review.md`, the `literature_agent`'s report the coadvisor linked; none after one ask: say so) | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json`, `literature/review.md` when there is one; a `plan_partial` return (budget or return-by reached): the lead delegates the rest, STATE stays PLAN |
 | `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
-| `BUILD` | lead → cfd_worker; N independent cases are ONE delegation to up to 8 workers in parallel, each a batch of cases | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
-| `VALIDATE` | lead → cfd_worker | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
-| `MESH_SETTLED` | lead → cfd_worker, one delegation for the whole mesh study | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`; for a suite, `mesh.cases.<case id>` with one such block per case) and `gate.sh meshdepth` all-PASS: ONE production mesh per case, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`). The delegation waits for its levels' array (bounded wait) and, when production is not the mesh VALIDATE used, re-points `models.<m>.case_dir` to the production case and re-runs `gate.sh case`/`qoicheck` there |
+| `BUILD` | lead → cfd_worker tasks (skill `work-breakdown`): case lanes in parallel, a group of cases each | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
+| `VALIDATE` | lead → cfd_worker tasks: case lanes; a pre-flight over every case as one array | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
+| `MESH_SETTLED` | lead → cfd_worker tasks: the levels as one array, then judge them and choose the production mesh (one task when it fits the time box; a collect task finishes it when the levels were handed off) | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`; for a suite, `mesh.cases.<case id>` with one such block per case) and `gate.sh meshdepth` all-PASS: ONE production mesh per case, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`). The delegation waits for its levels' array when worker hard rule 2 allows (else a collect delegation finishes the study) and, when production is not the mesh VALIDATE used, re-points `models.<m>.case_dir` to the production case and re-runs `gate.sh case`/`qoicheck` there |
 | `BASELINE_DONE` | lead | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) — written with `campaign_lib.py phase-result <STUDY_ROOT> baseline --json '{"producer": ...}'` (it stamps the time) |
-| `SWEEP` | lead → cfd_worker (skill `cfd-experiment`: the plan's FIXED point list as one Slurm array) | baseline done; the point list fixed in the plan (a list that depends on results is a campaign, MODE E) | `phases/sweep_result.json` (`campaign_lib.py phase-result . sweep --json ...`: `producer` plus each point's values, case dir, job id, QoI, gate status) |
+| `SWEEP` | lead → cfd_worker task(s) (skill `cfd-experiment`: the plan's FIXED point list as one Slurm array) | baseline done; the point list fixed in the plan (a list that depends on results is a campaign, MODE E) | `phases/sweep_result.json` (`campaign_lib.py phase-result . sweep --json ...`: `producer` plus each point's values, case dir, job id, QoI, gate status) |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
 | `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck <contract> <request>` (with the request, so the basis and mesh are checked; the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
 | `DESIGN_REVIEWED` | lead → cfd_judge (design review) | campaign planned | `verdicts/design_review.json` PASS on the current contract; REVISE → each finding to its `fix_owner`, then re-review |
-| `SCREEN` | lead → cfd_worker: first the evaluator (`tools/evaluator.py` and its anchor check, `cfd-evaluator-build`), then the screen | the design reviewed | the anchor row, results_db rows (phase=screen, `tuning_lib.py run-points`), `phases/screen_result.json`, identifiability verdict |
-| `OPTIMIZE` | lead → cfd_worker, **one driver stretch per delegation** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
-| `CONFIRM` | lead → cfd_worker (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity when the search ran at a cheaper one (`phases/confirm_result.json`; an incumbent already confirmed there is reused, not re-run), AND the final check once on the mesh finer than production whenever `mesh.levels` has one (`phases/final_check_result.json`, gate row MESHFINAL); manifest `campaign_result` |
-| `FINAL_EVAL` | lead → cfd_worker (`tuning_lib.py final-eval`) | the parameters frozen (`campaign_result`), held-out cases declared in `lockbox.json` | the lockbox contact (recorded FIRST, by the command), results_db rows phase `final` on the held-out cases, `phases/final_result.json` |
-| `MODEL_TRAIN` | lead → cfd_worker running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
-| `APOSTERIORI` | lead → cfd_worker (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
+| `SCREEN` | lead → campaign-lane cfd_worker tasks: first the evaluator (`tools/evaluator.py` and its anchor check, `cfd-evaluator-build`), then the screen | the design reviewed | the anchor row, results_db rows (phase=screen, `tuning_lib.py run-points`), `phases/screen_result.json`, identifiability verdict |
+| `OPTIMIZE` | lead → a campaign-lane cfd_worker task, **one driver stretch per task** (`tuning_lib.py drive`: generations until a stop rule, the stretch limit or the job's deadline) | screen done, stop rules not met | results_db rows (phase=optimize, generation=k), `phases/optimize_genNN_result.json` per generation, `optimizer/drive_report.json` |
+| `CONFIRM` | lead → cfd_worker task(s) (`tuning_lib.py confirm`) | a stop rule fired | results_db rows at the target fidelity when the search ran at a cheaper one (`phases/confirm_result.json`; an incumbent already confirmed there is reused, not re-run), AND the final check once on the mesh finer than production whenever `mesh.levels` has one (`phases/final_check_result.json`, gate row MESHFINAL); manifest `campaign_result` |
+| `FINAL_EVAL` | lead → cfd_worker task(s) (`tuning_lib.py final-eval`) | the parameters frozen (`campaign_result`), held-out cases declared in `lockbox.json` | the lockbox contact (recorded FIRST, by the command), results_db rows phase `final` on the held-out cases, `phases/final_result.json` |
+| `MODEL_TRAIN` | lead → cfd_worker task(s) running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
+| `APOSTERIORI` | lead → cfd_worker task(s) (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
 | `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's text report + `gate.sh render` tables), which the judge reviews |
 | `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
 | `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
@@ -129,22 +134,40 @@ from the clock and appends the history entry; the example times below are illust
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
 2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
    point in plan.team that guards the next state: approvals.json)
-3. perform exactly ONE transition's work (one delegation, one consult request, one post, ...)
-4. write phase/verdict/handoff files the transition produces
-5. update STATE.json (state, open, next, history with this turn's cost) and AGENTS.md; commit the repo copy
+3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
+4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
+5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
+   history with this turn's cost every turn); commit the repo copy
 6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
    to 2 for it; otherwise end the turn
 ```
 
-**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another session (CONSULT_REQUESTED until the response file exists; the one literature ask at INTAKE), or when the study is DONE. Everything else
-chains: the lead's own checks and its delegations to its own sub-agents. The turn ceiling is ~9000 s (150 min).
-Note the time at step 1 (`date -u`) and start a delegation only if the elapsed time + its expected duration + 20
-minutes stays under it: an optimizer stretch or a mesh study takes its job's wall time; an open-ended case BUILD
-starts only within the first hour of a turn. At most one chained REVISE cycle per turn (a fix, re-analysis and
-re-judge; a second cycle waits for the next turn). A delegation that returns a job still RUNNING is waited for
-with a bounded `squeue` command when that fits, otherwise the turn ends with `next: collect job <id>`. Each transition writes its files and
-advances STATE before the next one starts, so a cut turn loses at most the transition in progress. Before this
-step existed, every transition ended the turn and nothing restarted a session, so studies stalled overnight.
+**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another
+session (CONSULT_REQUESTED, or a piece another session implements, until the response file exists; the one literature
+ask at INTAKE), or when the study is DONE. Everything else chains: the lead's own checks and its delegations to its
+own sub-agents. The turn ceiling is ~9000 s (150 min). Note the time at step 1 (`date -u`) and start a wave of worker
+tasks only if the elapsed time + its time box + 20 minutes stays under it (a task's box is at most about an hour; a
+batch that will not end inside it is handed off with its job id). A person's question is answered before the next wave
+starts: a message that started the turn, or one that arrived while a wave ran (the engine queues it and the lead sees
+it once `delegate` returns), gets its comment first, and the lead chains on only if it leaves the plan unchanged.
+Before each `delegate` call the lead commits and pushes tasks.md with the wave's rows `running (return by <UTC>)`. At
+most one chained REVISE cycle per turn (a fix, re-analysis and re-judge; a second cycle waits for the next turn). Each
+transition writes its files and advances STATE before the next one starts, so a cut turn loses at most the transition
+in progress.
+
+**Long work and waiting.** Worker work goes out as tasks (skill `work-breakdown`): a bounded piece of a phase of about
+20–60 minutes, its time box (waits included) at most about an hour, cut at long waits, dependencies, decision points,
+changes of skill set and independent items; the task text's steps and approval points come first, kept in order, and
+inside them and where the task gives none, `plan.steps`, else the lead's own split. Independent tasks of similar size
+run as one wave over a small worker pool spawned once (lanes; at most 8); a campaign's batches stay in one lane, in
+sequence. Each brief is a work order with the success criteria, a step budget and a return-by time (the earlier of now
++ 60 minutes and the lead's ceiling minus 20 minutes). Tasks in a wave write disjoint paths; the manifest is written
+only through `campaign_lib.py manifest-merge` (locked) and `results_db.jsonl` by one task at a time; only the lead
+writes STATE.json, AGENTS.md and tasks.md and commits. A worker that finds a task bigger than it looked returns early
+with the rest split into next tasks, and appends one line per finished piece to `progress.log`. A batch that will not
+end inside the time box is handed off with its job id: the lead records `next: collect job <id>` with its expected end
+and ends the turn (it does not poll), so it stays free to answer the person, and the study continues on the person's
+next message (nothing wakes a session when a job ends).
 
 The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and
 compares `subject.manifest_sha256` to the current manifest.
@@ -580,7 +603,7 @@ the `bounds_decision`); add the fields only the executor knows through `--extra`
 | campaigncheck | `CAMPBOUNDS` | the incumbent, or any DB row better than it, sits within `near_bound_frac` of a bound and `bounds_decision` is null |
 | campaigncheck | `CAMPPHASES` | a phase result file is missing for any executed phase, or a phase's rows are absent from the DB |
 | campaigncheck | `MESHFINAL` | a mesh finer than `mesh.production` is recorded but no `results_db` row runs `campaign_result.best` on it (WARN when the change there is at or above min(tolerance, claimed improvement / 10)) |
-| campaigncheck | `CAMPCONTRACTREAD` | `contracts/design.contract.json` exists but does not read as a JSON object (the role choice then falls back to `plan.campaign`, as the judge's does) |
+| campaigncheck | `CAMPCONTRACTREAD` | `contracts/design.contract.json` exists but does not read as a JSON object (the role choice then falls back to `plan.campaign`, as the judge's does); checked only once a §4 results DB is found (`results_db.jsonl` next to the manifest, or the one `campaign_result.results_db` names) |
 | campaigncheck | `CAMPUNC` | `campaign_result.uncertainty.parameters` neither quantified (ranges near the optimum, `identify-local`) nor explained (a reason: WARN), or stated around another point than `best` (`around_params`); WARN when the block is absent (a result written before it) |
 | campaigncheck | `CAMPREFFLOOR` | never; WARN when the best objective is below the reference's own floor (`uncertainty.reference_floor`): the improvement is not resolved |
 | campaigncheck | `CAMPLOCKBOX` | `lockbox.json` contacts exceed `max_contacts`, or a DB row touched a test case outside `allowed_phases` (WARN when the file is absent) |
@@ -593,7 +616,7 @@ the `bounds_decision`); add the fields only the executor knows through `--extra`
 | campaigncheck --running | `HEALTHGUARDRAIL` | never; WARN when the latest point checked on the guardrail cases is worse there than the nominal parameters (beyond `validation.guardrail_tol_frac`), or when guardrail rows exist but none has the contract's nominal parameters (no reference) |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale; a `PASS_WITH_LIMITATIONS` without `limitations[]`, or (with the posted text) a limitation id not disclosed in it |
 | deliverable | `IMPORTCHECK` | never; WARN for an imported piece (`import-piece`, producer `import`) with no check in this study (`verify-import`); the ML and optimizer gates warn the same way |
-| deliverable | `EVALANCHOR` | the result is judged by an official or hidden scorer (`plan.evaluation_protocol.scorer`) and no `evaluation_anchor` with `status: reproduced`, its `run_log` a file next to the manifest and `got` within its tolerance (`tol` relative to `expected`, absolute when `expected` is 0, with an optional `abs_tol` floor) is recorded (WARN: `unanchored` or `mismatch` with a reason and the owner's acceptance link; skill `benchmark-evaluation`); the ML and optimizer gates carry the same row, and LOCKBOX (contacts beyond `lockbox.json`'s budget) |
+| deliverable | `EVALANCHOR` | the result is judged by an official or hidden scorer (`plan.evaluation_protocol.scorer`) and no `evaluation_anchor` with `status: reproduced`, its `run_log` a file (a path relative to the manifest, or absolute), `expected` and `got` numbers, and `got` within its tolerance (`tol`, or `tol_frac` as `anchor-check` writes it, `tol` winning when both are given, every tolerance >= 0, relative to `expected`, absolute when `expected` is 0, with an optional `abs_tol` floor; `abs_tol` alone is an absolute tolerance; an anchor with neither, or with a tolerance that is not a number, fails) is recorded (WARN: `unanchored` or `mismatch` with a reason and the owner's acceptance link; skill `benchmark-evaluation`); the ML and optimizer gates carry the same row, and LOCKBOX (contacts beyond `lockbox.json`'s budget) |
 | deliverable | `TEAMAPPROVAL` | in the run with the posted text, an approval point the task named (`plan.team.approvals[].id`) has no go-ahead in `approvals.json` (`record-approval`: the owner's comment link, or why the step never ran); INFO in earlier runs; no row when the task named none |
 | deliverable | `DESIGNREVIEW` | (campaign) `verdicts/design_review.json` is REVISE, not `stage: design`, written by the lead, or reviewed another contract than `contracts/design.contract.json`; WARN when absent |
 | deliverable | `JUDGECHECKS` | judge `checks_run` lacks `db_min` or `stop_rederived` on a campaign deliverable; or, with `judge_checks.json` present: stale `inputs_sha256`, `PASS` over a `FAIL`ed check, `FAIL` without a failed check or contradicted claim, malformed `claims[]`, a flipped verdict on unchanged inputs without `change_reason`, or a verdict that does not follow its `axes` (§3.1); WARN when the runner file is absent |

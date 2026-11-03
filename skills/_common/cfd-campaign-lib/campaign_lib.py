@@ -795,6 +795,100 @@ def _write_json_atomic(path, doc):
     return str(p)
 
 
+
+# ----------------------------------------------------------------------------- shared records: a file lock
+# Several workers can finish at the same time (one wave of tasks). A read-modify-write of a shared record (the run
+# manifest, skills_read.json) then loses whichever write lands first. _locked_file serializes the writers with an
+# O_EXCL lock file next to the record, which works on any shared filesystem.
+LOCK_STALE_S = 600          # a locked write takes well under a second; a lock this old was left by a dead writer
+
+
+class _locked_file:
+    """`with _locked_file(path):` holds `<path>.lock` for a few lines; waits up to wait_s for another holder, takes
+    over a lock older than LOCK_STALE_S, and removes only its own lock."""
+
+    def __init__(self, path, wait_s=120):
+        self.lock = Path(path).with_name(Path(path).name + ".lock")
+        self.wait_s = float(wait_s)
+        self.token = None
+
+    def __enter__(self):
+        import time as _t
+        import uuid
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        self.token = uuid.uuid4().hex
+        deadline = _t.time() + self.wait_s
+        while True:
+            try:
+                fd = os.open(str(self.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                try:
+                    age = _t.time() - self.lock.stat().st_mtime
+                except FileNotFoundError:
+                    continue
+                if age > LOCK_STALE_S:
+                    try:
+                        self.lock.unlink()
+                    except FileNotFoundError:
+                        pass
+                    continue
+                if _t.time() > deadline:
+                    raise CampaignError(f"{self.lock} is held ({age:.0f} s old): another writer is updating it, so run "
+                                        f"the command again; delete the lock only if no task is running")
+                _t.sleep(0.5)
+                continue
+            with os.fdopen(fd, "w") as f:
+                f.write(self.token)
+            return self
+
+    def __exit__(self, *exc):
+        try:
+            if self.lock.read_text() == self.token:
+                self.lock.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def _merge_keys(dst, src, prefix, overwritten):
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge_keys(dst[k], v, f"{prefix}{k}.", overwritten)
+        else:
+            if k in dst and dst[k] != v:
+                overwritten.append(f"{prefix}{k}")
+            dst[k] = v
+
+
+def manifest_merge(manifest, part, *, replace=(), wait_s=120):
+    """Merge `part` (a JSON object of the keys you write) into the run manifest under a lock, so tasks writing it at
+    the same time never lose each other's keys. Objects merge key by key (models.<model>, mesh.cases.<case>); any
+    other value replaces the old one; a top-level key named in `replace` is replaced whole (a block its writer
+    recomputes, such as campaign_result). Creates the manifest when it does not exist. Returns {"path", "changed",
+    "overwritten"}: the dotted keys whose earlier value differed -- a key there you did not mean to change was another
+    writer's, so say so in your report."""
+    if not isinstance(part, dict) or not part:
+        raise CampaignError("manifest_merge: the part must be a non-empty JSON object of the keys you write")
+    mp = Path(manifest)
+    with _locked_file(mp, wait_s) as lk:
+        doc = json.loads(mp.read_text()) if mp.exists() else {}
+        if not isinstance(doc, dict):
+            raise CampaignError(f"manifest_merge: {mp} is not a JSON object")
+        before = json.dumps(doc, sort_keys=True)
+        overwritten = []
+        for k in replace:
+            if k in part:
+                if k in doc and doc[k] != part[k]:
+                    overwritten.append(k)
+                doc[k] = part[k]
+        _merge_keys(doc, {k: v for k, v in part.items() if k not in replace}, "", overwritten)
+        changed = json.dumps(doc, sort_keys=True) != before
+        if changed:
+            tmp = mp.with_name(f"{mp.name}.{lk.token}.tmp")
+            tmp.write_text(json.dumps(doc, indent=2) + "\n")
+            os.replace(tmp, mp)
+    return {"path": str(mp), "changed": changed, "overwritten": overwritten}
+
 # ----------------------------------------------------------------------------- §4 results_db.jsonl
 def validate_db_row(row):
     """Return `row` if it is a §4 row; raise CampaignError naming the first defect.
@@ -2783,16 +2877,18 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
     if not name:
         raise CampaignError(f"record_skill_read: cannot derive a skill name from {sp} — pass the SKILL.md "
                             f"inside its own directory, so the name is the directory")
-    doc = _skills_read_for_update(study_root)
-    for r in doc["read"]:
-        if (isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip()
-                and not r.get("via")):     # a row relayed in by handoff-consumed is not this reader's own record
-            return doc
-    entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
-    if note:
-        entry["note"] = str(note)
-    doc["read"].append(entry)
-    _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, doc)
+    with _locked_file(Path(study_root) / SKILLS_READ_FILE):   # workers of one wave share the checkout
+        doc = _skills_read_for_update(study_root)
+        for r in doc["read"]:
+            if (isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest
+                    and r.get("role") == role.strip()
+                    and not r.get("via")):     # a row relayed in by handoff-consumed is not this reader's own record
+                return doc
+        entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
+        if note:
+            entry["note"] = str(note)
+        doc["read"].append(entry)
+        _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, doc)
     return doc
 
 
@@ -5538,6 +5634,36 @@ def _selftest():
         (_hd / "score.json").write_text(json.dumps({"objective": 1.5, "objectives": {"f1": 1.0, "f2": 2.0}}))
         check("a scorer's named objectives reach the harvested row", harvest_scores([_hd])[0].get("objectives") == {"f1": 1.0, "f2": 2.0})
 
+    with tempfile.TemporaryDirectory() as _mtd:
+        _mm = Path(_mtd) / "run_manifest.json"
+        _mm.write_text(json.dumps({"plan": {"mode": "A"}, "models": {"sa_case1": {"converged": True}}}))
+        _r1 = manifest_merge(_mm, {"models": {"sa_case2": {"converged": False}}, "mesh": {"cases": {"case2": {"production": "m2"}}}})
+        _d1 = json.loads(_mm.read_text())
+        check("a merged part keeps the other writers' keys (models.sa_case1 survives models.sa_case2)",
+              _d1["models"] == {"sa_case1": {"converged": True}, "sa_case2": {"converged": False}}
+              and _d1["plan"] == {"mode": "A"} and _r1["changed"] and _r1["overwritten"] == [])
+        _r2 = manifest_merge(_mm, {"mesh": {"cases": {"case2": {"production": "m3"}}}})
+        check("changing another value is reported as overwritten, by its dotted key",
+              _r2["overwritten"] == ["mesh.cases.case2.production"])
+        check("merging the same part again changes nothing", not manifest_merge(_mm, {"plan": {"mode": "A"}})["changed"])
+        check("the lock is released after a merge", not (Path(_mtd) / "run_manifest.json.lock").exists())
+        (Path(_mtd) / "run_manifest.json.lock").write_text("someone")
+        check("a held lock makes the merge wait, then refuse (never a silent lost update)",
+              raises(lambda: manifest_merge(_mm, {"x": 1}, wait_s=0.6)))
+        os.utime(Path(_mtd) / "run_manifest.json.lock", (1, 1))
+        check("a lock older than LOCK_STALE_S (a dead writer's) is taken over",
+              manifest_merge(_mm, {"x": 1}, wait_s=0.6)["changed"] and json.loads(_mm.read_text())["x"] == 1)
+        check("an empty part is refused", raises(lambda: manifest_merge(_mm, {})))
+        manifest_merge(_mm, {"campaign_result": {"best": 1, "anchor_result": {"ok": True}}}, replace=("campaign_result",))
+        check("a replaced block that is not there yet is written",
+              json.loads(_mm.read_text())["campaign_result"] == {"best": 1, "anchor_result": {"ok": True}})
+        manifest_merge(_mm, {"campaign_result": {"best": 2}}, replace=("campaign_result",))
+        check("a replaced block drops the keys its writer no longer writes (no stale anchor_result)",
+              json.loads(_mm.read_text())["campaign_result"] == {"best": 2})
+        _new = Path(_mtd) / "sub" / "fresh_manifest.json"
+        _new.parent.mkdir()
+        check("a manifest that does not exist yet is created", manifest_merge(_new, {"plan": {}})["changed"] and _new.exists())
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -5629,6 +5755,16 @@ if __name__ == "__main__":
         """A JSON argument given inline ('{...}') or as a file path."""
         v = str(v or "")
         return json.loads(v) if v.lstrip()[:1] in ("{", "[") else json.loads(Path(v).read_text())
+    if len(sys.argv) > 3 and sys.argv[1] in ("manifest-merge", "manifest_merge"):
+        # python campaign_lib.py manifest-merge <run_manifest.json> <part.json|'{...}'>  (locked; exit 2 on an error)
+        try:
+            _r = manifest_merge(sys.argv[2], _json_arg(sys.argv[3]))
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"merged into {_r['path']}" + ("" if _r["changed"] else " (no change)")
+              + (f"; overwrote {', '.join(_r['overwritten'])}" if _r["overwritten"] else ""))
+        sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] in _RECORD_CMDS:
         # Record writers stamped from the clock (USAGE.md lists the arguments). Errors print one line, exit 2.
         _a = sys.argv[4:]

@@ -32,11 +32,13 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
    - the launcher from the profile (e.g. `srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
 3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
-5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs
-   **decouple submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it. (One
-   stated exception: the cfd_worker waits in its delegation for the bounded batches of a study's own phases — an
-   optimizer driver job, the mesh study's levels, the screen and the confirmation — with a bounded wait command,
-   because their size and deadline bound the wait — worker prompt, study-record rule 5.)
+5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs **decouple
+   submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it, so you stay free to
+   answer the person. Wait in place only for a short job (requested wall time about 30 minutes or less, RUNNING when
+   checked); a cfd_worker waits within its task's time box instead (its hard rule 2). **Wait with a command whose output
+   changes**, never the same status call in a loop (identical repeats trip the stuck detector): `slurm_command
+   "timeout 240 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`, repeated
+   (`wait_rc=124` = still running; a check every ~4 minutes keeps the prompt cache warm).
 6. **Retrieve** — `hpc_download_file` the results/logs back to local (verify a checksum if one was given) — the
    deliverable is acquired LOCALLY for post-processing.
 

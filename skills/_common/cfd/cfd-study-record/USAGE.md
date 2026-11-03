@@ -124,7 +124,8 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 - LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
 - LOCKBOX: lockbox.json not valid JSON: …
 - EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (sk
-- EVALANCHOR: the anchor's run_log … is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor's run_log … is not a file (a path relative to the manifest, or absolute) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor says reproduced, but … … not recorded as … (finite; a tolerance >= 0) — record expected and got as numbers, with tol (relative; tol_frac is read wh
 - EVALANCHOR: the anchor says reproduced, but got … vs expected … is beyond its own tolerance (…): it is a mismatch — find the cause first (benchmark-evaluation §2)
 - EVALANCHOR: evaluation_anchor is … — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a sco
 
@@ -210,7 +211,8 @@ It WARNs (does not fail) when:
 - LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
 - LOCKBOX: lockbox.json not valid JSON: …
 - EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (sk
-- EVALANCHOR: the anchor's run_log … is not a file (relative to the manifest) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor's run_log … is not a file (a path relative to the manifest, or absolute) — a reproduced anchor points at the run that reproduced it
+- EVALANCHOR: the anchor says reproduced, but … … not recorded as … (finite; a tolerance >= 0) — record expected and got as numbers, with tol (relative; tol_frac is read wh
 - EVALANCHOR: the anchor says reproduced, but got … vs expected … is beyond its own tolerance (…): it is a mismatch — find the cause first (benchmark-evaluation §2)
 - EVALANCHOR: evaluation_anchor is … — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a sco
 

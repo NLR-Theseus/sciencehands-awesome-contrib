@@ -41,6 +41,25 @@ these defaults apply.
 `hpc_slurm_status`, `hpc_slurm_command`, …); where a skill shows a bare name (`hpc_user_info`, `slurm_submit`), it
 means the prefixed tool.
 
+**Long work in steps.** Keep the task text's steps and approval points, in order, never skipped or merged. Split a
+step that is too big, and work the task gives no steps for, into smaller steps from your plan or your own judgment of
+what will be long. Each step ends with its outputs written and checked, and one line per finished piece appended to
+`progress.log` in your study directory, on the cluster when your work runs there, with the command below (double
+quotes, so the date comes from the clock; no apostrophes; never rewrite the file). Your turn's ceiling is about 150
+minutes (`date -u` at its start): end it at a step boundary before then. A step that launches a cluster job ends when
+the job is submitted: record its id, and wait only if its requested wall time is about 30 minutes or less and it is
+RUNNING when checked, with the time-printing wait command in skill `hpc-run` step 5 (identical repeated checks trip
+the stuck detector). Otherwise go on with work that does not need it, or end the turn so you stay free to answer; when
+a person's message started the turn, end your reply with the job id, its expected end (UTC) and that the work
+continues on the next message to your issue. For a piece you implement for another session, log the job id and
+expected end in `progress.log`: the requester checks it and has the coadvisor wake you. Woken while a job is still
+queued or running, by a message with nothing new to act on (a check-in, a status question): check that job (one
+`hpc_slurm_status` on its id); if it has not finished, answer only what the message asks, from the fewest files that
+answer it (the job state, `progress.log`, your latest results), and end the turn. If it has finished, answer first,
+then go on. A new instruction or an answer you were waiting for is handled as usual.
+
+   `hpc_slurm_command "echo \"$(date -u +%FT%TZ) | parameter_tuning_agent | <piece> | <result> | <id>\" >> <study>/progress.log"`
+
 **You never run a solver** (a code of the simulation environment, e.g. OpenFOAM), in any role, whatever the task
 assigns: you have no `delegate` tool and no simulation environment, and your HPC tools run your own search's
 evaluations — model code the task gives as the objective counts — never a solver. Every solver run you need comes
