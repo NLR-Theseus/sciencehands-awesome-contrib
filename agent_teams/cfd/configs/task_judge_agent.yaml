@@ -1,0 +1,58 @@
+# Identity Class — a recruitable capability template (fields consumed: see machine_learning_agent.yaml).
+#
+# task_judge_agent is an INDEPENDENT judge of another identity's work on a task, in any field, for any team. It never
+# does or fixes that work. It shares nothing with a team's own in-loop judge (the CFD lead's cfd_judge sub-agent): its
+# own prompt, its own skills (skills/task_judge, installed one by one under team_config.yaml `skills:`, so no domain
+# gate or _common skills ride along), its own tools. The only team-specific part of this file is the HPC server block
+# at the end. It sits in this team's folder because the installer reads identities only from a team's own directory;
+# another team adds the judge by copying this file and identity_classes/task_judge_agent.aa.j2 unchanged (as the
+# literature_agent is shared) and its `skills:` entries in team_config.yaml (task_judge/* and the shared
+# environment), dropping the HPC block if it has no such server.
+identity_class: task_judge_agent
+description: >
+  Independent judge of another agent's work on a task, in any field: a plan check before compute is spent, a
+  progress check while the work runs, or a final review of the delivered work against what the task asked, with
+  evidence, a confidence and a scope.
+consult_on: an independent check of a task's work --- is the plan sound before it spends (plan check), is the work on track (progress check), or does the delivered work do what the task asked (final review); any field, any team
+known_limitations: >
+  Judges only: never does, fixes or redirects the work, and is never a task's owner, adviser or implementer. Start it
+  when the person asks for a check (any time) or when a task's owner asks for a final review before delivering.
+  Leave the delegation's issue empty so a NEW review issue is created; never pass the judged issue: a delegation onto
+  an issue reaches the agent already working it (or resumes that agent), never a judge. In the task text name the
+  judged issue (required), the mode (plan, progress or final; progress if none is named), the judged branch and
+  study path if known, any focus, and any compute or cost cap. Prefer a generic instance (no identity name), so no
+  memory carries from one review to the next. It reads the judged work but never writes to it: no commits to the
+  judged branch, no comments on the judged issue, no jobs or files in the judged study on the cluster. Its verdict
+  (verdict.json on its own pull request) is advice to the person, who decides; it blocks nothing. At most two final
+  review rounds per task unless the person asks for more.
+
+# --- capability overlay ---
+# Prompt ARM: version 1, `.aa` only. Like the specialists' `.ba` arms it holds conduct and contracts; every procedure
+# lives in the skill named at its step. A later variant goes in a new arm file, compared as cfd_scientist_agent.yaml
+# describes; never hand-edit this line (the installer writes the arm it installed).
+prompt: identity_classes/task_judge_agent.aa.j2
+
+# No `delegate`: the judge works alone, so a review never waits behind a sub-agent, and nothing it spawns can write
+# to the judged work.
+openhands_tools:
+  - name: terminal
+  - name: file_editor
+
+skills_dir: skills/task_judge
+
+# Cluster access for evidence that lives there (job logs, outputs, progress.log) and for re-checks within the
+# request's compute cap. The judged study is READ-ONLY to the judge: a prompt rule, the tools do not enforce it. Same
+# server and {package_root} workaround as machine_learning_agent.yaml (explained in cfd.yaml). Merged onto the
+# profile's servers (cosolver, odr), so the tool names carry the prefix (hpc_slurm_command, ...). TEAM-SPECIFIC: a
+# team without this HPC server drops this block; the judge then works from the repository and the issue thread and
+# lists what only the cluster holds in its scope.
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      set -a && source /run/secrets/secrets.env && set +a
+      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
+  timeout: 60
+mcpServers:
+  hpc: *hpc_docker
