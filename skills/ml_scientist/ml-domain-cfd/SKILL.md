@@ -7,8 +7,8 @@ description: >
   representation and the frame-invariance requirement, realizability and stability as admissibility
   constraints, the offline anisotropy/correction metric that drives selection, the in-solver deliverable
   gate and its reference data, the a-priori-to-a-posteriori pitfalls specific to coupled closures, and the
-  OpenFOAM embedding hand-off to cfd_worker. Worked-example numbers are labelled and must be re-verified.
-  Pluggable: a materials or chemistry pack is a sibling file; the general skills never change.
+  OpenFOAM embedding hand-off to the simulation owner. Worked-example numbers are labelled and must be
+  re-verified. Pluggable: a materials or chemistry pack is a sibling file; the general skills never change.
 triggers: ["/ml-domain-cfd", "turbulence closure", "data-driven RANS", "Reynolds stress", "TBNN", "eddy viscosity correction", "embed the model in OpenFOAM", "anisotropy", "realizability", "periodic hill"]
 version: 2.0.0
 ---
@@ -66,9 +66,12 @@ Realizability projection: use a single exact shift-projection on the eigenvalues
 and de-tracing passes, which can cycle on extreme tensors.
 
 ## Embedding — a hand-off, not your job to run
-The compiled/embedded closure is authored and run by **cfd_worker** (its skill `cfd-custom-turbulence-model`
-owns compiling, coupling, instrumentation and the verify ladder); `cfd_analyst` compares against the
-reference and `cfd_judge` reviews. Your `coupling_recipe` (`ml-results-package` §5) must state: which field
+You never compile or run the closure; the simulation owner (`cfd_scientist_agent`) does. Its worker embeds it
+(skill `cfd-custom-turbulence-model`: compiling, coupling, instrumentation, the verify ladder), its analyst
+compares the result with the reference, and its judge reviews it. Consulted, or implementing a piece, your
+recipe goes in your answer and the owner runs it; owning the task, you request the runs from the simulation
+owner as an `implement` piece (`ml-evaluate`, B-in-system). Your `coupling_recipe` (`ml-results-package` §5)
+must state: which field
 the model corrects, which equation it enters and whether it ADDS to or REPLACES the existing term, the sign
 convention, how the invariant inputs and any normalisation constants are computed at run time (ship the
 constants with the model), the realizability guard to apply per evaluation, the activation/ramp parameter and

@@ -37,8 +37,9 @@ gates (converged, residualfloor, operatingpoint, meshcheck, yplus, meshdepth, re
 the cases behind the incumbent only. A gate FAIL is evidence; a WARN is a caveat or a question.
 
 ## Step 3 — independent recompute of the metric
-**A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | reattach | profile | reynolds |
-seriescheck | sensitivity`): re-extract from the worker's RAW output, not the analyst's CSV; compare with the report.
+**A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | wall_table | reattach | profile |
+reynolds | seriescheck | sensitivity`): re-extract from the RAW output (the worker's, or the published reference
+file), not the analyst's CSV; compare with the report.
 For a DERIVED reference run `sensitivity`: a MAGNITUDE-SENSITIVE verdict makes the magnitude provisional and the
 location trustworthy; a ranking on that magnitude must be re-framed, and the caveat posted.
 **No primitive exists — the novel-quantity protocol.** The library will always lag the tasks (velocity error at

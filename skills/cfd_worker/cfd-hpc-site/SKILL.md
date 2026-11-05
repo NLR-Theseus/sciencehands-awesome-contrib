@@ -47,7 +47,10 @@ If the scratch prefix matches none of these, STOP and report NEEDS_INFO ("unknow
 ## STEP 2 — TAKE these from `hpc_hpc_user_info` VERBATIM (never from this file, never invented)
 `scratch`, `account`, `partition`, `constraint`, `qos`. Write EXACTLY the #SBATCH directives it returns
 and **do not add directives it did not return** (the tool already reflects this site + allocation from
-`secrets.env`). This file never overrides the account/partition — those are allocation facts.
+`secrets.env`). This file never overrides the account/partition — those are allocation facts. The queue (`qos`)
+is the tool's too, except a change the active site's row below allows (Perlmutter: `debug` for a dry run, `shared`
+for a job under one node, `regular` for one or more full nodes); a site whose row allows none keeps exactly what
+the tool returned.
 
 ## STEP 3 — TAKE these from the SITE TABLE below (what `hpc_hpc_user_info` does NOT know)
 The launcher, MPI stack, module/OpenFOAM-source lines, and the parallel-Pstream fix are cluster-build
@@ -61,7 +64,9 @@ facts, not in the tool. Use the ACTIVE site's row.
   source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
   export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH   # REQUIRED: user-space cray-mpich Pstream, else serial "dummy Pstream" FATAL
   ```
-- **#SBATCH extras:** `-C cpu` (constraint) as returned by hpc_hpc_user_info; `-q debug` for dry-runs.
+- **#SBATCH extras:** `-C cpu` (constraint) as returned by hpc_hpc_user_info. Queue: the tool's, except `-q debug`
+  for a dry run, `-q shared` for a job under one node (billed per core) and `-q regular` for one or more full
+  nodes (`cfd-efficient-parallel`).
 - **backend:** SFAPI. **Note:** SFAPI does NOT shell-expand `$SCRATCH` in a submit path — substitute the
   absolute scratch from hpc_hpc_user_info.
 
@@ -123,12 +128,22 @@ account match the active site before submit — a Perlmutter-flavored script on 
 - `../cfd-error-triage/SKILL.md` — FOAM-FATAL fixes (also site-independent).
 
 ## DEBUG CADENCE — probe serially, queue only what's proven
-While DEBUGGING a model/case (expected runtime < ~2 min: dry-runs, few-hundred-iteration probes,
-a-priori checks): run **directly on the login node, serial, detached**
-(`nohup sh -c "simpleFoam > log 2>&1; touch done.flag" &` — never a blocking synchronous call), and poll
-the log/flag. Reserve `sbatch`/parallel for production-scale runs. Measured: identical information at
-~1 min/cycle vs 15–40 min/cycle through the queue. This does NOT relax the never-synchronous-compute
-rule — the detach pattern is what preserves it.
+While DEBUGGING a model or case, a probe that finishes in **under a minute** (an a-priori check, a few hundred
+serial iterations of a small case, a `checkMesh`) may run **directly on the login node, serial, detached, capped
+at 60 s** (`<of_source>` is the plan's `environment.of_source`; when that is a bare path such as
+`~/OpenFOAM-10/etc/bashrc`, write `source <path>`: a bare path is executed, not sourced, and the probe runs
+without OpenFOAM):
+`hpc_slurm_command "<of_source>; cd <case> && rm -f done.flag && nohup sh -c 'timeout 60 <command> > log 2>&1; echo $? > done.flag' > /dev/null 2>&1 &"`
+Read it with ONE bounded wait, never a poll:
+`hpc_slurm_command "timeout 90 bash -c 'until [ -f <case>/done.flag ]; do sleep 10; done'; cat <case>/done.flag; tail -n 40 <case>/log"`
+The flag holds the exit code: `0` finished; `124` hit the cap, so the probe is too big for this route (shrink it,
+or send it through `sbatch`); anything else is a failure to read in the log. Everything longer, and every
+production run, goes through `sbatch`. Measured: the same information at ~1 min per cycle this way vs 15–40 min
+through the queue.
+- It never replaces the PARALLEL **dry-run gate** (`../cfd-experiment/SKILL.md`, Procedure Step 3):
+  a serial run never runs `decomposePar`, so it proves nothing about the parallel path.
+- It does not relax the never-synchronous-compute rule (the next section):
+  the detach keeps the agent free, and the 60-s cap keeps the shared login node free.
 
 ## NEVER SYNCHRONOUS COMPUTE ON A LOGIN NODE — ALWAYS sbatch
 A real solve is **submitted as a batch job**, never run in the foreground on a login node. This is not a style

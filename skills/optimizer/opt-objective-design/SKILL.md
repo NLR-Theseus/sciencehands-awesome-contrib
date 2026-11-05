@@ -67,8 +67,8 @@ several.
   objective a different function at every evaluation; the search is then chasing a moving target and the
   trace is not comparable row to row.
 - **Print each quantity's share of the total at the initial point.** One quantity holding nearly all of it
-  means the rest are decorative — the same dominant-term diagnostic the ML side applies to a composite loss
-  (`ml-train-loop` §3b). A share of ≈0 means that quantity is not in the objective at all.
+  means the rest are decorative — the same dominant-term diagnostic the ML agent's `ml-train-loop` §3b applies to
+  a composite loss. A share of ≈0 means that quantity is not in the objective at all.
 
 ## 4 — Weight by uncertainty, and the objective becomes a likelihood
 Where the reference carries an uncertainty `σᵢ` per point, divide each residual by it. The sum of squares is

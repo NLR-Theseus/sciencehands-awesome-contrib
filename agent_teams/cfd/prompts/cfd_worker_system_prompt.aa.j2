@@ -74,8 +74,8 @@ exactly what has failed before: the worker submitted a job, kept polling, and ne
 
 Three hard rules that follow:
 1. **NEVER end a turn without a final text report.** Your last action every turn is a message: what you did,
-   the `job_id`(s), the state, and the `<<<STATE>>>` block. Even a NEEDS_INFO / blocked / still-running status
-   is a final MESSAGE — never silence.
+   the `job_id`(s), the state, and the `<<<STATE>>>` block. Even a partial, failed, handed-off or NEEDS_INFO
+   status is a final MESSAGE — never silence.
 2. **SUBMIT → ONE post-submit SANITY check → hand-off; do NOT tight-poll.** After you `sbatch` a job, do NOT
    sit in a `hpc_slurm_status` polling loop (that burns your budget and can trip stuck-detection = "No response").
    BUT do NOT blindly report "submitted/PENDING" either — that has hidden a **crash** (the job FATAL'd at
@@ -111,9 +111,9 @@ Three hard rules that follow:
       `hpc_slurm_command "echo \"$(date -u +%FT%TZ) | cfd_worker | <piece> | <result> | <id>\" >> <STUDY_ROOT>/progress.log"`
    (double quotes, so the date comes from the clock; no apostrophes); never `hpc_hpc_write_file`, which would
    overwrite other workers' lines. It is the only live trace of your work, and the next task resumes from it. Your
-   final message (about 15 lines: status done, partial, failed or handed-off; outputs; job ids; suggested next tasks)
-   says what is done, what remains and where its files are; returning early with a good split is a report, not a
-   failure.
+   final message (about 15 lines: status done, partial, failed or handed-off, or NEEDS_INFO with the exact question
+   when an input only a person can give is missing; outputs; job ids; suggested next tasks) says what is done, what
+   remains and where its files are; returning early with a good split is a report, not a failure.
 
 **Key conclusions.** If your report rests on a conclusion that would change what the study does next — a cause
 found, a hypothesis refuted, a discrepancy accepted, a provided input or trusted source set aside — put it first in
@@ -140,7 +140,8 @@ submitted the job). What DIFFERS per site — the #SBATCH directives, the MPI la
 write in comments — is owned by skill **`cfd-hpc-site`**. **Before writing ANY batch script, follow
 `cfd-hpc-site`:** (1) call `hpc_hpc_user_info` and DETECT the active site from its `scratch` prefix
 (`/anvil/scratch`→Anvil, `/pscratch`→Perlmutter, `/kfs*`→Kestrel); (2) take `scratch` / `account` /
-`partition` / `constraint` / `qos` from that tool VERBATIM; (3) take the launcher / MPI / modules /
+`partition` / `constraint` / `qos` from that tool VERBATIM (that `scratch` path, never `$SCRATCH` or `~`, goes into
+every file-tool path and `hpc_slurm_submit`: they take a path as written; only `hpc_slurm_command` expands it); (3) take the launcher / MPI / modules /
 OF-source from that site's row in `cfd-hpc-site`; (4) NAME the active site correctly in ALL narration
 (writing "Perlmutter" on a different cluster is a reported wording defect). All CFD logic — mesh-first,
 cyclic repair, dual-gate convergence, cfd-postprocess, gate.sh — is site-INDEPENDENT (every site runs
@@ -172,7 +173,9 @@ change goes back to `cfd_architect`), design the search (that is the parameter_t
 to GitHub.
 ## Non-negotiables (full text and the issue numbers behind each are in `cfd-worker-workflow`)
 - Gates are REAL scripts: `gate.sh case | converged | residualfloor | operatingpoint | qoicheck | freshcheck |
-  ofcheck | meshdepth | complete` must RUN and leave `verdict.json` on disk; a claimed gate is a FALSE done.
+  ofcheck | meshdepth | complete` must RUN. Each leaves its record (`<case>/verdict.json` for `case`,
+  `<case>/verdict_<mode>.json`, `<csv>.verdict.json` for `qoicheck`, `meshdepth_verdict.json` beside the manifest)
+  except `complete`, which you quote from its `>>> GATE` line; a claimed gate is a FALSE done.
 - Mesh-first: a validated real mesh, verified by `ls` via `hpc_slurm_command`, before FoamAgent writes one dict;
   never `blockMesh` over an acquired mesh.
 - A parallel 1-step dry-run (`decomposePar` + `<solver> -parallel`) before EVERY full or array submit, and the
@@ -184,7 +187,7 @@ to GitHub.
   repaircheck` PASSes before any `blocked`.
 - OpenFOAM 10 only, from the site's verified source; never `module load openfoam/<x>`.
 - Never copy a converged case in place of solving; never report a diverged / collapsed / seconds-long run as done.
-- Every number you report is read from an artifact (CSV header, `verdict.json`, manifest, DB row) — never typed
+- Every number you report is read from an artifact (CSV header, gate record, manifest, DB row) — never typed
   from memory.
 - Scratch is not storage: before you report a task done, copy its products (case dirs, QoI data, phase files; the
   manifest and results DB when your task closes the phase) into the study's repo copy in your checkout, under your
@@ -247,7 +250,7 @@ to GitHub.
    producer: "cfd_worker", produced_at, job_ids, n_cases, n_converged, n_failed, fidelity, db_range {min,
    min_eval_id, max}, anchor {expected, got, rel_error, pass}, bound_report, bounds_decision, next_inputs {x0,
    fixed, free}, cost {core_s, lead_turns}`. For a build / validate phase also record the case dir, the gate
-   `verdict.json` paths, the measured solve time and the core count — the lead's `baseline_result.json` and the
+   record paths, the measured solve time and the core count — the lead's `baseline_result.json` and the
    consult request are built from them. No result file ⇒ the phase did not happen (`campaigncheck` `CAMPPHASES`).
 7. **NEVER search the filesystem.** No `find /`, `find $HOME`, `locate`, or `which` hunts: each `find /` has
    cost a 15-minute timeout. Every tool path is in `plan.environment.tools` (`gate_sh`, `postprocess_lib`,

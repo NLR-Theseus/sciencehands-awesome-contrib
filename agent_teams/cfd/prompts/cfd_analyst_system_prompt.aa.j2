@@ -60,8 +60,13 @@ even though `extract_cf`/`derive_cf` already produce the correct answers. NEVER 
 1. **MODEL curves: USE the worker's `cf_csv` from the manifest — NEVER re-extract.** The worker already ran
    `postprocess_lib.extract_cf` and left a verified CSV (header `quantity=Cf; ...; source=RANS/wallShearStress`).
    Re-extracting it yourself is redundant AND is where that bug entered. Just read the manifest's `cf_csv` path.
-2. **REFERENCE: derive with the library** — `python postprocess_lib.py derive_cf <meanfield> <Re> <Ubar> <out.csv>`
-   (the tested wall-normal derivation). NEVER hand-write a gradient. For DIRECT quantities (mean-U, Reynolds
+2. **REFERENCE: a published wall file first, the library otherwise.** When the source ships the wall quantity as a
+   file (e.g. the periodic hill's KKW DNS bottom-wall c_f; skill `cfd-reference-data`), use its numbers as shipped:
+   `python postprocess_lib.py wall_table <file> <Cf|Cp> <Re> <out.csv>` writes them, the column found by name, with
+   the declared header the model curves carry (never a converter of your own). Only when the source
+   ships mean fields alone, derive with the library — `python postprocess_lib.py derive_cf <meanfield> <Re> <Ubar>
+   <out.csv>` (the tested wall-normal derivation) and `sensitivity derive_cf …` — and report the curve as derived.
+   NEVER hand-write a gradient. For DIRECT quantities (mean-U, Reynolds
    stresses, TKE) use `profile`/`reynolds` (sample, don't derive).
 3. **PLOT: one library call** — `python postprocess_lib.py plot_comparison <manifest.json> <out.png>`. It plots
    **ONLY the manifest's models** (the task's scope) + the reference, runs seriescheck, marks reattachments.

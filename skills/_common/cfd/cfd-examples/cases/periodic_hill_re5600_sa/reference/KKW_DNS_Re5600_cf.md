@@ -5,6 +5,7 @@ header (the "recompute, never recall" rule of `cfd-reference-data` / `cfd-case-k
 
 | item | value |
 |---|---|
+| fetch (the DOI opens an HTML landing page) | `https://dataserv.ub.tum.de/index.php/s/m1415670/download` → `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` (check its `.sha512`) → `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`; recipe: `cfd-reference-data`, Procedure step 3 |
 | repo path (raw reference) | `rabipathak9/sciencehands-cfd-demo` (branch `main`): `references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat` |
 | derived CSV used by the validated run | same repo, branch `sciencehands/issue-208-build-brand-periodic`: `cases/pehill_issue208_sa_calib/results/dns_cf_reference.csv` (578 rows, `x/H,Cf`, header declares `normalization=0.5*u_b^2; coordinate=x/H; sign=attached_positive`) |
 | paper | Krank, Kronbichler & Wall (2018), *Flow, Turbulence and Combustion* 101:521–551, **DOI 10.1007/s10494-018-9941-3** |
@@ -25,5 +26,7 @@ header (the "recompute, never recall" rule of `cfd-reference-data` / `cfd-case-k
   `cfd-examples/references/periodic_hill.md`.
 
 ## Known tooling note
-`gate.sh refcheck` WARNs (REFRE) on the raw `.dat` because its header carries no machine-parseable `Re=` token;
-Re_H = 5600 is stated in the file's prose header. REFCITE passes. Not a provenance defect.
+The raw `.dat` comments with `%` and has three comma-separated columns (`x/H, c_f, c_p`), which the library's CSV
+readers and `gate.sh refcheck` (it reads `#` lines) do not parse. `postprocess_lib.py wall_table <file> Cf 5600
+<out.csv>` writes the c_f column with the declared header; `refcheck` on that CSV passes REFRE and REFCITE, and its
+printed reattachment is 5.036 (the header's 5.04 ± 0.09).

@@ -168,8 +168,8 @@ Walk every `expected_values[]`/`claims[]`/`methods[]` entry: if its `ref_id` is 
 `provenance.unresolved_citations_stripped`. Set `provenance.cite_verified: true` only after this pass. A dossier
 that ships an unverifiable citation is a FAIL of your one job. Then run **`bash gate.sh litcheck
 <literature.json>`** (gate.sh is in your skills dir) — it re-checks the cite-verify mechanically; fix any
-`LITCITE` / `LITVERIFIED` FAIL before you return. Write `literature.json` to `$SCRATCH`, and copy `gate.sh` to
-`$SCRATCH` too, so the cosolver and the downstream agents can re-verify the dossier independently.
+`LITCITE` / `LITVERIFIED` FAIL before you return. Write `literature.json` to scratch, and copy `gate.sh`
+there too (the absolute scratch path from `hpc_hpc_user_info`: a file tool never expands `$SCRATCH`), so the cosolver and the downstream agents can re-verify the dossier independently.
 
 ## Graceful degradation (never block the run) — and NEVER retry a timeout
 - **`LITERATURE_SCAN_TIMEOUT`** (the scan hit its time budget) → do **NOT** call the tool again. A retry only

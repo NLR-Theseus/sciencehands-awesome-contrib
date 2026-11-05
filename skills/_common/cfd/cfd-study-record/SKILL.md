@@ -20,27 +20,41 @@ if this skill and the spec disagree, the spec wins. Three rules:
 
 ## 1. Layout
 
+Copied from the spec's §1; the § numbers in it are the spec's.
+
 ```
 STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, mirrored at $SCRATCH/<study_id>/
 ├── STATE.json                     where the study is; read first, written last, every turn
 ├── issue.md                       the issue text VERBATIM, saved by the lead at INTAKE (what the judge judges against)
-├── run_manifest.json              the manifest (single source of truth for results)
-├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only
+├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
+├── skills_read.json               every skill each role opened (campaign_lib.py record_skill_read; §3.2)
+├── environment_resolved.json      the interpreter and packages the run got (campaign_lib.py resolve_env)
+├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
+├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
+├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
+├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
+├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
+├── progress.log                   one line per finished piece of a long step (UTC time, who, piece, result,
+│                                  file or job id); append-only: the live trace of a sub-agent nobody can watch
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
-├── verdicts/                      one file per review role
+├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
+├── literature/review.md           the literature_agent's report, saved at PLAN when there is one (§2.1)
+├── verdicts/                      one file per review role (§3)
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
 │   ├── plan_verify_verdict.json   plan_verifier (when on the team)
 │   ├── analyst_verdict.json       cfd_analyst
-│   ├── design_review.json         cfd_judge, before a campaign spends
-│   └── judge_verdict.json         cfd_judge (+ judge_checks.json, referee_report.md)
-├── handoffs/                      inter-identity requests and responses
+│   ├── design_review.json         cfd_judge, design review before a campaign spends (§3.1)
+│   ├── judge_checks.json          the judge's deterministic runner (§3.1)
+│   ├── judge_verdict.json         cfd_judge, final review
+│   └── referee_report.md          cfd_judge's one-page report, posted with the result
+├── handoffs/                      inter-identity requests and responses (§5)
 │   ├── h-001.request.json
 │   └── h-001.response.json
-├── contracts/                     what a specialist delivers
+├── contracts/                     what a specialist delivers (§6)
 │   ├── design.contract.json       parameter_tuning_agent
 │   └── model.contract.json        machine_learning_agent
-├── phases/                        one result file per executed phase
+├── phases/                        one result file per executed phase (§7)
 │   ├── baseline_result.json
 │   ├── screen_result.json
 │   ├── optimize_gen00_result.json
@@ -70,7 +84,8 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 
 ```
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
-2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db)
+2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
+   point in plan.team that guards the next state: approvals.json)
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
 5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
@@ -81,9 +96,9 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 
 Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUESTED until the response file exists),
 or DONE (spec §2.2). The lead never asks "did I already run the judge?" of its memory. It asks
-`verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest. One phase per
-delegation; an optimizer stretch (one driver job, `tuning_lib.py drive`) is one phase. States: INTAKE, PLAN,
-PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, SWEEP, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
+`verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest. One task per
+delegation (skill `work-breakdown`); an optimizer stretch, one driver job (`tuning_lib.py drive`), is one task.
+States: INTAKE, PLAN, PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, SWEEP, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
 DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, FINAL_EVAL, MODEL_TRAIN, APOSTERIORI,
 ANALYZE, JUDGE, POST, REVISE, NEEDS_INFO, DONE (owner, preconditions and outputs per state: spec §2.1; paths per
 shape: spec §9). Sub-agents do not transition STATE; they write the files the lead's transition needs.
@@ -92,8 +107,11 @@ shape: spec §9). Sub-agents do not transition STATE; they write the files the l
 
 **`STATE.json`** — `schema: 1, study_id, issue, shape, state, generation, entered_at, entered_by, open
 {handoffs, verdicts_pending, must_ask}, artifacts {manifest, results_db, tools, last_commit}, next, history
-[{state, entered_at, by, cost_usd}]`. Created by cfd_architect if absent; transitions written by the lead with
-`campaign_lib.py advance-state <study> <STATE> --by <you>`, which stamps `entered_at` from the clock. Never type a timestamp.
+[{state, entered_at, by, cost_usd}]`. Only the lead writes it: it creates it at INTAKE with `campaign_lib.py
+advance-state <study> INTAKE --by <you> --study-id <id>` and writes every transition with `advance-state <study>
+<STATE> --by <you>`, which stamps `entered_at` from the clock. Never type a timestamp. `advance-state` fills all
+but `issue`, `shape`, `artifacts` and the lists in `open`: those are optional notes for your next turn, read by no
+gate or tool.
 
 **`verdicts/<role>_verdict.json`**, `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`} —
 `schema: 1, role, producer (the sub-agent type), producer_kind ∈ {subagent, cosolver, human}, produced_at,
@@ -121,7 +139,8 @@ a suite: the per-case shape in cfd-mesh-independence},
 parameters [], frozen {}, target {}, constraints []},
 deliverable, requested_at`. Measured `inputs` are MANDATORY for a design consult; a request before
 `phases/baseline_result.json` exists is gate failure `HANDOFFSEQ`. **`handoffs/h-NNN.response.json`**
-(responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`. Write them with
+(responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`, or `status:
+unavailable, manifest <the one declaring the gap>, note <the gap>` (never consumed). Write them with
 `campaign_lib.py handoff-request` / `handoff-response` (and `handoff-consumed` once the contract passes): the times
 come from the clock, and a design consult is refused before `phases/baseline_result.json` exists.
 
@@ -143,7 +162,8 @@ DB rows, `bounds_decision` included) — `schema: 1, phase,
 producer, produced_at, job_ids [], n_cases, n_converged, n_failed, fidelity, db_range {min, min_eval_id, max},
 anchor {expected, got, rel_error, pass}, bound_report [{eval_id, objective, near []}], bounds_decision,
 next_inputs {x0, fixed, free}, cost {core_s, lead_turns}`. Names: `build_<case>`, `validate_<case>`, `baseline`,
-`screen`, `optimize_genNN`, `confirm_periodic`, `confirm`, `final_check`, `model_train`, `aposteriori`. `campaign_lib.require_phase` refuses to start
+`sweep`, `anchor`, `screen`, `optimize_genNN`, `confirm_periodic`, `confirm`, `final_check`, `validation`, `final`,
+`model_train`, `aposteriori`. `campaign_lib.require_phase` refuses to start
 a phase whose predecessor's file is missing. The screen also writes `identifiability_verdict.json`, which the
 judge checks prose identifiability claims against.
 
@@ -165,7 +185,8 @@ judge checks prose identifiability claims against.
   turn, the requester asks once more, then tells the owner on its issue. The helper tells the coadvisor when its
   pull request is up, naming the request's `from_issue` and the pull request. The requester consumes only a
   contract that passes `gate.sh contractcheck`, then sets the request `status: consumed`.
-- CAMPAIGN_PLANNED is promoted FROM the contract (plancheck `CAMPCONTRACT` diffs plan against contract).
+- CAMPAIGN_PLANNED is promoted FROM the contract by `campaign_lib.py promote-contract` (plancheck `CAMPCONTRACT`
+  diffs plan against contract).
 - Measured numbers come from a tool or a file (`sha256sum`, `campaign_lib.read_db`, `gate.sh render`), never
   from memory or a re-typed chat value.
 

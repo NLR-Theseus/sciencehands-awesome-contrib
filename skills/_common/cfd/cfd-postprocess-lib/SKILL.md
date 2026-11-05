@@ -38,6 +38,7 @@ python "$LIB" extract_cf <wall_sample.xy> <Ubar>
 |---|---|---|---|
 | `extract_cf(wall_xy, Ubar)` | an OpenFOAM wall **surface sample** of `wallShearStress` (`x y z [p] wSSx wSSy wSSz`) | `(x, cf)` | the Cf of a RANS/LES **model** at a wall |
 | `derive_cf_from_meanfield(meanfield, Re, Ubar)` | a **structured DNS/LES mean field** (`x y U V …`) | `(x, cf)` | deriving the Cf **reference** when it is not tabulated (the hard case) |
+| `read_wall_table(file, quantity)` (CLI `wall_table <file> <Cf\|Cp> <Re> <out.csv>`) | a **published wall table** (`%`/`#` comments, a column-name line; e.g. the KKW DNS `…_cf_cp_bottom.dat`) | `(x, values, coord, header)` | a reference that SHIPS the wall quantity: the numbers as given, the column by name, written with the declared header; refuses a table stating another Re, or an HTML page |
 | `extract_cp(wall_xy, Ubar, p_ref)` | a wall sample containing `p` | `(x, cp)` | Cp of a model OR a DNS/LES mean-p wall (identity sign) |
 | `main_reattachment(x, cf, sep_hint)` | a Cf curve | `x_r` or `None` | the reattachment length (primary bubble end) |
 | `all_crossings(x, cf)` | a Cf curve | `[(x, dir)…]` | auditing which crossing was picked |

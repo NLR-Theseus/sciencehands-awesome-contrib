@@ -25,7 +25,8 @@ pull request or `AGENTS.md`.
 | `handoffs/h-NNN.request.json`, `.response.json`; `contracts/` | requests and answers between identities; what a specialist delivers | skill `judge-team-work` |
 | `tasks.md`, `manifest_parts/`, `progress.log` | the lead's task board, each worker task's merged keys, the live trace of long steps | who did what; progress checks; work nobody watched |
 | `skills_read.json` | the procedures the agents opened | whether the procedure a step required was read |
-| case directories | cases, logs, outputs | re-checks; resolution and convergence (skill `judge-quantitative`) |
+| `environment_resolved.json` | the interpreter and packages the run got | whether the run used what the plan declared (gate row ENVRESOLVED) |
+| case directories | cases, logs, outputs, and the gate's records (`verdict.json` from `case`, `verdict_<mode>.json`; `<csv>.verdict.json` beside an extracted series) | re-checks; resolution and convergence (skill `judge-quantitative`) |
 
 `issue.md`, `approvals.json`, `tasks.md`, `manifest_parts/` and `progress.log` exist only in studies begun after
 the team adopted them; their absence in an older study is not a finding (judge approvals from the issue thread

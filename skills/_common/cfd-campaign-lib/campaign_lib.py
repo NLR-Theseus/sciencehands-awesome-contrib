@@ -199,14 +199,14 @@ def stage_generation(base_case, parameter_sets, root, generation, *,
     """Copy the template once per parameter set and emit ONE sbatch array script.
 
     sbatch_header -- list of '#SBATCH ...' lines, resolved by the CALLER from the
-                     live site (hpc_hpc_user_info). Never hardcoded here: a
+                     live site (hpc_user_info). Never hardcoded here: a
                      Perlmutter header on Anvil fails, and vice versa.
     Returns a manifest dict; also written to <root>/gen<N>/manifest.json.
     """
     if not sbatch_header:
         raise CampaignError(
             "sbatch_header is required -- resolve account/partition from the ACTIVE "
-            "site (hpc_hpc_user_info) rather than assuming a cluster")
+            "site (hpc_user_info) rather than assuming a cluster")
     if coeff_dict is None and not substitutions:
         raise CampaignError(
             "state how parameters reach the case: coeff_dict=<path> (runtime-read "
@@ -888,6 +888,65 @@ def manifest_merge(manifest, part, *, replace=(), wait_s=120):
             tmp.write_text(json.dumps(doc, indent=2) + "\n")
             os.replace(tmp, mp)
     return {"path": str(mp), "changed": changed, "overwritten": overwritten}
+
+
+# The design contract's envelope stays in the contract; plan.campaign carries every other key verbatim
+# (STUDY_RECORD_SPEC §6), the optional ones too (e.g. `validation`, which a validation_stall stop rule needs).
+CONTRACT_ENVELOPE = ("schema", "producer", "identity_class", "for_handoff", "produced_at")
+# plan.campaign keys that are the architect's own: built from the validated cases (PHASE 1), never from the contract.
+PLAN_CAMPAIGN_OWN = ("suite", "split")
+
+
+def promote_contract(manifest, contract, *, wait_s=120):
+    """Copy the design contract into `plan.campaign` under the manifest lock, so the plan IS the contract, never a
+    retyping of it (plancheck CAMPCONTRACT compares the two). Every key of the contract except its envelope
+    (CONTRACT_ENVELOPE) is copied whole, plus `contract` (its path: relative to the manifest's folder when inside it,
+    else absolute) and `for_handoff`. The
+    architect's own keys (`suite`, `split`) are kept; any other key of an earlier plan.campaign is dropped and listed,
+    so no draft value survives beside the contract's. Refuses a contract that is not a JSON object or lacks
+    parameters or stop_rules, and a manifest that does not exist or whose `plan` is not an object. Returns {"path",
+    "copied", "kept", "dropped", "beside_manifest"}: beside_manifest is False when the contract is not the
+    contracts/design.contract.json plancheck compares: the one under plan.environment.study_root when that is an
+    existing folder (relative to the manifest's), else the one next to the manifest."""
+    cp, mp = Path(contract), Path(manifest)
+    try:
+        ct = json.loads(cp.read_text())
+    except (OSError, ValueError) as e:
+        raise CampaignError(f"promote_contract: cannot read {cp} as JSON ({e})")
+    if not isinstance(ct, dict):
+        raise CampaignError(f"promote_contract: {cp} is not a JSON object")
+    missing = [k for k in ("parameters", "stop_rules") if not ct.get(k)]
+    if missing:
+        raise CampaignError(f"promote_contract: {cp} has no {' or '.join(missing)}; check it with "
+                            f"`gate.sh contractcheck` before promoting it")
+    if not mp.is_file():
+        raise CampaignError(f"promote_contract: no manifest at {mp}; write the plan first")
+    base = mp.resolve().parent
+    try:
+        sr = str(((json.loads(mp.read_text()).get("plan") or {}).get("environment") or {}).get("study_root") or "")
+    except (OSError, ValueError, AttributeError):
+        sr = ""
+    if sr and (base / sr).is_dir():                       # an absolute study_root replaces base, as in the gate
+        base = (base / sr).resolve()
+    beside = cp.resolve() == (base / "contracts" / "design.contract.json").resolve()
+    rel = os.path.relpath(cp.resolve(), mp.resolve().parent)
+    camp = {k: v for k, v in ct.items() if k not in CONTRACT_ENVELOPE}
+    camp["contract"] = str(cp.resolve()) if rel.startswith("..") else rel
+    camp["for_handoff"] = ct.get("for_handoff")
+    with _locked_file(mp, wait_s) as lk:
+        doc = json.loads(mp.read_text())
+        if not isinstance(doc, dict) or not isinstance(doc.get("plan", {}), dict):
+            raise CampaignError(f"promote_contract: {mp} is not a JSON object with a `plan` object")
+        plan = doc.setdefault("plan", {})
+        old = plan.get("campaign") if isinstance(plan.get("campaign"), dict) else {}
+        kept = {k: old[k] for k in PLAN_CAMPAIGN_OWN if k in old}
+        dropped = sorted(k for k in old if k not in camp and k not in kept)
+        plan["campaign"] = {**camp, **kept}
+        tmp = mp.with_name(f"{mp.name}.{lk.token}.tmp")
+        tmp.write_text(json.dumps(doc, indent=2) + "\n")
+        os.replace(tmp, mp)
+    return {"path": str(mp), "copied": sorted(camp), "kept": sorted(kept), "dropped": dropped,
+            "beside_manifest": beside}
 
 # ----------------------------------------------------------------------------- §4 results_db.jsonl
 def validate_db_row(row):
@@ -1808,7 +1867,9 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
     """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` names what it delivers, by the
     request's kind: a `design` request (or one with no kind) needs the contract path; an `advice` request needs the
     contract or a `note` linking the complete written answer; an `implement` request needs the helper's own `manifest`
-    and its `outputs`. `NEEDS_INFO` needs the `missing` list.
+    and its `outputs`. `NEEDS_INFO` needs the `missing` list. `unavailable` is the helper's finished result that the
+    request cannot be met: it names the manifest that declares the gap (`manifest`) and the gap in one line (`note`).
+    Only `answered` is ever consumed.
 
     The response also CARRIES the responder's skill reads (`skills_read`): the rows of this study's skills_read.json
     whose role is the request's to_identity_class, recorded in the responder's own checkout. The requester never copies
@@ -1818,10 +1879,13 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
     req = handoff_path(study_root, hid, "request")
     if not req.is_file():
         raise CampaignError(f"no request {req} to answer")
-    if status not in ("answered", "NEEDS_INFO", "declined", "blocked"):
-        raise CampaignError("response status must be answered, NEEDS_INFO, declined or blocked")
+    if status not in ("answered", "NEEDS_INFO", "declined", "blocked", "unavailable"):
+        raise CampaignError("response status must be answered, NEEDS_INFO, declined, blocked or unavailable")
     if status == "NEEDS_INFO" and not missing:
         raise CampaignError("a NEEDS_INFO response must list what is missing")
+    if status == "unavailable" and not (str(manifest or "").strip() and str(note or "").strip()):
+        raise CampaignError("an unavailable response names the manifest that declares the gap (--manifest) and the gap "
+                            "in one line (--note)")
     reqd = _json_or_none(req)
     if not isinstance(reqd, dict):
         raise CampaignError(f"{req} is not a JSON object — cannot answer it")
@@ -1876,9 +1940,12 @@ def mark_handoff_consumed(study_root, hid, *, by):
         raise CampaignError(f"{req} is not a JSON object")
     rp = handoff_path(study_root, hid, "response")
     resp = _json_or_none(rp)
+    if isinstance(resp, dict) and resp.get("status") not in (None, "answered"):
+        raise CampaignError(f"no answered response at {rp}: this one is {resp.get('status')!r}, and a NEEDS_INFO, declined, "
+                            f"blocked or unavailable response is not consumed")
     if not isinstance(resp, dict) or resp.get("status") != "answered":
         raise CampaignError(f"no answered response at {rp} — fetch it from the helper's pull request first (it carries "
-                            f"the helper's skill reads); a NEEDS_INFO, declined or blocked response is not consumed")
+                            f"the helper's skill reads)")
     reader = str(d.get("to_identity_class") or "").strip()
     carried = [r for r in (resp.get("skills_read") or []) if isinstance(r, dict) and r.get("name")
                and r.get("sha256") and r.get("role") and r.get("role") == reader]
@@ -2812,10 +2879,17 @@ def resolve_environment(study_root, contract, *, probe_fn=None):
     `contract` is the plan's environment block: {interpreter: {...}, packages: [{package, version}, ...]}.
     Each package lands in exactly one bucket -- provided_by_site (importable as-is), or unavailable (with the
     reason). `installed` stays empty here and is appended by whoever installs, so the record always says who
-    did what. `probe_fn(name) -> version|None` is injectable for testing.
+    did what. The record goes in `study_root`, which must be the manifest's folder: the gate reads it there.
+    `probe_fn(name) -> version|None` is injectable for testing.
     """
     if not isinstance(contract, dict):
         raise CampaignError("resolve_environment: `contract` must be the plan.environment mapping")
+    if contract.get("required") and not contract.get("packages"):
+        raise CampaignError("resolve_environment: plan.environment lists `required`, which nothing reads: name the "
+                            "packages under `packages` (cfd-environment DECLARE), or none of them is probed or checked")
+    if contract.get("packages") is not None and not isinstance(contract.get("packages"), list):
+        raise CampaignError("resolve_environment: plan.environment.packages must be a list of {package, version} "
+                            f"(got {type(contract.get('packages')).__name__})")
 
     def _default_probe(name):
         import importlib
@@ -2833,7 +2907,7 @@ def resolve_environment(study_root, contract, *, probe_fn=None):
            "provided_by_site": [], "installed": [], "unavailable": []}
     for spec in (contract.get("packages") or []):
         if not isinstance(spec, dict) or not spec.get("package"):
-            raise CampaignError(f"resolve_environment: package entry without a name: {spec!r}")
+            raise CampaignError(f"resolve_environment: each entry under `packages` is {{package, version}}; got {spec!r}")
         name = str(spec["package"])
         got = probe(name)
         if got is None:
@@ -4670,6 +4744,13 @@ def _selftest():
               raises(lambda: resolve_environment(er2, {"packages": [{"version": "1"}]})))
         check("resolve_environment refuses a non-mapping contract",
               raises(lambda: resolve_environment(er2, ["scipy"])))
+        try:
+            resolve_environment(er2, {"required": [{"package": "scipy"}]}); _rq = ""
+        except CampaignError as e:
+            _rq = str(e)
+        check("resolve_environment refuses packages declared under `required`, which nothing reads", "under `packages`" in _rq, _rq)
+        check("resolve_environment refuses packages given as a mapping, not a list of entries",
+              raises(lambda: resolve_environment(er2, {"packages": {"SALib": "1.4.7"}})))
         # --- job scripts from SITE FACTS: only what the site reported, and the ranks agree everywhere
         site_min = {"account": "ACC", "partition": "shared", "launcher": "mpirun -np {n} {solver}"}
         site_full = {"account": "ACC", "partition": "regular", "constraint": "cpu", "qos": "debug",
@@ -5063,8 +5144,8 @@ def _selftest():
         check("the response carries the helper's own reads, and only those",
               [(r["role"], r["name"]) for r in _rd.get("skills_read") or []] == [("parameter_tuning_agent", "opt-problem-triage")], _rd)
         check("response stamped answered_at", _rd["answered_at"] >= hreq["requested_at"])
-        check("consuming is refused while only a NEEDS_INFO response is here",
-              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "no answered response"))
+        check("consuming is refused while only a NEEDS_INFO response is here, naming its status",
+              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "this one is 'NEEDS_INFO'"))
         shutil.copy(rp, root / "handoffs" / "h-001.response.json")      # fetched from the helper's PR; its skills_read.json is not
         record_skill_read(root, _sk, role="cfd_scientist_agent")
         mark_handoff_consumed(root, "h-001", by="lead")
@@ -5157,6 +5238,18 @@ def _selftest():
         record_skill_read(_ml, _sk, role="parameter_tuning_agent")
         _ra = json.loads(Path(write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer")).read_text())
         check("answered advice links the written answer", _ra["kind"] == "advice" and _ra["note"] == "https://example/answer", _ra)
+        check("an unavailable response without the manifest that declares the gap is refused",
+              raises_msg(lambda: write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", note="no solver licence"),
+                         "names the manifest"))
+        check("... and without the gap in one line",
+              raises_msg(lambda: write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", manifest="opt_manifest.json"),
+                         "names the manifest"))
+        _ru = json.loads(Path(write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", manifest="opt_manifest.json",
+                                                     note="no solver licence on the cluster")).read_text())
+        check("an unavailable response records the manifest and the gap",
+              _ru["status"] == "unavailable" and _ru["manifest"] == "opt_manifest.json" and _ru["note"], _ru)
+        check("an unavailable response is never consumed",
+              raises_msg(lambda: mark_handoff_consumed(_ml, "h-003", by="lead"), "this one is 'unavailable'"))
 
         db = root / "results_db.jsonl"
         contract_c = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
@@ -5664,6 +5757,66 @@ def _selftest():
         _new.parent.mkdir()
         check("a manifest that does not exist yet is created", manifest_merge(_new, {"plan": {}})["changed"] and _new.exists())
 
+    with tempfile.TemporaryDirectory() as _ptd:
+        _pm, _pc = Path(_ptd) / "run_manifest.json", Path(_ptd) / "contracts" / "design.contract.json"
+        _pc.parent.mkdir()
+        _rules = [{"id": "STOP-A", "type": "target_met", "fidelity": "production", "basis": "0.9 * baseline", "threshold": 0.0024},
+                  {"id": "STOP-B", "type": "budget", "max_generations": 15}]
+        _pc.write_text(json.dumps({"schema": 1, "producer": "T", "identity_class": "parameter_tuning_agent",
+                                   "for_handoff": "h-002", "produced_at": "2026-11-04T00:00:00Z",
+                                   "parameters": {"Cb1": {"nominal": 0.1355, "bounds": [0.095, 0.175], "source": "S"}},
+                                   "objective": {"quantity": "Cf_RMSE", "normalization": "n", "reference": "r"},
+                                   "stop_rules": _rules, "anchor": {"quantity": "Cf_RMSE", "expected": 0.0027, "tol_frac": 0.02},
+                                   "failure_policy": "report best-found",
+                                   "validation": {"roles": ["validation"], "select": True}}))
+        _pm.write_text(json.dumps({"plan": {"mode": "E", "campaign": {
+            "objective": {"quantities": {"Cf": {"reference": 1}}}, "budget": {"cost_per_eval_s": 60},
+            "suite": {"cases": [{"id": "c1", "role": "train"}]}, "split": {"train": ["c1"], "test": ["c2"], "test_peek": False}}},
+            "models": {"sa": {}}}))
+        _pr = promote_contract(_pm, _pc)
+        _pd = json.loads(_pm.read_text())
+        _pcmp = _pd["plan"]["campaign"]
+        check("promote_contract copies the contract's keys whole (stop rules with every key, the objective, the anchor)",
+              _pcmp["stop_rules"] == _rules and _pcmp["objective"]["quantity"] == "Cf_RMSE"
+              and _pcmp["anchor"]["expected"] == 0.0027 and _pcmp["failure_policy"] == "report best-found", _pcmp)
+        check("promote_contract keeps the architect's suite and split, records the path and handoff, and drops the draft budget",
+              _pcmp["suite"]["cases"][0]["id"] == "c1" and _pcmp["split"]["test"] == ["c2"]
+              and _pcmp["contract"] == "contracts/design.contract.json" and _pcmp["for_handoff"] == "h-002"
+              and "budget" not in _pcmp and _pr["dropped"] == ["budget"] and _pr["kept"] == ["split", "suite"]
+              and _pr["beside_manifest"], _pr)
+        check("promote_contract leaves the rest of the manifest alone and leaves the envelope in the contract",
+              _pd["plan"]["mode"] == "E" and _pd["models"] == {"sa": {}}
+              and not {"schema", "producer", "identity_class", "produced_at"} & set(_pcmp))
+        check("promote_contract copies an optional contract block too (validation, which validation_stall needs)",
+              _pcmp.get("validation") == {"roles": ["validation"], "select": True}, _pcmp)
+        check("promoting the same contract again drops nothing", promote_contract(_pm, _pc)["dropped"] == [])
+        _po = Path(_ptd) / "elsewhere.json"
+        _po.write_text(_pc.read_text())
+        check("a contract that is not the one beside the manifest is reported (plancheck compares that one)",
+              promote_contract(_pm, _po)["beside_manifest"] is False)
+        _psr = Path(_ptd) / "sr"
+        (_psr / "contracts").mkdir(parents=True)
+        (_psr / "contracts" / "design.contract.json").write_text(_pc.read_text())
+        _pm2 = Path(_ptd) / "m2" / "run_manifest.json"
+        _pm2.parent.mkdir()
+        _pm2.write_text(json.dumps({"plan": {"environment": {"study_root": "../sr"}}}))
+        check("with an existing plan.environment.study_root, its contract is the one plancheck compares",
+              promote_contract(_pm2, _psr / "contracts" / "design.contract.json")["beside_manifest"]
+              and not promote_contract(_pm2, _po)["beside_manifest"])
+        _ps = Path(_ptd) / "study"
+        _ps.mkdir()
+        (_ps / "run_manifest.json").write_text(json.dumps({"plan": {}}))
+        promote_contract(_ps / "run_manifest.json", Path(os.path.relpath(_po)))   # given relative to the cwd
+        check("a contract outside the manifest's folder is recorded by its absolute path, never one relative to the cwd",
+              json.loads((_ps / "run_manifest.json").read_text())["plan"]["campaign"]["contract"] == str(_po.resolve()))
+        _pbad = Path(_ptd) / "bad.json"
+        _pbad.write_text(json.dumps({"parameters": {"a": {}}}))
+        check("a contract without stop_rules is refused", raises(lambda: promote_contract(_pm, _pbad)))
+        _pbad.write_text("[1, 2]")
+        check("a contract that is not a JSON object is refused", raises(lambda: promote_contract(_pm, _pbad)))
+        check("a manifest that does not exist is refused (write the plan first)",
+              raises(lambda: promote_contract(Path(_ptd) / "none.json", _pc)))
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -5697,8 +5850,16 @@ if __name__ == "__main__":
         # python campaign_lib.py resolve_env <study_root> <manifest.json>   (reads plan.environment)
         _m = json.loads(Path(sys.argv[3]).read_text())
         _ctr = ((_m.get("plan") or {}).get("environment") or {})
-        _r = resolve_environment(sys.argv[2], _ctr)
+        try:
+            _r = resolve_environment(sys.argv[2], _ctr)
+        except CampaignError as e:
+            print(f"ERROR: {e}"); sys.exit(2)
         print(f"interpreter {_r['interpreter']['version']} ({_r['interpreter']['path']})")
+        if not _ctr.get("packages"):
+            print("WARN nothing declared under plan.environment.packages: no package was probed")
+        if Path(sys.argv[2]).resolve() != Path(sys.argv[3]).resolve().parent:
+            print(f"WARN the gate reads environment_resolved.json beside the manifest ({Path(sys.argv[3]).resolve().parent}), "
+                  f"not in {sys.argv[2]}: give the manifest's folder as <study_root>")
         for _b in ("provided_by_site", "installed", "unavailable"):
             for _x in _r[_b]:
                 print(f"  {_b:<17} {_x.get('package')} {_x.get('version') or _x.get('reason','')}")
@@ -5764,6 +5925,20 @@ if __name__ == "__main__":
             sys.exit(2)
         print(f"merged into {_r['path']}" + ("" if _r["changed"] else " (no change)")
               + (f"; overwrote {', '.join(_r['overwritten'])}" if _r["overwritten"] else ""))
+        sys.exit(0)
+    if len(sys.argv) > 3 and sys.argv[1] in ("promote-contract", "promote_contract"):
+        # python campaign_lib.py promote-contract <run_manifest.json> <design.contract.json>  (locked; exit 2 on an error)
+        try:
+            _r = promote_contract(sys.argv[2], sys.argv[3])
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"plan.campaign in {_r['path']} is the contract: {', '.join(_r['copied'])}"
+              + (f"; kept your {', '.join(_r['kept'])}" if _r["kept"] else "")
+              + (f"; dropped the earlier {', '.join(_r['dropped'])}" if _r["dropped"] else ""))
+        if not _r["beside_manifest"]:
+            print("WARN plancheck compares plan.campaign with contracts/design.contract.json under "
+                  "plan.environment.study_root (else beside the manifest), and this contract is not that file")
         sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] in _RECORD_CMDS:
         # Record writers stamped from the clock (USAGE.md lists the arguments). Errors print one line, exit 2.

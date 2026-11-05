@@ -7,8 +7,8 @@
 # value, convergence is a criterion actually met rather than an iteration count, the declared
 # constraints are recorded and re-checked at the final values, the chosen values lie inside the
 # manifest's own declared bounds, and the task-declared validation depth is honored. The completion
-# gate in the optimizer prompt forbids reporting "optimum_ready" while any row is FAIL; the cosolver
-# re-runs this independently.
+# gate in the optimizer prompt forbids reporting "optimum_ready" while any row is FAIL; a requester
+# reads the opt_verdict.json it writes, and a judge re-runs its own installed copy.
 #
 # WHAT THIS GATE DOES NOT DO — deliberately, and permanently:
 #   It NEVER checks whether an objective value is GOOD, whether an improvement is large enough, or
@@ -17,7 +17,7 @@
 #   hardcoded here.
 #
 # FAST STATIC check (parses artifacts, no compute) — run on a login node before returning
-# "optimum_ready". Upload this file to $SCRATCH, then run it.
+# "optimum_ready". On the cluster, stage this file in the study as tools/gate.sh (opt-results-package §6).
 #
 # Usage:
 #   gate.sh optcheck <opt_manifest.json>   # provenance + real convergence + constraints + bounds + depth
@@ -27,7 +27,7 @@ set -uo pipefail
 
 _optcheck_py() {
   python3 - "$1" <<'PY'
-import json, sys, os
+import json, sys, os, hashlib
 try:
     m = json.load(open(sys.argv[1]))
 except Exception as e:
@@ -36,6 +36,10 @@ except Exception as e:
 def has(x): return x not in (None, "", [], {})
 def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
 fails, warns = [], []
+# A relative path in the manifest is relative to the MANIFEST's folder, never the cwd: the cosolver re-runs this gate
+# from another folder, where a cwd-relative check fails a sound package or passes on a same-named file of its own.
+_base = os.path.dirname(os.path.abspath(sys.argv[1]))
+def _rel(p): p = str(p); return p if os.path.isabs(p) else os.path.join(_base, p)
 
 def as_dict(x, label):
     """Container fields must be objects. A non-object is a manifest error, reported as a FAIL
@@ -44,6 +48,59 @@ def as_dict(x, label):
     if isinstance(x, dict): return x
     fails.append(f"manifest field '{label}' must be an object, got {type(x).__name__}")
     return {}
+
+def ap_of(domain, chosen):
+    """The a-posteriori record and its mode. The task declares the depth (domain.validation.aposteriori); the chosen
+    result records how far it got (aposteriori.status, or a bare string that is the status). A task that requires
+    the in-system run is done when the status says so."""
+    ap = chosen.get("aposteriori")
+    ap = ap if isinstance(ap, dict) else ({"status": ap} if isinstance(ap, str) else {})
+    val = domain.get("validation")
+    mode = str((val.get("aposteriori") if isinstance(val, dict) else None) or ap.get("status") or "unset").lower()
+    if mode == "required" and str(ap.get("status") or "").lower() == "done":
+        mode = "done"
+    return ap, mode
+
+def _file_sha256(p):
+    with open(p, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
+
+def check_owner_verdict(rm):
+    """The verdict beside the in-system run's manifest `rm` must make that run a result; its layout follows the
+    manifest. A CFD lead's run_manifest.json carries its judge's verdicts/judge_verdict.json (the CFD gate's VERDICTS
+    rules: the judge wrote it, never its lead; it passes; subject.manifest_sha256 is this manifest's). A specialist's
+    ml_manifest.json / opt_manifest.json carries the ml_verdict.json / opt_verdict.json its own gate wrote (a PASS on
+    a result, not an `unavailable` one, whose manifest_sha256 is this manifest's). Each problem is a FAIL."""
+    cur = _file_sha256(rm)
+    base = os.path.basename(rm)
+    if base in ("ml_manifest.json", "opt_manifest.json"):
+        svp = os.path.join(os.path.dirname(rm), base.replace("_manifest.json", "_verdict.json"))
+        try: sv = json.load(open(svp))
+        except Exception: sv = None
+        if not isinstance(sv, dict):
+            fails.append(f"a-posteriori 'done' but the specialist's gate verdict beside its manifest ({svp}) is missing or not a JSON object")
+        elif sv.get("pass") is not True or sv.get("unavailable") is True:
+            fails.append(f"a-posteriori 'done' but the specialist's gate verdict ({svp}) is not a PASS on a result (pass={sv.get('pass')!r}, unavailable={sv.get('unavailable')!r})")
+        elif sv.get("manifest_sha256") != cur:
+            fails.append(f"a-posteriori 'done' but the specialist's gate verdict ({svp}) is about another manifest (manifest_sha256 {str(sv.get('manifest_sha256'))[:12]} != {cur[:12]}): re-run its gate")
+        return
+    jvp = os.path.join(os.path.dirname(rm), "verdicts", "judge_verdict.json")
+    try: jv = json.load(open(jvp))
+    except Exception: jv = None
+    if not isinstance(jv, dict):
+        fails.append(f"a-posteriori 'done' but the simulation owner's judge verdict beside its manifest ({jvp}) is missing or not a JSON object")
+        return
+    v = str(jv.get("verdict") or "")
+    if v not in ("PASS", "PASS_WITH_LIMITATIONS"):
+        fails.append(f"a-posteriori 'done' but the simulation owner's judge verdict ({jvp}) is {v!r}: only PASS or PASS_WITH_LIMITATIONS makes the in-system run a result")
+        return
+    if jv.get("role") != "judge" or jv.get("producer_kind") not in ("subagent", "human"):
+        fails.append(f"a-posteriori 'done' but the verdict beside the simulation owner's manifest ({jvp}) has role={jv.get('role')!r}, producer_kind={jv.get('producer_kind')!r}: only its judge's own verdict counts, never one its lead wrote")
+        return
+    sub = jv.get("subject")
+    sha = sub.get("manifest_sha256") if isinstance(sub, dict) else None
+    if sha != cur:
+        fails.append(f"a-posteriori 'done' but the judge verdict ({jvp}) is about another manifest (subject.manifest_sha256 {str(sha)[:12]} != {cur[:12]}): fetch both files unchanged from one pull request")
+
 ITER_FAKE = {"iterations", "iteration", "iteration_count", "max_iterations", "max_iter",
              "n_iter", "num_iterations", "evaluations", "n_evals", "budget", "budget_spent",
              "max_evals", "fixed_budget"}
@@ -52,8 +109,18 @@ ITER_FAKE = {"iterations", "iteration", "iteration_count", "max_iterations", "ma
 if m.get("unavailable") is True:
     if not has(m.get("gap")) and not has(m.get("reason")):
         warns.append("unavailable:true with no 'gap'/'reason' field — say WHAT is missing and what would unblock it")
+    # the record too, over any older one beside this manifest: a verdict an earlier attempt left (a PASS for a result
+    # since withdrawn) must never stand beside the manifest that now declares the gap
+    out = os.path.join(_base, "opt_verdict.json")
+    try:
+        open(out, "w").write(json.dumps({"gate": "optcheck", "pass": True, "fails": [], "warns": warns, "unavailable": True,
+                                         "manifest_sha256": _file_sha256(sys.argv[1]),
+                                         "gap": m.get("gap") or m.get("reason")}, indent=2))
+    except Exception as e:
+        print(f"WARN optcheck: could not write verdict file: {e}"); out = "(not written)"
     print("PASS optcheck: manifest declares unavailable:true (honest degradation) — not a fabricated result")
     for w in warns: print("WARN optcheck:", w)
+    print(f"(verdict written to {out})")
     sys.exit(0)
 
 # 1) method + budget declared, not exceeded.
@@ -107,11 +174,11 @@ if qs and len(qs) > 1:
 # 2) the trace exists on disk (provenance for every objective value).
 tp = m.get("trace_path")
 rows = []
-if not has(tp) or not os.path.exists(tp):
+if not has(tp) or not os.path.exists(_rel(tp)):
     fails.append("trace_path missing or not on disk -> objective values have no provenance")
 else:
     try:
-        with open(tp, "r", errors="ignore") as fh:
+        with open(_rel(tp), "r", errors="ignore") as fh:
             for line in fh:
                 line = line.strip()
                 if not line: continue
@@ -129,7 +196,7 @@ if not has(best) or not has(best.get("objective", best.get("apriori_objective"))
 else:
     bval = best.get("objective", best.get("apriori_objective"))
     el = best.get("eval_log")
-    if has(el) and not os.path.exists(el):
+    if has(el) and not os.path.exists(_rel(el)):
         fails.append(f"best objective references an eval_log that does not exist: {el}")
     bid = best.get("eval_id")
     if rows:
@@ -257,20 +324,25 @@ else:
         fails.append(f"problem_card declares {n_obj} objectives but no multi_objective block is recorded "
                      "(opt-multi-objective) -> the trade-off is undeclared")
 
-    ap = chosen.get("aposteriori") or {}
-    mode = str((domain.get("validation") or {}).get("aposteriori") or ap.get("status") or "unset").lower()
+    # The task declares the depth (domain); the chosen set records how far it got (status), so a task that requires
+    # the in-system run is done when the set's status says so.
+    ap, mode = ap_of(domain, chosen)
     if mode in ("not_applicable", "na", "none"):
         if not has(chosen.get("held_out")):
             warns.append("offline-scored deliverable with no held_out result — tuning conditions alone cannot show generality")
     elif mode == "done":
-        wm = ap.get("worker_run_manifest")
-        if not has(wm) or not os.path.exists(wm):
-            fails.append("a-posteriori 'done' but references no existing worker_run_manifest")
+        # The in-system run is the simulation owner's (an implement piece): its run_manifest.json, fetched from its
+        # pull request with its judge verdict beside it. `worker_run_manifest` is the older name of the field.
+        rm = ap.get("run_manifest") or ap.get("worker_run_manifest")
+        if not has(rm) or not os.path.isfile(_rel(rm)):
+            fails.append("a-posteriori 'done' but `run_manifest` names no existing file: fetch the owner's manifest and verdict from its pull request (on the cluster, upload both beside yours)")
+        else:
+            check_owner_verdict(_rel(rm))
         if not has(ap.get("qoi_vs_reference")):
             fails.append("a-posteriori 'done' but has no QoI-vs-reference")
     elif mode in ("required", "pending"):
         if not has(chosen.get("coupling_recipe")):
-            fails.append("a-posteriori required but no coupling_recipe -> the downstream worker cannot run it")
+            fails.append("a-posteriori required but no coupling_recipe -> the simulation owner cannot run it")
         warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
     else:
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
@@ -280,7 +352,6 @@ else:
 # Declared -> OPENED: each skill in skills_required must appear in skills_read.json
 # next to this manifest (written by campaign_lib.py record_skill_read). `role:name` must be opened by THAT reader, a
 # bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
-_base = os.path.dirname(os.path.abspath(sys.argv[1]))
 def _obj(x): return x if isinstance(x, dict) else {}
 _sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
 if not isinstance(_sqr, list):
@@ -363,7 +434,8 @@ for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
 if _imp:
     warns.append(f"IMPORTCHECK: imported piece(s) {_imp} never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, opt_trace.jsonl or trace.jsonl>, or --reproduced <values> --run-log <log>), or say in the report that they are taken on trust")
 
-verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns}
+verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns,
+           "manifest_sha256": _file_sha256(sys.argv[1])}
 out = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "opt_verdict.json")
 try:
     open(out, "w").write(json.dumps(verdict, indent=2))
@@ -412,10 +484,74 @@ JSON
   # (1) honest unavailable -> must PASS
   printf '{"unavailable": true, "gap": "objective code does not run"}\n' > "$d/a.json"
   optcheck "$d/a.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: honest unavailable manifest did not PASS"; rc=1; }
+  # (1b) ... and writes its record, over an older one beside the manifest (a PASS for a result since withdrawn)
+  mkdir -p "$d/u"; printf '{"gate": "optcheck", "pass": true, "fails": [], "warns": []}\n' > "$d/u/opt_verdict.json"
+  printf '{"unavailable": true, "gap": "objective code does not run"}\n' > "$d/u/m.json"
+  optcheck "$d/u/m.json" >/dev/null 2>&1
+  python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); sys.exit(0 if v.get("pass") is True and v.get("unavailable") is True and v.get("gap") else 1)' "$d/u/opt_verdict.json" \
+    || { echo "SELFTEST FAIL: an unavailable PASS did not write its record over the older one"; rc=1; }
 
   # (2) well-formed -> must PASS
   _mk "$d/b.json" "objective_plateau" 0.2 2.0
   optcheck "$d/b.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a well-formed manifest did not PASS"; rc=1; }
+
+  # (2a) a task that REQUIRES the in-system run: the simulation owner's run manifest, fetched from its pull request,
+  #     with its judge verdict beside it. done + the judge's fresh PASS -> PASS; a FAIL verdict -> FAIL; no manifest
+  #     on disk -> FAIL; the older field name worker_run_manifest -> still PASS; a verdict about another manifest
+  #     (stale sha) -> FAIL; a verdict the lead wrote itself (producer_kind cosolver) -> FAIL; `aposteriori` as a bare
+  #     string -> a normal verdict, never a traceback
+  for s in sim simf sims simc; do mkdir -p "$d/$s/verdicts"; printf '{"plan": {}}\n' > "$d/$s/run_manifest.json"; done
+  python3 - "$d" <<'PYX'
+import hashlib,json,sys
+d = sys.argv[1]
+h = hashlib.sha256(open(f"{d}/sim/run_manifest.json", "rb").read()).hexdigest()
+for s, verdict, kind, sha in (("sim", "PASS", "subagent", h), ("simf", "FAIL", "subagent", h),
+                              ("sims", "PASS", "subagent", "0" * 64), ("simc", "PASS", "cosolver", h)):
+    json.dump({"role": "judge", "producer_kind": kind, "verdict": verdict, "subject": {"manifest_sha256": sha}},
+              open(f"{d}/{s}/verdicts/judge_verdict.json", "w"))
+PYX
+  python3 - "$d/b.json" "$d" chosen <<'PYX'
+import json,sys
+src, d, key = sys.argv[1:4]
+for out, field, path in (("ap_pass", "run_manifest", "sim"), ("ap_fail", "run_manifest", "simf"),
+                         ("ap_none", "run_manifest", "nosuch"), ("ap_old", "worker_run_manifest", "sim"),
+                         ("ap_stale", "run_manifest", "sims"), ("ap_self", "run_manifest", "simc")):
+    m = json.load(open(src)); m["domain"]["validation"]["aposteriori"] = "required"
+    m[key]["aposteriori"] = {"status": "done", field: f"{d}/{path}/run_manifest.json", "handoff": "h-001",
+                             "qoi_vs_reference": {"Cf_RMSE": {"got": 0.0021, "reference": 0.0020}}}
+    json.dump(m, open(f"{d}/{out}.json", "w"))
+m = json.load(open(src)); m["domain"]["validation"]["aposteriori"] = "required"; m[key]["aposteriori"] = "pending"
+json.dump(m, open(f"{d}/ap_str.json", "w"))
+PYX
+  optcheck "$d/ap_pass.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a required in-system run recorded done, with the simulation owner's manifest and a PASS verdict, did not PASS"; rc=1; }
+  if optcheck "$d/ap_fail.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an in-system run whose judge verdict is FAIL was accepted as done"; rc=1; fi
+  if optcheck "$d/ap_none.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: an in-system run marked done with no run manifest on disk was accepted"; rc=1; fi
+  optcheck "$d/ap_old.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: the older field name worker_run_manifest was refused"; rc=1; }
+  if optcheck "$d/ap_stale.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a judge verdict about another manifest (stale sha) was accepted"; rc=1; fi
+  if optcheck "$d/ap_self.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a verdict the lead wrote itself (producer_kind cosolver) was accepted"; rc=1; fi
+  case "$(optcheck "$d/ap_str.json" 2>&1)" in *Traceback*) echo "SELFTEST FAIL: aposteriori as a bare string crashed the gate"; rc=1;; esac
+
+  # the in-system run answered by a SPECIALIST: its own manifest with the verdict its gate wrote beside it. The gate
+  #     records the manifest it checked; a fresh PASS -> done; the manifest changed since -> FAIL; an honest
+  #     unavailable verdict -> FAIL (a declared gap is not a result)
+  mkdir -p "$d/spec" "$d/specx" "$d/specu"
+  cp "$d/b.json" "$d/spec/opt_manifest.json"; optcheck "$d/spec/opt_manifest.json" >/dev/null 2>&1
+  python3 -c 'import hashlib,json,sys; v=json.load(open(sys.argv[2])); sys.exit(0 if v.get("manifest_sha256") == hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest() else 1)' "$d/spec/opt_manifest.json" "$d/spec/opt_verdict.json" \
+    || { echo "SELFTEST FAIL: the gate's verdict does not record the manifest it checked"; rc=1; }
+  cp "$d/spec/opt_manifest.json" "$d/spec/opt_verdict.json" "$d/specx/"; printf ' \n' >> "$d/specx/opt_manifest.json"
+  printf '{"unavailable": true, "gap": "the solver licence lapsed"}\n' > "$d/specu/opt_manifest.json"; optcheck "$d/specu/opt_manifest.json" >/dev/null 2>&1
+  python3 - "$d/b.json" "$d" chosen <<'PYX'
+import json,sys
+src, d, key = sys.argv[1:4]
+for out, path in (("ap_spec", "spec"), ("ap_specx", "specx"), ("ap_specu", "specu")):
+    m = json.load(open(src)); m["domain"]["validation"]["aposteriori"] = "required"
+    m[key]["aposteriori"] = {"status": "done", "run_manifest": f"{d}/{path}/opt_manifest.json", "handoff": "h-002",
+                             "qoi_vs_reference": {"Cf_RMSE": {"got": 0.0021, "reference": 0.0020}}}
+    json.dump(m, open(f"{d}/{out}.json", "w"))
+PYX
+  optcheck "$d/ap_spec.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a specialist's manifest with its fresh gate PASS beside it was not accepted as done"; rc=1; }
+  if optcheck "$d/ap_specx.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a specialist verdict about an earlier state of its manifest was accepted"; rc=1; fi
+  if optcheck "$d/ap_specu.json" >/dev/null 2>&1; then echo "SELFTEST FAIL: a specialist's honest-unavailable verdict was accepted as an in-system result"; rc=1; fi
 
   # (2b) a robustness block whose parameter uncertainty states neither ranges nor a reason -> must FAIL
   python3 - "$d/b.json" "$d/u1.json" <<'PYX'
@@ -511,8 +647,23 @@ PYX
   echo '{"variation_id":"V","files":{"a.j2":"0"}}' > "$d/sr/provenance/overlay.json"
   optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a complete overlay record did not PASS"; rc=1; }
 
+  # (13) a relative path in the manifest is relative to the MANIFEST's folder, never the cwd: the cosolver re-runs the
+  #      gate from another folder, so a sound package must PASS from anywhere and a file in the cwd must not count
+  mkdir -p "$d/rel" "$d/rel2" "$d/away"
+  cp "$d/trace.jsonl" "$d/e2.log" "$d/rel/"
+  python3 - "$d/b.json" "$d/rel/m.json" "$d/" <<'PYX'
+import json,sys
+def rel(x): return {k: rel(v) for k, v in x.items()} if isinstance(x, dict) else [rel(v) for v in x] if isinstance(x, list) else (x[len(sys.argv[3]):] if isinstance(x, str) and x.startswith(sys.argv[3]) else x)
+json.dump(rel(json.load(open(sys.argv[1]))),open(sys.argv[2],"w"))
+PYX
+  ( cd "$d/away" && optcheck "$d/rel/m.json" >/dev/null 2>&1 ) || { echo "SELFTEST FAIL: manifest-relative paths did not PASS when the gate ran from another folder"; rc=1; }
+  cp "$d/rel/m.json" "$d/rel2/m.json"
+  local out
+  if out="$(cd "$d/rel" && optcheck "$d/rel2/m.json" 2>&1)"; then echo "SELFTEST FAIL: files found only in the gate's cwd were accepted as the manifest's"; rc=1
+  elif [[ $out != *"trace_path missing or not on disk"* ]]; then echo "SELFTEST FAIL: a manifest with files only in the cwd failed, but not on its missing trace"; rc=1; fi
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 17 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 31 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

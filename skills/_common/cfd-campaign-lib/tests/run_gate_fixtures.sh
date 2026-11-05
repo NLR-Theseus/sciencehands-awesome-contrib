@@ -12,6 +12,8 @@
 #                     reportcheck   IDENTCLAIM FAIL (claims all 7 jointly identifiable; verdict modelled 5)
 #   study_corrected : plancheck, campaigncheck, deliverable all GATE PASS; the three rows above PASS; IDENTCLAIM PASS
 #                     JUDGECHECKS PASS with verdicts/judge_checks.json present (§3.1: inputs sha matches, no PASS over a FAILed check, claims[] present)
+#   study_cwd_db    : campaigncheck run from another folder that holds the relative results_db: CAMPDB FAIL, and
+#                     CAMPDBMIN + CAMPBOUNDS WARN (a DB found only in the gate's cwd is never read)
 # The fixtures are COPIED to a temp dir first (the gate writes *_verdict.json next to the manifest) and the corrected
 # twin's verdict shas are re-stamped from the copied manifest so a checkout's line-ending policy cannot fake a stale verdict.
 set -uo pipefail
@@ -71,5 +73,15 @@ run "$C" campaigncheck run_manifest.json; expect_row CAMPDBMIN PASS; expect_row 
 run "$C" deliverable run_manifest.json report.md; expect_row VERDICTS PASS; expect_row JUDGECHECKS PASS; expect_row IDENTCLAIM PASS; expect_rc 0
 
 echo
+echo "================ study_corrected, results DB only in the gate's cwd (a relative path is the manifest's) ================"
+W="$TMP/study_cwd_db"; cp -r "$C" "$W"; mkdir -p "$TMP/away/db"; mv "$W/results_db.jsonl" "$TMP/away/db/rows.jsonl"
+python3 - "$W/run_manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m["campaign_result"]["results_db"] = "db/rows.jsonl"; json.dump(m, open(sys.argv[1], "w"), indent=2)
+PY
+OUT="$(cd "$TMP/away" && bash "$GATE" campaigncheck "$W/run_manifest.json" 2>&1)"; RC=$?; printf '%s\n' "$OUT"
+expect_row CAMPDB FAIL; expect_row CAMPDBMIN WARN; expect_row CAMPBOUNDS WARN; expect_rc 1
+
+echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> FIXTURE TEST FAIL: $FAILS assertion(s) missed"; exit 1
-else echo ">>> FIXTURE TEST PASS: defective twin fails on CAMPSTOPFID/CAMPDBMIN/CAMPBOUNDS (+VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM); corrected twin passes"; exit 0; fi
+else echo ">>> FIXTURE TEST PASS: defective twin fails on CAMPSTOPFID/CAMPDBMIN/CAMPBOUNDS (+VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM); corrected twin passes; a results DB only in the cwd is not read"; exit 0; fi

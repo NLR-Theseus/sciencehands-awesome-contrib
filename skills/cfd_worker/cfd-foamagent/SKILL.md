@@ -28,7 +28,8 @@ Kestrel) WINS.
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules that bind THIS skill:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs. The rules that bind THIS skill:
 
 - **Issue-driven, never autonomous.** Build exactly the ONE case the delegated task describes.
   Do not decide follow-up cases, do not start a sweep unless the task explicitly defines one,
@@ -41,12 +42,14 @@ See `../README.md` for the canonical operating contract. The rules that bind THI
   via the cosolver). Physical
   completeness (fields/BCs/pRef/meanVelocityForce/QoI) + the dry-run gate: `../cfd-case-setup`.
   Execution → `hpc_hpc_write_file` (stage
-  case files + sbatch to `$SCRATCH`), `hpc_slurm_submit`, `hpc_slurm_status` (poll),
+  case files + sbatch under the absolute scratch path from `hpc_hpc_user_info`; a file tool never expands
+  `$SCRATCH`), `hpc_slurm_submit`, `hpc_slurm_status` (the post-submit check),
   `hpc_slurm_command` (log tails, `checkMesh`, `postProcessing`). There is NO local `./Allrun`,
   no `subprocess.run`, no LangGraph / `orchestrator_run.py` / `foam_run.py`, no native
   Read/Write/Bash-on-local for the run. `file_editor`/`terminal` hit the LOCAL machine, not NERSC.
-- **Parallel-on-Perlmutter is the default.** `decomposePar` + `runParallel`, with
-  `numberOfSubdomains == --ntasks == srun -n N`. Serial only if the task explicitly says so or the
+- **Parallel-on-Perlmutter is the default.** `decomposePar` + the solver under the active site's launcher
+  (`cfd-hpc-site`; never `runParallel`), with `numberOfSubdomains == --ntasks == N`. Serial only if the task
+  explicitly says so or the
   mesh is trivially small.
 - **Single or Slurm array — never an adaptive loop.** One case → one job. A DEFINED batch/sweep →
   generate all cases + submit ONE Slurm array (`--array=0-N`, one submission), monitor, collect all.
@@ -165,8 +168,10 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
 
 ### Step 4 — Stage to $SCRATCH and build the parallel run (NERSC MCP)
 
-1. Resolve the run root under `$SCRATCH` (via `hpc_slurm_command` running `echo $SCRATCH`).
-2. Stage every generated foamfile to `$SCRATCH/<case_dir>/…` with `hpc_hpc_write_file`. Do NOT
+1. Resolve the run root: `<scratch>` is the `scratch` field of `hpc_hpc_user_info`, taken verbatim (your
+   prompt's rule; on an SSH site it is the configured scratch, which a login shell's `$SCRATCH` may not match).
+2. Stage every generated foamfile to `<scratch>/<case_dir>/…` with `hpc_hpc_write_file`, `<scratch>` being the
+   path step 1 returned (a file tool takes a path as written and never expands `$SCRATCH`). Do NOT
    use local `file_editor`/`terminal` — those write to the local machine, not NERSC.
 3. **Verify binaries** on the target node before committing to them:
    `command -v blockMesh decomposePar <solver> checkMesh` (and `gmshToFoam` if `mesh_type=gmsh`).
@@ -176,7 +181,7 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
    (`simpleCoeffs`/`hierarchicalCoeffs`). Enforce the invariant
    `numberOfSubdomains == --ntasks == srun -n N`. State the chosen count in the report.
 5. Write `system/decomposeParDict` (with the chosen `numberOfSubdomains`) and an **sbatch** script
-   to `$SCRATCH/<case_dir>/` via `hpc_hpc_write_file`. **⚠️ Site-specific glue** (`#SBATCH`
+   to `<scratch>/<case_dir>/` via `hpc_hpc_write_file`. **⚠️ Site-specific glue** (`#SBATCH`
    account/partition/constraint/qos, module loads, the OpenFOAM-source line, and the MPI launcher
    `srun` vs `mpirun`) comes from skill `cfd-hpc-site` for the **ACTIVE** cluster — the sbatch body
    below is the **Perlmutter example** (`-C cpu`, `-q regular`, `srun -n <N>`); do NOT hardcode it on
@@ -193,7 +198,9 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
    #SBATCH -o slurm-%j.out
    cd "$SLURM_SUBMIT_DIR"
    command -v blockMesh >/dev/null || { echo "MISSING blockMesh"; exit 3; }
-   blockMesh 2>&1 | tee log.blockMesh          # (skip if mesh already present)
+   # blockMesh ONLY if a blockMeshDict exists AND no acquired polyMesh (never regenerate an acquired mesh)
+   if [ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ]; then blockMesh 2>&1 | tee log.blockMesh
+   else echo "using the existing mesh"; fi
    checkMesh  2>&1 | tee log.checkMesh
    decomposePar 2>&1 | tee log.decomposePar
    srun -n <N> <solver> -parallel 2>&1 | tee log.<solver>
@@ -209,10 +216,11 @@ If a source mesh comes from a read-only starter/baseline, copy it into the case 
 
 ### Step 5 — Submit and monitor (NERSC MCP)
 
-- Submit with `hpc_slurm_submit` (the sbatch path in `$SCRATCH`). **Capture the `job_id`** — it is
+- Submit with `hpc_slurm_submit` (the sbatch's absolute path under `<scratch>`, never a literal `$SCRATCH`). **Capture the `job_id`** — it is
   the stateless hand-off key; include it in every report and support "collect results for job `<id>`".
-- Poll with `hpc_slurm_status` (do not block-wait synchronously). While `RUNNING`, use
-  `hpc_slurm_command` to `tail` `log.<solver>` and confirm the `Time =` / residual lines advance.
+- Then the one post-submit check (your prompt's hard rule 2): `hpc_slurm_status` and a `tail` of
+  `log.<solver>` to confirm the `Time =` / residual lines advance, never in a loop. A job that outlasts your
+  time box is handed off: its `progress.log` line (hard rule 3) and the job id in your final message.
 - Declare a stall only when the log mtime is old AND no new `Time =` line has appeared — do not kill
   a slow-but-advancing run.
 
@@ -270,7 +278,7 @@ Bounded, DIVERSE, trajectory-tracked (try like a grad student, THEN ask):
 - **On divergence** the fix is conservative: reduce `deltaT` / lower relaxation / tighten schemes — never bump
   parameters upward hoping it converges. **Never** change a parameter the `user_requirement` fixed — find another fix.
 - If the same file is rewritten for **3 consecutive loops** with no progress, or `max_loop` is exhausted, the
-  loop is stuck — STOP and hand back a **structured** `status: blocked` report: the trajectory table, the
+  loop is stuck — STOP and hand back status `failed` with a **structured** report: the trajectory table, the
   current case state, your single best remaining hypothesis, and the specific guidance needed. That structured
   escalation (not a bare "failed") is what lets the cosolver or a human review comment act instead of restarting.
 - **Leave the proof (ENFORCED).** Maintain `<case_dir>/foamagent_repair.json` as you loop, and pass
@@ -314,7 +322,7 @@ cosolver decides what runs next.
 
 ## Cross-links
 
-- `../README.md` — canonical operating contract.
+- `../cfd-worker-workflow/SKILL.md` and your system prompt — the operating contract.
 - `../cfd-requirements/SKILL.md` — turn an under-specified task into a validated requirement first.
 - `../cfd-initial-mesh/SKILL.md` — acquire/validate a mesh before generating one from scratch.
 - `../cfd-experiment/SKILL.md` — sweep mode (parameter variation vs. a known baseline; no FoamAgent).

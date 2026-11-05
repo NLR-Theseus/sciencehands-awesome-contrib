@@ -46,9 +46,9 @@ with no citation is marked `assumed: true` — **never invent a bound silently**
 the true optimum turns a converged search into a confidently wrong answer.
 
 ## 1b — If a HAND-OFF block exists, it is your starting contract — read it, then verify it
-When `ml_scientist` built the form and you are calibrating its values, its manifest carries
-`handoff.to_optimizer` (`ml-results-package` §5b): `decision_variables` already in the shape above, the
-`initial_point` and where it came from, the objective and its units, the measured evaluation cost, the
+When `machine_learning_agent` built the form and you are calibrating its values, its manifest carries
+`handoff.to_optimizer` (the ML agent's `ml-results-package` §5b): `decision_variables` already in the shape
+above, the `initial_point` and where it came from, the objective and its units, the measured evaluation cost, the
 constraints, what is frozen, and **the split**. Read it before filling anything in §1 — those slots are
 already answered, and re-deriving them is how the two agents end up calibrating different things.
 
@@ -72,8 +72,10 @@ A missing or prose-only hand-off is a GAP: fill §1 yourself, and record that yo
 - **`not_applicable`** — the task is scored offline (an official scorer, a prescribed metric on held-out
   conditions). The deliverable is that held-out score, evaluated once at the frozen parameters.
 - **`required`** — the parameters must then be run inside the real system and judged by a physical/system
-  quantity against the reference. You do NOT run it: emit the best 1–3 feasible parameter sets plus a
-  coupling recipe and mark `aposteriori.status: pending`.
+  quantity against the reference. You never run the solver; the team's simulation owner does. Owning the task,
+  you request the runs from it as a piece and record `aposteriori.status: done` from its answer; consulted or
+  implementing a piece, you emit the best 1–3 feasible parameter sets plus a coupling recipe and mark
+  `aposteriori.status: pending` (`opt-evaluate`, B-in-system).
 - Task says neither → default to `not_applicable`, FLAG the default, proceed. Never invent a system run.
 
 ## 3 — MEASURE the three properties that decide the method (do not assume them)

@@ -57,7 +57,7 @@ region you never sampled; the model simply interpolates confidently through it.
   coverage per point in more than two or three dimensions; a one-variable-at-a-time sweep explores a cross
   and sees no interaction at all. Use a **space-filling design** — Latin hypercube or low-discrepancy — over
   the input domain, in the transformed space where each variable is natural. This is the same design the
-  optimizer uses before an adaptive method (`opt-method-select` §2).
+  tuning agent uses before an adaptive method.
 - **Cover the APPLICATION domain, not the convenient one.** The design's bounds are a commitment: everything
   outside them is extrapolation for the life of the surrogate, and a surrogate extrapolates silently and
   smoothly. Record the sampled box, and record it again in the model card.

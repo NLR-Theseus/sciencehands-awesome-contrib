@@ -18,7 +18,8 @@ version: 1.0.0
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules most relevant to THIS skill:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs. The rules most relevant to THIS skill:
 
 - **Issue-driven, never autonomous.** Implement the ONE model named in the delegated task, with
   the formula + constants the task gives you. There is **no** literature→hypothesis→requirements
@@ -285,7 +286,9 @@ RUN=$SCRATCH/<case>
 cd "$RUN" || exit 1
 foamDictionary system/controlDict -entry libs   > log.libs         2>&1   # should list customModels/<ClassName>/lib<ClassName>.so
 # ensure system/decomposeParDict numberOfSubdomains == <N>, method scotch
-blockMesh                       > log.blockMesh      2>&1 && echo "blockMesh OK"
+if [ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ]; then   # never over an acquired mesh
+  blockMesh                     > log.blockMesh      2>&1 && echo "blockMesh OK"
+else echo "using the existing mesh"; fi
 decomposePar -force             > log.decomposePar   2>&1 && echo "decomposePar OK"
 # short run: temporarily cap endTime (e.g. startTime + ~5*deltaT) via a smoke controlDict, restore after
 srun -n <N> <solver> -parallel  > log.<solver>       2>&1 && echo "<solver> OK"
@@ -293,7 +296,10 @@ reconstructPar                  > log.reconstructPar 2>&1 && echo "reconstructPa
 echo "SCRIPT DONE"
 ```
 
-Keep `--ntasks == srun -n <N> == numberOfSubdomains`. Poll with `hpc_slurm_status`; if `sacct`
+Keep `--ntasks == srun -n <N> == numberOfSubdomains`. Wait for the smoke job only as your prompt's hard rule 2 allows,
+with the bounded wait
+`hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`
+repeated (`wait_rc=124` = still running), never the same status call in a loop; if `sacct`
 returns `UNKNOWN`, fall back to `hpc_slurm_command("scontrol show job <id>")`. For a DEFINED batch
 of smoke cases (same closure, several constants), submit ONE Slurm array (`--array=0-N`) instead of
 looping.

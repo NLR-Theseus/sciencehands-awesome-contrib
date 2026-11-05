@@ -53,7 +53,8 @@ May:         <read only | edit its own copy under <path> | submit jobs>   (never
 Produce:     <files under STUDY_ROOT, exactly>
 Done-check:  <the gate row or command you will run on those files>
 Time box:    return by <UTC> (the earlier of now + 60 min and your ceiling - 20 min); budget ~150 tool calls
-Report:      status done|partial|failed|handed-off, outputs, job ids, suggested next tasks — about 15 lines
+Report:      status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay), outputs, job ids,
+             suggested next tasks — about 15 lines
 ```
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
 files are the authority.

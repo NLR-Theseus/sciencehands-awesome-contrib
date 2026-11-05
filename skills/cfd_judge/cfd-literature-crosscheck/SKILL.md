@@ -78,9 +78,16 @@ in place of reading the review.
 Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers
-- **periodic hill** (Xiao para-database, Re=5600; alpha/height/extent parameterized) — DNS mean fields
-  under `raw.githubusercontent.com/xiaoh/para-database-for-PIML/.../mean_files.dat`; MATCH alpha + extent
-  to the run's mesh, recompute reattachment (`derive_cf`) the SAME way as the models.
+- **periodic hill** (Re=5600) — for Cf, Cp and reattachment, the KKW DNS bottom-wall c_f file (Krank, Kronbichler &
+  Wall 2018; dataset DOI 10.14459/2018mp1415670, an HTML landing page; the data is the zip at
+  `https://dataserv.ub.tum.de/index.php/s/m1415670/download` →
+  `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` →
+  `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`, read with
+  `postprocess_lib.py wall_table`): its Cf = 0 crossing against the models' Cf = 0 crossing. For mean
+  profiles, Reynolds stresses and the parameterized hills (alpha/height/extent), the Xiao para-database DNS mean
+  fields under `raw.githubusercontent.com/xiaoh/para-database-for-PIML/.../mean_files.dat`, alpha + extent MATCHED to
+  the run's mesh. A Cf derived from those mean fields (`derive_cf`) came out ≈10% short of the published
+  reattachment: a check of the pipeline, not the reference.
 - **airfoil / wall-mounted hump / bumps** → NASA-TMR (`tmbwg.github.io/turbmodels` — moved from `turbmodels.larc.nasa.gov` ~Feb 2026; old URL redirects).
 - **channel / backward-/curved-facing step / other** → the case's canonical DNS/LES/experiment (ERCOFTAC, JHTDB, …).
 - *(Add each new benchmark's authoritative source as a URL + how to match the case — NEVER as an expected value.)*

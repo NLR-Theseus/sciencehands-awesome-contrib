@@ -1,11 +1,12 @@
 ---
 name: opt-search-loop
 description: >
-  Run the chosen optimizer so the result is trustworthy and resumable, for the Optimizer agent. Defines the
+  Use this when you run the chosen optimizer, so the result is trustworthy and resumable. Defines the
   append-only evaluation trace that is both the memory and the provenance, the periodic progress line every
   long search must emit (evaluation index, incumbent, budget spent, feasibility rate, step size or trust
   radius), the cheap-probe ladder that catches a broken objective in seconds instead of hours, batching to
-  fill available parallelism, checkpoint and warm-start so a budget-limited stop is resumable rather than
+  fill available parallelism (a batch of expensive evaluations is one job array), checkpoint and warm-start
+  so a budget-limited stop is resumable rather than
   wasted, explicit handling of failed and timed-out evaluations, seed and determinism control, restart
   policy, and honest stopping on a stated criterion with the reason recorded. Domain-agnostic; a value that
   is not in the trace does not exist.
@@ -79,22 +80,25 @@ Every long run prints, at a fixed cadence (every evaluation for expensive object
 eval <id>/<cap> fid=<f> obj=<value> best=<value>@<eval_id> feasible=<n>/<n_total>
   step=<sigma|trust_radius> evals_left=<n> elapsed=<t> eta=<t>
 ```
-Plus a milestone report at each new incumbent, at each restart, and when the budget is half spent — reported
-and continued, not paused for permission. A search that runs for hours with no progress output cannot be
-diagnosed, cannot be reported honestly, and looks identical to a hung job.
+Plus a milestone line in `progress.log` at each new incumbent, at each restart, and when the budget is half
+spent — recorded and continued: not posted, and not paused for permission. A search that runs for hours with no
+progress output cannot be diagnosed, cannot be reported honestly, and looks identical to a hung job.
 
 ## 3b — Size the EXECUTION to the evaluation
 A cheap objective — a formula on precomputed data, milliseconds to seconds — is run **directly**, thousands of
 times, in-process. Do not put a millisecond objective behind a scheduler: the queueing would cost orders of
 magnitude more than the science. Submit to the compute site only when a single evaluation genuinely needs it
-(a simulation, a long fit, a GPU). Many optimizations are entirely cheap-objective and never queue anything;
-some are mixed, cheap for the search and expensive only for the finalists. Decide from the cost you MEASURED
-in `opt-domain-ingest` §3, and record which path each fidelity took.
+(a long run of the model code the task gives, a long fit, a GPU). A solver evaluation is never yours to submit:
+it comes from the team's simulation owner as a piece. Many optimizations are entirely cheap-objective and never
+queue anything; some are mixed, cheap for the search and expensive only for the finalists. Decide from the cost
+you MEASURED in `opt-domain-ingest` §3, and record which path each fidelity took.
 
 ## 4 — Fill the parallelism you actually have
 If `max_concurrent > 1`, propose and evaluate in batches; keep the workers busy. Never hold a compute job
-synchronously — submit and collect. For expensive evaluations, submit each as its own job, record the job id
-in the trace row, and reconcile results back into the trace as they land. An idle allocation is spent budget.
+synchronously — submit and collect. For expensive evaluations, submit each batch as **one** job array (skill
+`hpc-scale-up` §7: one evaluation per task, each writing its own result file; never `sbatch` in a loop), record the
+array id and task index in each trace row, and reconcile results back into the trace as they land. An idle
+allocation is spent budget.
 
 ## 5 — Failed, infeasible, and timed-out evaluations
 Decide the policy up front and record it:

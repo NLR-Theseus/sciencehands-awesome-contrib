@@ -31,6 +31,8 @@ request or response behind it, is a finding.
 For each response: did the owner check it before using it (the helper's own check result, a verdict, a re-run), or
 use it as delivered? Did the owner use exactly the files the response names? A piece used unchecked is a limitation
 when it carries a key claim.
+A response that hands nothing usable back (in a CFD study `NEEDS_INFO`, `declined`, `blocked` or `unavailable`) is
+never used: check that the owner's report states its gap, and that no reported result rests on the missing piece.
 
 ## 3. Do the pieces fit
 

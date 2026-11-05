@@ -77,7 +77,7 @@ apples-to-apples contract; if a base setting is genuinely wrong, report it, don'
 ### 6. Report the DELTA (the audit trail)
 Return a TEXT report to the cosolver with a **delta table**: for each artifact, `changed` (with the exact
 old→new, or the code diff summary) or `reused-from-base`. Everything not in the "changed" list must be
-"reused-from-base." Plus the base-case path, the `job_id`(s), gate `verdict.json` paths, the reused
+"reused-from-base." Plus the base-case path, the `job_id`(s), the gate record paths, the reused
 reference path, and the manifest path.
 
 ## Anti-patterns (Do NOT)

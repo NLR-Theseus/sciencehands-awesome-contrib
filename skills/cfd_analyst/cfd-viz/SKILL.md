@@ -314,7 +314,7 @@ re-run the render. Regenerate if any source field file is newer than the existin
   wall — do not fabricate a y+ field.
 - Never invent reference data. If a comparison-vs-reference plot is requested but no reference
   CSV exists, the reference must FIRST be acquired via `../cfd-reference-data` (it fetches + cites +
-  normalizes a trusted DNS/LES/experiment source — e.g. the para-database DNS for periodic-hill Cf).
+  normalizes a trusted DNS/LES/experiment source — e.g. the KKW DNS wall c_f for the periodic hill).
   Only skip the comparison series if that skill ALSO failed to find a trusted machine-readable source
   — cite the real CSV path if it succeeded, note the omission if it did not, and never draw a fake
   DNS/reference line.

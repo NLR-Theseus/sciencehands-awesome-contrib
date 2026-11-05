@@ -30,7 +30,8 @@ to the cosolver. It executes no control action itself — the recommendation is 
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract; the rules most relevant here:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs; the rules most relevant here:
 
 - **Issue-driven, never autonomous.** Judge convergence ONLY for the run the cosolver handed
   you, on the QoI the task named. Do NOT self-decide to score extra quantities, refine the mesh,
@@ -572,7 +573,7 @@ viz / interpret / paper, and do NOT chain into `cfd-experiment`.
 
 ## Cross-links
 
-- `../README.md` — canonical operating contract.
+- `../cfd-worker-workflow/SKILL.md` and your system prompt — the operating contract.
 - the cfd_analyst's **cfd-stats** (via the cosolver) — the residual-plateau (Pattern 1) + QoI-drift
   (Pattern 2) math this skill composes; also the two-extractor agreement smell test for the QoI. The
   worker's own authoritative convergence bar is **`gate.sh converged`**.

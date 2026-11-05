@@ -18,7 +18,8 @@ version: 1.0.0
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract; the rules most relevant here:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs; the rules most relevant here:
 
 - **Issue-driven, never autonomous.** Size the decomposition ONLY for the case the cosolver hands
   you (or the mesh a sibling skill just produced). Do NOT decide which case runs, launch a scaling
@@ -298,15 +299,17 @@ and compare their Cf"), do NOT run them one-at-a-time (that drops cases — the 
 ran and the third was never launched), and do NOT fire a whole node per tiny case (a `-q regular` job
 array burns one 128-core node **per task**). The optimal rule:
 
-> **Size each case independently → pick each case's QOS by its footprint → submit ALL of them as
-> independent, right-sized, CONCURRENT jobs → let the scheduler pack them → wait for ALL to converge.**
+> **Size each case → cases of one footprint (a sweep; models compared on one mesh) go in ONE Slurm array
+> (`cfd-experiment`), one job id → cases of different footprints get one right-sized job each, submitted together
+> → let the scheduler pack them → collect when ALL have converged.** The queue per footprint is the active site's
+> (`cfd-hpc-site`); the `shared`/`regular` choice below is Perlmutter's.
 
 The load-bearing fact: **Perlmutter's `shared` QOS already bin-packs for you** — it co-schedules many
 sub-node jobs on the same node and bills **per core**. You do not hand-compute a node layout; you
 right-size each case and let `shared` pack the small ones.
 
 1. **Size each case** (Steps 1–2) → per case `i`: `N_i` ranks (or serial), `mode_i`, `cells/rank_i`.
-2. **Pick each case's Slurm footprint by `N_i`:**
+2. **Pick each case's Slurm footprint by `N_i`** (cases that share one: one array, each task that footprint):
    - **`N_i` < one node (≤ ~128 cores)** → its own **`-q shared --ntasks=N_i`** job. The scheduler
      packs several onto one node, billed per core: **3 cases @ 2 cores ⇒ ~6 cores on ~one node, NOT 3
      nodes.**
@@ -314,21 +317,24 @@ right-size each case and let `shared` pack the small ones.
    - **`N_i` > one node** → its own **`-q regular -N ceil(N_i/128)`** job with `srun -n N_i` MPI
      across the nodes (the identity invariant `numberOfSubdomains_i == --ntasks_i == srun -n N_i`
      holds **per case**).
-3. **Submit ALL N jobs concurrently** — one `hpc_slurm_submit` per case, in immediate succession;
-   **capture every `job_id`**; then poll all of them. Do NOT wait for one to finish before submitting
-   the next, and do NOT proceed to the deliverable (reference / Cf / plot) until **every** case has
-   reached the `../cfd-convergence` dual gate. **N delegated simulations ⇒ N converged results; "2 of
+3. **Submit ALL N at once** — the one array, or (different footprints) one `hpc_slurm_submit` per case in
+   immediate succession;
+   **capture every `job_id`**; then the one post-submit check on each (your prompt's hard rule 2), never a
+   polling loop, and hand off the running ones. Do NOT wait for one to finish before submitting the next, and
+   do NOT proceed to the deliverable (reference / Cf / plot) until **every** case has reached the
+   `../cfd-convergence` dual gate (in the collect task, when the jobs outlast yours).
+   **N delegated simulations ⇒ N converged results; "2 of
    3 done" is a FAILED multi-sim run, not a partial success.**
 
 **Decision table (the combinations):**
 
 | Scenario | Per-case `N_i` | Strategy | Total footprint |
 |---|---|---|---|
-| 3 light sims (~15k-cell hills) | 2 cores each | 3 `-q shared` jobs | ~1 node (6 cores, per-core billed) |
-| 3 medium sims (~1M cells) | ~100 cores each | 3 `-q regular -N 1` jobs | 3 nodes, 1/node |
+| 3 light sims (~15k-cell hills) | 2 cores each | one 3-task array, `-q shared` | ~1 node (6 cores, per-core billed) |
+| 3 medium sims (~1M cells) | ~100 cores each | one 3-task array, `-q regular -N 1` per task | 3 nodes, 1/node |
 | 1 very heavy sim | 256 cores | 1 `-q regular -N 2`, `srun -n 256` | 2 nodes |
 | 5 sims summing to ~2 nodes of cores | mixed sub-node | 5 `-q shared` jobs | scheduler packs into ~2 nodes |
-| 5 sims each ~1 node | ~128 each | 5 `-q regular -N 1` jobs | 5 nodes |
+| 5 sims each ~1 node | ~128 each | one 5-task array, `-N 1` per task | 5 nodes |
 
 **Guaranteed co-location on one node (rare — the whole set on one allocation):** request the packed
 node count and launch each case as a backgrounded MPI step, then wait — per case
@@ -377,7 +383,7 @@ unless the task specifically needs everything on the same node.
 
 ## Cross-links
 
-- Canonical operating contract: `../README.md`.
+- Operating contract: your system prompt and `../cfd-worker-workflow/SKILL.md`.
 - Mesh that this skill sizes against: `../cfd-initial-mesh/SKILL.md` (mesh-first; produces the staged
   `constant/polyMesh` + cell count).
 - Submitters that consume this sizing: `../cfd-experiment/SKILL.md` (single case / one Slurm array),

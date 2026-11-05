@@ -26,9 +26,9 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 458),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 485),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
-     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 35),
+     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 44),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
      r"PASS selftest: tuning_lib (\d+) known-answer cases", 256),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
@@ -37,6 +37,8 @@ SUITES = [
      r"PASS selftest: case_lib agrees with all (\d+) known-answer cases", 18),
     ("feature_parity", [sys.executable, str(SK / "_common/cfd/cfd-examples/cases/mit_closure_challenge/check_feature_parity.py"), "selftest"],
      r"PASS selftest: check_feature_parity agrees with all (\d+) known-answer cases", 13),
+    ("hill instantiate", [sys.executable, str(SK / "_common/cfd/cfd-examples/cases/periodic_hill_re5600_sa/instantiate.py"), "--selftest"],
+     r"SELFTEST PASS \((\d+) checks\)", 65),
     ("check_skill_loading selftest", [sys.executable, str(REPO / "scripts/check_skill_loading.py"), "selftest"],
      r"PASS selftest: check_skill_loading agrees with all (\d+) known-answer cases", 21),
     ("check_skill_loading", [sys.executable, str(REPO / "scripts/check_skill_loading.py")],
@@ -44,9 +46,9 @@ SUITES = [
     ("check_skill_triggers", [sys.executable, str(REPO / "scripts/check_skill_triggers.py")],
      r"no trigger collisions", None),
     ("gate-ml selftest", ["bash", str(SK / "_gate/gate-ml.sh"), "selftest"],
-     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 20),
+     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 37),
     ("gate-opt selftest", ["bash", str(SK / "_gate/gate-opt.sh"), "selftest"],
-     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 17),
+     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 31),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
      r">>> FIXTURE TEST PASS", None),
     ("gate-cfd logs", ["bash", str(SK / "_gate/cfd/tests/run_gate_logs.sh")],
@@ -208,7 +210,10 @@ class SpecialistClusterAccess(unittest.TestCase):
                        r"see `<REVISION_TASKS>` below|Often an `optimizer` job|your prompt's §1|fitted by the `optimizer` agent|"
                        r"no contract is involved, so `contractcheck` does not apply|`optimizer` agent|"
                        r"across to the optimizer agent|in a comment on your issue, to delegate|confirm from the roster|"
-                       r"set `tracking_issue`|consult's session has usually ended|coadvisor's next comment|the next comment re-invokes", re.I)
+                       r"set `tracking_issue`|consult's session has usually ended|coadvisor's next comment|the next comment re-invokes|"
+                       # the sub-agent return these identities no longer make: their reply text reaches no one
+                       r"<<<STATE>>>|then RETURN\b|after you return|before you return|before returning|final text message|"
+                       r"reaches the cosolver|the cosolver (?:reads|independently re-runs)|sub-agent does not orchestrate", re.I)
 
     def test_no_stale_cluster_or_contract_wording(self):
         files = [*sorted((self.TEAM / "identity_classes").glob("machine_learning_agent.*.j2")),
@@ -330,6 +335,37 @@ class SpecialistClusterAccess(unittest.TestCase):
                 if allocation_id.search(line):
                     with self.subTest(skill=s, line=n):
                         self.assertIn("e.g.", line, f"{s}:{n} names an allocation id outside a labelled example")
+
+
+class ScratchPathsInToolCalls(unittest.TestCase):
+    """The HPC server's file tools and slurm_submit take a path as written (shell-quoted, or opened over SFTP), so a
+    literal $SCRATCH, $HOME or ~ lands in a folder of that name under the home directory, or finds no file; only
+    slurm_command runs through a shell. No skill or prompt shows such a call, and every prompt of a role that has the
+    file tools says so."""
+
+    CALL = re.compile(r"(?:upload_file|write_file|download_file|slurm_submit)\s*\((?:[^()]|\([^()]*\))*?"
+                      r"\b(?:remote_path|path|script_path)\s*=\s*[\"']?(?:\$\{?(?:SCRATCH|HOME)\b|~/)")
+    # the same instruction in prose: a line naming a file tool and an unexpanded path, unless it warns against it
+    TOOL = re.compile(r"(?:upload_file|write_file|download_file|slurm_submit)\b")
+    PATH = re.compile(r"\$\{?(?:SCRATCH|HOME)\}?/")
+    WARNS = re.compile(r"\bnever\b|\bliteral\b|\bnot\b", re.I)
+    PROMPTS = ("prompts/cfd_worker_system_prompt.aa.j2",
+               *(f"identity_classes/{r}.{a}.j2" for r in ("machine_learning_agent", "parameter_tuning_agent")
+                 for a in ("aa", "ba")))
+
+    def test_no_tool_call_passes_an_unexpanded_path(self):
+        files = sorted(SK.rglob("*.md")) + sorted((REPO / "agent_teams").rglob("*.j2"))
+        for p in files:
+            for n, line in enumerate(p.read_text(errors="ignore").splitlines(), 1):
+                prose = self.TOOL.search(line) and self.PATH.search(line) and not self.WARNS.search(line)
+                if self.CALL.search(line) or prose:
+                    with self.subTest(file=str(p.relative_to(REPO)), line=n):
+                        self.fail(f"{p.relative_to(REPO)}:{n} gives a file tool or submit an unexpanded path")
+
+    def test_prompts_with_the_file_tools_state_the_rule(self):
+        for f in self.PROMPTS:
+            with self.subTest(prompt=f):
+                self.assertIn("never `$SCRATCH` or `~`", (REPO / "agent_teams" / "cfd" / f).read_text())
 
 
 class ContractCheckRouting(unittest.TestCase):
@@ -1464,6 +1500,17 @@ class TaskJudgeAgent(unittest.TestCase):
         self.assertIn("never pass the judged issue", limits)
         self.assertIn("plan, progress or final", limits)
 
+    def test_config_says_to_name_the_class_and_leave_the_identity_empty(self):
+        # The engine builds the judge from identity_class alone; an identity would give it role memory across reviews.
+        # "A generic instance" is the engine's word for the default cosolver delegated with NEITHER field, which has
+        # no judge prompt or skills. The coadvisor's own prompt says to pass both fields for every class, so the
+        # exception is stated as one.
+        limits = " ".join(str(self._yaml(self.TEAM / "configs" / "task_judge_agent.yaml").get("known_limitations")).split())
+        self.assertIn("This class is the exception to naming an identity", limits)
+        self.assertIn("delegate with identity_class task_judge_agent and leave identity empty", limits)
+        self.assertIn("Never omit the class", limits)
+        self.assertNotIn("generic instance", limits)
+
     def test_every_variation_can_recruit_it(self):
         team = self._yaml(self.TEAM / "team_config.yaml")
         self.assertIn("task_judge_agent", team["identity_classes"])
@@ -1504,6 +1551,1075 @@ class TaskJudgeAgent(unittest.TestCase):
             ko = subprocess.run([sys.executable, "-c", check, str(bad)], capture_output=True, text=True)
             self.assertEqual(ko.returncode, 1, ko.stdout + ko.stderr)
             self.assertIn("unverified key requirement", ko.stdout)
+
+
+class EnvironmentRecordTheGateReads(unittest.TestCase):
+    """The environment skill declares plan.environment.packages; `campaign_lib.py resolve_env` writes
+    environment_resolved.json beside the manifest; the gate's ENVRESOLVED row reads that file. They used to disagree
+    twice: the skill said `required` (probed and checked by nothing), and the gate read only a block inside the
+    manifest, so a study that ran resolve_env still failed."""
+
+    def _env(self, environment, resolve=True, delta=None, record=None, block=None):
+        with tempfile.TemporaryDirectory() as td_:
+            study = Path(td_)
+            m = study / "run_manifest.json"
+            doc = {"plan": {"environment": environment}}
+            if block is not None:
+                doc["environment_resolved"] = block
+            m.write_text(json.dumps(doc))
+            rc = None
+            if record is not None:
+                (study / "environment_resolved.json").write_text(record)
+            elif resolve:
+                rc = _run([sys.executable, str(CAMPAIGN_LIB), "resolve_env", str(study), str(m)])[0]
+                r = study / "environment_resolved.json"
+                if delta and r.is_file():
+                    r.write_text(json.dumps(dict(json.loads(r.read_text()), delta_reason=delta)))
+            out = _run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "deliverable", str(m)])[1]
+            return rc, [ln.strip() for ln in out.splitlines() if ln.strip().startswith("ENVRESOLVED")]
+
+    PY = {"interpreter": {"version": "3"}, "packages": [{"package": "json", "version": ""}]}
+
+    def test_the_record_resolve_env_writes_is_the_one_the_gate_reads(self):
+        rc, rows = self._env(self.PY)
+        self.assertEqual(rc, 0)
+        self.assertEqual([r.split()[1] for r in rows], ["PASS"], rows)
+
+    def test_no_record_fails(self):
+        _, rows = self._env(self.PY, resolve=False)
+        self.assertEqual([r.split()[1] for r in rows], ["FAIL"], rows)
+        self.assertIn("no environment_resolved.json beside the manifest", rows[0])
+
+    def test_packages_under_required_are_refused_by_both(self):
+        rc, rows = self._env({"interpreter": {"version": "3"}, "required": [{"package": "nosuchpkg_xyz", "version": "1"}]})
+        self.assertNotEqual(rc, 0)
+        self.assertEqual([r.split()[1] for r in rows], ["FAIL"], rows)
+        self.assertIn("`required`, which nothing reads", rows[0])
+
+    def test_interpreter_version_divergence_needs_a_reason(self):
+        old = dict(self.PY, interpreter={"version": "2.7"})
+        _, rows = self._env(old)
+        self.assertEqual([r.split()[1] for r in rows], ["FAIL"], rows)
+        self.assertIn("planned python 2.7", rows[0])
+        self.assertIn("pin the exact version", rows[0])
+        _, rows = self._env(old, delta="the site retired python 2.7")
+        self.assertEqual([r.split()[1] for r in rows], ["PASS"], rows)
+
+    def test_a_record_inside_the_manifest_is_read_when_the_file_is_absent(self):
+        _, rows = self._env(self.PY, resolve=False, block={"interpreter": {"version": "3.11.4"},
+                                                           "provided_by_site": [{"package": "json", "version": "2.0.9"}]})
+        self.assertEqual([r.split()[1] for r in rows], ["PASS"], rows)
+
+    def test_an_invalid_or_empty_record_fails(self):
+        for record in ("[1]", "{}", "not json"):
+            with self.subTest(record=record):
+                _, rows = self._env(self.PY, record=record)
+                self.assertEqual([r.split()[1] for r in rows], ["FAIL"], rows)
+                self.assertIn("not a valid, non-empty JSON object", rows[0])
+
+    def test_packages_in_another_shape_are_refused_by_both(self):
+        for packages in ({"SALib": "1.4.7"}, ["scipy"]):
+            with self.subTest(packages=packages):
+                rc, rows = self._env({"packages": packages})
+                self.assertNotEqual(rc, 0)
+                self.assertEqual([r.split()[1] for r in rows], ["FAIL"], rows)
+                self.assertIn("must be a list of", rows[0])
+
+    def test_resolve_env_warns_when_the_record_lands_away_from_the_manifest(self):
+        with tempfile.TemporaryDirectory() as td_:
+            m = Path(td_) / "study" / "run_manifest.json"
+            m.parent.mkdir()
+            m.write_text(json.dumps({"plan": {"environment": self.PY}}))
+            out = _run([sys.executable, str(CAMPAIGN_LIB), "resolve_env", td_, str(m)])[1]
+        self.assertIn("WARN the gate reads environment_resolved.json beside the manifest", out)
+
+
+class PersonsDirectiveStands(unittest.TestCase):
+    """A person's directive changes only when that person changes it. The skills used to say that in-run findings
+    newer than a human directive supersede it, which let an agent override the person on its own evidence; the
+    failure that rule was written for (a fresh instance regressing to an option the run had already replaced) is
+    covered by following `current_state`."""
+
+    OLD = re.compile(r"newer than a human directive supersede|supersede that directive", re.I)
+    STATES = (SK / "_common/cfd/cfd-run-manifest/SKILL.md", SK / "_common/cfd-revise-from-feedback/SKILL.md",
+              SK / "cfd_worker/cfd-worker-workflow/SKILL.md")
+
+    def test_no_skill_or_prompt_lets_a_finding_override_a_person(self):
+        for f in [*sorted(SK.rglob("*.md")), *sorted((REPO / "agent_teams").rglob("*.j2"))]:
+            if f.name == "CHANGES.md":
+                continue
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertEqual(self.OLD.findall(" ".join(f.read_text().split())), [])
+
+    def test_each_place_that_stated_it_now_states_the_rule(self):
+        for f in self.STATES:
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertIn("a person's directive changes only when that person changes it",
+                              " ".join(f.read_text().split()))
+
+
+class HpcToolNamesInSharedSkills(unittest.TestCase):
+    """fastmcp names a tool bare when an agent has ONE MCP server and `<server>_<tool>` when it has more. The CFD
+    architect and analyst have one (`hpc`); the worker, the CFD judge and the lead, ML, tuning and task-judge
+    identities have more. The `_common` skills reach both kinds, so they name the hpc server's own tools (bare), and
+    every reader with more than one server says in its prompt that a bare name in a skill means its prefixed tool. A
+    prefixed name in `_common`, or in the one-server readers' own skills, belongs only in a sentence that explains the
+    prefix."""
+
+    TEAM = REPO / "agent_teams" / "cfd"
+    PREFIXED = re.compile(r"\bhpc_(?:hpc_[a-z_]+|slurm_[a-z_]+)\b")
+    EXPLAINS = re.compile(r"prefix|MCP server|two servers|\bsees\b", re.I)
+
+    def _yaml(self, path):
+        import yaml
+        return yaml.safe_load(path.read_text()) or {}
+
+    def test_shared_skills_name_the_servers_own_tools(self):
+        files = [f for d in ("_common", "cfd_architect", "cfd_analyst") for f in sorted((SK / d).rglob("*"))
+                 if f.suffix in (".md", ".py", ".sh") and f.name != "CHANGES.md" and "/tests/" not in str(f)]
+        for f in files:
+            text = " ".join(f.read_text().split())
+            for sentence in re.split(r"(?<=[.;:!?])\s+", text):
+                for name in self.PREFIXED.findall(sentence):
+                    with self.subTest(file=str(f.relative_to(REPO)), name=name):
+                        self.assertRegex(sentence, self.EXPLAINS, f"prefixed {name} in a shared skill: {sentence[:160]}")
+
+    def test_every_reader_with_more_than_one_server_maps_the_bare_form(self):
+        cfd = self._yaml(self.TEAM / "configs" / "cfd.yaml")
+        prompts = [self.TEAM / "prompts" / e["system_prompt"] for e in cfd.get("cosolver_subagents") or []
+                   if len(e.get("mcpServers") or {}) > 1 and "hpc" in (e.get("mcpServers") or {})]
+        # An identity with no skills_dir uses the profile's (`cosolver/`), which reaches it when team_config installs
+        # our skills there (the lead gets cfd-campaign-lib and cfd-study-record that way).
+        into_cosolver = any(str(e.get("target", "")).startswith("cosolver/")
+                            for e in self._yaml(self.TEAM / "team_config.yaml").get("skills") or [])
+        for cfg in sorted((self.TEAM / "configs").glob("*.yaml")):
+            c = self._yaml(cfg)
+            if c.get("identity_class") and "hpc" in (c.get("mcpServers") or {}) and (c.get("skills_dir") or into_cosolver):
+                prompts += sorted((self.TEAM / "identity_classes").glob(f"{c['identity_class']}.*.j2"))
+        self.assertGreaterEqual(len(prompts), 9, prompts)
+        for f in prompts:
+            with self.subTest(prompt=f.name):
+                self.assertRegex(" ".join(f.read_text().split()), r"bare (?:form|name)", f"{f.name} never maps the bare form")
+
+
+class DebugCadence(unittest.TestCase):
+    """While debugging, a probe may run serially on the login node (the #102 retrospective: ~1 min per cycle vs
+    15-40 min through the queue). The rule used to allow ~2-minute runs, named dry-runs among them and said to poll.
+    A serial dry-run never runs decomposePar, so it cannot stand in for the mandatory parallel one; the gate keeps
+    the login node for sub-minute non-solves (PLANEXEC). The probe is now capped at 60 s by `timeout`, read with
+    one bounded wait, and each copy says it never replaces the parallel dry-run gate."""
+
+    SKILLS = ("cfd-hpc-site", "cfd-experiment", "cfd-custom-turbulence-model")
+    OLD = re.compile(r"~\s*2[- ]min|dry-runs|poll the log", re.I)
+
+    def _section(self, name):
+        text = (SK / "cfd_worker" / name / "SKILL.md").read_text()
+        start = text.index("DEBUG CADENCE")
+        return " ".join(text[start:text.index("\n## ", start)].split())
+
+    def test_each_copy_caps_the_probe_and_keeps_the_parallel_gate(self):
+        for name in self.SKILLS:
+            sec = self._section(name)
+            with self.subTest(skill=name):
+                self.assertEqual(self.OLD.findall(sec), [])
+                for must in ("under a minute", "timeout 60", "echo $? > done.flag", "ONE bounded wait",
+                             "timeout 90", "PARALLEL **dry-run gate**", "decomposePar", "`124`",
+                             "a bare path is executed, not sourced"):
+                    self.assertIn(must, sec)
+
+
+class GateFromThePlanOrThePack(unittest.TestCase):
+    """`/tmp/sciencehands` is the container image's copy of the repository (cfd.yaml), as old as the image. The worker
+    workflow uploaded gate.sh from there, so a run on an old image checked cases with an old gate. With a plan the
+    worker runs `plan.environment.tools.gate_sh` (staged by the architect); with none it uploads its own pack's copy."""
+
+    def test_no_skill_or_prompt_uploads_from_the_image_copy(self):
+        for f in [*sorted(SK.rglob("*.md")), *sorted((REPO / "agent_teams").rglob("*.j2"))]:
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertNotIn('local_path="/tmp/sciencehands', f.read_text())
+
+    def test_worker_runs_the_staged_gate_and_never_uploads_another(self):
+        text = " ".join((SK / "cfd_worker/cfd-worker-workflow/SKILL.md").read_text().split())
+        for must in ("`plan.environment.tools.gate_sh`", "never upload another copy",
+                     'local_path="<skills root>/cfd_worker/gate.sh"', "`plan.environment.tools.postprocess_lib`"):
+            self.assertIn(must, text)
+
+
+class ForeignSkillsNameTheirOwner(unittest.TestCase):
+    """A CFD pack gets its own skills and every `_common` skill except `hpc-*`; the `opt-*` and `ml-*` skills are the
+    tuning and ML agents' alone. A skill there that sends its reader to `hpc-run` or an `opt-*`/`ml-*` skill sends a
+    CFD agent to something it cannot open, so the sentence says whose skill it is, and anything the reader must act
+    on (the bounded wait, the failure-rate alarms, the wall-limit rule) is written out in place."""
+
+    FOREIGN = re.compile(r"`((?:hpc-run|hpc-site-profile|hpc-scale-up)|(?:opt|ml)-[a-z][a-z-]*)`")
+    OWNER = re.compile(r"the (?:ML|tuning) agent's|the ML and tuning agents'")
+
+    def test_every_foreign_skill_name_says_whose_it_is(self):
+        files = [f for pack in ("cfd_worker", "cfd_architect", "cfd_analyst", "cfd_judge", "cfd_literature")
+                 for f in sorted((SK / pack).rglob("*.md"))]
+        files += [f for f in sorted((SK / "_common").rglob("*.md"))
+                  if not f.relative_to(SK / "_common").parts[0].startswith("hpc-")]
+        seen = 0
+        for f in files:
+            for sentence in re.split(r"(?<=[.;:!?])\s+", " ".join(f.read_text().split())):
+                for name in self.FOREIGN.findall(sentence):
+                    seen += 1
+                    with self.subTest(file=str(f.relative_to(REPO)), name=name):
+                        self.assertRegex(sentence, self.OWNER, f"{name} without its owner: {sentence[:160]}")
+        self.assertGreater(seen, 0)
+
+
+class CampaignPlanIsTheContract(unittest.TestCase):
+    """plan.campaign is promoted from the tuning agent's contracts/design.contract.json and plancheck CAMPCONTRACT
+    diffs the two. cfd-campaign-design still had the architect design the campaign itself ("the seven decisions", "it
+    is yours") in a schema with no stop_rules, so a plan written by the skill failed CAMPCONTRACT ("stop_rules
+    absent"). The skill now promotes the contract with `campaign_lib.py promote-contract`, which copies it whole."""
+
+    CONTRACT = {"schema": 1, "producer": "T", "identity_class": "parameter_tuning_agent", "for_handoff": "h-002",
+                "produced_at": "2026-11-04T00:00:00Z",
+                "parameters": {"Cb1": {"nominal": 0.1355, "bounds": [0.095, 0.175], "source": "S", "grounding": "cited"}},
+                "objective": {"quantity": "Cf_RMSE", "aggregate": "rms", "normalization": "n", "reference": "r"},
+                "screen": {"method": "morris+lhs", "fidelity": "production", "identifiability": {"individual": "morris_mu_star"}},
+                "optimizer": {"method": "cmaes", "x0": "db_best", "screen_fidelity": "production", "target_fidelity": "production"},
+                "stop_rules": [{"id": "STOP-A", "type": "target_met", "fidelity": "production",
+                                "basis": "0.9 * baseline.objective_production", "threshold": 0.0024},
+                               {"id": "STOP-B", "type": "budget", "max_generations": 15}],
+                "anchor": {"quantity": "Cf_RMSE", "fidelity": "production", "expected": 0.0027, "tol_frac": 0.02},
+                "failure_policy": "report best-found as budget-limited"}
+    # the block the old skill had the architect write: its own decisions, no stop_rules
+    DRAFT = {"design": {"mode": "optimizer"},
+             "parameters": {"Cb1": {"bounds": [0.095, 0.175], "source": "S", "nominal": 0.1355}},
+             "objective": {"quantities": {"Cf_RMSE": {"reference": 0.0027, "normalization": "reference", "source": "r"}},
+                           "aggregate": "rms", "failure_policy": {"mode": "skip"}},
+             "identifiability": {"rung": "morris", "run_first": True},
+             "anchor": {"Cf_RMSE": 0.0027, "tol_frac": 0.02, "source": "baseline"}}
+
+    def _plancheck(self, promote):
+        with tempfile.TemporaryDirectory() as td_:
+            study = Path(td_)
+            (study / "contracts").mkdir()
+            (study / "phases").mkdir()
+            (study / "contracts" / "design.contract.json").write_text(json.dumps(self.CONTRACT))
+            (study / "phases" / "baseline_result.json").write_text(json.dumps({"producer": "w", "solve_s_production": 72}))
+            m = study / "run_manifest.json"
+            m.write_text(json.dumps({"plan": {"mode": "E", "campaign": self.DRAFT}}))
+            if promote:
+                rc, out = _run([sys.executable, str(CAMPAIGN_LIB), "promote-contract", str(m),
+                                str(study / "contracts" / "design.contract.json")])[:2]
+                self.assertEqual(rc, 0, out)
+            out = _run(["bash", str(SK / "_gate" / "cfd" / "gate-cfd.sh"), "plancheck", str(m)])[1]
+            return {ln.split()[0]: ln.strip() for ln in out.splitlines() if ln.strip().startswith("CAMP")}
+
+    def test_the_old_skill_block_fails_the_contract_row(self):
+        rows = self._plancheck(promote=False)
+        self.assertIn("FAIL", rows["CAMPCONTRACT"].split()[1])
+        self.assertIn("stop_rules absent", rows["CAMPCONTRACT"])
+
+    def test_a_promoted_plan_passes_it(self):
+        rows = self._plancheck(promote=True)
+        for row in ("CAMPCONTRACT", "CAMPPARAM", "CAMPOBJ", "CAMPBUDGET", "CAMPANCHOR"):
+            self.assertEqual(rows[row].split()[1], "PASS", rows[row])
+
+    def test_the_skill_and_the_prompt_promote_and_never_design(self):
+        skill = " ".join((SK / "cfd_architect/cfd-campaign-design/SKILL.md").read_text().split())
+        prompt = " ".join((REPO / "agent_teams/cfd/prompts/cfd_architect_system_prompt.aa.j2").read_text().split())
+        self.assertIn("campaign_lib.py promote-contract", skill)
+        self.assertIn("campaign_lib.py promote-contract", prompt)
+        for gone in ("seven decisions", "it is yours", "plan_verifier", "leaf advisers"):
+            self.assertNotIn(gone, skill)
+
+
+class HandoffRequestIsPushed(unittest.TestCase):
+    """A helper reads a handoff request on the requester's pushed branch. The ML and tuning prompts said "commit and
+    push it, then ask the coadvisor"; the lead's said only to write it and ask the coadvisor to relay its path, so the
+    helper could be sent to a file that existed only in the lead's checkout. Every place a prompt writes a request
+    (or a NEEDS_INFO follow-up) says to push it before it reaches the coadvisor."""
+
+    def test_every_request_is_pushed_before_the_coadvisor_relays_it(self):
+        seen = 0
+        for f in sorted((REPO / "agent_teams" / "cfd" / "identity_classes").glob("*.j2")):
+            text = " ".join(f.read_text().split())
+            for m in re.finditer(r"--from-issue|a new request \(next id\)", text):
+                seen += 1
+                upto = text.find("coadvisor", m.end())
+                with self.subTest(prompt=f.name, at=text[m.start():m.start() + 40]):
+                    self.assertIn("push", text[m.end():upto if upto > 0 else None])
+        self.assertGreaterEqual(seen, 8)
+
+
+class StudyRecordSkillIsTheSpec(unittest.TestCase):
+    """cfd-study-record carries the spec's layout and turn rule for agents that never open the spec. Its copies had
+    drifted: the layout lacked approvals.json, tasks.md, manifest_parts/, progress.log, lockbox.json and
+    literature/review.md, and turn-rule step 2 lacked the approval-point check, so a lead following the skill could
+    pass an approval point. It also said the architect creates STATE.json and "one phase per delegation"; the spec
+    says the lead creates STATE at INTAKE, only the lead writes it, and one task goes per delegation."""
+
+    SPEC = REPO / "docs" / "STUDY_RECORD_SPEC.md"
+    SKILL = SK / "_common" / "cfd" / "cfd-study-record" / "SKILL.md"
+
+    @staticmethod
+    def _block(text, heading):
+        start = text.index("```\n", text.index(heading)) + 4
+        return text[start:text.index("```", start)]
+
+    def test_layout_and_turn_rule_are_the_specs(self):
+        spec, skill = self.SPEC.read_text(), self.SKILL.read_text()
+        self.assertEqual(self._block(skill, "## 1. Layout"), self._block(spec, "## 1. Layout"))
+        self.assertEqual(self._block(skill, "## 3. The turn rule"), self._block(spec, "### 2.2 The turn rule"))
+        self.assertIn("approvals.json", self._block(skill, "## 3. The turn rule"))
+
+    def test_skill_spec_and_library_list_the_same_states(self):
+        import ast
+        lib = next(n.value for n in ast.parse(CAMPAIGN_LIB.read_text()).body
+                   if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "STATES")
+        lib = set(ast.literal_eval(lib))
+        spec = set(re.findall(r"^\| `([A-Z_]+)` \|", self.SPEC.read_text(), re.M))
+        skill_text = " ".join(self.SKILL.read_text().split())
+        skill = set(re.findall(r"[A-Z_]{4,}", skill_text[skill_text.index("States:"):skill_text.index("(owner")]))
+        self.assertEqual(spec, lib)
+        self.assertEqual(skill, lib)
+
+    def test_only_the_lead_writes_state_and_one_task_goes_per_delegation(self):
+        skill = " ".join(self.SKILL.read_text().split())
+        arch = " ".join((REPO / "agent_teams/cfd/prompts/cfd_architect_system_prompt.aa.j2").read_text().split())
+        self.assertIn("Only the lead writes it", skill)
+        self.assertIn("--study-id", skill)
+        for gone in ("Created by cfd_architect", "One phase per delegation"):
+            self.assertNotIn(gone, skill)
+        self.assertNotIn("INITIALISE `STATE.json`", arch)
+        self.assertNotIn('"entered_by": "cfd_architect"', arch)
+        self.assertIn("You never write it", arch)
+
+    def test_phase_names_cover_the_phase_files_in_use(self):
+        skill = " ".join(self.SKILL.read_text().split())
+        for name in ("`sweep`", "`anchor`", "`final`", "`validation`", "`final_check`", "`baseline`"):
+            self.assertIn(name, skill)
+
+
+class WorkerReadmeIsNotAContract(unittest.TestCase):
+    """Eight worker skills called skills/cfd_worker/README.md "the canonical operating contract", while the README
+    described the old model (Perlmutter the default, adaptive iteration the cosolver's job) and listed five skills the
+    worker does not have. The worker's contract is its prompt and cfd-worker-workflow; the README now restates no
+    rule and keeps no skill table, and no skill points to it."""
+
+    W = SK / "cfd_worker"
+
+    def test_no_worker_skill_points_to_the_readme(self):
+        for f in sorted(self.W.rglob("SKILL.md")):
+            with self.subTest(skill=f.parent.name):
+                self.assertNotIn("README", f.read_text())
+
+    def test_each_preamble_names_the_real_contract(self):
+        for n in ("cfd-experiment", "cfd-code-modify", "cfd-initial-mesh", "cfd-requirements", "cfd-foamagent",
+                  "cfd-case-setup", "cfd-efficient-parallel", "cfd-convergence"):
+            with self.subTest(skill=n):
+                self.assertIn("Your operating contract is your system prompt and skill `cfd-worker-workflow`",
+                              " ".join((self.W / n / "SKILL.md").read_text().split()))
+
+    def test_readme_names_only_skills_that_exist(self):
+        have = {p.parent.name for p in [*self.W.rglob("SKILL.md"), *(SK / "_common").rglob("SKILL.md")]}
+        have |= {"work-breakdown"}  # the lead's skill, named as the lead's
+        named = set(re.findall(r"`((?:cfd|hpc|opt|ml)-[a-z-]+|work-breakdown)`", (self.W / "README.md").read_text()))
+        self.assertIn("cfd-worker-workflow", named)
+        self.assertEqual(named - have, set())
+
+
+class InSystemRunHasARouteToDone(unittest.TestCase):
+    """When a task requires the model (or the parameters) to be run inside the real system, the ML and tuning skills
+    said only "You do not run it ... aposteriori.status: pending", a sub-agent's reason; an ML or tuning OWNER had no
+    route to done. The gates could not reach done either: the task's `required` was read before the model's
+    `status: done`, and done wanted an old-model `worker_run_manifest`. Now an owner requests the runs from the
+    simulation owner as a piece and records done with its run_manifest.json and the judge verdict beside it; the
+    gates check both (their selftests carry the known answers)."""
+
+    SKILLS = ("ml_scientist/ml-evaluate", "ml_scientist/ml-domain-ingest", "optimizer/opt-evaluate",
+              "optimizer/opt-domain-ingest")
+    PROMPTS = ("machine_learning_agent.aa.j2", "parameter_tuning_agent.aa.j2")
+
+    def test_each_skill_gives_the_owner_its_route(self):
+        for s in self.SKILLS:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertNotRegex(text, r"You do (?:NOT|not) run (?:it|this yourself)")
+                self.assertRegex(text, r"[Oo]wning the task")
+                self.assertRegex(text, r'aposteriori.status: done|"status": "done", "run_manifest"')
+
+    def test_each_aa_prompt_gives_the_owner_its_route(self):
+        for p in self.PROMPTS:
+            text = " ".join((REPO / "agent_teams/cfd/identity_classes" / p).read_text().split())
+            with self.subTest(prompt=p):
+                self.assertNotIn("You do not run that", text)
+                self.assertIn("owning the task, get the runs from the simulation owner as a piece", text)
+
+    def test_the_gates_read_the_simulation_owners_manifest_and_verdict(self):
+        for g in ("gate-ml.sh", "gate-opt.sh"):
+            text = (SK / "_gate" / g).read_text()
+            with self.subTest(gate=g):
+                self.assertIn('ap.get("run_manifest") or ap.get("worker_run_manifest")', text)
+                self.assertIn('"verdicts", "judge_verdict.json"', text)
+
+
+class EmbeddingGoesThroughTheSimulationOwner(unittest.TestCase):
+    """The CFD domain packs said the closure (or the coefficients) "is embedded and run by cfd_worker", and that
+    cfd_analyst and cfd_judge compare and review: sub-agents of the CFD lead, which an ML or tuning agent on its own
+    issue cannot reach. The embedding goes through the simulation owner, by role as in the evaluate skills; and
+    wherever the ML and tuning side names cfd_worker, it is the CFD lead's."""
+
+    DOMAIN = {"ml_scientist/ml-domain-cfd": "ml-evaluate", "optimizer/opt-domain-cfd": "opt-evaluate"}
+    PROMPTS = ("machine_learning_agent.aa.j2", "machine_learning_agent.ba.j2",
+               "parameter_tuning_agent.aa.j2", "parameter_tuning_agent.ba.j2")
+
+    def test_each_domain_pack_routes_the_embedding_through_the_simulation_owner(self):
+        for s, evaluate in self.DOMAIN.items():
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertNotIn("hand-off to cfd_worker", text)
+                self.assertNotRegex(text, r"run by \*\*cfd_worker\*\*")
+                self.assertIn("the simulation owner (`cfd_scientist_agent`) does", text)
+                self.assertIn("owning the task, you request the runs from the simulation owner as an `implement` "
+                              f"piece (`{evaluate}`, B-in-system)", text)
+
+    def test_cfd_worker_is_named_as_the_cfd_leads(self):
+        files = [p for d in ("ml_scientist", "optimizer") for p in (SK / d).rglob("SKILL.md")]
+        files += [REPO / "agent_teams/cfd/identity_classes" / p for p in self.PROMPTS]
+        for f in files:
+            text = " ".join(f.read_text().split())
+            for m in re.finditer(r"cfd_worker", text):
+                with self.subTest(file=str(f.relative_to(REPO)), at=m.start()):
+                    self.assertIn("CFD lead's", text[max(0, m.start() - 14):m.start()])
+
+
+class MilestonesAreRecordedNotPosted(unittest.TestCase):
+    """The ML and tuning prompts say milestones are recorded in files, not posted (RECORD-AND-PROCEED), but both
+    spec ledgers and both `.aa` prompts said to "echo the ledger in your first message", ml-tree-search to "emit an
+    interim report" at milestones ("FYI"), and opt-search-loop a "milestone report": progress posts that wake
+    sessions and that nobody asked for. The ledger goes in the manifest's `spec`, milestones in `progress.log`."""
+
+    PROMPTS = ("machine_learning_agent.aa.j2", "machine_learning_agent.ba.j2",
+               "parameter_tuning_agent.aa.j2", "parameter_tuning_agent.ba.j2")
+    RECORD = {"ml_scientist/ml-spec-ledger": "into `ml_manifest.json.spec` (§8). The ledger is recorded, not posted",
+              "optimizer/opt-spec-ledger": "into `opt_manifest.json.spec` (§8). The ledger is recorded, not posted",
+              "ml_scientist/ml-tree-search": "as lines in `progress.log` and keep going: they are recorded, not posted",
+              "optimizer/opt-search-loop": "a milestone line in `progress.log`"}
+
+    def test_no_progress_posts(self):
+        files = [p for d in ("ml_scientist", "optimizer") for p in (SK / d).rglob("SKILL.md")]
+        files += [REPO / "agent_teams/cfd/identity_classes" / p for p in self.PROMPTS]
+        for f in files:
+            text = " ".join(f.read_text().split())
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertNotRegex(text, r"(?i)echo (?:it|the ledger) in your first message|interim report|"
+                                          r"milestone report|\bFYI\b")
+
+    def test_each_place_names_its_record(self):
+        for s, phrase in self.RECORD.items():
+            with self.subTest(skill=s):
+                self.assertIn(phrase, " ".join((SK / s / "SKILL.md").read_text().split()))
+
+
+class SkillReadsReachTheGate(unittest.TestCase):
+    """`record_skill_read` runs in the sandbox, where the SKILL.md paths exist, and writes skills_read.json there;
+    the ML and tuning gates read it next to the manifest and fail a declared skill without it (SKILLREAD). The CFD
+    roles are told to upload it to the cluster study; the ML and tuning prompts and skills were not, so a cluster
+    study's gate failed. Both `.ba` §5 and both results packages §6 now upload it before each gate run."""
+
+    PROMPTS = ("machine_learning_agent.ba.j2", "parameter_tuning_agent.ba.j2")
+    PACKAGES = ("ml_scientist/ml-results-package", "optimizer/opt-results-package")
+
+    def test_the_gates_read_it_next_to_the_manifest(self):
+        for g in ("gate-ml.sh", "gate-opt.sh"):
+            with self.subTest(gate=g):
+                self.assertIn('os.path.join(_base, "skills_read.json")', (SK / "_gate" / g).read_text())
+
+    def test_each_ba_prompt_uploads_it_before_the_gate(self):
+        for p in self.PROMPTS:
+            text = " ".join((REPO / "agent_teams/cfd/identity_classes" / p).read_text().split())
+            with self.subTest(prompt=p):
+                self.assertIn("upload `<study dir>/skills_read.json` there (`hpc_hpc_upload_file`) before each gate "
+                              "run", text)
+
+    def test_each_results_package_uploads_it_with_the_gate(self):
+        for s in self.PACKAGES:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("Before each gate run, upload the files the gate reads beside the manifest the same "
+                              "way: your latest `skills_read.json` (the gate fails a declared skill without it)", text)
+
+
+class ExpensiveEvaluationsAreOneJobArray(unittest.TestCase):
+    """opt-search-loop §4 said "for expensive evaluations, submit each as its own job", against the tuning prompt's
+    "independent trials as one job array (skill `hpc-scale-up`)" and that skill's "never `sbatch` in a loop"; and §3b
+    listed "a simulation" among the evaluations to submit, though the tuning agent never runs a solver. Now a batch is
+    one array, and a solver evaluation comes from the simulation owner."""
+
+    def test_the_search_loop_submits_a_batch_as_one_array(self):
+        text = " ".join((SK / "optimizer/opt-search-loop/SKILL.md").read_text().split())
+        self.assertNotIn("submit each as its own job", text)
+        self.assertIn("submit each batch as **one** job array (skill `hpc-scale-up` §7", text)
+        self.assertIn("record the array id and task index in each trace row", text)
+
+    def test_a_solver_evaluation_is_the_simulation_owners(self):
+        text = " ".join((SK / "optimizer/opt-search-loop/SKILL.md").read_text().split())
+        self.assertNotIn("(a simulation, a long fit, a GPU)", text)
+        self.assertIn("A solver evaluation is never yours to submit: it comes from the team's simulation owner", text)
+
+    def test_the_rules_it_matches_are_still_there(self):
+        prompt = " ".join((REPO / "agent_teams/cfd/identity_classes/parameter_tuning_agent.ba.j2").read_text().split())
+        self.assertIn("independent trials as one job array (skill `hpc-scale-up`", prompt)
+        self.assertIn("Never `sbatch` in a loop", (SK / "_common/hpc-scale-up/SKILL.md").read_text())
+
+
+class MlAndTuningPacksNameForeignSkillsOwners(unittest.TestCase):
+    """The ML pack has no `opt-*` skills and the tuning pack no `ml-*` ones (team_config `common_skills`), yet
+    ml-problem-triage sent an inverse problem to "the budget-tiered ladder in `opt-problem-triage` §C" for its
+    procedure, and three more sentences each way named the other pack's skill bare. As for the CFD packs
+    (ForeignSkillsNameTheirOwner): the sentence says whose skill it is, and what the reader must do is written out."""
+
+    PACKS = {"ml_scientist": (r"`opt-[a-z][a-z-]*`", r"the tuning agent's"),
+             "optimizer": (r"`ml-[a-z][a-z-]*`", r"the ML agent's")}
+
+    def test_every_foreign_skill_name_says_whose_it_is(self):
+        for pack, (foreign, owner) in self.PACKS.items():
+            seen = 0
+            for f in sorted((SK / pack).rglob("*.md")):
+                if f.name == "CHANGES.md":
+                    continue
+                for sentence in re.split(r"(?<=[.;:!?])\s+", " ".join(f.read_text().split())):
+                    for name in re.findall(foreign, sentence):
+                        seen += 1
+                        with self.subTest(file=str(f.relative_to(REPO)), name=name):
+                            self.assertRegex(sentence, owner, f"{name} without its owner: {sentence[:160]}")
+            with self.subTest(pack=pack):
+                self.assertGreater(seen, 0)
+
+    def test_the_identifiability_ladder_is_written_out_for_the_ml_agent(self):
+        text = " ".join((SK / "ml_scientist/ml-problem-triage/SKILL.md").read_text().split())
+        self.assertNotIn("`opt-problem-triage`", text)
+        for rung in ("1 · one-at-a-time", "2 · Morris/Sobol", "3 · Jacobian rank or profile likelihood"):
+            self.assertIn(rung, text)
+
+
+class PlanPrecedenceHasNoArchitect(unittest.TestCase):
+    """Both spec ledgers ranked "the architect's plan" second and said "a plan change is the architect's to make",
+    and both triage skills said to "hand it back" a plan change: an ML or tuning OWNER has no architect and no one
+    to hand back to. Level 2 is now the plan by role, level 3 the literature review the prompts copy to
+    `literature/review.md`, and a science-changing plan change goes to the user (owner) or the requester."""
+
+    LEDGERS = ("ml_scientist/ml-spec-ledger", "optimizer/opt-spec-ledger")
+    TRIAGE = ("ml_scientist/ml-problem-triage", "optimizer/opt-problem-triage")
+    PROMPTS = ("machine_learning_agent.aa.j2", "machine_learning_agent.ba.j2",
+               "parameter_tuning_agent.aa.j2", "parameter_tuning_agent.ba.j2")
+
+    def test_no_architect_on_the_ml_and_tuning_side(self):
+        files = [p for d in ("ml_scientist", "optimizer") for p in (SK / d).rglob("SKILL.md")]
+        files += [REPO / "agent_teams/cfd/identity_classes" / p for p in self.PROMPTS]
+        for f in files:
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertNotRegex(f.read_text(), r"(?i)\barchitect\b")
+
+    def test_each_ledger_ranks_the_plan_by_role(self):
+        for s in self.LEDGERS:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("**The plan you work to** — your own recorded plan when you own the task; the "
+                              "requester's plan or contract when you are consulted or implementing a piece", text)
+                self.assertIn("**The literature review** (`literature/review.md`, or `literature.json`)", text)
+                self.assertIn("a requester's plan you never patch", text)
+
+    def test_each_triage_routes_a_plan_change_by_role(self):
+        for s in self.TRIAGE:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("that is a PLAN change, never made quietly: owning the task, ask the user", text)
+                self.assertIn("consulted or implementing a piece, hand it back to the requester", text)
+
+
+class ApprovalsAreRecordedOnTheMlAndTuningSide(unittest.TestCase):
+    """The spec records an approval point's go-ahead in approvals.json (`campaign_lib.py record-approval`), and the
+    CFD lead does; the ML and tuning ledgers closed an approval row with only "the link to the owner's go-ahead
+    comment", and the judge's ML and tuning maps did not list approvals.json. Now both ledgers record it, both maps
+    list it, and the command is shown to work in a study with no run_manifest.json (an ML or tuning study)."""
+
+    LEDGERS = ("ml_scientist/ml-spec-ledger", "optimizer/opt-spec-ledger")
+
+    def test_each_ledger_records_the_go_ahead(self):
+        for s in self.LEDGERS:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("`campaign_lib.py record-approval <study> <point> --link <url> --by <you>`", text)
+
+    def test_each_judge_map_lists_approvals(self):
+        for m in ("ml.md", "opt.md"):
+            text = (SK / "task_judge/judge-record-map/references" / m).read_text()
+            with self.subTest(map=m):
+                self.assertRegex(text, r"\| `approvals.json` \|.*open every link")
+
+    def test_record_approval_works_in_an_ml_study(self):
+        with tempfile.TemporaryDirectory() as td:
+            study = Path(td)
+            (study / "ml_manifest.json").write_text("{}")
+            cmd = [sys.executable, str(CAMPAIGN_LIB), "record-approval", str(study), "before_training",
+                   "--link", "https://github.com/o/r/issues/7#issuecomment-1", "--by", "machine_learning_agent"]
+            rc, out = _run(cmd)
+            self.assertEqual(rc, 0, out)
+            doc = json.loads((study / "approvals.json").read_text())
+            self.assertEqual([a["id"] for a in doc["approvals"]], ["before_training"])
+            self.assertEqual(doc["approvals"][0]["by"], "machine_learning_agent")
+            rc, out = _run(cmd)
+            self.assertNotEqual(rc, 0, "a recorded approval must not be rewritten")
+
+
+class OwnerRouteHasNoDeadEnds(unittest.TestCase):
+    """After E4 the done lists still allowed `pending` for an owner ("the second tier is present, or `pending` with a
+    coupling recipe"), so an owner could report ready without the in-system run; and only `NEEDS_INFO` and
+    `unavailable` answers had a route, though the library accepts `declined` and `blocked` and the CFD lead is told
+    to send them. The gate side (a bare-string `aposteriori`, a stale or self-written judge verdict, the split check
+    on required + done) is in the gates' selftests, whose counts the suite floors hold."""
+
+    PROMPTS = ("machine_learning_agent.aa.j2", "machine_learning_agent.ba.j2",
+               "parameter_tuning_agent.aa.j2", "parameter_tuning_agent.ba.j2")
+    EVALUATE = ("ml_scientist/ml-evaluate", "optimizer/opt-evaluate")
+
+    def test_the_done_list_splits_the_second_tier_by_role(self):
+        for p in self.PROMPTS:
+            text = " ".join((REPO / "agent_teams/cfd/identity_classes" / p).read_text().split())
+            with self.subTest(prompt=p):
+                self.assertNotRegex(text, r"(?:second tier|tier-B result) is present, or `pending`")
+                self.assertRegex(text, r"`done` from the simulation owner's runs")
+                self.assertIn("`unavailable`, `declined` or `blocked` answer makes", text)
+
+    def test_every_answer_status_has_a_route(self):
+        for p in self.PROMPTS:
+            text = " ".join((REPO / "agent_teams/cfd/identity_classes" / p).read_text().split())
+            with self.subTest(prompt=p):
+                self.assertIn("An `unavailable`, `declined` or `blocked` answer is not consumed either", text)
+                self.assertIn("answered (or unavailable, blocked, or needs information)", text)
+        for s in self.EVALUATE:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("An `unavailable`, `declined` or `blocked` answer you cannot resolve", text)
+
+    def test_both_verdict_layouts_are_named(self):
+        """The gates accept the CFD judge's verdict beside a run_manifest.json and a specialist's own gate verdict
+        beside its ml_/opt_manifest.json (their selftests carry the known answers); the owner's route names both."""
+        for s in self.EVALUATE:
+            text = " ".join((SK / s / "SKILL.md").read_text().split())
+            with self.subTest(skill=s):
+                self.assertIn("a CFD lead's `run_manifest.json` with its judge's `verdicts/judge_verdict.json`", text)
+                self.assertRegex(text, r"a specialist's `ml_manifest.json`/ ?`opt_manifest.json` with the "
+                                       r"`ml_verdict.json`/`opt_verdict.json` its gate wrote")
+
+
+class CfNormalizationAndFailureAlarmsMatchTheirSources(unittest.TestCase):
+    """cfd-reference-data's procedure read the Cf reference velocity from the `meanVelocityForce` `Ubar`, against its
+    own B1 (the hill's crest bulk velocity is ~1.39x the forcing value: Cf off ~1.9x); and cfd-evaluator-build's
+    alarm called any screen failure a broken evaluator, against campaign_health (a screen warns at 20 % failed) and
+    opt-search-loop, whose "non-zero at the start" is the pre-flight probes, i.e. the anchor."""
+
+    def test_the_procedure_normalizes_by_the_measured_reference_velocity(self):
+        text = " ".join((SK / "cfd_analyst/cfd-reference-data/SKILL.md").read_text().split())
+        step1 = text[text.index("## Procedure (end to end)"):text.index("2. **Pick the rung**")]
+        self.assertIn("`U_ref` measured in the run", step1)
+        self.assertIn("never the `meanVelocityForce` `Ubar`", step1)
+        self.assertNotIn("run's OWN `Ubar`", text)
+        self.assertNotIn("0.5*rho*Ubar^2", text)
+
+    def test_the_failure_alarm_matches_the_library(self):
+        text = " ".join((SK / "cfd_worker/cfd-evaluator-build/SKILL.md").read_text().split())
+        self.assertNotIn("a failure rate above zero at the start (the anchor, the screen)", text)
+        self.assertIn("20 % or more of the screen failed or infeasible (`campaign_health` HEALTHFAILURES WARN)", text)
+        self.assertIn("k / len(scr) >= 0.2", CAMPAIGN_LIB.read_text())
+
+
+class PromotionCopiesTheWholeContract(unittest.TestCase):
+    """B4 left three loose ends: the architect prompt still had the architect "write a plan.campaign block" of bounds,
+    rung, budget and anchor with no contract; promote_contract copied a fixed key list, so an optional block such as
+    `validation` (which a validation_stall stop rule needs) was dropped; and two notes stayed stale (gate-cfd.sh's
+    header uploading the image's baked copy, C24; cfd-campaign-lib pointing at a wall-limit rule it did not write
+    out, C16). The library's two new selftest checks are held by the suite floor."""
+
+    def test_the_architect_promotes_and_never_writes_the_block(self):
+        text = " ".join((REPO / "agent_teams/cfd/prompts/cfd_architect_system_prompt.aa.j2").read_text().split())
+        self.assertNotIn("write a `plan.campaign` block: parameters with SOURCED bounds", text)
+        self.assertIn("`plan.campaign` is PROMOTED from its `contracts/design.contract.json` with `campaign_lib.py "
+                      "promote-contract <manifest> <contract>` (duty 3), never written by you", text)
+
+    def test_the_skill_and_library_copy_every_key_but_the_envelope(self):
+        skill = " ".join((SK / "cfd_architect/cfd-campaign-design/SKILL.md").read_text().split())
+        self.assertNotIn("It copies `parameters`, `frozen`", skill)
+        self.assertIn("It copies every key of the contract whole except its envelope", skill)
+        lib = CAMPAIGN_LIB.read_text()
+        self.assertNotIn("CONTRACT_TO_PLAN", lib)
+        self.assertIn('CONTRACT_ENVELOPE = ("schema", "producer", "identity_class", "for_handoff", "produced_at")', lib)
+
+    def test_the_stale_notes_are_gone(self):
+        head = "\n".join((SK / "_gate/cfd/gate-cfd.sh").read_text().splitlines()[:40])
+        self.assertNotIn("the worker uploads this file (baked at", head)
+        self.assertIn("never the image's baked", head)
+        lib_skill = " ".join((SK / "_common/cfd-campaign-lib/SKILL.md").read_text().split())
+        self.assertIn("whose wall-limit rule is: size the limit to the MEASURED cost", lib_skill)
+
+
+class EachStudyStagesItsOwnGate(unittest.TestCase):
+    """The ML and tuning results packages staged their gate at `<scratch>/gate.sh`, where the CFD worker with no plan
+    stages its own and the other specialist stages its: the agents share one cluster account, so the copies replaced
+    each other and `mlcheck` could run gate-cfd. The reason given (a checker re-runs `$SCRATCH/gate.sh`) was wrong: a
+    requester reads the verdict file, a judge runs its installed copy. And an owner's in-system result names the
+    fetched manifest and verdict relative to its own manifest, but nothing uploaded them to a cluster study, so its
+    gate FAILed "names no existing file". Now each study stages `tools/gate.sh`, both fetched files are uploaded, and
+    the verdict an owner fetches is committed."""
+
+    PACKS = {"ml_scientist": ("ml-results-package", "ml-evaluate", "mlcheck", "ml"),
+             "optimizer": ("opt-results-package", "opt-evaluate", "optcheck", "opt")}
+
+    def _text(self, *parts):
+        return " ".join(Path(SK, *parts).read_text().split())
+
+    def test_no_ml_or_tuning_text_stages_at_the_shared_path(self):
+        files = [p for pack in self.PACKS for p in sorted((SK / pack).rglob("*.md")) if p.name != "CHANGES.md"]
+        files += sorted((REPO / "agent_teams/cfd/identity_classes").glob("*_agent.*.j2"))
+        for p in files:
+            text = " ".join(p.read_text().split())
+            with self.subTest(file=str(p.relative_to(REPO))):
+                self.assertNotIn("$SCRATCH/gate.sh", text)
+                self.assertEqual(text.count("<scratch>/gate.sh"), text.count("Never at `<scratch>/gate.sh`"))
+
+    def test_each_results_package_stages_in_its_study(self):
+        for pack, (package, _, row, kind) in self.PACKS.items():
+            text = self._text(pack, package, "SKILL.md")
+            with self.subTest(skill=package):
+                self.assertIn(f"`bash <skills root>/{pack}/gate.sh {row} <study>/{kind}_manifest.json`", text)
+                self.assertIn("upload it to `<scratch>/<study>/tools/gate.sh` with `hpc_hpc_upload_file`", text)
+                self.assertIn(f'`hpc_slurm_command("bash $SCRATCH/<study>/tools/gate.sh {row} '
+                              f'$SCRATCH/<study>/{kind}_manifest.json")`', text)
+                self.assertIn("tools/gate.sh # the staged gate, on the cluster only (§6); never committed", text)
+                self.assertNotIn("re-runs `bash", text)
+
+    def test_the_fetched_owner_files_reach_a_cluster_gate(self):
+        for pack, (package, evaluate, _, _) in self.PACKS.items():
+            with self.subTest(skill=package):
+                self.assertIn("(`aposteriori: done`), the owner's manifest and verdict you fetched, at the path your "
+                              "manifest names", self._text(pack, package, "SKILL.md"))
+            with self.subTest(skill=evaluate):
+                self.assertIn("(and upload both there before the gate when your study runs on the cluster: "
+                              f"`{package}` §6)", self._text(pack, evaluate, "SKILL.md"))
+        for g in ("gate-ml.sh", "gate-opt.sh"):
+            with self.subTest(gate=g):
+                self.assertIn("names no existing file: fetch the owner's manifest and verdict from its pull request "
+                              "(on the cluster, upload both beside yours)", (SK / "_gate" / g).read_text())
+
+    def test_the_verdict_an_owner_fetches_is_committed(self):
+        for pack, (package, _, _, kind) in self.PACKS.items():
+            with self.subTest(skill=package):
+                self.assertIn(f"the manifest with the `{kind}_verdict.json` your gate wrote for it (both unchanged "
+                              "since that run", self._text(pack, package, "SKILL.md"))
+
+    def test_the_judge_maps_name_the_staged_copy_and_the_verdict(self):
+        for kind in ("ml", "opt"):
+            text = self._text("task_judge/judge-record-map/references", f"{kind}.md")
+            with self.subTest(map=kind):
+                self.assertIn("| `tools/gate.sh` (on the cluster only, never committed) |", text)
+                self.assertIn(f"| `{kind}_verdict.json` |", text)
+
+
+class InSystemRequestIsTheWholeSpec(unittest.TestCase):
+    """An ML or tuning owner requests its in-system runs from the CFD lead as an implement piece. The request sent
+    "the candidates, the recipe, the held-out cases, the QoI and its reference": no training case ids, tolerance or
+    fidelity, and no model contract, while the CFD side's model route reads one (the architect plans only the
+    baseline until CONTRACT_RECEIVED; `ml_lib.aposteriori_record` refuses without the contract and the dataset
+    metadata). Now the request is the whole spec, the contract goes with it only for a form ml_lib takes, and the
+    lead and the architect plan the piece from the request, never waiting for or writing a contract."""
+
+    LEAD = ("cfd_scientist_agent.ba.j2", "cfd_scientist_agent.aa.j2")
+
+    def _text(self, path):
+        return " ".join(Path(path).read_text().split())
+
+    def test_the_ml_request_carries_what_the_owner_records_from(self):
+        text = self._text(SK / "ml_scientist/ml-evaluate/SKILL.md")
+        self.assertIn("Its `--inputs` file is the whole spec of the piece, so the owner plans and records from it "
+                      "without asking", text)
+        self.assertIn("the held-out cases and the training cases BY ID, the QoI with its reference and tolerance, "
+                      "and the fidelity", text)
+        self.assertIn("the owner's `ml_lib.aposteriori_record` refuses a held-out record without both. Any other "
+                      "model sends neither: the recipe is the spec.", text)
+
+    def test_the_forms_named_are_the_forms_ml_lib_takes(self):
+        sys.path.insert(0, str(SK / "_common/cfd/cfd-ml-lib"))
+        try:
+            import ml_lib
+        finally:
+            sys.path.pop(0)
+        named = re.search(r"A model `ml_lib` takes \(([^)]*) on its features\)",
+                          self._text(SK / "ml_scientist/ml-evaluate/SKILL.md"))
+        self.assertIsNotNone(named)
+        self.assertEqual(sorted(re.findall(r"`(\w+)`", named.group(1))), sorted(ml_lib.MODEL_FORMS))
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ml_lib.MLLibError, "without a valid contract"):
+                ml_lib.aposteriori_record(d, "heldout_H", "x_r", 7.2, 5.5, 5.0)
+
+    def test_the_tuning_request_needs_no_design_contract(self):
+        text = self._text(SK / "optimizer/opt-evaluate/SKILL.md")
+        self.assertIn("Its `--inputs` file is the whole spec of the piece, so the owner plans from it without asking "
+                      "and needs no design contract", text)
+        self.assertIn("the conditions to run (each marked tuning or held-out), the QoI with its reference and "
+                      "tolerance, and the fidelity", text)
+
+    def test_the_lead_plans_the_piece_from_the_request(self):
+        for p in self.LEAD:
+            text = self._text(REPO / "agent_teams/cfd/identity_classes" / p)
+            with self.subTest(prompt=p):
+                self.assertIn("Never retrain, re-fit or re-choose them, and never wait for or write a contract "
+                              "(CONTRACT_RECEIVED and MODEL_TRAIN belong to a consult of your own)", text)
+                self.assertIn("A case the request lists as both held-out and training is a `NEEDS_INFO`, never a "
+                              "run.", text)
+                self.assertIn("copy both unchanged into your study and record each held-out run with `ml_lib.py "
+                              "aposteriori`, which reads them", text)
+
+    def test_the_architect_does_not_wait_for_a_contract_on_such_a_piece(self):
+        text = self._text(REPO / "agent_teams/cfd/prompts/cfd_architect_system_prompt.aa.j2")
+        self.assertIn("The exception is a piece the lead runs for another identity's in-system test", text)
+        self.assertIn("never wait for a contract; a model contract that came with the request drives only the "
+                      "APOSTERIORI phase (the model is already trained)", text)
+
+
+class PublishedWallFileIsFetchedAndRead(unittest.TestCase):
+    """The periodic hill's reference is the KKW DNS bottom-wall file, "fetched from its dataset DOI and used as it
+    is". The DOI opens an HTML landing page (a `curl -f` of it saves that page), and the file comments with `%` in
+    three comma columns, which no library reader or `refcheck` parses. Now the recipe fetches the data share's zip
+    and checks its checksum, and `postprocess_lib.py wall_table` writes the shipped column as the reference
+    curve."""
+
+    PP = SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"
+    SHARE = "https://dataserv.ub.tum.de/index.php/s/m1415670/download"
+    INNER = "m1415670/KKW_DNS_Periodic_Hill_Re5600.zip"
+    RECIPE = SK / "cfd_analyst/cfd-reference-data/SKILL.md"
+    REGISTRY = SK / "cfd_judge/cfd-literature-crosscheck/SKILL.md"
+    POINTER = SK / "_common/cfd/cfd-examples/cases/periodic_hill_re5600_sa/reference/KKW_DNS_Re5600_cf.md"
+
+    def _text(self, path):
+        return " ".join(Path(path).read_text().split())
+
+    def _pp(self, *args):
+        return subprocess.run([sys.executable, str(self.PP)] + [str(a) for a in args],
+                              capture_output=True, text=True, timeout=120)
+
+    def test_the_recipe_fetches_the_data_not_the_landing_page(self):
+        text = self.RECIPE.read_text()
+        self.assertIn("its DOI opens a landing page (HTML), never the\n   data", text)
+        self.assertIn("curl -fsSL -o m1415670.zip " + self.SHARE, text)
+        self.assertIn("(cd m1415670 && sha512sum -c KKW_DNS_Periodic_Hill_Re5600.sha512) || exit 4", text)
+        self.assertIn("python3 -m zipfile -e " + self.INNER + " .", text)
+        self.assertIn("F=KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat", text)
+        self.assertNotIn("fetched from its dataset DOI and used as it is", self._text(self.RECIPE))
+
+    def test_every_route_names_the_same_share_and_file(self):
+        for p in (self.RECIPE, self.REGISTRY, self.POINTER):
+            with self.subTest(doc=p.name):
+                text = self._text(p)
+                self.assertIn(self.SHARE, text)
+                self.assertIn(self.INNER, text)
+
+    def test_the_recipe_command_runs_on_a_table_in_the_published_layout(self):
+        cmd = re.search(r'postprocess_lib\.py wall_table "\$F" (\w+) (\d+) (\S+)', self.RECIPE.read_text())
+        self.assertIsNotNone(cmd)
+        quantity, re_h, _ = cmd.groups()
+        sys.path.insert(0, str(self.PP.parent))
+        try:
+            import postprocess_lib
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as d:
+            table = Path(d) / "KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat"
+            rows = [(0.0, 6.4e-4, -0.40), (3.0, -4.0e-3, -0.30), (6.0, 1.0e-3, -0.20), (9.0, 6.0e-4, -0.40)]
+            table.write_text("% Direct numerical simulation of flow over periodic hills up to Re_H=10595,\n"
+                             "% Reynolds number: Re_H=u_b H / nu = 5600\n% Location:  Bottom wall\n"
+                             "%            x/H                  c_f                  c_p \n% " + "-" * 40 + "\n"
+                             + "".join("  %.7e,   %.7e,   %.7e\n" % r for r in rows))
+            ref = Path(d) / "ref.csv"
+            run = self._pp("wall_table", table, quantity, re_h, ref)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("qoicheck=", run.stdout)
+            sample = Path(d) / "wall.xy"
+            sample.write_text("# x y z wallShearStress_0 wallShearStress_1 wallShearStress_2\n"
+                              + "".join("%g 0 0 -0.005 0 0\n" % (0.5 * i) for i in range(12)))
+            model = Path(d) / "model.csv"
+            self.assertEqual(self._pp("extract_cf", sample, 1.0, model).returncode, 0)
+            keys = ("quantity", "normalization", "coordinate", "origin", "sign")
+            ref_conv, mod_conv = postprocess_lib.read_convention(ref), postprocess_lib.read_convention(model)
+            self.assertEqual({k: ref_conv.get(k) for k in keys}, {k: mod_conv.get(k) for k in keys})
+            self.assertEqual(ref_conv.get("Re"), re_h)
+            wrong = Path(d) / "wrong.csv"
+            self.assertEqual(self._pp("wall_table", table, quantity, 10595, wrong).returncode, 1)
+            self.assertFalse(wrong.exists())
+
+    def test_the_analyst_and_the_judge_read_it_with_the_library(self):
+        analyst = self._text(REPO / "agent_teams/cfd/prompts/cfd_analyst_system_prompt.aa.j2")
+        self.assertIn("`python postprocess_lib.py wall_table <file> <Cf|Cp> <Re> <out.csv>` writes them", analyst)
+        self.assertIn("(never a converter of your own)", analyst)
+        self.assertNotIn("use it directly", analyst)
+        self.assertIn("read with `postprocess_lib.py wall_table`", self._text(self.REGISTRY))
+        self.assertIn("derive_cf | wall_table | reattach",
+                      self._text(SK / "cfd_judge/cfd-adversarial-review/SKILL.md"))
+
+    def test_the_pointer_names_the_real_reason_refcheck_could_not_read_it(self):
+        text = self._text(self.POINTER)
+        self.assertNotIn("no machine-parseable `Re=` token", text)
+        self.assertIn("The raw `.dat` comments with `%` and has three comma-separated columns", text)
+
+
+class LowFindingsOfTheReview(unittest.TestCase):
+    """The review's LOW findings that were text: FoamAgent took its scratch path from `echo $SCRATCH` (the worker
+    prompt says `hpc_hpc_user_info`, which on an SSH site may differ); the spec named `manifest-merge` as the only
+    manifest writer though `promote-contract` writes it too; STATE.json listed fields `advance-state` never fills
+    with no owner; the judge's copied `cfd-reference-data` points into `cfd-examples`, which its pack lacked; the ML
+    and tuning packs still said "the worker" for the simulation owner; and the results packages' commit lists and
+    the judge maps left out `approvals.json`, `handoffs/` and the owner's manifest behind an in-system result."""
+
+    def _text(self, rel):
+        return " ".join((SK / rel).read_text().split())
+
+    def test_foamagent_takes_scratch_from_user_info(self):
+        text = self._text("cfd_worker/cfd-foamagent/SKILL.md")
+        self.assertIn("`<scratch>` is the `scratch` field of `hpc_hpc_user_info`, taken verbatim", text)
+        self.assertNotIn("running `echo $SCRATCH`", text)
+
+    def test_promote_contract_is_named_as_a_manifest_writer(self):
+        spec = " ".join((REPO / "docs/STUDY_RECORD_SPEC.md").read_text().split())
+        self.assertIn("only through `campaign_lib.py`'s locked writers (`manifest-merge`, and "
+                      "`promote-contract`", spec)
+        lead = " ".join((REPO / "agent_teams/cfd/identity_classes/cfd_scientist_agent.ba.j2").read_text().split())
+        self.assertIn("locked writers (`campaign_lib.py manifest-merge`, and `promote-contract` for a design "
+                      "contract)", lead)
+
+    def test_state_fields_advance_state_leaves_out_are_optional_notes(self):
+        spec = " ".join((REPO / "docs/STUDY_RECORD_SPEC.md").read_text().split())
+        self.assertIn("`issue`, `shape`, `artifacts` and the lists in `open` are optional notes for the lead's "
+                      "next turn, which no gate or library reads", spec)
+        self.assertIn("those are optional notes for your next turn, read by no gate or tool",
+                      self._text("_common/cfd/cfd-study-record/SKILL.md"))
+
+    def test_the_judge_pack_has_the_examples_its_reference_skill_points_into(self):
+        import yaml
+        cfg = yaml.safe_load((REPO / "agent_teams/cfd/team_config.yaml").read_text())
+        judge = next(p for p in cfg["skill_packs"] if p.get("target") == "cfd_judge")
+        copied = {e.get("target") for e in cfg.get("skills") or [] if isinstance(e, dict)}
+        self.assertIn("cfd_judge/cfd-reference-data", copied)
+        self.assertIn("cfd-examples/", (SK / "cfd_analyst/cfd-reference-data/SKILL.md").read_text())
+        self.assertIn("cfd-examples", judge.get("common_skills") or [])
+
+    def test_the_ml_and_tuning_packs_say_simulation_owner(self):
+        for rel in ("ml_scientist/ml-method-select/SKILL.md", "ml_scientist/ml-results-package/SKILL.md",
+                    "optimizer/opt-results-package/SKILL.md"):
+            with self.subTest(skill=rel):
+                self.assertNotRegex(self._text(rel), r"\bthe (?:downstream )?worker\b")
+
+    def test_commit_lists_and_judge_maps_cover_the_in_system_record(self):
+        for rel in ("ml_scientist/ml-results-package/SKILL.md", "optimizer/opt-results-package/SKILL.md"):
+            with self.subTest(skill=rel):
+                self.assertIn("`approvals.json` and `handoffs/` when you have them, the simulation owner's "
+                              "manifest and verdict you fetched for an in-system result", self._text(rel))
+        for kind in ("ml", "opt"):
+            with self.subTest(map=kind):
+                text = self._text(f"task_judge/judge-record-map/references/{kind}.md")
+                self.assertIn("| `handoffs/` (when the agent asked another identity for a piece) |", text)
+                self.assertIn("| the simulation owner's manifest and verdict (at the `aposteriori.run_manifest` "
+                              "path, when `done`) |", text)
+
+
+class MediumFindingsOfTheReview(unittest.TestCase):
+    """The before-test review's medium findings. Worker rules disagreed: repair budgets of ~3, 5 and 6; a sweep as
+    ONE array or one job per case; the queue taken verbatim or picked by size; return words `blocked`/`NOT_DONE`
+    beside the protocol's done|partial|failed|handed-off. Polling text survived the hand-off model, and
+    cfd-evaluator-build ran past its own task (D1). The lead's read rule listed sub-agent steps and skills it lacks.
+    The go-ahead for a new helper was placed on the helper's issue, which the coadvisor opens only after a person
+    confirms ownership. cfd-experiment launched with `runParallel` (an unsourced function that always uses
+    `mpirun`). cfd-plan's schema lacked keys the gate reads and ran the gate from `$SCRATCH/gate.sh`."""
+
+    WORKER = SK / "cfd_worker"
+
+    def _text(self, path):
+        return " ".join(Path(path).read_text().split())
+
+    def _worker_texts(self):
+        return {p.parent.name: self._text(p) for p in sorted(self.WORKER.glob("*/SKILL.md"))}
+
+    def test_one_repair_budget_and_one_set_of_return_words(self):
+        prompt = self._text(REPO / "agent_teams/cfd/prompts/cfd_worker_system_prompt.aa.j2")
+        for name, text in {**self._worker_texts(), "worker prompt": prompt}.items():
+            with self.subTest(text=name):
+                self.assertNotRegex(text, r"≥ ?5[- ]cumulative|NEEDS_INFO / NOT_DONE|status: ?`?blocked|status=blocked")
+        self.assertIn("At 3 cumulative distinct attempts without success, STOP",
+                      self._text(self.WORKER / "cfd-worker-workflow/SKILL.md"))
+        self.assertIn("Even a partial, failed, handed-off or NEEDS_INFO status is a final MESSAGE", prompt)
+        self.assertIn("status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay)",
+                      (SK / "work-breakdown/SKILL.md").read_text())
+        self.assertIn("STOP and return status partial or failed with the diagnosis",
+                      (SK / "_gate/cfd/gate-cfd.sh").read_text())
+
+    def test_one_queue_rule_and_one_array_rule(self):
+        site = self._text(self.WORKER / "cfd-hpc-site/SKILL.md")
+        self.assertIn("The queue (`qos`) is the tool's too, except a change the active site's row below "
+                      "allows", site)
+        self.assertNotIn("as a tiny `-q debug` sbatch", self._text(self.WORKER / "cfd-experiment/SKILL.md"))
+        packing = self._text(self.WORKER / "cfd-efficient-parallel/SKILL.md")
+        self.assertIn("cases of one footprint (a sweep; models compared on one mesh) go in ONE Slurm "
+                      "array", packing)
+        self.assertIn("submit ALL N at once: ONE Slurm array when they share a footprint",
+                      self._text(self.WORKER / "cfd-worker-workflow/SKILL.md"))
+
+    def test_no_polling_and_the_evaluator_task_ends_at_its_anchor(self):
+        texts = self._worker_texts()
+        texts["cfd-campaign-lib"] = self._text(SK / "_common/cfd-campaign-lib/SKILL.md")
+        texts["tuning USAGE"] = self._text(SK / "_common/cfd/cfd-tuning-lib/USAGE.md")
+        for name, text in texts.items():
+            with self.subTest(text=name):
+                self.assertNotRegex(text, r"\(poll\)|polled with|`h?p?c?_?slurm_status` to wait|submit and poll|"
+                                          r"until `done`\)|until status done|track ALL N to convergence")
+        evaluator = texts["cfd-evaluator-build"]
+        self.assertIn("by default your task ends when its anchor check passes** (work-breakdown's D1)",
+                      evaluator)
+        self.assertIn("unless your brief includes them (a SCREEN brief may ask for the evaluator and then the screen)",
+                      evaluator)
+        self.assertNotIn("plus the campaign it then drives", evaluator)
+
+    def test_the_lead_reads_the_skills_of_its_own_steps(self):
+        import yaml
+        lead = (REPO / "agent_teams/cfd/identity_classes/cfd_scientist_agent.ba.j2").read_text()
+        block = lead[lead.index("Before any of these steps of yours"):]
+        block = block[block.index("```") + 3:]
+        block = block[:block.index("```")]
+        named = set(re.findall(r"\(([a-z][a-z-]+)\)", block))
+        cfg = yaml.safe_load((REPO / "agent_teams/cfd/team_config.yaml").read_text())
+        installed = {str(e.get("target", "")).split("/", 1)[1] for e in cfg.get("skills") or []
+                     if isinstance(e, dict) and str(e.get("target", "")).startswith("cosolver/")}
+        self.assertTrue(named)
+        self.assertLessEqual(named, installed)
+        self.assertNotIn("choosing or validating a mesh", lead)
+        self.assertNotIn("a promoted contract (cfd-campaign-lib)", lead)   # the architect promotes it (duty 3)
+        self.assertIn("before the first worker delegation (the architect, delegated first, writes it)",
+                      " ".join(lead.split()))
+
+    def test_the_helper_go_ahead_is_the_coadvisor_confirming_an_owner(self):
+        for p in sorted((REPO / "agent_teams/cfd/identity_classes").glob("*_agent.*.j2")):
+            with self.subTest(prompt=p.name):
+                self.assertNotIn("go-ahead on its own issue", self._text(p))
+        spec = self._text(REPO / "docs/STUDY_RECORD_SPEC.md")
+        self.assertNotIn("the helper waits for that owner's go-ahead", spec)
+        self.assertIn("the helper's issue opens after that confirmation and the helper waits for nothing more", spec)
+
+    def test_the_site_launcher_not_runparallel(self):
+        for name, text in self._worker_texts().items():
+            with self.subTest(skill=name):
+                self.assertNotRegex(text, r'runParallel "\$app"|command -v runParallel|`runParallel <solver>`')
+
+    def test_the_plan_schema_has_the_keys_the_gate_reads(self):
+        plan = self._text(SK / "cfd_architect/cfd-plan/SKILL.md")
+        for key in ('"skills_required":', '"study_root":', '"tools": {"gate_sh":', '"foreground_justification"'):
+            with self.subTest(key=key):
+                self.assertIn(key, plan)
+        self.assertNotIn("$SCRATCH/gate.sh plancheck", plan)
+        self.assertIn("bash <STUDY_ROOT>/tools/gate.sh plancheck", plan)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name 
 | **corrective term** | a baseline model exists and is wrong; learn its *correction* | learn the residual, not the total; the baseline is the floor to beat, and the correction must stay small vs the baseline |
 | **structure discovery** | the model FORM is the unknown ("find a law/term that explains this") | `ml-structure-discovery` — the candidate library IS the hypothesis space, the sparsity path is a Pareto curve not one CV pick, a term counts only if it survives resampling, and the equation is validated by USING it, never by its fit |
 | **surrogate / emulator** | replace an expensive computation by a fast approximation | you DESIGN the training set (`ml-data-discipline` §1b) rather than receive it; accuracy is reported *per application region* and the speedup is a deliverable number with its build cost amortized (`ml-results-package` §4b) |
-| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all, using the budget-tiered ladder in `opt-problem-triage` §C (one-at-a-time → Morris/Sobol → Jacobian rank + profile likelihood); the deliverable is a confidence region, not a point. Calibrating a scientific model's physical parameters is `parameter_tuning_agent`'s; inferring a field with a solver in the loop is `cfd_scientist_agent`'s (§D) |
+| **inverse / inference** | recover hidden parameters or fields from observations | identifiability comes first — check the data can constrain the unknown at all: count the independent observations against the unknowns, then run the highest rung the budget reaches and record which (1 · one-at-a-time, ~2n evaluations, local and blind to interactions; 2 · Morris/Sobol over the whole box, which ranks influence but not determinacy; 3 · Jacobian rank or profile likelihood, which names the combinations the data determines and gives honest intervals); the deliverable is a confidence region, not a point. Calibrating a scientific model's physical parameters is `parameter_tuning_agent`'s; inferring a field with a solver in the loop is `cfd_scientist_agent`'s (§D) |
 | **classification / detection** | discrete label or event | class balance, decision threshold and cost asymmetry are part of the spec, not afterthoughts |
 | **generative / sampling** | produce samples matching a distribution | needs a distributional metric plus a validity check per sample |
 Mixed problems: name the primary class and record the secondary. Do not silently average them.
@@ -58,8 +58,9 @@ re-verify, report the delta). The ML-specific delta:
   not invalidate the nodes. Re-running the whole search to answer one objection is churn, not diligence.
 - **Route by what the objection touches:** the *metric/protocol* → re-score, re-package (no retraining);
   the *data/split* → `ml-data-discipline`, then re-fit ONLY what the corrected split changes; the *model
-  form or the target itself* → that is a PLAN change: hand back for re-planning rather than quietly
-  re-specifying the science.
+  form or the target itself* → that is a PLAN change, never made quietly: owning the task, ask the user before
+  re-specifying the science (your prompt's WHEN TO ASK THE USER); consulted or implementing a piece, hand it
+  back to the requester.
 - Re-run the gate and state the before/after of the affected number.
 
 ## D — Is this even my job? (route honestly, at the entry)
@@ -120,7 +121,8 @@ it can wake the requester there: an agent's own comments wake no agent.
    (split by flow, never by cell), `model_form` with the strong simple baseline it must beat, `training`,
    `deployment` (inputs, outputs, units, any back-transform, realizability constraints), `aposteriori` (which
    held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
-   scripts or a coupling driver: the cfd_worker runs MODEL_TRAIN and APOSTERIORI through `ml_lib` against it.
+   scripts or a coupling driver: the CFD lead's `cfd_worker` runs MODEL_TRAIN and APOSTERIORI through `ml_lib`
+   against it.
 3. **Run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no contract mode).
 4. **Record your skill reads, then write the response** — `campaign_lib.py record_skill_read <study> <SKILL.md>
    [...] --role machine_learning_agent` in your checkout's copy of the study, then `campaign_lib.py

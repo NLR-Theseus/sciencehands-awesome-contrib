@@ -18,7 +18,7 @@
 # /home/x-rpathak/OpenFOAM-10/etc/bashrc on Anvil. On another site either export
 # FOAM_BASHRC at submission (sbatch --export=ALL,FOAM_BASHRC=/path/etc/bashrc)
 # or edit the default below. Never assume a cluster: resolve account/partition
-# from the ACTIVE site (hpc_hpc_user_info).
+# from the ACTIVE site (hpc_user_info).
 source "${FOAM_BASHRC:-$HOME/OpenFOAM-10/etc/bashrc}"
 
 set -u

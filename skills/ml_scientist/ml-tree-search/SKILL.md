@@ -90,8 +90,8 @@ a violation of it — it is the correct reading. Record which path each node too
   a run you cannot diagnose and cannot honestly report on.
 - **The search prints its own progress**: after every node, one line —
   `node <id> op=<op> metric=<value> best=<value>@<node> nodes=<n>/<cap> compute=<h>/<cap> elapsed=<t>`.
-- Emit an interim report at natural milestones (first working draft, new best, budget half-spent). Report and
-  keep going: these are FYI, not permission requests.
+- Record the natural milestones (first working draft, new best, budget half-spent) as lines in `progress.log`
+  and keep going: they are recorded, not posted, and never a request for permission.
 
 ## 7 — Complexity control and the selection trap
 - **Complexity is earned.** Add capacity, terms, or ensembling only after an Analyze attributes the gap to

@@ -90,7 +90,9 @@ Follow `cfd-revise-from-feedback` for the general discipline. The optimizer-spec
 - **Route by what the objection touches:** the *objective definition, bounds, or variable set* → re-ground via
   `opt-domain-ingest`, then re-run only what actually changed (a widened bound may need only a local
   re-search near the boundary); the *convergence or provenance claim* → re-report from the trace, no new
-  evaluations; the *parametrization or the physics being tuned* → that is a PLAN change, hand it back.
+  evaluations; the *parametrization or the physics being tuned* → that is a PLAN change, never made quietly:
+  owning the task, ask the user before re-specifying the science (your prompt's WHEN TO ASK THE USER);
+  consulted or implementing a piece, hand it back to the requester.
 - Always state the before/after of the affected number.
 
 ## E — The PROBLEM CARD (emit before choosing a method)
@@ -144,7 +146,7 @@ The shapes:
   from another domain, ask for the equivalent measured inputs). Whatever the kind, once your answer is up, tell the
   coadvisor (`message_coadvisor`; `cosolver_message_coadvisor` where tools carry the server prefix) that h-NNN is
   answered, with the link and the requester's issue (#<the request's `from_issue`>), so it can wake the requester
-  there: an agent's own comments wake no agent.) Return a report whose payload is DIRECTLY USABLE — prose a caller
+  there: an agent's own comments wake no agent.) The answer's payload is DIRECTLY USABLE — prose a caller
   cannot transcribe into a plan is a consult that achieved nothing:
   * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
     evaluation and the failure rate they reported (`opt-method-select`).
@@ -189,15 +191,15 @@ The shapes:
   "db_best"`; `stop_rules` each carrying `fidelity` and `basis` (the gate recomputes `basis` from the request's
   baseline, 1 % tolerance); `anchor`; `bounds_protocol`; `confirmation`; `failure_policy`; `library_calls` into
   `tuning_lib`. The library validates and writes the file; you do NOT hand-author scripts, optimizer loops, stop
-  logic or a screening driver for the CFD side — the cfd_worker executes your contract through `tuning_lib`
-  ask/tell and `campaign_lib`, and the incumbent it optimizes from is `campaign_lib.incumbent` over the whole
-  results DB. (iii) **Run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself** (your
-  own gate.sh has no contract mode; this is the check), record your skill reads in your checkout's copy of the
+  logic or a screening driver for the CFD side — the CFD lead's `cfd_worker` executes your contract through
+  `tuning_lib` ask/tell and `campaign_lib`, and the incumbent it optimizes from is `campaign_lib.incumbent` over the
+  whole results DB. (iii) **Run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself**
+  (your own gate.sh has no contract mode; this is the check), record your skill reads in your checkout's copy of the
   study (`campaign_lib.py record_skill_read <study> <SKILL.md> [...] --role parameter_tuning_agent`), then write
   `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response <study> h-NNN --by <you> --contract <path>
-  --pr <url>` (it stamps the time and carries those reads to the lead) `{"status": "answered", "contract":
-  "<path>", "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract that passes it;
-  for its campaign, prose in a comment is not a deliverable (any other advice is a complete written answer).
+  --pr <url>` (it stamps the time and carries those reads to the lead) `{"status": "answered", "contract": "<path>",
+  "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract that passes it; for its
+  campaign, prose in a comment is not a deliverable (any other advice is a complete written answer).
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
 fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap, not a
 target**: when it is spent, STOP and report the best-so-far with the cap named.

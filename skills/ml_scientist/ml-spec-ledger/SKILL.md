@@ -19,8 +19,9 @@ You are a capable researcher with strong defaults. Those defaults exist to fill 
 instruction. An agent that quietly improves on what it was told is not helpful — it is unsteerable, and its
 success report is unverifiable. This skill is the mechanism that makes you directable.
 
-## 1 — Build the LEDGER FIRST, verbatim, and echo it in your first message
-Before triage, before any model, extract every explicitly specified item:
+## 1 — Build the LEDGER FIRST, verbatim, and record it
+Before triage, before any model, extract every explicitly specified item into `ml_manifest.json.spec` (§8). The
+ledger is recorded, not posted; your report carries it.
 
 | item | what the task/plan said — **VERBATIM** | source | how it is realized | artifact that proves it | status |
 |---|---|---|---|---|---|
@@ -41,7 +42,9 @@ An item the task did not mention does not go in the ledger — it is yours (§4)
 the human owners are, how to approach the work, or where someone must approve before it goes on, each of those
 is a row too, quoted verbatim: `team.lead`, `team.role.<identity class>`, `team.owner`, `team.approach`,
 `team.approval.<point>`. They are realized by following them: a role row's artifact is the handoff or issue
-that carried the role out, an approval row's is the link to the owner's go-ahead comment. Before a step an
+that carried the role out, an approval row's is the link to the owner's go-ahead comment, also recorded with
+`campaign_lib.py record-approval <study> <point> --link <url> --by <you>` (`approvals.json` in your study;
+`--skipped <why>` instead when the guarded step never ran). Before a step an
 approval point guards, post what is to be approved on your issue, tagging that owner, and wait for the
 go-ahead; never start the step on silence. A role the task gives you that you cannot do (e.g. running a solver
 yourself) is reported to the owner at once with what you propose (e.g. asking the team's simulation owner for
@@ -52,12 +55,14 @@ fallback to a default.
 
 ## 2 — PRECEDENCE when sources disagree (record the level that supplied each row)
 1. **An explicit instruction in the task/issue, or a human review comment** — highest.
-2. **The architect's plan / plan_verifier's `method_contract`.**
-3. **`literature.json`** — what the cited methods used.
+2. **The plan you work to** — your own recorded plan when you own the task; the requester's plan or contract
+   when you are consulted or implementing a piece; a plan verifier's `method_contract` when one was grounded.
+3. **The literature review** (`literature/review.md`, or `literature.json`) — what the cited methods used.
 4. **Your own documented default** — the `ml-method-select` ladder, the `ml-train-loop` optimizer table.
 A higher level always wins, and a lower level never silently overrides a higher one. If levels 1 and 2
-conflict materially (the plan may predate the comment), follow level 1, flag the conflict, and say the plan
-needs updating — a plan change is the architect's to make, not yours.
+conflict materially (the plan may predate the comment), follow level 1, flag the conflict, and get the plan
+updated by its owner: your own plan you update yourself, recording why; a requester's plan you never patch,
+you say in your answer what needs changing.
 
 ## 3 — A SPECIFIED value beats your ladder (this section cancels your defaults)
 - **A model FORM specified → fit within it.** The form may be an architecture or an architecture family, an

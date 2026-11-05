@@ -139,10 +139,12 @@ similar case (`cfd-case-knowledge`), NOT by self-editing skills.
 ## Environment provenance — `environment_resolved` and `implementation`
 
 The plan declares what the run NEEDS (`plan.environment.interpreter` / `.packages`, pinned). Whoever executes
-records what it actually GOT, next to the manifest:
+records what it actually GOT in `environment_resolved.json` beside the manifest, written by `campaign_lib.py
+resolve_env <the manifest's folder> <manifest>` (skill `environment`); whoever installs appends to its
+`installed`, and a difference from the plan is explained in its `delta_reason`:
 
 ```json
-"environment_resolved": {
+{
   "interpreter": {"module": "<module|null>", "version": "<x.y.z>", "path": "..."},
   "provided_by_site": [{"package": "<name>", "version": "...", "via": "module <name>"}],
   "installed":        [{"package": "<name>", "version": "...", "via": "pip", "venv": "<study>/.venv"}],
@@ -152,9 +154,9 @@ records what it actually GOT, next to the manifest:
 ```
 
 **A difference between declared and resolved is not a problem — an unexplained one is.** Gate row
-`ENVRESOLVED` FAILs a package declared but neither resolved nor listed unavailable, and a version or
-interpreter divergence with no `delta_reason`. Record the delta and why; do not quietly conform the record to
-the plan.
+`ENVRESOLVED` FAILs a package declared but neither resolved nor listed unavailable, a version or interpreter
+divergence with no `delta_reason`, and packages listed under `required`, which nothing reads. Record the delta
+and why; do not quietly conform the record to the plan.
 
 And for anything the run executes, say which of three things it is:
 
@@ -227,15 +229,22 @@ The manifest carries a `current_state` block, updated at EVERY phase transition:
   "phase": "<e.g. validation | production-run | analysis>",
   "latest_verdict": "<one sentence: the newest finding/decision that governs what happens next>",
   "plan_of_record": "<the CURRENT plan step>",
-  "supersedes": "<what older directive/plan this replaces, and why>",
+  "supersedes": "<the older plan step this replaces, and why; a person's directive only with their agreement, cited>",
   "updated": "<iso-time or commit>"
 }
 ```
 RULES: (1) whoever completes a phase writes it IMMEDIATELY — the manifest, not the GitHub thread, is the
 authoritative current state; (2) a fresh agent instance reads `current_state` FIRST, before acting on any
-comment; (3) **in-run findings NEWER than a human directive supersede that directive** — record the
-supersession here (observed failure: a fresh instance regressed to an older human option after the run's
-own newer root-cause finding had replaced it).
+comment, and follows it, never an older comment it has already answered (observed failure: a fresh instance
+went back to an older instruction after the run had found a newer root cause, because the newest state lived
+only in comments); (3) **a newer in-run finding replaces an older plan step or agent decision; a person's
+directive changes only when that person changes it.** A directive is what a person asked for or fixed (the
+task text, a comment, an answer); a plan the person approved stays the team's plan, which a finding may change
+within the approved scope and budget. When the run's evidence contradicts a directive (it cannot work, or
+rests on a premise the run has refuted), neither override it nor follow it blindly: record the conflict in
+`latest_verdict`, ask (a sub-agent: NEEDS_INFO to its lead; a lead or owner: the person, on the issue,
+one-word-answerable, with the evidence and your recommendation), and work on what does not depend on it. Once
+the person agrees, `supersedes` names the directive and cites their comment.
 
 ## The written record must converge to the truth (supersession + storage rules)
 - **Verdict flips obligate supersession banners.** When `current_state.latest_verdict` overturns an

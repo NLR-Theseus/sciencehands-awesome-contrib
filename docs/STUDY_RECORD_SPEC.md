@@ -26,8 +26,11 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── STATE.json                     where the study is; read first, written last, every turn
 ├── issue.md                       the issue text VERBATIM, saved by the lead at INTAKE (what the judge judges against)
 ├── run_manifest.json              the manifest (unchanged role: single source of truth for results)
+├── skills_read.json               every skill each role opened (campaign_lib.py record_skill_read; §3.2)
+├── environment_resolved.json      the interpreter and packages the run got (campaign_lib.py resolve_env)
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
+├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
 ├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
 ├── progress.log                   one line per finished piece of a long step (UTC time, who, piece, result,
@@ -35,6 +38,7 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
+├── literature/review.md           the literature_agent's report, saved at PLAN when there is one (§2.1)
 ├── verdicts/                      one file per review role (§3)
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
 │   ├── plan_verify_verdict.json   plan_verifier (when on the team)
@@ -68,7 +72,10 @@ ever searches the filesystem for a tool or a file that this layout names.**
 ## 2. STATE.json
 
 Transitions are written with `campaign_lib.py advance-state <study> <STATE> --by <you>`, which stamps `entered_at`
-from the clock and appends the history entry; the example times below are illustrative, never type one.
+from the clock and appends the history entry; the example times below are illustrative, never type one. It writes
+`schema`, `study_id`, `state`, `generation`, `entered_at`, `entered_by`, `next`, `history` and an empty `open`;
+`issue`, `shape`, `artifacts` and the lists in `open` are optional notes for the lead's next turn, which no gate or
+library reads.
 
 ```json
 {
@@ -137,9 +144,9 @@ from the clock and appends the history entry; the example times below are illust
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
 5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
-   history with this turn's cost every turn); commit the repo copy
-6. chain or end: if the next transition needs no outside input and fits in what is left of the turn, go back
-   to 2 for it; otherwise end the turn
+   history with this turn's cost every turn); commit the repo copy (only the lead commits)
+6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
+   of the turn, go back to 2 for it; otherwise end the turn
 ```
 
 **Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another
@@ -162,7 +169,8 @@ inside them and where the task gives none, `plan.steps`, else the lead's own spl
 run as one wave over a small worker pool spawned once (lanes; at most 8); a campaign's batches stay in one lane, in
 sequence. Each brief is a work order with the success criteria, a step budget and a return-by time (the earlier of now
 + 60 minutes and the lead's ceiling minus 20 minutes). Tasks in a wave write disjoint paths; the manifest is written
-only through `campaign_lib.py manifest-merge` (locked) and `results_db.jsonl` by one task at a time; only the lead
+only through `campaign_lib.py`'s locked writers (`manifest-merge`, and `promote-contract`, which copies the
+design contract into `plan.campaign`) and `results_db.jsonl` by one task at a time; only the lead
 writes STATE.json, AGENTS.md and tasks.md and commits. A worker that finds a task bigger than it looked returns early
 with the rest split into next tasks, and appends one line per finished piece to `progress.log`. A batch that will not
 end inside the time box is handed off with its job id: the lead records `next: collect job <id>` with its expected end
@@ -426,7 +434,7 @@ Rules, enforced by `campaign_lib`:
 }
 ```
 
-Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor, with `message_coadvisor` (`cosolver_message_coadvisor` where tools carry the server prefix; an agent's own comments wake no session), to open one and send the requester the link, giving its own issue's link and human owner (the `Assigned to:` line of its task, else the person who asked it; the coadvisor confirms a human owner before delegating work an agent asked for, and the helper waits for that owner's go-ahead), and posts the same ask on its issue tagging the owner; the request records `from_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A consulted specialist's HPC tools are read-only — it writes nothing on the cluster — so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. The response carries the responder's skill reads (§3.2): an answered design or advice consult is refused without one, and `handoff-consumed` adds them to the requester's `skills_read.json`, which the requester uploads again. Write all three with `campaign_lib.py handoff-request`,
+Transport rule: **a helper identity needs its own tracking issue.** The requester asks the coadvisor, with `message_coadvisor` (`cosolver_message_coadvisor` where tools carry the server prefix; an agent's own comments wake no session), to open one and send the requester the link, giving its own issue's link and human owner (the `Assigned to:` line of its task, else the person who asked it; the coadvisor delegates work an agent asked for only once a person confirms they will own it, in the pinned "Team Roster and Discussion" thread or a sub-issue with a human assignee, so the helper's issue opens after that confirmation and the helper waits for nothing more), and posts the same ask on its issue tagging the owner, so the owner can confirm; the request records `from_issue`; the coadvisor relays the *path* of the request file, not its content. The responder writes `h-NNN.response.json` (`status: answered`, `contract` path, `pr`) and the requester sets `status: consumed` after `gate.sh contractcheck` passes. A consulted specialist's HPC tools are read-only — it writes nothing on the cluster — so its contract and response arrive in its pull request (`pr`, linked on its tracking issue): the requester fetches both files from that PR's branch and uploads them unchanged into STUDY_ROOT (`contracts/`, `handoffs/`) before gating; CONSULT_REQUESTED ends when they are there. The response carries the responder's skill reads (§3.2): an answered design or advice consult is refused without one, and `handoff-consumed` adds them to the requester's `skills_read.json`, which the requester uploads again. Write all three with `campaign_lib.py handoff-request`,
 `handoff-response` and `handoff-consumed`: they stamp the times from the clock (never type one; the example times
 above are illustrative) and refuse a design consult before `phases/baseline_result.json` exists. Before waiting on a handoff, the requester looks for the helper's first comment on its tracking issue (or the coadvisor's reply); if neither appears by its next turn, it asks the coadvisor once more, then says so on its issue, tagging the owner. When its pull request is up, the helper tells the coadvisor (`message_coadvisor`) that the request from `from_issue` is answered or needs information, with the pull request's link, so the coadvisor can tell the requester (`message_cosolver`).
 

@@ -4,17 +4,18 @@
 # This is the executable "enforcement arm" of the cfd_worker skills: it does NOT advise,
 # it CHECKS. It greps the real staged case on $SCRATCH against the delegated task's
 # requirements (the requirements ledger) and prints an itemized PASS/FAIL verdict +
-# writes verdict.json. Exit 0 PASS (or every row N/A), 1 any FAIL / a crashed check / no rows, 2 usage,
+# writes its record (`case` <case>/verdict.json; the other modes: THE RECORD at the end). Exit 0 PASS (or every row N/A), 1 any FAIL / a crashed check / no rows, 2 usage,
 # 3 INCONCLUSIVE (no row passed, at least one WARN). The completion gate in the
 # worker prompt forbids reporting "done" while any row is FAIL; the cosolver re-runs this.
 #
 # It is a FAST STATIC check (greps only, no Slurm job) — run it via slurm_command on the
 # ACTIVE site's login node, once PER CASE before every submit and before "done".
 #
-# Delivery: the worker uploads this file (baked at
-#   /tmp/sciencehands/sciencehands/skills/cfd_worker/gate.sh) to $SCRATCH via
-#   hpc_upload_file / hpc_write_file, then runs it with slurm_command. (Tool names here are
-#   the bare MCP names; the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
+# Delivery: each CFD pack installs this file as its own gate.sh. With a plan, the worker runs
+#   plan.environment.tools.gate_sh (staged in STUDY_ROOT/tools/); with none, it uploads its pack's
+#   <skills root>/cfd_worker/gate.sh to its scratch with hpc_upload_file (never the image's baked
+#   /tmp/sciencehands copy), then runs it with slurm_command. (Tool names here are the bare MCP names;
+#   the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
 #
 # Usage:
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker)
@@ -222,7 +223,7 @@ check_case() {
 
   # 8) CHURN GUARD (mechanical) — the prose "<=3 resubmits" was ignored (12 dry-runs); count gate runs per case
   local CNT; CNT=$(( $(cat "$D/.gate_runs" 2>/dev/null || echo 0) + 1 )); echo "$CNT" > "$D/.gate_runs" 2>/dev/null
-  if [ "$CNT" -gt 8 ]; then row CHURN FAIL "this case gated $CNT times (>8) — you are CHURNING; STOP and report NOT_DONE with the diagnosis, do NOT resubmit again"; fi
+  if [ "$CNT" -gt 8 ]; then row CHURN FAIL "this case gated $CNT times (>8) — you are CHURNING; STOP and return status partial or failed with the diagnosis, do NOT resubmit again"; fi
 
   # verdict.json
   { printf '{"case":"%s","requested_model":"%s","pass":%d,"fail":%d,"rows":[' "$D" "$REQMODEL" "$pass" "$fail"
@@ -232,18 +233,41 @@ check_case() {
     printf ']}\n'; } > "$D/verdict.json" 2>/dev/null
 }
 
+_qoi_history() { # the QoI history `converged` judges: the newest wallShearStress.dat, else the newest
+  # non-residual .dat, never a post-processing snapshot. `<solver> -postProcess -func … -latestTime` (cfd-postprocess)
+  # writes a file in a folder named after the one time it holds; judging it, or dating the record against it, undid
+  # a passed plateau.
+  # A run-time file holds the times after its folder's (the start time), so a sparse one is still judged and FAILs.
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    awk -v d="$(basename "$(dirname "$f")")" '!/^[[:space:]]*(#|$)/{t[$1]=1}
+      END{n=0; for (k in t) {n++; one=k}; exit !(n == 1 && one + 0 == d + 0)}' "$f" 2>/dev/null && continue
+    printf '%s' "$f"; return 0
+  done < <(ls -t "$1"/postProcessing/*/*/wallShearStress.dat 2>/dev/null
+           ls -t "$1"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual')
+  # only snapshots: the newest file as before, so `converged` names the sparse file it found
+  f=$(ls -t "$1"/postProcessing/*/*/wallShearStress.dat 2>/dev/null | head -1)
+  [ -z "$f" ] && f=$(ls -t "$1"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual' | head -1)
+  printf '%s' "$f"
+}
+
 check_complete() { # completeness / dropped-case guard
   local n="$1"; shift; local dirs=("$@")
   echo "### gate.sh complete: expected $n cases, given ${#dirs[@]}"
   local conv=0
   for D in "${dirs[@]}"; do
-    # converged = EITHER the steady-solver residualControl line (simpleFoam-only) OR a recorded dual-gate
-    # verdict artifact (verdict.json — required for unsteady/LES and quasi-steady runs, which NEVER print
-    # "solution converged"). The artifact is the authoritative signal; the grep is the steady fast-path.
+    # converged = EITHER the steady-solver residualControl line (simpleFoam-only) OR the record `gate.sh converged`
+    # writes (verdict_converged.json, status PASS — required for unsteady/LES and quasi-steady runs, which NEVER print
+    # "solution converged"). The record is the authoritative signal; the grep is the steady fast-path. A record
+    # older than the QoI history it judged is stale: the run was extended or re-solved after the gate ran.
+    local rec="$D/verdict_converged.json" dat; dat="$(_qoi_history "$D")"
     if grep -qiE 'solution converged in [0-9]+' "$D"/log.* 2>/dev/null; then conv=$((conv+1)); echo "  $(basename "$D"): converged (steady residualControl)"
-    elif [ -f "$D/verdict.json" ] && grep -qiE '"(converged|gate_converged|residualfloor)"[^,}]*(true|PASS)' "$D/verdict.json" 2>/dev/null; then
-      conv=$((conv+1)); echo "  $(basename "$D"): converged (verdict.json artifact)"
-    else echo "  $(basename "$D"): NOT converged (no residualControl line and no PASS verdict.json — for unsteady/quasi-steady runs record the dual-gate verdict.json)"; fi
+    elif python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("status") == "PASS" else 1)' "$rec" 2>/dev/null; then
+      if [ -z "$dat" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json says PASS, but the QoI history it judged is gone — re-run gate.sh converged <case>)"
+      elif [ "$dat" -nt "$rec" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json is older than $(basename "$dat"): the run changed after the gate judged it — re-run gate.sh converged <case>)"
+      else conv=$((conv+1)); echo "  $(basename "$D"): converged (verdict_converged.json: the QoI plateau passed)"; fi
+    else echo "  $(basename "$D"): NOT converged (no residualControl line and no PASS verdict_converged.json — run gate.sh converged <case>, which writes it)"; fi
   done
   if [ "${#dirs[@]}" -eq "$n" ] && [ "$conv" -eq "$n" ]; then
     row COMPLETE PASS "$n/$n cases converged"; return 0
@@ -887,13 +911,12 @@ if os.path.isfile(_dbp):
             else: _dberr="results_db.jsonl next to the manifest is not in the §4 row schema (eval_id/phase/generation/fidelity/params/objective/feasible/status/...) — migrate with campaign_lib.migrate_legacy_db"
         except Exception as e: _dberr=f"results_db.jsonl next to the manifest is not valid JSONL: {e}"
 if _rows is None and _db:
-    _alt=str(_db) if os.path.isabs(str(_db)) else os.path.join(_base,str(_db))
-    for cand in (_alt,str(_db)):
-        if os.path.isfile(cand) and os.path.getsize(cand)>0:
-            try:
-                _r=_read_db(cand)
-                if _is_s4(_r): _rows=_r; _dbsrc=cand; _dberr=None; break
-            except Exception: pass
+    cand=str(_db) if os.path.isabs(str(_db)) else os.path.join(_base,str(_db))   # relative to the manifest, never the cwd (as CAMPDB)
+    if os.path.isfile(cand) and os.path.getsize(cand)>0:
+        try:
+            _r=_read_db(cand)
+            if _is_s4(_r): _rows=_r; _dbsrc=cand; _dberr=None
+        except Exception: pass
 if _rows is None:
     if _dberr: emit("CAMPDBMIN", False, _dberr)
     else: warn("CAMPDBMIN","no §4 results_db.jsonl next to the manifest (and campaign_result.results_db is not one) — the incumbent cannot be checked against the DB; write every evaluation with campaign_lib.db_append, or bring a legacy study under the gate with campaign_lib.migrate_legacy_db")
@@ -1534,8 +1557,7 @@ check_converged() { # GENERALIZABLE QoI-plateau (the mechanical half of the dual
   local D="$1" tol="${2:-2}" win="${3:-5}"
   echo "### gate.sh converged: $D (tol ${tol}% over last $win QoI samples)"
   [ -d "$D" ] || { echo "  CONVERGED FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
-  local DAT; DAT=$(ls -t "$D"/postProcessing/*/*/wallShearStress.dat 2>/dev/null | head -1)
-  [ -z "$DAT" ] && DAT=$(ls -t "$D"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual' | head -1)
+  local DAT; DAT="$(_qoi_history "$D")"
   if [ -z "$DAT" ]; then row CONVERGED FAIL "MISSING QoI history: no postProcessing .dat — the plateau CANNOT be verified, so convergence is UNSUBSTANTIATED (absent instrumentation is a FAIL, not a silent pass). Register a dense QoI FO (cfd-convergence Step 2) and re-run."; return 0; fi
   # representative scalar per row: vector -> first component of first (…); scalar -> last column
   local series; series=$(grep -vE '^[[:space:]]*#' "$DAT" 2>/dev/null | awk '{
@@ -1920,12 +1942,27 @@ def _provenance_rows(d):
     # inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
     # results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
     _pe=((d.get("plan") or {}).get("environment") or {})
+    # The record is the file `campaign_lib.py resolve_env` writes beside the manifest; an `environment_resolved`
+    # block inside the manifest (the form cfd-run-manifest used to show) is read only when that file is absent.
+    _rvp=os.path.join(_base,"environment_resolved.json")
     _rv=(d.get("environment_resolved") or {})
-    if not _rv:
+    if os.path.isfile(_rvp):
+        try: _rv=json.load(open(_rvp))
+        except Exception: _rv="INVALID"
+        if not isinstance(_rv,dict) or not _rv: _rv="INVALID"
+    _pk=_pe.get("packages")
+    _badpk=(_pk is not None and not isinstance(_pk,list)) or any(not (isinstance(x,dict) and x.get("package")) for x in (_pk if isinstance(_pk,list) else []))
+    if _pe.get("required") and not _pk:
+        emit("ENVRESOLVED", False, "plan.environment lists `required`, which nothing reads: name the packages under `packages` (cfd-environment DECLARE), or none of them is probed or checked")
+    elif _badpk:
+        emit("ENVRESOLVED", False, f"plan.environment.packages must be a list of {{\"package\": <the name you import>, \"version\": <pin>}} (cfd-environment DECLARE); an entry of another shape is checked by nothing - got {json.dumps(_pk)[:120]}")
+    elif _rv == "INVALID":
+        emit("ENVRESOLVED", False, "environment_resolved.json beside the manifest is not a valid, non-empty JSON object")
+    elif not _rv:
         if _pe.get("interpreter") or _pe.get("packages"):
-            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no `environment_resolved` block records what was provisioned - the declaration is unverifiable (cfd-environment RESOLVE)")
+            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no environment_resolved.json beside the manifest records what the run got (campaign_lib.py resolve_env <the manifest's folder> <manifest>) - the declaration is unverifiable (cfd-environment RESOLVE)")
         else:
-            warn("ENVRESOLVED","no environment_resolved block (nothing was declared either)")
+            warn("ENVRESOLVED","no environment_resolved.json (nothing was declared either)")
     else:
         _rp={}
         for _ek in ("provided_by_site","installed"):
@@ -1938,10 +1975,14 @@ def _provenance_rows(d):
         if _miss: _ep2.append(f"declared but neither resolved nor listed unavailable: {_miss}")
         _why=str(_rv.get("delta_reason","")).strip()
         _delta=[f"{k}: planned {_dp[k]} got {_rp[k]}" for k in _dp if k in _rp and _dp[k] and _rp[k] and _dp[k].lstrip("=~^>< ")!=_rp[k]]
-        if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]}")
+        if _delta and not _why: _ep2.append(f"version divergence with no `delta_reason`: {_delta[:3]} (pin exact versions, or explain the difference in `delta_reason`)")
         _ri=(_rv.get("interpreter") or {}); _di=(_pe.get("interpreter") or {})
         if _di.get("module") and _ri.get("module") and _di["module"]!=_ri["module"] and not _why:
             _ep2.append(f"interpreter divergence with no `delta_reason`: planned {_di['module']} got {_ri['module']}")
+        # the version is the interpreter fact the record measures (resolve_env copies the module from the plan)
+        _dv=str(_di.get("version") or "").lstrip("=~^>< "); _gv=str(_ri.get("version") or "")
+        if _dv and _gv and _gv!=_dv and not _gv.startswith(_dv+".") and not _why:
+            _ep2.append(f"interpreter divergence with no `delta_reason`: planned python {_dv} got {_gv} (pin the exact version, or explain the difference in `delta_reason`)")
         emit("ENVRESOLVED", not _ep2, (f"{len(_rp)} package(s) resolved ({len(_rv.get('provided_by_site') or [])} from the site, {len(_rv.get('installed') or [])} installed), interpreter={_ri.get('module') or _ri.get('version')}" + ("; delta explained" if _why else "")) if not _ep2 else "; ".join(_ep2))
     _impl=[]
     def _collect(o,path="manifest"):
@@ -3071,6 +3112,34 @@ echo "----"
 # check that ran and held. Exit codes: 0 PASS or N/A, 1 FAIL, 2 usage, 3 INCONCLUSIVE (nothing verified).
 if [ -s "$GATE_CRASHES" ]; then
   while IFS= read -r c; do row GATECRASH FAIL "an embedded check crashed ($c): its rows are missing, so this run did not check what it names. The traceback is above."; done < "$GATE_CRASHES"
+fi
+# THE RECORD: a gate claimed with no record on disk is the #83 "claimed but never run" pattern, so each mode the worker
+# must cite leaves one, with the status printed below. `case` writes <case>/verdict.json itself and deliverable/
+# reportcheck write <mode>_verdict.json beside their manifest; here a per-case mode writes <case>/verdict_<mode>.json,
+# qoicheck <csv>.verdict.json, meshdepth meshdepth_verdict.json beside its manifest. `complete` reads verdict_converged.json.
+_rec=""
+case "$mode" in
+  converged|residualfloor|operatingpoint|stationary|conservation|freshcheck|ofcheck|runcheck|meshcheck|yplus|repaircheck)
+             [ -d "${1:-}" ] && _rec="${1%/}/verdict_$mode.json";;
+  qoicheck)  [ -f "${1:-}" ] && _rec="$1.verdict.json";;
+  meshdepth) [ -f "${1:-}" ] && _rec="$(dirname "$1")/meshdepth_verdict.json";;
+esac
+if [ -n "$_rec" ]; then
+  if [ "$fail" -gt 0 ] || [ "${#ROWS[@]}" -eq 0 ]; then _st=FAIL
+  elif [ "$pass" -eq 0 ] && [ "$warn" -gt 0 ]; then _st=INCONCLUSIVE
+  elif [ "$pass" -eq 0 ]; then _st=N/A
+  else _st=PASS; fi
+  if printf '%s\0' "${ROWS[@]}" | python3 -c '
+import datetime, json, os, sys
+mode, st, npass, nfail, nwarn, rec, gate = sys.argv[1:8]
+rows = [r.split("|", 2) + [""] * 2 for r in sys.stdin.read().split("\0") if r]
+doc = {"mode": mode, "status": st, "pass": int(npass), "fail": int(nfail), "warn": int(nwarn), "args": sys.argv[8:],
+       "rows": [{"check": r[0], "status": r[1], "detail": r[2]} for r in rows], "gate": gate,
+       "written_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+with open(rec + ".tmp", "w") as fh: json.dump(doc, fh, indent=2)
+os.replace(rec + ".tmp", rec)' "$mode" "$_st" "$pass" "$fail" "$warn" "$_rec" "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$@" 2>/dev/null
+  then echo "record: $_rec ($_st)"
+  else echo "record: NOT written ($_rec is not writable) — this run leaves no record; cite this output"; fi
 fi
 if [ "$fail" -gt 0 ]; then echo ">>> GATE FAIL ($fail check(s) failed, $pass passed) — this check did NOT pass. Fix each FAIL before relying on it (worker: before submit / before reporting done; analyst/judge: treat as a blocker)."; exit 1
 elif [ "${#ROWS[@]}" -eq 0 ]; then echo ">>> GATE FAIL (no row emitted) — nothing was checked, so this is NOT a pass. Read the error output above and the arguments given."; exit 1

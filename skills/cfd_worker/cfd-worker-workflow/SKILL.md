@@ -126,20 +126,22 @@ worse than an honest question). This is the difference between a decent try and 
   do not ask.** Ask only when the fork is expensive, irreversible, or value-laden (budget, scope, external
   resources, publishing). You are always authorized to run cheap probes; enumerate-options-and-ask when
   both options cost minutes to TEST is the observed anti-pattern.
-- **ANNOUNCE-AND-PROCEED:** milestone reports are FYI, not permission requests. Post "Next: X —
-  proceeding" and continue immediately; never "Should I do X?" then idle. Human redirects reach you
-  mid-flight regardless — stopping buys nothing. If the task/issue carries a standing authorization or
-  autonomy contract, honor it: proceed through ALL phases; escalate only for a blocker no experiment can
-  resolve, a budget ceiling, or a scope change.
+- **PROCEED, DO NOT ASK PERMISSION:** inside your brief, take the next step; never "Should I do X?" then
+  idle. You post nothing to GitHub: each finished piece is one `progress.log` line (your prompt's hard rule 3),
+  and the rest goes in your final message. A standing authorization in the brief covers the steps it names, not
+  more time: stop at the time box or step budget and return the rest as next tasks. Escalate (NEEDS_INFO) only
+  for a blocker no experiment can resolve, a budget ceiling, a scope change, or evidence against a person's
+  directive.
 - **NEVER INVENT RESULTS; FREELY INVENT EXPERIMENTS.** Honesty applies to what you REPORT; autonomy
   applies to what you TRY. Running another probe is always allowed; claiming an untested conclusion never is.
 - **WHEN AN ASK IS WARRANTED, make it one-word-answerable:** state (i) the fork, (ii) what you already
   tried/measured, (iii) YOUR recommendation with confidence, (iv) the cost of each branch. Never an
   open-ended "any guidance?".
-- **ON RECEIVING GUIDANCE:** acknowledge tersely and fold it into the CURRENT step — do not re-plan,
-  re-document, or re-introduce yourself. If you are a fresh instance: read the run manifest's
-  `current_state` FIRST; in-run findings NEWER than a human directive supersede that directive; and if
-  the issue already carries your introduction, do not post another.
+- **ON RECEIVING GUIDANCE:** acknowledge tersely and fold it into the CURRENT step — do not re-plan or
+  re-document. If you are a fresh instance: read the run manifest's `current_state` FIRST and follow its plan
+  of record. A newer finding replaces an older plan step; a person's directive changes only when that person
+  changes it: evidence against one goes to your lead as NEEDS_INFO (the directive, the evidence, your
+  recommendation), never a silent override.
 
 **On FoamAgent — USE IT MAXIMALLY, the rule above is about ORDER, not avoidance.** FoamAgent (the running MCP)
 is your case-authoring + repair engine: use `foam_agent_plan`/`foam_agent_input_writer` to generate the
@@ -188,8 +190,15 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
    paraphrase. If the task's wording is genuinely ambiguous, return NEEDS_INFO; do not silently pick a
    variant.
 
-   **The gate is a REAL SCRIPT — run it, do not eyeball.** Stage it ONCE:
-   `hpc_hpc_upload_file(local_path="/tmp/sciencehands/sciencehands/skills/cfd_worker/gate.sh", remote_path="$SCRATCH/gate.sh")`.
+   **The gate is a REAL SCRIPT — run it, do not eyeball.** With a plan it is already staged at
+   `plan.environment.tools.gate_sh`: run that file wherever a command below says `$SCRATCH/gate.sh`, and never
+   upload another copy. With no plan, stage it ONCE from your own pack (this file is
+   `<skills root>/cfd_worker/cfd-worker-workflow/SKILL.md`, so the gate is `<skills root>/cfd_worker/gate.sh`):
+   `hpc_hpc_upload_file(local_path="<skills root>/cfd_worker/gate.sh", remote_path="<scratch>/gate.sh")`,
+   where `<scratch>` is the absolute `scratch` path from `hpc_hpc_user_info`: a file tool takes the path as written,
+   so a literal `$SCRATCH` lands in a folder of that name under your home, or the upload fails (only
+   `hpc_slurm_command` expands it). Never upload from `/tmp/sciencehands/`: that is the container image's copy of
+   the repository, as old as the image, so its gate misses every later fix.
    Then, for EACH case, **before you submit the full solve AND before you report done**, run
    `hpc_slurm_command("bash $SCRATCH/gate.sh case $SCRATCH/<case> '<requested_model>'")` — it prints
    PASS/FAIL per requirement (MODEL, LIBS, VISCMODEL, RESIDCTRL, PATCHBC, QOIPATCH), writes
@@ -228,11 +237,13 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
    (non-degenerate + declared-convention header — catches the all-zero/wrong-frame extraction), (iv)
    `gate.sh complete` shows n_requested == n_converged, (v) every
    ledger row is closed by a cited artifact, and (vi) the **run manifest is updated with each model's facts +
-   gate results** (skill `cfd-run-manifest`).** The gates must be ACTUALLY RUN — attach the real
-   `verdict.json` path(s) for `case`/`converged`/`qoicheck`; **claiming a gate without a `verdict.json` on
-   disk is a FALSE done (gate.sh was claimed but never executed).** An unmet requirement ⇒
-   report NEEDS_INFO / NOT_DONE naming the open row — never a false done. **A NOT_DONE / `blocked` that stems from
-   a SOLVE FAILURE (crash / divergence / unphysical QoI / non-converged) additionally requires
+   gate results** (skill `cfd-run-manifest`).** The gates must be ACTUALLY RUN — attach the record each one
+   writes: `<case>/verdict.json` (`case`), `<case>/verdict_<mode>.json` (`converged`, `residualfloor`,
+   `operatingpoint`, `freshcheck`, `ofcheck`, …), `<csv>.verdict.json` (`qoicheck`), `meshdepth_verdict.json`
+   beside the manifest (`meshdepth`); `complete` writes none, so quote its `>>> GATE` line; **claiming a gate
+   without its record on disk is a FALSE done (gate.sh was claimed but never executed).** An unmet requirement ⇒
+   return status `partial` naming the open row — never a false done. **A `partial` or `failed` return that stems
+   from a SOLVE FAILURE (crash / divergence / unphysical QoI / non-converged) additionally requires
    `gate.sh repaircheck <case> [manifest.json]` to PASS** — you cannot escalate a failed solve without the
    `foamagent_repair.json` proof that you consulted FoamAgent `review` (full trio) first (§5e; provenance-aware; the
    cfd_judge re-runs it). Reference acquisition + the
@@ -317,9 +328,9 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
      check does, and it binds every case (each array task), so the multi-case/array path cannot bypass it.
 4. **RUN** the acquired, completed, gated case in parallel (§3–§6 below), sized to the mesh (skill
    **`cfd-efficient-parallel`**). **For a MULTI-SIMULATION task (N models/cases to compare): size each
-   case, then submit ALL N as independent, right-sized, CONCURRENT jobs (per `cfd-efficient-parallel`
-   packing — `-q shared` sub-node jobs pack onto shared nodes billed per core; `-q regular` only when a
-   case fills a node), and track ALL N to convergence. Do NOT run them one-at-a-time, and do NOT proceed
+   case, then submit ALL N at once: ONE Slurm array when they share a footprint, else one right-sized job each
+   (`cfd-efficient-parallel`; the queue per `cfd-hpc-site`). Collect ALL N: wait only as your prompt's hard rule 2
+   allows, else hand off the job ids. Do NOT run them one-at-a-time, and do NOT proceed
    to the deliverable until EVERY case has converged — "2 of 3 done" is a FAILED multi-sim run, not a
    partial success (dropped-case bug).** Judge convergence with the **DUAL GATE** (skill
    **`cfd-convergence`**): a run is converged **iff** (a) the governing-field residuals are at a
@@ -344,10 +355,11 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
    you give it (FATAL block → offending dict → whole case) if the same error recurs. **Resubmitting the
    identical failing case is a BUG — every resubmit MUST follow a concrete fix.** **Count attempts CUMULATIVELY
    from the manifest / `foamagent_repair.json` — a cosolver takeover CONTINUES the count, it never resets to 0
-   (6 attempts because each takeover restarted the counter). At ≥5 cumulative distinct attempts
-   without success, STOP and escalate (d); do NOT start attempt N+1, and NEVER swap the turbulence model
+   (6 attempts because each takeover restarted the counter). At 3 cumulative distinct attempts
+   without success, STOP and escalate (d); do NOT start a fourth, and NEVER swap the turbulence model
    (SA→kωSST) to force convergence — that answers a different question, it is not a fix.** (d) **ONLY after the ~3-attempt
-   budget is spent**, STOP and hand back a **structured `status: blocked`** — the trajectory table (each attempt,
+   budget is spent**, STOP and hand back status **`failed` with a structured report** (repair outcome `blocked`) —
+   the trajectory table (each attempt,
    change, result), the current case state, your single best remaining hypothesis, and the specific guidance you
    need. That structured "I tried A/B/C, here's where I'm stuck" is the student→professor moment; it is what lets
    the cosolver re-delegate or a human review comment land a targeted fix — a bare "failed" or an early ask is not.
@@ -382,9 +394,10 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
        `reatt`/`|Cf|max`/`qoicheck` and you emit its CSV with the declared-convention header. For
        **Cp/forces/profiles** use the matching `cfd-postprocess` section (direct fields, identity sign; declare
        the normalization) — and if a `postprocess_lib` extractor exists for that quantity (`extract_cp`, …),
-       call it rather than re-deriving. **Stage the library ONCE like gate.sh**
-       (`hpc_hpc_upload_file(local_path=".../cfd-postprocess-lib/postprocess_lib.py", remote_path="$SCRATCH/postprocess_lib.py")`)
-       and run it where the samples are. Write each model's CSV via the library (declared-convention header).
+       call it rather than re-deriving. With a plan the library is `plan.environment.tools.postprocess_lib`; with
+       none, **stage it ONCE like gate.sh**
+       (`hpc_hpc_upload_file(local_path="<skills root>/cfd_worker/cfd-postprocess-lib/postprocess_lib.py", remote_path="<scratch>/postprocess_lib.py")`).
+       Run it where the samples are. Write each model's CSV via the library (declared-convention header).
        **SAMPLE ALL N SAME-QUANTITY MODELS IDENTICALLY** (same FO/sampleDict) — uniform input is the belt to
        the header-robust extractor's suspenders.
        **THEN run the SERIES GATE before hand-off:** `python $SCRATCH/postprocess_lib.py seriescheck <quantity>
@@ -392,11 +405,11 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
        (normalization/coordinate/sign/Re mismatch) or one curve is ~10× off the others (mis-extracted — the
        SA-40× net). A FAIL means a model is mis-sampled/mis-extracted: fix it, do NOT hand off a non-comparable
        set. (The reference is the analyst's job; the worker's series gate is the N MODELS being comparable.)
-   (b) **RUN THE GATES — mandatory, produce `verdict.json`, do NOT merely claim them** (this is the        failure: gate.sh was claimed but never run). Per case:
+   (b) **RUN THE GATES — mandatory, each leaves its record (`<case>/verdict_<mode>.json`), do NOT merely claim them** (this is the        failure: gate.sh was claimed but never run). Per case:
        - **`gate.sh converged <case>`** — the QoI-plateau (last-5 drift < 2%), and it is **MANDATORY and
          SEPARATE from residuals + the setup gate.** "Residuals at floor" and a passing `gate.sh case`
          (SETUP, e.g. 9/9) are NECESSARY-NOT-SUFFICIENT — **NEVER report a case "converged" on those alone
-         without a `gate.sh converged` verdict.json showing drift < 2%** (the worker declared
+         without the `verdict_converged.json` that `gate.sh converged` writes, showing drift < 2%** (the worker declared
          "converged: residuals at floor, p~1e-4" while the QoI was actually drifting ~90–110%, and the JUDGE
          had to catch it — a wasted re-run cycle). Also note p~1e-4 is NOT "at floor" (target p~1e-5,
          U~1e-6). endTime with drift ≥ 2% is NOT converged → **EXTEND endTime**: a steady RANS separated case
@@ -416,7 +429,7 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
          or all-zero series FAILs). **Pass the quantity** (`cf`/`cp`/`reynolds`/`profile`/`force`) so the
          exact-zero test is applied correctly — strict for Cf (curved-wall FD collapse), relaxed for a
          signed stress/profile that legitimately touches zero.
-       All four MUST actually run and their `verdict.json` must exist — the completion gate rejects "done"
+       All four MUST actually run and their records must exist (`<case>/verdict_<mode>.json`, `<csv>.verdict.json`) — the completion gate rejects "done"
        without them.
    (c) **WRITE THE MANIFEST** → skill **`cfd-run-manifest`**: merge each model's facts (job_id, case_dir,
        **absolute** `cf_csv` path, converged, qoi_drift_pct, gate_case/gate_converged/gate_qoicheck, AND the
@@ -452,14 +465,14 @@ Read the task carefully and identify:
   and submission** — go straight to §5 (check the job's final state) → §6 (read the solver log)
   → §8–9 (report).
 
-**Before constructing any NERSC paths**, call `hpc_hpc_user_info` to retrieve the real
+**Before constructing any cluster paths**, call `hpc_hpc_user_info` to retrieve the real
 `$HOME`, `$USER`, and `$SCRATCH` for the authenticated account. Never use placeholder
 paths like `/global/homes/u/username/`.
-Then use the **absolute** `$SCRATCH` value it returns (e.g. `/pscratch/sd/<u>/<user>`) for all
-NERSC paths below — substitute the real path into every `hpc_hpc_write_file` target and into
-the `hpc_slurm_submit` `script_path`. Do **not** pass a literal `$SCRATCH`: the SFAPI job
-submission does not shell-expand environment variables (a literal `$SCRATCH/...` resolves to a
-non-existent file and the submit fails).
+Then use the **absolute** scratch path it returns (e.g. `/pscratch/sd/<u>/<user>`, `/anvil/scratch/<user>`),
+written `<scratch>` below, in every `hpc_hpc_write_file` / `hpc_hpc_upload_file` / `hpc_hpc_download_file` path and
+the `hpc_slurm_submit` `script_path`. Do **not** pass a literal `$SCRATCH` or `~` to them, on any cluster: they take
+the path as written (a write lands in a folder literally named `$SCRATCH` under your home; a submit finds no
+file). Only `hpc_slurm_command` runs through a shell that expands it.
 
 ---
 
@@ -491,7 +504,7 @@ The case lives under `$SCRATCH/<case_name>/` with the standard OpenFOAM layout (
      full multi-sentence description — a long name becomes a directory name and fails with
      `[Errno 36] File name too long`. → returns `foamfiles`: the generated OpenFOAM files, each with a folder
      (`0` / `constant` / `system`), a filename, and its full text content.
-  3. Write **each** returned file to `$SCRATCH/<case>/<folder>/<filename>` with `hpc_hpc_write_file`.
+  3. Write **each** returned file to `<scratch>/<case>/<folder>/<filename>` with `hpc_hpc_write_file`.
      That stages the FoamAgent-generated case onto NERSC.
   **Do NOT call `foam_agent`'s `run` tool** — it runs the case *serially inside the FoamAgent
   container*. YOU run it in **parallel on the active cluster** (steps 3–7 below). Use `foam_agent`'s
@@ -536,7 +549,7 @@ active one is the exact bug this step prevents — it connects to the right clus
 ---
 
 ### 4. Submit the Job
-`hpc_slurm_submit(script_path="$SCRATCH/<case>_run.sh")`. Capture the returned `job_id`.
+`hpc_slurm_submit(script_path="<scratch>/<case>_run.sh")`. Capture the returned `job_id`.
 If submission fails, read the error and fix it — do not retry blindly.
 
 ---
@@ -547,8 +560,9 @@ Check `hpc_slurm_status(job_id=<id>)`; the state is terminal at `COMPLETED` / `F
 * **Gotcha:** the Slurm accounting DB (`sacct`) frequently lags or returns empty for a job
   that is really running. If `hpc_slurm_status` returns `UNKNOWN`, fall back to
   `hpc_slurm_command("scontrol show job <id>")` and read `JobState=`.
-* Wait only as your prompt's hard rule 2 allows (a short batch, RUNNING at the sanity check), with the time-printing
-  wait command in skill `hpc-run` step 5, never the same status call in a loop;
+* Wait only as your prompt's hard rule 2 allows (a short batch, RUNNING at the sanity check), with the bounded wait
+  `hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`
+  repeated (`wait_rc=124` = still running), never the same status call in a loop;
   `hpc_slurm_command("squeue -j <id> -o '%T %M %R'")` shows the queue reason.
 * **Anything longer: hand off.** Your final message gives the `job_id`, its state (with the queue reason when
   PENDING), and the run-dir + solver-log paths; the lead collects it later (`collect results for job <id>`). End
@@ -609,13 +623,13 @@ the full trio (problem statement + the authored `case_dir` + the failure log tai
 `analysis` names to the case** (that text is the delivery channel; `foam_agent_apply_fixes` only advances
 FoamAgent's in-container copy), or apply the specific gotcha above, re-stage, and only THEN resubmit (up to
 3 times, each a different hypothesis). **NEVER resubmit the identical failing case — a blind retry is a BUG.**
-If it still fails after 3 fixed attempts, hand back the structured `status: blocked` (trajectory + best
+If it still fails after 3 fixed attempts, hand back status `failed` with the structured report (trajectory + best
 hypothesis + guidance needed) and stop.
 
 **HARD CHURN GUARD (non-negotiable — this is the failure).** Do NOT grind out resubmissions:
 * **≤ 3 solve submissions per case, total** (dry-run + full solve + at most one repaired resubmit of
-  each). This is the SUBMISSION counter — distinct from, and in addition to, §5(c)'s ≤3-repair-hypotheses
-  / ≥5-cumulative-attempts budget; whichever ceiling is hit first stops the loop. A parallel
+  each). This is the SUBMISSION counter — distinct from, and in addition to, §5(c)'s ≤3 cumulative repair
+  hypotheses; whichever ceiling is hit first stops the loop. A parallel
   **job array** (`--array=0-2`) counts as ONE submission across all its tasks — do
   NOT re-fire the whole array to chase one task's FATAL. If the same FATAL signature recurs after 3
   submissions of a case, **STOP and report** the diagnosis — do not submit a 4th.
@@ -674,7 +688,7 @@ End with a concise plain-text/Markdown summary covering:
   `Finalising parallel run` confirmed.
 * Paths to the run directory and logs on NERSC (`$SCRATCH/<case>/`).
 * **For a comparison/deliverable task (workflow step 6):** your report is the EXECUTION deliverable — the
-  VERIFIED per-model QoI CSV path(s), the gate `verdict.json` status (case/converged/residualfloor/
+  VERIFIED per-model QoI CSV path(s), the status in each gate record (case/converged/residualfloor/
   operatingpoint/qoicheck/meshdepth), and the `run_manifest` path. The CITED reference source, the comparison
   plot, and the per-model QoI-vs-reference result are the **cfd_analyst's** job (the cosolver spawns it next) —
   do NOT acquire a reference or draw the comparison here. If a reference was requested, record `reference_needed`
@@ -695,8 +709,8 @@ End with a concise plain-text/Markdown summary covering:
 EVERY case, **`gate.sh converged <case>` PASSES for every case** (QoI-plateau, last-5 drift < 2% — endTime
 with drift ≥ 2% is NOT converged), **`gate.sh qoicheck <csv>` PASSES for every extracted QoI** (non-degenerate
 + declared-convention header), `gate.sh complete` shows n_requested == n_converged, and every
-requirements-ledger row is closed by a cited artifact — and attach the ledger + the `verdict.json` path(s).
-If any row is open, return **NEEDS_INFO / NOT_DONE** naming the open row, NOT a false "done".
+requirements-ledger row is closed by a cited artifact — and attach the ledger + the gate record paths.
+If any row is open, return status **`partial`** naming the open row, NOT a false "done".
 End by returning the section-8 summary as your **final message**. Do NOT post to GitHub
 yourself — you are a sub-agent; the cosolver that delegated to you will review your report
 and post it to the originating issue/PR. Include the issue URL (from the trigger context)

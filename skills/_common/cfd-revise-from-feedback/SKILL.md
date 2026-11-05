@@ -122,9 +122,14 @@ cfd_analyst") so the cosolver re-delegates it to the right owner, instead of you
 - Invent a result or a fix when you are stuck — say so, with the diagnosis.
 
 ## Receiving guidance without churn (fresh instances + terse acks)
-- **Fresh instance?** Read the run manifest's `current_state` FIRST. In-run findings newer than a human
-  directive supersede it. If the issue already carries your introduction, do NOT re-introduce yourself or
-  re-ask for approval — continue the plan of record.
+- **Fresh instance?** Read your manifest's `current_state` FIRST and follow its plan of record, never an
+  older comment it has already answered. A newer finding replaces an older plan step; a person's directive
+  changes only when that person changes it. A directive is what a person asked for or fixed (the task text, a
+  comment, an answer); a plan the person approved stays the team's plan, which a finding may change within the
+  approved scope and budget. When the run's evidence contradicts a directive, record the conflict in your
+  manifest's `current_state` and ask (the directive, the evidence, your recommendation; a sub-agent asks its
+  lead) instead of overriding it or following it blindly. If the issue already carries your introduction, do
+  NOT re-introduce yourself or re-ask for approval.
 - **Acknowledge tersely.** Fold guidance into the CURRENT step; do not re-plan, re-document, or commit
   ceremony on acknowledgment (observed: ~5 agent messages per human comment = feedback amplification).
 - **If you must ask, make it one-word-answerable:** the fork + what you tried/measured + YOUR

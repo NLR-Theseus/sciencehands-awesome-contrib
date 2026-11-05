@@ -48,7 +48,8 @@ than a run that FATALs, because it looks like success.
    `review`'s `errors` so it does not re-suggest a spent fix. Escalate the CONTEXT, not the frequency: if the
    SAME error recurs, step up what you hand `review` (from the FATAL block alone → the whole offending
    dictionary → the full case). Only AFTER the ~3-attempt budget is spent do you STOP and hand off — and the
-   hand-off is **structured**, not a shrug: report `status=blocked`, the trajectory table (each attempt, the
+   hand-off is **structured**, not a shrug: report status `failed` (repair outcome `blocked`), the trajectory table
+   (each attempt, the
    change, the result), the current case state, your single best remaining hypothesis, and the *specific*
    guidance you need. That structured "I tried A/B/C, here's where I'm stuck, here's what I think" is the
    student→professor moment — it is what lets the cosolver (or a human review comment) act, instead of restarting.

@@ -92,12 +92,32 @@ not split luck (observed live: a locked 21-of-106-unit holdout reported ±seed o
 unquantified while per-unit error varied 3.5×).
 
 **B-in-system (`required`) — the model must work inside the real system.**
-The gate is the physical/system quantity the task names, compared to the contract's reference. **You do not
-run this yourself** — a sub-agent does not orchestrate sub-agents. You deliver:
+The gate is the physical/system quantity the task names, compared to the contract's reference. You never run
+the solver; the team's simulation owner (`cfd_scientist_agent` for OpenFOAM) does. You deliver:
 1. the best 1–3 candidate artifacts (diverse, not three variants of one),
 2. a **coupling recipe** per the 7-item contract in `ml-results-package` §5 (that skill OWNS the list) —
-   precise enough for the downstream worker to embed without asking you anything,
-3. `aposteriori.status: pending`, and the offline evidence that it is worth the compute.
+   precise enough for the simulation owner to embed without asking you anything,
+3. by your role:
+   - **consulted, or implementing a piece for another owner:** `aposteriori.status: pending` and the offline
+     evidence that it is worth the compute; the owner runs it.
+   - **owning the task:** the in-system result itself. Request the runs as a piece (`campaign_lib.py
+     handoff-request … --kind implement --to <the simulation owner>`). Its `--inputs` file is the whole spec of
+     the piece, so the owner plans and records from it without asking: the candidates (each artifact's path in
+     your pull request), the recipe, the held-out cases and the training cases BY ID, the QoI with its
+     reference and tolerance, and the fidelity. A model `ml_lib` takes (`linear`, `ridge`, `random_forest`,
+     `mlp` on its features) also sends its `contracts/model.contract.json` (`ml_lib.write_model_contract`,
+     `for_handoff` the request id) and `ml/dataset.meta.json`: the owner's `ml_lib.aposteriori_record` refuses a
+     held-out record without both. Any other model sends neither: the recipe is the spec. Its answer names its
+     manifest with the verdict beside it: a CFD lead's `run_manifest.json` with its judge's
+     `verdicts/judge_verdict.json` (PASS or PASS_WITH_LIMITATIONS), or a
+     specialist's `ml_manifest.json`/`opt_manifest.json` with the `ml_verdict.json`/`opt_verdict.json` its gate
+     wrote (a PASS on a result, naming that manifest). Fetch both from its pull request into your study, keeping
+     that layout (and upload both there before the gate when your study runs on the cluster:
+     `ml-results-package` §6), and record `aposteriori: {"status": "done", "run_manifest": "<its path,
+     relative to your manifest>", "handoff": "h-NNN", "qoi_vs_reference": {...}}`; `mlcheck` checks the
+     manifest, the verdict and the QoI. An `unavailable`, `declined` or `blocked` answer you cannot resolve with
+     a new request keeps `pending`: carry its reason into the report, whose status is then `unavailable`, never
+     `model_ready`.
 
 ## The crux: a good tier-A score is routinely a bad tier-B result
 A model can fit the offline data well and still be useless or harmful in place — it can be ill-conditioned,
@@ -177,7 +197,8 @@ was projected there is reported as such.
     "validity": { "<constraint>": {"mechanism","violation_rate","evidence"} },
     "robustness": { ...from ml-robustness... },
     "coupling_recipe": "...",              # REQUIRED only when aposteriori == required
-    "aposteriori": {"status": "not_applicable | pending | done"} } }
+    "aposteriori": {"status": "not_applicable | pending | done",
+                    "run_manifest", "handoff", "qoi_vs_reference"} } }   # the last three when done (B-in-system)
 ```
 The gate checks STRUCTURE and PROVENANCE — that the number has a log, that the split you selected on is not
 the split you claim the deliverable on, that a `validity` entry exists per declared constraint, that a

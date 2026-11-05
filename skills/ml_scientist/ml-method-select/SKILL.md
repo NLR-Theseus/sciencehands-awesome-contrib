@@ -97,7 +97,7 @@ If the model will be called inside an expensive outer loop (a simulation step, a
 control loop), then per-call cost, numerical stability, smoothness, and — if the outer loop needs gradients —
 differentiability outrank a marginal offline accuracy gain. A compact algebraic or sparse form that the
 downstream system can absorb is frequently the *better* deliverable than a larger model with a better offline
-score. Record the per-call cost and the interface the downstream worker must implement.
+score. Record the per-call cost and the interface the downstream system must implement.
 
 ## 6 — Uncertainty and interpretability, if the deliverable needs them
 - Needs calibrated uncertainty → GP / quantile regression / deep ensemble / a conformal wrapper over any

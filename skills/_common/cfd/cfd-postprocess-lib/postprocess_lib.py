@@ -43,6 +43,7 @@ THE UNIT OF COMPARISON IS A "SERIES", NOT A FILE (read this before generalizing)
     (quantity x source) -> routine  [each writes a DECLARED-CONVENTION header so seriescheck can verify]
       Cf   | RANS/LES solved field         -> extract_cf(wall wallShearStress sample)
       Cf   | DNS/LES mean field (derived)  -> derive_cf_from_meanfield(mean field, Re)
+      Cf/Cp| a published wall table        -> read_wall_table(file, quantity): as shipped, the column by name
       Cp   | RANS/LES/DNS wall p sample    -> extract_cp(wall p sample)
       meanU / Reynolds-stress / TKE | DNS/LES shipped -> SAMPLE the shipped profile directly (robust; add a
                                                           sample_profile() extractor with a declared header)
@@ -67,6 +68,7 @@ CLI (agents call this; they do not reimplement it)
     python postprocess_lib.py extract_cf   <wall_wss_sample.xy> <Ubar> [out.csv]
     python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv]
     python postprocess_lib.py derive_cf    <meanfield.dat>  <Re> <Ubar>  <out.csv>
+    python postprocess_lib.py wall_table   <published.dat>  <Cf|Cp> <Re> <out.csv> [source]   # a shipped wall file
     python postprocess_lib.py reattach     <cf.csv>         [sep_hint]
     python postprocess_lib.py sensitivity  derive_cf <meanfield> <Re> <Ubar>   # recipe-sensitivity probe
     python postprocess_lib.py qoicheck     <cf.csv>         [quantity=Cf]
@@ -247,6 +249,54 @@ def derive_cp_from_meanfield(meanfield_path, Ubar=1.0, p_col=None, p_ref=0.0):
     iw = np.argmax((np.abs(U) > 1e-9) | (np.abs(V) > 1e-9), axis=0)
     pw = np.array([P[iw[j], j] for j in range(len(xax))])
     return xax, 2.0 * (pw - p_ref) / Ubar ** 2
+
+
+# ----------------------------------------------------------------------------- a published wall table
+def read_wall_table(path, quantity="Cf"):
+    """Read a PUBLISHED wall table — a reference that ships the wall quantity as numbers, e.g. the periodic hill's
+    KKW DNS `..._cf_cp_bottom.dat` — and return (x, values, coord_name, header_text). Nothing is derived.
+
+    Comment lines start with `%` or `#`; data columns are comma- or whitespace-separated. The column-name line is
+    the last comment line with one name per data column (`% x/H c_f c_p`): the coordinate is the first column and
+    the quantity's column is found BY NAME (`c_f`/`cf` for Cf), never by position. A non-numeric data row (an HTML
+    landing page saved as the file) raises. The table must already be normalized the way the models are: read its
+    header (KKW: c_f = tau_w/(0.5 rho u_b^2), u_b the crest bulk velocity)."""
+    import re
+    comments, rows = [], []
+    with open(path, errors="replace") as f:
+        for n, ln in enumerate(f, 1):
+            s = ln.strip()
+            if not s:
+                continue
+            if s[0] in "%#":
+                if not rows:
+                    comments.append(s.lstrip("%#").strip())
+                continue
+            try:
+                rows.append([float(t) for t in re.split(r"[,\s]+", s.strip(", "))])
+            except ValueError:
+                raise ValueError("%s line %d is not a numeric row (an HTML page, or another format?): %.60s"
+                                 % (path, n, s))
+    if not rows:
+        raise ValueError("%s has no numeric rows" % path)
+    ncol = len(rows[0])
+    if any(len(r) != ncol for r in rows):
+        raise ValueError("%s: rows differ in column count" % path)
+    names = None
+    for c in reversed(comments):
+        toks = [t for t in re.split(r"[,\s]+", c) if t]
+        if len(toks) == ncol and not any(set(t) <= set("-=") or _isnum(t) for t in toks):
+            names = toks
+            break
+    if names is None:
+        raise ValueError("%s: no column-name line with %d names, so the %s column cannot be found by name"
+                         % (path, ncol, quantity))
+    low = [t.lower().replace("_", "") for t in names]
+    want = quantity.lower().replace("_", "")
+    if want not in low[1:]:
+        raise ValueError("%s: no %s column among %s" % (path, quantity, names))
+    d = np.array(rows, float)
+    return d[:, 0], d[:, 1 + low[1:].index(want)], names[0], "\n".join(comments)
 
 
 # ----------------------------------------------------------------------------- physical metric
@@ -854,7 +904,8 @@ def _selftest():
 
     Covers the conventions that have actually produced wrong numbers: the Cf into-domain-normal sign flip,
     Ubar normalization, column location BY HEADER, the tangent projection on a sloped wall, the
-    primary-bubble reattachment pick, the degeneracy/smoothness net, and series comparability.
+    primary-bubble reattachment pick, the degeneracy/smoothness net, series comparability, and a published wall
+    table read by column name.
     """
     import os
     import tempfile
@@ -1043,6 +1094,57 @@ def _selftest():
     ok, why = seriescheck([c1, bare])
     check("seriescheck FAILs a curve with no declared header", not ok, why)
 
+    # ---------------------------------------------------------------- a published wall table (the KKW layout)
+    # `%` comments (a prose line with 3 words, the paper title naming another Re), the column-name line, a dashes
+    # line, comma rows. The numbers must come back exactly as shipped, each column found by its name.
+    import contextlib, io
+    xk = np.linspace(0.0, 9.0, 10)
+    cfk = np.array([0.006, 0.002, -0.004, -0.006, -0.003, -0.001, 0.001, 0.003, 0.005, 0.006])
+    cpk = -0.4 + 0.01 * xk
+
+    def table(name, cols, data):
+        q = os.path.join(td, name)
+        with open(q, "w") as f:
+            f.write("% Direct numerical simulation of flow over periodic hills up to Re_H=10595,\n"
+                    "% Reynolds number: Re_H=u_b H / nu = 5600\n% Location:  Bottom wall\n%\n"
+                    "%            " + "                  ".join(cols) + " \n% " + "-" * 40 + "\n")
+            for r in zip(*data):
+                f.write("  " + ",   ".join("%.7e" % v for v in r) + "\n")
+        return q
+    kkw = table("kkw_cf_cp_bottom.dat", ("x/H", "c_f", "c_p"), (xk, cfk, cpk))
+    xw, yw, coord, _ = read_wall_table(kkw, "Cf")
+    check("read_wall_table reads c_f BY NAME from a `%` table, as shipped",
+          np.allclose(xw, xk) and np.allclose(yw, cfk) and coord == "x/H", yw[:3])
+    check("read_wall_table reads c_p BY NAME", np.allclose(read_wall_table(kkw, "Cp")[1], cpk))
+    swapped = table("swapped.dat", ("x/H", "c_p", "c_f"), (xk, cpk, cfk))
+    check("read_wall_table finds c_f by name when the columns are reordered",
+          np.allclose(read_wall_table(swapped, "Cf")[1], cfk))
+    html = os.path.join(td, "landing.dat")
+    with open(html, "w") as f:
+        f.write("<!DOCTYPE html>\n<html><body>dataset landing page</body></html>\n")
+    check("read_wall_table refuses an HTML page saved as the table", raises(lambda: read_wall_table(html, "Cf")))
+    check("read_wall_table refuses a quantity the table has no column for",
+          raises(lambda: read_wall_table(kkw, "U")))
+
+    def cli(*a):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return main(["postprocess_lib.py"] + [str(v) for v in a])
+    ref_csv, mod_csv = os.path.join(td, "kkw_ref.csv"), os.path.join(td, "model_cf.csv")
+    check("wall_table refuses a table whose header states another Re, writing nothing",
+          cli("wall_table", kkw, "Cf", 10595, ref_csv) == 1 and not os.path.exists(ref_csv))
+    cli("wall_table", kkw, "Cf", 5600, ref_csv)
+    sep = table("sep.dat", ("x/H", "c_f", "c_p"), (xk, cfk, cpk))
+    with open(sep) as f:
+        body = f.read().replace("nu = 5600", "nu = 5,600")
+    with open(sep, "w") as f:
+        f.write(body)
+    check("wall_table reads a Reynolds number written 5,600 as 5600",
+          cli("wall_table", sep, "Cf", 5600, os.path.join(td, "sep.csv")) == 0)
+    cli("extract_cf", f_flat, 1.0, mod_csv)
+    ok, why = seriescheck([mod_csv, ref_csv], "Cf")
+    check("a wall_table reference and an extract_cf model curve form one series", ok, why)
+    check("wall_table's CSV holds the shipped numbers", np.allclose(_read_csv(ref_csv)[1], cfk))
+
     if state["fail"]:
         print("\nFAIL selftest: %d of %d postprocess_lib known-answer cases failed"
               % (state["fail"], state["pass"] + state["fail"]))
@@ -1084,6 +1186,26 @@ def main(argv):
         ok, why = qoicheck(x, cf, "Cf")
         print("wrote %s  n=%d reatt=%s qoicheck=%s %s" % (out, len(cf), main_reattachment(x, cf),
                                                           "PASS" if ok else "FAIL", why))
+    elif cmd == "wall_table":                    # wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]
+        import os, re
+        src, quantity, Re, out = argv[2], argv[3], float(argv[4]), argv[5]
+        x, y, coord, hdr = read_wall_table(src, quantity)
+        said = [float(n[-1].replace(",", "")) for n in (re.findall(r"\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?", ln)
+                                                         for ln in hdr.splitlines() if "reynolds" in ln.lower()) if n]
+        if said and Re not in said:
+            print("FAIL  %s states Reynolds number %s, not %g: another Re's table, nothing written"
+                  % (src, ", ".join("%g" % r for r in said), Re))
+            return 1
+        cf_like = quantity.lower().replace("_", "") == "cf"
+        write_series_csv(out, x, y, quantity, "0.5*Ubar^2", coord, origin="declare",
+                         sign="attached_positive" if cf_like else "identity",
+                         source=argv[6] if len(argv) > 6 else "reference/" + os.path.basename(src), Re=Re)
+        ok, why = qoicheck(x, y, quantity)
+        print("wrote %s  n=%d coordinate=%s%s qoicheck=%s %s"
+              % (out, len(y), coord, " reatt=%s" % main_reattachment(x, y) if cf_like else "",
+                 "PASS" if ok else "FAIL", why))
+        if not said:
+            print("WARN  %s states no Reynolds number: confirm Re=%g from its source" % (src, Re))
     elif cmd == "reattach":
         x, cf = _read_csv(argv[2])
         sep = float(argv[3]) if len(argv) > 3 else 0.5

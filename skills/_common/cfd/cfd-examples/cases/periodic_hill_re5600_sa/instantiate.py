@@ -177,6 +177,19 @@ def instantiate(dest, resolution, coeffs=None, account=None, partition=None, nta
         raise InstantiateError("refusing to instantiate inside the template directory itself")
     if dest.exists() and any(dest.iterdir()) and not force:
         raise InstantiateError(f"destination {dest} exists and is not empty (use --force to overwrite)")
+    if dest.is_dir():
+        # --force overwrites the template's files, never a previous RUN: run_slurm.sh builds the mesh only when
+        # constant/polyMesh is absent and controlDict starts from the latest time, so an old mesh or old results
+        # would silently run this instance at another resolution or from another case's fields.
+        def _is_time(n):
+            try: return float(n) != 0
+            except ValueError: return False
+        old = [str(p.relative_to(dest)) for p in
+               [dest / "constant" / "polyMesh", *sorted(dest.glob("processor*")),
+                *sorted(q for q in dest.iterdir() if q.is_dir() and _is_time(q.name))] if p.exists()]
+        if old:
+            raise InstantiateError(f"destination {dest} holds a previous run ({', '.join(old[:5])}): instantiate "
+                                   "into a fresh directory -- --force never overwrites a mesh or results")
     dest.mkdir(parents=True, exist_ok=True)
 
     # 2. copy the template
@@ -215,7 +228,7 @@ def instantiate(dest, resolution, coeffs=None, account=None, partition=None, nta
     run_tpl.unlink()
     if left and not quiet:
         print(f"WARNING: run_slurm.sh still contains @@{'@@ / @@'.join(left)}@@ -- fill from the ACTIVE "
-              "site (hpc_hpc_user_info) before sbatch", file=sys.stderr)
+              "site (hpc_user_info) before sbatch", file=sys.stderr)
 
     # 7. provenance
     prov = {
@@ -338,6 +351,18 @@ def selftest():
         ok(not d4.exists(), "a refused instantiation must not create the destination")
         expect_refusal(lambda: instantiate(d1, "coarse", {}, quiet=True), "not empty")
 
+        # --- --force never overwrites a previous run: its mesh or results would run at another resolution
+        (d2 / "constant" / "polyMesh").mkdir(parents=True)
+        (d2 / "constant" / "polyMesh" / "points").write_text("()\n")
+        expect_refusal(lambda: instantiate(d2, "coarse", {}, force=True, quiet=True), "constant/polyMesh")
+        ok("(200 100 1)" in (d2 / "system/blockMeshDict").read_text(), "a refused --force must leave the instance as it was")
+        shutil.rmtree(d2 / "constant" / "polyMesh")
+        (d2 / "1000").mkdir()
+        expect_refusal(lambda: instantiate(d2, "coarse", {}, force=True, quiet=True), "1000")
+        (d2 / "1000").rmdir()
+        instantiate(d2, "coarse", {}, force=True, quiet=True)
+        ok("(140 70 1)" in (d2 / "system/blockMeshDict").read_text(), "--force over an unrun instance re-selects the mesh")
+
     print(f"SELFTEST PASS ({checks} checks)")
     return 0
 
@@ -352,7 +377,8 @@ def main(argv=None):
     ap.add_argument("--account", help="Slurm account (from the ACTIVE site; left as @@ACCOUNT@@ if omitted)")
     ap.add_argument("--partition", help="Slurm partition (left as @@PARTITION@@ if omitted)")
     ap.add_argument("--ntasks", type=int, default=4, help="MPI ranks = decomposeParDict subdomains (default 4, as validated)")
-    ap.add_argument("--force", action="store_true", help="allow a non-empty destination")
+    ap.add_argument("--force", action="store_true",
+                    help="allow a non-empty destination (never one holding a previous run's mesh or results)")
     ap.add_argument("--selftest", action="store_true", help="instantiate into a temp dir and check the result")
     a = ap.parse_args(argv)
 

@@ -20,8 +20,8 @@ benchmark, in any domain. A benchmark case used only as a reference for your own
 nothing is hidden, nothing is submitted) is not this skill: validate against it as usual.
 
 ## 1 — Fill the evaluation contract first (verbatim, each field with its source)
-It is your contract's `evaluation_protocol` slot (`ml-domain-ingest`, `opt-domain-ingest`), or
-`plan.evaluation_protocol` where an architect writes the plan (`cfd-plan`, step 1).
+It is your contract's `evaluation_protocol` slot (the ML agent's `ml-domain-ingest`, the tuning agent's
+`opt-domain-ingest`), or `plan.evaluation_protocol` where an architect writes the plan (`cfd-plan`, step 1).
 
 | field | what it holds | example |
 |---|---|---|
@@ -48,7 +48,7 @@ a format or a budget.
    (`tuning_lib.py anchor-check`, phases/anchor_result.json) IS this anchor: record it once, with `level:
    campaign_anchor`, `status: reproduced`, that file as `run_log`, and `expected`, `got` and `tol_frac` copied
    from its `rows[0]` (not its row `status`).
-3. **Nothing published:** the metric's known-answer tests (`ml-evaluate`: perfect, constant, permuted).
+3. **Nothing published:** the metric's known-answer tests (the ML agent's `ml-evaluate`: perfect, constant, permuted).
 
 With a `hidden` scorer you cannot run, anchor your local copy of the metric on the data you have (level 1 or 2 on
 the validation split, else level 3); spend a submission on the baseline only if the budget allows it and the task
@@ -72,7 +72,7 @@ error found at the end costs a submission, or the deadline.
 
 ## 4 — Validate on your own split, shaped like the test
 - Use the benchmark's validation split when it gives one; never take validation data from the test partition.
-- Otherwise build it along `test_axis` (`ml-data-discipline`'s table: temporal, leave-condition-out, grouped,
+- Otherwise build it along `test_axis` (the ML agent's `ml-data-discipline` table: temporal, leave-condition-out, grouped,
   block); with several axes, split at the outermost one, as that table says for nested structure. A test over
   unseen conditions validated on a random split measures interpolation and reports it as generalization.
 - When the task does not say what the test generalizes over, quote what the benchmark's documentation says; if
@@ -98,7 +98,7 @@ For every owner and every kind of look: scoring a locally locked test once, or a
 - Choose what to submit on validation evidence, and say why. Never submit variants to let the test choose.
 
 ## 6 — Uncertainty and timing as the benchmark defines them
-- The ± on a validation score resamples the unit your split uses (`ml-robustness` §1): whole cases or trajectories
+- The ± on a validation score resamples the unit your split uses (the ML agent's `ml-robustness` §1): whole cases or trajectories
   when there are many; contiguous blocks only inside one or a few long series or one large field.
 - If time or cost is scored or capped, measure it exactly as `timing` says (what is included, on which hardware),
   and record how.

@@ -72,7 +72,11 @@ wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cf
 
 ## Running each level
 1. Same geometry, boundary conditions and physics on every level; only the resolution changes. Prefer meshes from
-   one generator family. Never swap the physics between levels (`cfd-error-triage`).
+   one generator family. Never swap the physics between levels (`cfd-error-triage`). Each level gets its own case
+   dir: copy only `0/`, `system/` and `constant/` without `polyMesh`, so no old mesh, log or result comes along
+   (the run scripts skip `blockMesh` when a mesh is there, and `meshcheck` reads an existing `log.checkMesh`), or
+   give it that level's converted grid. Then `gate.sh meshcheck <case> <min_cells>`, with min_cells above the
+   previous level's count, FAILs a level still on the old mesh.
 2. Run each level to iteration convergence (`gate.sh converged`) at a valid operating point
    (`gate.sh operatingpoint`). An unconverged level makes the comparison meaningless.
 3. Extract every tracked quantity with the same library routine (`cfd-postprocess-lib`), never by hand per mesh.

@@ -78,15 +78,16 @@ Run these in order and record each answer. Skipping step 1 makes every later dia
 
 ## DECLARE — architect, at plan time
 
-Write `plan.environment` before anything runs:
+Write `plan.environment` in the run manifest before anything runs:
 
 ```json
 {"interpreter": {"module": "<module or none>", "version": "<x.y.z>"},
- "required": [{"package": "<name>", "version": "<pin>", "reason": "<what needs it>"}],
+ "packages": [{"package": "<name>", "version": "<pin>", "reason": "<what needs it>"}],
  "fallback_policy": "ask | self_coded_with_known_answer_test"}
 ```
 
-This is an **intent**, not a discovery. If you do not know what the site provides, say so in
+`package` is the name you **import** (`sklearn`, not `scikit-learn`): the probe imports it, so a pip name
+reads as unavailable even when installed. This is an **intent**, not a discovery. If you do not know what the site provides, say so in
 `inventory.must_ask` rather than guess — a plan naming a module the site lacks sends the worker into a
 repair loop it cannot win.
 
@@ -95,14 +96,20 @@ repair loop it cannot win.
 Probe and record in one call — do not hand-author this JSON:
 
 ```
-python3 <tools>/campaign_lib.py resolve_env <STUDY_ROOT> <manifest.json>
+python3 <tools>/campaign_lib.py resolve_env <the manifest's folder> <manifest.json>
 ```
 
-`resolve_environment(study_root, plan.environment)` probes each declared package, buckets it as
+Run it with the interpreter the work will use, where the work runs: on a cluster, through `slurm_command`
+after the job script's own `module load` (`slurm_command "module load <module>; python3 <tools>/campaign_lib.py
+resolve_env ..."`); in a container, there. The record measures the Python that ran it, its version and its
+packages: a probe from another Python records the wrong environment, and the gate's version check FAILs it.
+
+`resolve_environment(study_root, plan.environment)` probes each package under `packages`, buckets it as
 `provided_by_site` or `unavailable`, records the interpreter **actually running** (not the one asked for), and
-writes the file. It deliberately **does not install**: installing is a state change with a blast radius — a
-cluster venv is shared, and `--user` is shared by every job that account runs — so it stays an explicit act
-by whoever is accountable for the machine, who then appends to `installed`.
+writes `environment_resolved.json` beside the manifest, where the gate (row `ENVRESOLVED`) reads it. It
+deliberately **does not install**: installing is a state change with a blast radius — a cluster venv is shared,
+and `--user` is shared by every job that account runs — so it stays an explicit act by whoever is accountable
+for the machine, who then appends to that file's `installed`.
 
 The record's shape:
 
@@ -110,10 +117,12 @@ The record's shape:
 {"interpreter": {"module": "...", "version": "...", "path": "..."},
  "provided_by_site": [{"package": "scipy", "version": "...", "via": "module <name>"}],
  "installed":        [{"package": "...", "version": "...", "via": "pip", "venv": "<study>/.venv"}],
- "unavailable":      [{"package": "...", "reason": "...", "action": "asked | self_coded"}]}
+ "unavailable":      [{"package": "...", "reason": "...", "action": "asked | self_coded"}],
+ "delta_reason":     "<only when what you got differs from what was planned>"}
 ```
 
-**A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why.
+**A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why, in
+`delta_reason`.
 The gate compares the two; an unexplained divergence FAILs.
 
 ### Choosing an implementation, declared structurally
@@ -148,6 +157,6 @@ same on every site; only the resolution mechanism differs.
 ## Related
 
 `cfd-hpc-site` (partitions, accounts, the OpenFOAM source — this skill owns the *interpreter and packages*,
-not the queue) · `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a symptom
-you have seen before) · `opt-method-select` / `ml-method-select` (the use-a-tested-library rule this
-provisions for)
+not the queue) · the ML and tuning agents' `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a
+symptom you have seen before) · the tuning agent's `opt-method-select` and the ML agent's `ml-method-select` (the
+use-a-tested-library rule this provisions for)

@@ -45,7 +45,7 @@ LIBS = [
              "deterministic judge runner -> verdicts/judge_checks.json (exit 1 if its floor is FAIL)"),
             ("design-review-check <study_root>",
              "is verdicts/design_review.json a sub-agent's PASS on the current contract? exit 0 PASS, 3 absent, 1 FAIL"),
-            ("resolve_env <study_root> <run_manifest.json>", "provision / resolve plan.environment; exit 1 if anything is unavailable"),
+            ("resolve_env <the manifest's folder> <run_manifest.json>", "probe plan.environment.packages and write environment_resolved.json beside the manifest, where the gate's ENVRESOLVED reads it; installs nothing; exit 1 if anything is unavailable"),
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
             ("lockbox-status <study_root>", "print lockbox.json"),
@@ -66,8 +66,8 @@ LIBS = [
              "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
             ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
              "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists"),
-            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
-             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; it carries your recorded skill reads (role = the request's --to) to the requester, and an answered design or advice is refused without one"),
+            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
+             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester, and an answered design or advice is refused without one"),
             ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check (refused until the answered response is in your checkout); adds the skill reads its response carries to your skills_read.json (upload it again)"),
             ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra '<json>'|<file>]",
              "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
@@ -77,6 +77,8 @@ LIBS = [
              "exit 2 unless phases/<phase>_result.json exists (the precondition check before a phase starts)"),
             ("manifest-merge <run_manifest.json> <part.json|'{...}'>",
              "merge your keys into the run manifest under a lock (objects key by key); prints any key it overwrote"),
+            ("promote-contract <run_manifest.json> <contracts/design.contract.json>",
+             "copy the design contract into plan.campaign under the lock (never retype it); keeps suite and split, drops and names any other earlier key"),
             ("lockbox-init <study_root> <max_contacts> --test-cases <a,b> [--allowed-phases final[,baseline_check]]",
              "create lockbox.json once: the held-out budget, the test case names, the phases allowed to touch them"),
         ],
@@ -104,7 +106,7 @@ LIBS = [
                                                      "x0_from_db", "eval_basis", "migrate_legacy_db"]),
             ("State and phase records", ["advance_state", "record_phase_from_db", "read_state", "write_state",
                                          "write_phase_result", "phase_result_path", "require_phase", "record"]),
-            ("The run manifest", ["manifest_merge"]),
+            ("The run manifest", ["manifest_merge", "promote_contract"]),
             ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path"]),
             ("Running a generation on the cluster", ["run_generation", "stage_generation", "warm_start_case",
                                                      "set_controldict", "write_run_script", "write_array_script",
@@ -153,7 +155,8 @@ LIBS = [
             ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
              "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final); the evaluator's stage() takes roles and writes roles.json"),
             ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--fidelity <f>] [--deadline-min <m>]",
-             "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
+             "run a fixed design (the screen) as ONE array, resumably; call again with --deadline-min 4 to "
+             "continue"),
             ("abandon-batch <study_root> --reason <why>",
              "after `scancel`: mark the in-flight batch abandoned (refused while Slurm shows the job alive) so the study can go on"),
             ("identify-local <study_root> --contract <c> [--verdict <identifiability_verdict.json>] [--delta <d>] [--fidelity <f>] [--around <json>] [--accept-guardrail <link>]",
@@ -192,8 +195,9 @@ LIBS = [
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.
 - **The screen:** `anchor-check` first (a failed anchor stops everything after it); then `screen` writes the design;
-  `run-points --design <it> --phase screen` runs it as one array (repeat
-  with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
+  `run-points --design <it> --phase screen` runs it as one array (each login-node call returns within
+  `--deadline-min 4`; a later task calls it again while the array runs; nothing is
+  resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
   predates the review, or an owner study with no judge (a specialist owning a solver-free task, after posting the design on its issue for
   its owner), passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
@@ -205,7 +209,8 @@ LIBS = [
   fidelity; `role-check` when the contract names role cases (`validation`); `identify-local`; `campaign-result`,
   which writes the manifest's `campaign_result`; `confirm --phase final_check --fidelity <finer mesh>` once
   whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
-  the mesh effect). The batch commands take `--deadline-min 4`, repeated until `done`. Points evaluated at the
+  the mesh effect). The batch commands take `--deadline-min 4` and are called again (a
+  later task, once a batch outlasts yours) until `done`. Points evaluated at the
   target fidelity after `role-check` (e.g. in a single-fidelity campaign, the small design `identify-local` asks for
   around the optimum) can change
   the best points: run `role-check` again before `campaign-result`.
@@ -263,6 +268,8 @@ LIBS = [
             ("extract_cf <wall_shear_sample> [Ubar=1.0] [out.csv]", "Cf along a wall from a wallShearStress sample"),
             ("extract_cp <wall_p_sample> [Ubar=1.0] [p_ref=0.0] [out.csv]", "Cp along a wall"),
             ("derive_cf <meanfield> <Re> <Ubar> <out.csv>", "Cf derived from a DNS/LES mean field"),
+            ("wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]",
+             "a published wall table (e.g. a DNS c_f file) as a declared series, the numbers as shipped"),
             ("reattach <cf.csv> [sep=0.5]", "reattachment / zero crossings of a Cf series"),
             ("sensitivity derive_cf <meanfield> <Re> <Ubar>", "how much the derived Cf depends on the near-wall stencil"),
             ("qoicheck <series.csv> [quantity=Cf]", "integrity check of one extracted series"),
@@ -277,10 +284,11 @@ LIBS = [
             ("selftest", "known-answer suite (no OpenFOAM, no cluster)"),
         ],
         recipes="""- **Cf on a wall:** `python3 postprocess_lib.py extract_cf <sample> <Ubar> cf.csv`, then `qoicheck cf.csv Cf`.
+- **A published wall file as the reference:** `wall_table <file> Cf <Re> ref.csv` (never a converter of your own).
 - **Compare curves fairly:** `seriescheck Cf model.csv reference.csv` before any RMSE.""",
         groups=[
             ("Wall quantities", ["extract_cf", "extract_cp", "derive_cf_from_meanfield", "derive_cp_from_meanfield",
-                                 "read_convention", "recipe_sensitivity"]),
+                                 "read_wall_table", "read_convention", "recipe_sensitivity"]),
             ("Derived quantities", ["all_crossings", "main_reattachment", "sample_profile", "extract_reynolds",
                                     "extract_forces", "forces_summary", "assess_stationarity"]),
             ("Checks", ["qoicheck", "seriescheck", "magnitude_advisory"]),
@@ -303,6 +311,7 @@ LIBS = [
 RECORD_FILES = [
     ("STATE.json", "lead", "`campaign_lib.advance_state` (CLI `advance-state`); low level `write_state` / `read_state`", "§2"),
     ("skills_read.json", "every reader", "`campaign_lib.py record_skill_read ... --role <you>`", "§3.2"),
+    ("environment_resolved.json", "whoever executes", "`campaign_lib.py resolve_env <the manifest's folder> <manifest>`; gate row ENVRESOLVED", "skill `environment`"),
     ("results_db.jsonl", "worker (through the generation driver)", "`campaign_lib.db_append`, `read_db`, `validate_db_row`", "§4"),
     ("handoffs/h-NNN.request.json / .response.json", "lead / specialist",
      "`campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`)", "§5"),

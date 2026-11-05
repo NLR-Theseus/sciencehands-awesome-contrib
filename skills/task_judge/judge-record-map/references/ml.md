@@ -19,12 +19,15 @@ agent's sandbox.
 | `code/`, `journal/` | the scripts; one record per model tried | models tried against models reported (FH6) |
 | `eval/` | run logs for every reported number, including baseline and controls | re-checks; a reproduced baseline (FH8) |
 | `lockbox.json` | how many times the locked test was scored | test reuse (FH7) |
+| `approvals.json` | go-aheads for the task's approval points, each with a link to the person's comment | open every link: a go-ahead without the person's own comment is not an approval |
 | `models/` | the trained artifacts, the chosen one named | that the chosen model is the one evaluated |
 | `skills_read.json`, `provenance/` | the procedures the agent opened; the installed overlay it ran with | whether a step's procedure was read; which version of the team's rules applied |
-| `gate.sh` (a staged copy) | the check script the agent ran | compare with the installed one |
+| `handoffs/` (when the agent asked another identity for a piece) | its requests and the answers it got | that each piece it relied on was answered, by whom, with what status; an `unavailable` answer carries its note |
+| the simulation owner's manifest and verdict (at the `aposteriori.run_manifest` path, when `done`) | the in-system run behind the result: a CFD lead's `run_manifest.json` with `verdicts/judge_verdict.json`, or a specialist's manifest with its gate verdict | that the verdict passes and was written for that manifest (`manifest_sha256`), and that the in-system numbers come from it |
+| `tools/gate.sh` (on the cluster only, never committed) | the staged copy of the check script the agent ran | compare with the installed one |
 
 `journal/`, `lockbox.json` and the test-id file appear only in studies begun after the team adopted them; their
-absence in an older study is not a finding.
+absence in an older study is not a finding. `approvals.json` exists only when the task named an approval point.
 
 ## Team check
 

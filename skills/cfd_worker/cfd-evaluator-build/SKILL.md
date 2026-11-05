@@ -16,7 +16,10 @@ version: 1.0.0
 # cfd-evaluator-build — build the evaluator, PROVE it, then let the loop do the work
 
 ## What you are being asked for
-Not a result. **A validated evaluator, plus the campaign it then drives.**
+Not a result. **A validated evaluator: by default your task ends when its anchor check passes** (work-breakdown's
+D1). The screen (D2), each optimizer stretch (D3) and the after-stop sequence (D4) are later tasks unless your brief
+includes them (a SCREEN brief may ask for the evaluator and then the screen); never run past what the brief asks.
+The sections below that run them are those tasks' procedure.
 
 ```
 evaluator(parameters: dict) -> {objective: float, per_case: [...], status, provenance}
@@ -98,8 +101,10 @@ def array_kwargs(fidelity):                           # optional: account, parti
     return {...}                                      #   nodes, cpus_per_task, env_lines
 ```
 The screen: `tuning_lib.py screen` writes the design, `tuning_lib.py run-points --design <it> --phase screen` runs it
-as one array (repeat with `--deadline-min 4` until `done`). The generations: `tuning_lib.py drive-script` → submit →
-wait → read `optimizer/drive_report.json` (worker prompt, rule 5; `USAGE.md` in the cfd-tuning-lib directory). At
+as one array (each call returns within `--deadline-min 4`; when the array outlasts your task, hand off its job
+id and a later task calls it again — nothing is resubmitted). The generations: `tuning_lib.py drive-script` →
+submit → read `optimizer/drive_report.json` (`USAGE.md` in the cfd-tuning-lib directory). Wait for either only when
+it ends inside your time box; otherwise hand off its job id (worker prompt, hard rule 2 and rule 5). At
 the end `tuning_lib.py campaign-result` writes the manifest's `campaign_result`. The driver does what the steps
 below describe, for every generation.
 
@@ -112,8 +117,9 @@ man  = cl.stage_generation(base_case, sets, root, generation=g,
                            coeff_dict="constant/campaignCoeffs")
 ```
 Then, in **one** turn: upload the generation directory if it is not already on the site, `hpc_slurm_submit` on
-`man["array_script"]`, `hpc_slurm_status` to wait. The script is relocatable, so the whole directory can be staged
-locally and uploaded unchanged.
+`man["array_script"]`, one `hpc_slurm_status` check, then wait only if the array ends inside your time box,
+else hand off its job id (worker prompt, hard rule 2). The script is relocatable, so the whole directory can be
+staged locally and uploaded unchanged.
 
 **`hpc_slurm_status` reports the PARENT allocation, not per-task state.** So confirm completion from the artifacts on
 disk — every case must have produced its output — not from the job state alone. A COMPLETED array whose tasks
@@ -158,7 +164,12 @@ validate each flow as an ordinary case task), not something to improvise inside 
 `aggregate` returns `failure_rate`. **A rising failure rate with an improving objective is the campaign's most
 dangerous signature:** the search has walked into a region where the solver cannot converge, and a generous
 sentinel makes that region look attractive. Stop and re-examine the bounds; do not keep going because the number
-is going down. See `opt-search-loop` for the two alarms.
+is going down. Two alarms: a failure at the start (the anchor, or any flow of a suite at the nominal point: Steps 3
+and 4b) is a broken evaluator, not a baseline: STOP and fix it. Failures in the screen and the search are
+information about the box: 20 % or more of the screen failed or infeasible (`campaign_health` HEALTHFAILURES WARN),
+or a rate rising during the search, is the search walking into a region the evaluator cannot handle: re-examine the
+bounds, and report it. A case that fails on every candidate is a setup defect, never the search
+exploring.
 
 ## Step 6 — gate your OWN result before reporting
 ```
@@ -179,5 +190,7 @@ evaluated more than once FAILs `CAMPTEST`.
 
 ## Related
 `cfd-campaign-lib` (the loop you call — never re-author it) · `cfd-postprocess-lib` (the extraction primitives) ·
-`cfd-code-modify` (making coefficients runtime-read) · `opt-objective-design` (the objective's six decisions) ·
-`opt-search-loop` (pre-flight probes, failure alarms, resume) · `hpc-run` (wall limit from MEASURED cost)
+`cfd-code-modify` (making coefficients runtime-read). Not in your pack: the tuning agent's `opt-objective-design`
+(the objective's six decisions) and `opt-search-loop` (pre-flight probes, failure alarms, resume), whose decisions
+reach you in the plan's campaign block; and the ML and tuning agents' `hpc-run`, whose wall-limit rule is: size the
+limit to the MEASURED cost (units × measured per-unit cost + margin).

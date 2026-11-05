@@ -93,7 +93,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
     being "there somewhere" is not enough; `plancheck` reads the exact keys and FAILs otherwise (the schema-drift bug: env/physics were nested and `acceptance` was left empty → plancheck FAILed 3/6 yet the
     plan was handed off anyway). **The `acceptance` array is MANDATORY and must be non-empty** — it is what the
     judge recomputes against; a plan with no acceptance criteria is useless.
-    Then run `bash $SCRATCH/gate.sh plancheck <manifest.json>` and **iterate until it is ALL-PASS.** You may
+    Then run `slurm_command("bash <STUDY_ROOT>/tools/gate.sh plancheck <STUDY_ROOT>/run_manifest.json")` (the gate
+    you staged, `plan.environment.tools.gate_sh`) and **iterate until it is ALL-PASS.** You may
     NOT return `plan_ready` while any `plancheck` row FAILs — fix the exact FAILing block and re-run. Return
     `plan_ready` + the manifest path ONLY when plancheck is all-PASS; return `NEEDS_INFO` (and do NOT hand off)
     if `must_ask` is non-empty. A step budget or return-by time reached first → return `plan_partial` (what is
@@ -108,12 +109,18 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
   "mode": "A | B | C",
   "request_summary": "...",
   "task_verbatim": "...",                       // the delegated text, unaltered
+  "skills_required": ["cfd-case-setup", "cfd-convergence", "cfd_analyst:cfd-reference-data"],  // PLANSKILLS
   "team": {"verbatim": "...",                  // only when the task names its team (step 1)
      "approvals": [{"id": "A1", "point": "...", "owner": "@...", "before_step": "BUILD"}] },  // go-aheads: approvals.json
   "evaluation_protocol": {"scorer": "official", "metric": "...", "anchors": [], "test_axis": {}},  // benchmark only
   "environment": {                              // job 1 — READ, never reasoned (cfd-site-recon)
      "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
+     "study_root": "<absolute STUDY_ROOT>",                                    // TOOLS reads tools/ under it
+     "tools": {"gate_sh": "<STUDY_ROOT>/tools/gate.sh", "postprocess_lib": "...", "campaign_lib": "...",
+               "tuning_lib": "...", "ml_lib": "...",
+               "reference": {"<name>": "<STUDY_ROOT>/tools/reference/<file>"}},
+     // "foreground_justification": "<why>",  add ONLY for a login-node run that is not a solve (PLANEXEC's escape)
      "services_up": {"foamagent": true, "litellm": true},
      "verified_by": ["hpc_user_info", "ls $SCRATCH", "POST :7860/mcp -> 200"] },
   "case_selection": {                           // MODE A only (cfd-case-knowledge)

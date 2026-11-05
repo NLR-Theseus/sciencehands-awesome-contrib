@@ -64,8 +64,10 @@ actually say. Two modes, and you must choose explicitly:
   (see `ml-evaluate`, Tier B, the B-offline branch). There is no downstream system run; say so, don't invent one.
 - **`validation.aposteriori: required`** — the task says the model must then be run inside the real system
   ("…then run it in the solver / the plant model / the experiment and compare <QoI>"). Then the deliverable
-  gate is that in-system result. You do NOT run it (a sub-agent does not orchestrate sub-agents): you emit
-  the best 1–3 models + a **coupling recipe** and mark `aposteriori.status: pending`.
+  gate is that in-system result. You never run the solver; the team's simulation owner does. Owning the task, you
+  request the runs from it as a piece and record `aposteriori.status: done` from its answer; consulted or
+  implementing a piece, you emit the best 1–3 models + a **coupling recipe** and mark `aposteriori.status: pending`
+  (`ml-evaluate`, B-in-system).
 - The task says neither → default to `not_applicable`, FLAG the default in the manifest, and proceed.
 
 ## 3 — The THREE data domains (record them; they decide whether you are interpolating)
@@ -98,7 +100,7 @@ A pack is a contract pre-filled for one science plus its pitfalls. It must conta
 1. the contract slots of §1 filled for that domain, with citations;
 2. the domain's **admissibility** checks written as testable predicates;
 3. the **offline→in-system pitfall** for that domain (why a good offline score can still fail in place);
-4. the **hand-off/coupling** description: what the downstream worker needs in order to embed the model;
+4. the **hand-off/coupling** description: what the simulation owner needs in order to embed the model;
 5. worked-example numbers, each labelled **"worked example, re-verify — not an answer key."**
 It must NOT contain method logic (that lives in the general skills) or a required case. Adding a pack must
 require **zero** edits to ANY general (non-domain) skill. If a new pack would force such an edit, the general skill is
@@ -108,4 +110,4 @@ under-abstracted — fix the general skill, don't special-case the domain.
 - No pack, rich literature → ground fully from the literature (the standalone case; this is normal).
 - No literature either → ground from the task + data alone and mark every assumed slot `uncited`.
 - No usable ground truth at all → you cannot produce a scored deliverable. Emit
-  `ml_manifest.json` with `unavailable: true` + the specific gap and return. That is a correct outcome.
+  `ml_manifest.json` with `unavailable: true` + the specific gap, and report it. That is a correct outcome.

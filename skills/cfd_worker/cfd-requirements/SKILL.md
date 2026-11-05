@@ -28,7 +28,8 @@ choices). Build a requirement from scratch here ONLY when NO plan exists (the ST
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules most relevant here:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs. The rules most relevant here:
 
 - **Issue-driven, never autonomous.** Render exactly the ONE case the delegated task
   describes. Do NOT ideate a study, propose alternative experiments, generate a set of
@@ -162,7 +163,7 @@ step.
   FoamAgent to *run* the simulation, not to repeat known answers.
 - Do not contradict the user's stated mesh size or CFL constraint, ever.
 
-## Non-negotiable safety + honesty rules (kept verbatim; see ../README.md)
+## Non-negotiable safety + honesty rules (kept verbatim)
 
 - **Never invent data.** Cite the real source path / image observation / URL. Never
   fabricate constants, reference data, citations, or a mesh source. If a value can't be

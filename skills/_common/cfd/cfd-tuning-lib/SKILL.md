@@ -92,7 +92,9 @@ verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline
 `numpy`, `SALib`, `scipy`, `cma` — imported lazily, so `--help` and the selftest scaffolding work without them.
 `ensure_deps` runs `python -m pip install --quiet SALib scipy cma` ONCE on ImportError and re-imports; if a
 package is still missing it raises a `TuningError` naming it. Versions are recorded in the state sidecar and
-in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment`.
+in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment.packages`
+(`[{"package": "SALib", "version": "<pin>"}, ...]`, the import name) and record what ran with `campaign_lib.py
+resolve_env` (skill `environment`).
 
 ## The underdetermination guard (why `identify` may refuse to give numbers)
 A quadratic-plus-pairwise-interaction model in m active variables has 1 + 2m + m(m-1)/2 coefficients, and a
@@ -133,6 +135,7 @@ generations — measured 4e-3 worst case in 2-D — so the planted criterion is 
 
 ## Related
 `cfd-campaign-lib` (staging, arrays, harvest, results_db — the rows this library consumes) ·
-`opt-problem-triage` (the identifiability ladder this implements rungs 2–3 of) · `opt-method-select` (why
-CMA-ES, the popsize rule, restart policy) · `opt-search-loop` (stop rules, failure-rate alarms) ·
+the tuning agent's `opt-problem-triage` (the identifiability ladder this implements rungs 2–3 of),
+`opt-method-select` (why CMA-ES, the popsize rule, restart policy) and `opt-search-loop` (stop rules, failure-rate
+alarms) ·
 `STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) §4 results_db, §6 contract, §7 phase results, §8 gates

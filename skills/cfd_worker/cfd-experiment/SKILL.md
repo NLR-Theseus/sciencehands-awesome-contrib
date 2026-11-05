@@ -23,7 +23,8 @@ ONE example; the ACTIVE site (Perlmutter / Anvil / Kestrel) WINS.
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules that matter most here:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs. The rules that matter most here:
 
 - **Issue-driven, never autonomous.** Run ONLY the case(s) the cosolver hands you. Do NOT
   invent extra variants, extend the sweep, decide the next experiment, or "continue
@@ -45,11 +46,12 @@ See `../README.md` for the canonical operating contract. The rules that matter m
   (each case chosen from the last result) — that is the cosolver's job.
 - **Tools = FoamAgent + NERSC MCP.** Case generation → `foam_agent_plan`,
   `foam_agent_input_writer`. Execution → `hpc_hpc_write_file` (stage the case dir +
-  the sbatch array script), `hpc_slurm_submit`, `hpc_slurm_status` (poll),
+  the sbatch array script), `hpc_slurm_submit`, `hpc_slurm_status` (one post-submit check),
   `hpc_slurm_command` (log tails / postProcessing). NO local `./Allrun`,
   `subprocess.run`, `&`-sharding, or native Bash-on-local execution.
-- **Parallel-on-Perlmutter is the default.** Each case runs `decomposePar` + `runParallel`;
-  `numberOfSubdomains == --ntasks == srun -n N`. Serial only if the case is tiny.
+- **Parallel-on-Perlmutter is the default.** Each case runs `decomposePar` + the solver under the active site's
+  launcher (`cfd-hpc-site`: `srun -n N` on Perlmutter, `mpirun -np N` on Anvil); `numberOfSubdomains == --ntasks ==
+  N`. Serial only if the case is tiny.
 - **Verify binaries at runtime.** `command -v <solver>`, `command -v decomposePar` etc. via
   `hpc_slurm_command` before promising them. Do NOT hard-code that a solver/converter exists.
 - **A sweep is recorded in the study** (state SWEEP): write `phases/sweep_result.json` with
@@ -178,7 +180,7 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
    sweep, all N case dirs). Do NOT use local `file_editor`/`terminal` — those hit the local
    machine, not Perlmutter.
 2. **Verify the toolchain at runtime** before submitting, via `hpc_slurm_command`:
-   `command -v <solver>`, `command -v decomposePar`, `command -v runParallel` (and any mesh
+   `command -v <solver>`, `command -v decomposePar`, `command -v <the site's launcher>` (and any mesh
    converter the case needs). If a required binary is missing, report it — do NOT assume it exists.
 
 3. **DRY-RUN GATE — MANDATORY before ANY full solve, and it COVERS the Slurm array (no bypass).**
@@ -197,7 +199,7 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
      setup FATAL in one is a FATAL in ALL. Dry-run the baseline (and any variant that changes a
      dictionary the dry-run would exercise — a new FO, a new BC, a new `libs`). Do NOT dry-run inside
      the array; run the single representative **PARALLEL** dry-run (decomposePar + 1 parallel step at
-     the real N) as a tiny `-q debug` sbatch so the FATAL is cheap.
+     the real N) as a tiny sbatch, `-q debug` where the site allows it (`cfd-hpc-site`), so the FATAL is cheap.
    - **HARD GATE:** the representative dry-run MUST end with `End` and **no** `FOAM FATAL ERROR` /
      `FOAM FATAL IO ERROR` / `MPI_Abort` / `nan`/`inf`. On a FATAL, feed the log to
      `foam_agent_review` → `foam_agent_apply_fixes` (or apply the known gotcha), re-stage, and
@@ -206,7 +208,7 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
      shared-object **filename** `libs ("libfieldFunctionObjects.so");` (the registry name in quotes,
      `libs ("fieldFunctionObjects");`, is STILL a FATAL — see `cfd-case-setup` A6).
 
-   Dry-run snippet (PARALLEL, one step — run as a tiny `-q debug` sbatch, SAME N as the real run):
+   Dry-run snippet (PARALLEL, one step — a tiny sbatch, the site's dry-run queue, SAME N as the real run):
    ```bash
    # in the representative case dir, with system/controlDict endTime = startTime + deltaT and
    # system/decomposeParDict numberOfSubdomains = N (method scotch), N == --ntasks == launcher -n:
@@ -225,11 +227,12 @@ Give **each case its own directory** (e.g. `cases/<spec_id>/`) so array tasks ne
 case, or for at least one representative case of a sweep/array. Submitting the full solve or a `--array` job without that passing dry-run is
 a BUG (it is exactly what let a setup FATAL hit the real parallel array and churn ~16 resubmits).
 
-Parallel-on-Perlmutter is the default: each case runs `decomposePar` then the solver under
-`runParallel`, with `numberOfSubdomains == srun -n N == --ntasks`.
+Parallel-on-Perlmutter is the default: each case runs `decomposePar` then the solver under the active site's
+launcher (`cfd-hpc-site`), with `numberOfSubdomains == N == --ntasks`. Not OpenFOAM's `runParallel`: it is a
+RunFunctions shell function (undefined unless sourced) that always launches with `mpirun`.
 
 - **Single case:** write one sbatch script (staging → `blockMesh`/mesh prep → `decomposePar` →
-  `runParallel <solver>` → reconstruct/post) via `hpc_hpc_write_file`, submit with
+  `<launcher> <solver> -parallel` → reconstruct/post) via `hpc_hpc_write_file`, submit with
   `hpc_slurm_submit`. Record the **job_id**.
 - **Defined sweep of N specs → ONE Slurm array.** Write a single sbatch script with
   `#SBATCH --array=0-(N-1)`. The script maps `$SLURM_ARRAY_TASK_ID` → the spec's case dir (e.g.
@@ -250,22 +253,23 @@ CASE_DIRS=( <path0> <path1> ... )        # one per spec, index == array task id
 cd "${CASE_DIRS[$SLURM_ARRAY_TASK_ID]}"
 command -v decomposePar >/dev/null || { echo "MISSING decomposePar"; exit 3; }
 app=$(sed -n 's/^ *application *\([A-Za-z]*\);.*/\1/p' system/controlDict)
-[ -f system/blockMeshDict ] && blockMesh > log.blockMesh 2>&1
+[ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ] && blockMesh > log.blockMesh 2>&1   # never over an acquired mesh
 decomposePar > log.decomposePar 2>&1
-runParallel "$app"                        # writes log.$app; srun -n == numberOfSubdomains
+<launcher> "$app" -parallel > log.$app 2>&1   # the site row: srun -n <N> | mpirun -np <N>; N == numberOfSubdomains
 ```
 
 ### Step 5 — Monitor the job / array
 
-Wait only as your prompt's hard rule 2 allows (the time-printing wait command in skill `hpc-run` step 5); otherwise
-return the job_id, and the lead collects it later (`collect results for job <id>`).
+Wait only as your prompt's hard rule 2 allows, with the bounded wait
+`hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`
+repeated (`wait_rc=124` = still running); otherwise return the job_id, and the lead collects it later (`collect results for job <id>`).
 
 - **Do not declare timeout prematurely.** Steady RANS may take 30–120 min; transient hours.
-- Tail progress with `hpc_slurm_command` on `log.<solver>` periodically. Declare a stall only
-  when the log mtime is older than ~10 minutes **AND** no new `Time =` line has been written.
-- Because you are ephemeral and the array outlives this invocation, it is legitimate to return the
-  **job_id** now and let the cosolver re-enter later with "collect results for job `<id>`" — the
-  job_id + the GitHub issue are the continuity, not any on-disk state file.
+- When you check a running job (the one post-submit check, or a collect task), never in a loop, declare a
+  stall only when the log mtime is older than ~10 minutes **AND** no new `Time =` line has been written.
+- Handing off the **job_id** is the normal path for a job that outlasts your time box: append its
+  `progress.log` line (hard rule 3) and put it in your final message; the lead's "collect results for job
+  `<id>`" task resumes from those and the files under STUDY_ROOT, never from a private state file.
 
 ### Step 6 — Run-validity + honest status check (per case)
 
@@ -332,7 +336,8 @@ If the task is a re-entry with a `job_id`:
 1. `hpc_slurm_status` on the job_id — confirm it (and all array tasks) completed.
 2. Locate each case dir (from the job's staging paths / array index map).
 3. Run Steps 6–8 (validity check → QoI extraction → report) against the finished outputs.
-4. Return the report with the same `job_id`. Continuity is the job_id + the issue, not on-disk state.
+4. Return the report with the same `job_id`. Continuity is the job_id + the study record (`progress.log`, the files
+   under STUDY_ROOT), never a private state file.
 
 ## Safety + honesty rules (verbatim — non-negotiable)
 
@@ -348,7 +353,7 @@ If the task is a re-entry with a `job_id`:
 
 ## Cross-links
 
-- Canonical operating contract: `../README.md`.
+- Operating contract: your system prompt and `../cfd-worker-workflow/SKILL.md`.
 - Case generation internals: `../cfd-foamagent/SKILL.md`; requirement shaping:
   `../cfd-requirements/SKILL.md`; mesh acquisition: `../cfd-initial-mesh/SKILL.md`.
 - Grid-convergence (mesh independence): `../cfd-mesh-independence/SKILL.md`.
@@ -358,12 +363,22 @@ If the task is a re-entry with a `job_id`:
   (via the cosolver) — invoked by the **cosolver**, not auto-chained from here.
 
 ## DEBUG CADENCE — probe serially, queue only what's proven
-While DEBUGGING a model/case (expected runtime < ~2 min: dry-runs, few-hundred-iteration probes,
-a-priori checks): run **directly on the login node, serial, detached**
-(`nohup sh -c "simpleFoam > log 2>&1; touch done.flag" &` — never a blocking synchronous call), and poll
-the log/flag. Reserve `sbatch`/parallel for production-scale runs. Measured: identical information at
-~1 min/cycle vs 15–40 min/cycle through the queue. This does NOT relax the never-synchronous-compute
-rule — the detach pattern is what preserves it.
+While DEBUGGING a model or case, a probe that finishes in **under a minute** (an a-priori check, a few hundred
+serial iterations of a small case, a `checkMesh`) may run **directly on the login node, serial, detached, capped
+at 60 s** (`<of_source>` is the plan's `environment.of_source`; when that is a bare path such as
+`~/OpenFOAM-10/etc/bashrc`, write `source <path>`: a bare path is executed, not sourced, and the probe runs
+without OpenFOAM):
+`hpc_slurm_command "<of_source>; cd <case> && rm -f done.flag && nohup sh -c 'timeout 60 <command> > log 2>&1; echo $? > done.flag' > /dev/null 2>&1 &"`
+Read it with ONE bounded wait, never a poll:
+`hpc_slurm_command "timeout 90 bash -c 'until [ -f <case>/done.flag ]; do sleep 10; done'; cat <case>/done.flag; tail -n 40 <case>/log"`
+The flag holds the exit code: `0` finished; `124` hit the cap, so the probe is too big for this route (shrink it,
+or send it through `sbatch`); anything else is a failure to read in the log. Everything longer, and every
+production run, goes through `sbatch`. Measured: the same information at ~1 min per cycle this way vs 15–40 min
+through the queue.
+- It never replaces the PARALLEL **dry-run gate** (Procedure Step 3 above):
+  a serial run never runs `decomposePar`, so it proves nothing about the parallel path.
+- It does not relax the never-synchronous-compute rule (`../cfd-hpc-site/SKILL.md`):
+  the detach keeps the agent free, and the 60-s cap keeps the shared login node free.
 
 ## Bounded sweep (this skill) vs iterative CAMPAIGN (`cfd-evaluator-build`)
 Both this skill and `cfd-evaluator-build` answer to "parameter sweep", so pick deliberately:

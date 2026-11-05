@@ -10,6 +10,8 @@
 #   synthetic   logs generated here, each built to trip exactly one row: a one-signed slow leak, a step that does not
 #               balance, missing continuity lines, a component that never decays, a channel whose Uy is made real
 #               (proves the degenerate-component exclusion follows the FIELD), and a dir with no solver log at all.
+#   records     each mode the worker cites leaves <case>/verdict_<mode>.json or <csv>.verdict.json with the status it
+#               printed; `complete` counts an unsteady case (no "solution converged" line) only from a PASS converged record.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="${GATE:-$HERE/../gate-cfd.sh}"
@@ -205,7 +207,49 @@ echo '{}' > "$TMP/na.json"
 expect_summary "every row N/A" 0 "GATE N/A" -- reconcile "$TMP/na.json"
 expect_summary "a verified case still passes" 0 "GATE PASS" -- runcheck "$TMP/flatPlate"
 
+echo "================ each cited mode leaves its record, with the status it printed ================"
+expect_record() { # expect_record <label> <record> <STATUS>
+  local got; got="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status"))' "$2" 2>/dev/null)"
+  if [ "$got" = "$3" ]; then echo "  ok   $1: record $3"; else echo "  FAIL $1: record status '${got:-absent}', want $3"; FAILS=$((FAILS+1)); fi
+}
+expect_record "residualfloor, no decay" "$TMP/nodecay/verdict_residualfloor.json" FAIL
+expect_record "runcheck, verified case" "$TMP/flatPlate/verdict_runcheck.json" PASS
+# Unsteady runs never print "solution converged": `complete` counts them only from the record `converged` writes.
+mkdir -p "$TMP/u_flat/postProcessing/forces/0" "$TMP/u_drift/postProcessing/forces/0"
+for i in $(seq 1 20); do echo "$i 1.000$((i % 3))"; done > "$TMP/u_flat/postProcessing/forces/0/forceCoeffs.dat"
+for i in $(seq 1 20); do echo "$i $i.0"; done > "$TMP/u_drift/postProcessing/forces/0/forceCoeffs.dat"
+bash "$GATE" converged "$TMP/u_flat" >/dev/null 2>&1; expect_record "converged, plateaued" "$TMP/u_flat/verdict_converged.json" PASS
+bash "$GATE" converged "$TMP/u_drift" >/dev/null 2>&1; expect_record "converged, drifting" "$TMP/u_drift/verdict_converged.json" FAIL
+expect_summary "complete: an unsteady case counted from its record" 0 "GATE PASS" -- complete 1 "$TMP/u_flat"
+expect_summary "complete: a FAIL record does not count" 1 "converged 1" -- complete 2 "$TMP/u_flat" "$TMP/u_drift"
+# A PASS record older than the history it judged is stale: the run was extended after the gate ran.
+cp -r "$TMP/u_flat" "$TMP/u_extended"; touch -d '-1 minute' "$TMP/u_extended/verdict_converged.json"
+for i in $(seq 21 30); do echo "$i $i.0"; done >> "$TMP/u_extended/postProcessing/forces/0/forceCoeffs.dat"
+expect_summary "complete: a record older than its QoI history does not count" 1 "older than forceCoeffs.dat" -- complete 1 "$TMP/u_extended"
+# A `-postProcess -latestTime` snapshot written after the gate (one time, a row per wall patch) is not the history:
+# the record still counts, and `converged` run again still judges the history, not the snapshot.
+cp -r "$TMP/u_flat" "$TMP/u_postproc"
+touch -d '-2 minutes' "$TMP/u_postproc/postProcessing/forces/0/forceCoeffs.dat"
+touch -d '-1 minute' "$TMP/u_postproc/verdict_converged.json"
+mkdir -p "$TMP/u_postproc/postProcessing/wallShearStress/20"
+printf '# Time patch min max\n20 bottomWall (-0.01 0 0) (0.02 0 0)\n20 topWall (-0.01 0 0) (0.01 0 0)\n' \
+  > "$TMP/u_postproc/postProcessing/wallShearStress/20/wallShearStress.dat"
+expect_summary "complete: a later one-time post-processing file leaves the record standing" 0 "GATE PASS" \
+  -- complete 1 "$TMP/u_postproc"
+bash "$GATE" converged "$TMP/u_postproc" >/dev/null 2>&1
+expect_record "converged again after post-processing" "$TMP/u_postproc/verdict_converged.json" PASS
+# A run-time wallShearStress that wrote once (start-time folder 0, its one row at 500) is a sparse history, not a
+# snapshot: `converged` judges it and FAILs, never a denser file of another quantity.
+mkdir -p "$TMP/u_sparse/postProcessing/wallShearStress/0" "$TMP/u_sparse/postProcessing/yPlus/0"
+printf '# Time patch min max\n500 bottomWall (-0.01 0 0) (0.02 0 0)\n' \
+  > "$TMP/u_sparse/postProcessing/wallShearStress/0/wallShearStress.dat"
+for i in $(seq 1 20); do echo "$i bottomWall 0.5 1.0001"; done > "$TMP/u_sparse/postProcessing/yPlus/0/yPlus.dat"
+expect_summary "converged: a sparse run-time wallShearStress is judged, not a denser other file" 1 "wallShearStress.dat" \
+  -- converged "$TMP/u_sparse"
+{ echo "# Cf = tau_w/(0.5 rho Ubar^2), OF sign convention"; for i in $(seq 1 15); do echo "$i,0.00$((30 + i))"; done; } > "$TMP/cf.csv"
+bash "$GATE" qoicheck "$TMP/cf.csv" cf >/dev/null 2>&1; expect_record "qoicheck, a clean Cf series" "$TMP/cf.csv.verdict.json" PASS
+
 echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> GATE LOG TEST FAIL: $FAILS assertion(s) missed"; exit 1; fi
-echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a driven case's Ubar is read from its setting, not a comment; a crashed, empty or unverified gate never prints PASS"
+echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a driven case's Ubar is read from its setting, not a comment; a crashed, empty or unverified gate never prints PASS; each cited mode leaves its record, and complete counts an unsteady case from it, also after a later post-processing snapshot"
 exit 0

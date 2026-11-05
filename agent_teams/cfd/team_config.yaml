@@ -55,8 +55,9 @@ skill_packs:
     target: cfd_judge
     domain: cfd
     # The judge gets only the shared skills it uses (prompt mass: the default copies every _common skill,
-    # including the ML/tuning/examples/physics packs the judge never reads).
-    common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation]
+    # including the ML/tuning/physics packs the judge never reads). cfd-examples: the cfd-reference-data copied in
+    # below points into its references and the hill template's reference pointer.
+    common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation, cfd-examples]
   - source: cfd_literature
     target: cfd_literature
     domain: cfd

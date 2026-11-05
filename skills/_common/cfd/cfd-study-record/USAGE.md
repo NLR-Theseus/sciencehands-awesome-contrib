@@ -11,6 +11,7 @@ The spec, `STUDY_RECORD_SPEC.md`, is in this directory; the section is given for
 |---|---|---|---|
 | `STATE.json` | lead | `campaign_lib.advance_state` (CLI `advance-state`); low level `write_state` / `read_state` | §2 |
 | `skills_read.json` | every reader | `campaign_lib.py record_skill_read ... --role <you>` | §3.2 |
+| `environment_resolved.json` | whoever executes | `campaign_lib.py resolve_env <the manifest's folder> <manifest>`; gate row ENVRESOLVED | skill `environment` |
 | `results_db.jsonl` | worker (through the generation driver) | `campaign_lib.db_append`, `read_db`, `validate_db_row` | §4 |
 | `handoffs/h-NNN.request.json / .response.json` | lead / specialist | `campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`) | §5 |
 | `contracts/design.contract.json` | parameter_tuning_agent | `tuning_lib.write_contract`; check `tuning_lib.py contract-check` | §6 |
@@ -64,6 +65,13 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 `bash gate.sh mlcheck <manifest.json>` and `bash gate.sh selftest`. It FAILs when:
 
 - manifest field '…' must be an object, got …
+- a-posteriori 'done' but the specialist's gate verdict beside its manifest (…) is missing or not a JSON object
+- a-posteriori 'done' but the specialist's gate verdict (…) is not a PASS on a result (pass=…, unavailable=…)
+- a-posteriori 'done' but the specialist's gate verdict (…) is about another manifest (manifest_sha256 … != …): re-run its gate
+- a-posteriori 'done' but the simulation owner's judge verdict beside its manifest (…) is missing or not a JSON object
+- a-posteriori 'done' but the simulation owner's judge verdict (…) is …: only PASS or PASS_WITH_LIMITATIONS makes the in-system run a result
+- a-posteriori 'done' but the verdict beside the simulation owner's manifest (…) has role=…, producer_kind=…: only its judge's own verdict counts, never one its lead wrote
+- a-posteriori 'done' but the judge verdict (…) is about another manifest (subject.manifest_sha256 … != …): fetch both files unchanged from one pull request
 - effort tier / mode not declared (problem_card.tier or .mode)
 - budget exceeded: … … > cap …
 - no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable
@@ -112,9 +120,9 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 - spec.open_rows is not empty: … — an unclosed requirement is NOT_DONE, not done
 - declared constraint '…' not recorded in chosen model validity
 - no robustness block (ml-robustness) — record it, or record … (presence is required; whether the spread is acceptable is your judgement)
-- a-posteriori 'done' but references no existing worker_run_manifest
+- a-posteriori 'done' but `run_manifest` names no existing file: fetch the owner's manifest and verdict from its pull request (on the cluster, upload both beside yours)
 - a-posteriori 'done' but has no QoI-vs-reference
-- a-posteriori required but no coupling_recipe -> the downstream worker cannot run it
+- a-posteriori required but no coupling_recipe -> the simulation owner cannot run it
 - SKILLREAD: skills_required must be a list of `role:name` or `name` entries
 - SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, nev
 - SKILLREAD: skills_read.json is not valid JSON
@@ -161,6 +169,13 @@ It WARNs (does not fail) when:
 `bash gate.sh optcheck <manifest.json>` and `bash gate.sh selftest`. It FAILs when:
 
 - manifest field '…' must be an object, got …
+- a-posteriori 'done' but the specialist's gate verdict beside its manifest (…) is missing or not a JSON object
+- a-posteriori 'done' but the specialist's gate verdict (…) is not a PASS on a result (pass=…, unavailable=…)
+- a-posteriori 'done' but the specialist's gate verdict (…) is about another manifest (manifest_sha256 … != …): re-run its gate
+- a-posteriori 'done' but the simulation owner's judge verdict beside its manifest (…) is missing or not a JSON object
+- a-posteriori 'done' but the simulation owner's judge verdict (…) is …: only PASS or PASS_WITH_LIMITATIONS makes the in-system run a result
+- a-posteriori 'done' but the verdict beside the simulation owner's manifest (…) has role=…, producer_kind=…: only its judge's own verdict counts, never one its lead wrote
+- a-posteriori 'done' but the judge verdict (…) is about another manifest (subject.manifest_sha256 … != …): fetch both files unchanged from one pull request
 - optimization method not declared (name + library + settings + rationale)
 - budget exceeded: … … > cap …
 - problem_card.gradients='…' but no gradient_check recorded (opt-method-select 3b) — run the finite-difference/Taylor sweep, or record {"status":"not_applicable","reason":.
@@ -199,9 +214,9 @@ It WARNs (does not fail) when:
 - scalarized objectives with no declared weights -> the preference is invented and invisible
 - multi_objective.reading is 'front' but no front is recorded
 - problem_card declares … objectives but no multi_objective block is recorded
-- a-posteriori 'done' but references no existing worker_run_manifest
+- a-posteriori 'done' but `run_manifest` names no existing file: fetch the owner's manifest and verdict from its pull request (on the cluster, upload both beside yours)
 - a-posteriori 'done' but has no QoI-vs-reference
-- a-posteriori required but no coupling_recipe -> the downstream worker cannot run it
+- a-posteriori required but no coupling_recipe -> the simulation owner cannot run it
 - SKILLREAD: skills_required must be a list of `role:name` or `name` entries
 - SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, nev
 - SKILLREAD: skills_read.json is not valid JSON

@@ -7,7 +7,7 @@ description: >
   against a fabricated reference is worse than none). Consult the QUANTITY REGISTRY per quantity: what
   it is, common examples, whether the DNS ships it DIRECTLY (mean-U + Reynolds stresses = robust) or it
   must be DERIVED (Cf = the one hard case: wall-NORMAL gradient, never vertical FD), its normalization,
-  and its degeneracy signature. Walk the trusted-source ladder (para-database DNS / ERCOFTAC-Breuer /
+  and its degeneracy signature. Walk the trusted-source ladder (e.g. KKW or para-database DNS / ERCOFTAC-Breuer /
   NASA-TMR), fetch with curl on a login node, NORMALIZE to the run's exact non-dimensional quantity,
   run gate.sh qoicheck, return a cited CSV. If NO trusted source can be fetched or derived, STOP
   (failed / NEEDS_INFO) — NEVER invent numbers or digitize a plot by eye.
@@ -107,7 +107,7 @@ Producing a trustworthy validation comparison has two intertwined halves this sk
   machine-readable source for THIS case+QoI, fetched on the login node and cited verbatim.
 - **B) NORMALIZE** it to the run's exact non-dimensional QoI (Section B) with a **cited formula**, so
   the reference curve and the RANS curves are the same quantity on the same axes (a Cf reference in
-  `tau_w` must be divided by the SAME `0.5*rho*Ubar^2` the RANS Cf uses; an x-axis in `x/h` must match).
+  `tau_w` must be divided by the SAME `0.5*rho*U_ref^2` the RANS Cf uses; an x-axis in `x/h` must match).
 
 The output is a small **cited CSV** on `$SCRATCH` (`x/h, Cf` for the periodic-hill lower wall) plus a
 provenance block — ready for `../cfd-viz` to overlay and `../cfd-stats`/`../cfd-stats` to compute
@@ -140,7 +140,7 @@ definition or normalization, say so (NEEDS_INFO) rather than guess.
 | **Mean-velocity profile ⟨U⟩** | mean streamwise (and cross) velocity at x-stations | channel, hill, BFS, TBL, jet, mixing layer | **DIRECT — EASY + ROBUST.** DNS ships the mean-U field; sample it at the requested stations. No gradient, no sign trap. | `U/Ubar` or `U/Uinf` or `U+ = U/u_τ`; `y/h` or `y+` | constant/all-zero profile; wrong station x; wrong inner-scale u_τ |
 | **Reynolds stresses ⟨u'u'⟩, ⟨u'v'⟩, ⟨v'v'⟩, ⟨w'w'⟩** | resolved turbulent stress components | channel, hill, mixing layer, jet, BFS | **DIRECT — EASY + ROBUST.** DNS ships these as mean fields (that IS what a DNS database is for). Sample at stations. For a RANS comparison, the model side is `−2·νt·S_ij (+ ⅔kδ_ij)` or the modeled `R` field. | `/Ubar²` or `/u_τ²`; `y/h` or `y+` | all-zero (missing field); note **⟨u'v'⟩ is legitimately NEGATIVE** in a boundary layer — a sign change is PHYSICS, not a bug |
 | **Turbulent kinetic energy k / TKE** | ½·trace(Reynolds stress) | channel, hill, jet, separated shear layers | **Direct-derive from the stresses:** `k = ½(⟨u'u'⟩+⟨v'v'⟩+⟨w'w'⟩)`. RANS solves `k` directly. | `/Ubar²` or `/u_τ²` | negative k (unphysical); all-zero |
-| **Reattachment / separation length x_r/h, x_s/h** | streamwise extent of a recirculation bubble | hill, BFS, hump | **Direct scalar** cited from the MATCHED DNS/exp source (do NOT recall a number — same-case references disagree, e.g. para-database Cf=0 vs Breuer streamline), OR derived downstream from the Cf/reversed-U crossing (that derivation is **cfd-stats**, not here). | `/h` (or `/H`, state which) | — a single number; ensure the cited value matches the case + Re + the reattachment DEFINITION |
+| **Reattachment / separation length x_r/h, x_s/h** | streamwise extent of a recirculation bubble | hill, BFS, hump | **Direct scalar** cited from the MATCHED DNS/exp source (do NOT recall a number — same-case references disagree, e.g. KKW DNS Cf=0 vs Breuer streamline vs a Cf derived from para-database mean fields), OR derived downstream from the Cf/reversed-U crossing (that derivation is **cfd-stats**, not here). | `/h` (or `/H`, state which) | — a single number; ensure the cited value matches the case + Re + the reattachment DEFINITION |
 | **Wall y+ (mesh QC)** | first-cell wall units | any wall-bounded case | **Not usually a *validation* reference** — it is mesh adequacy (cfd-postprocess B3). Only acquire an external y+ if the task explicitly compares mesh resolution. | dimensionless by definition | — (y+ ≥ 0 always) |
 
 **Two takeaways that change how you work:**
@@ -165,9 +165,10 @@ QoI or no case, that is **NEEDS_INFO**.
 - `Re` (required) — the Reynolds number; it PINS which reference dataset is admissible (Re=5600 DNS is
   a *different file* from Re=10595 LES — never substitute one for the other).
 - `normalization` (required, may be read from the run) — the scales that define the run's
-  non-dimensional QoI: for Cf the reference velocity `Ubar` (bulk over the crest for the hill), `rho`
-  (=1 incompressible), and the length `h` for `x/h`. If unreadable from the case dict and unstated,
-  **NEEDS_INFO** — a Cf normalized on the wrong `Ubar` is silently wrong.
+  non-dimensional QoI: for Cf the reference velocity `U_ref` (for the hill the bulk velocity through the crest
+  plane, measured in the run as B1 says — never the `meanVelocityForce` `Ubar`), `rho` (=1 incompressible), and
+  the length `h` for `x/h`. If not measurable from the run and unstated, **NEEDS_INFO** — a Cf normalized on the
+  wrong velocity is silently wrong.
 
 If `case`, `qoi`, `Re`, or the normalization scale is missing and undeducible → **NEEDS_INFO**.
 
@@ -201,11 +202,12 @@ If `case`, `qoi`, `Re`, or the normalization scale is missing and undeducible �
 | **Johns Hopkins Turbulence DB (JHTDB)** | `https://turbulence.pha.jhu.edu/` (datasets: `/datasets.aspx`) | DNS/LES (web-service: Python/Matlab) | isotropic/HIT, turbulent channel (Re_τ 1000/5200), transitional boundary layer, MHD |
 | **UT Austin Oden Institute channel DNS** | `https://turbulence.oden.utexas.edu/` | DNS | plane channel: Lee & Moser 2015 (Re_τ 180/550/1000/2000/5200) + MKM 1999 (Re_τ 590) — mean U, Reynolds stresses, budgets |
 | **KTH FLOW (Schlatter & Örlü)** | `https://www.mech.kth.se/~pschlatt/DATA/` + `https://www.flow.kth.se/flow-database/` | DNS/LES | zero-/adverse-pressure-gradient turbulent boundary layers, pipe flow, NACA4412 wing |
+| **KKW DNS (Krank, Kronbichler & Wall 2018)** | dataset DOI `10.14459/2018mp1415670` (TUM mediaTUM); paper DOI `10.1007/s10494-018-9941-3` | DNS | periodic hill Re=5600 — bottom-wall c_f and c_p as a file (use directly; re-read its header for the normalization and the x/H origin) |
 | **para-database (Xiao et al.)** | `https://github.com/xiaoh/para-database-for-PIML` | DNS | periodic hill Re=5600 — `pehill-5-cases-DNS` (mean U/p + Reynolds stresses + dissipation) + `pehill-5-cases-OpenFOAM` (coarse-mesh OF cases) + `pehill-29-cases-DNS` |
 | **closure-challenge-benchmark** | `https://github.com/rmcconke/closure-challenge-benchmark` | DNS/LES (ready wall data) | curved backward-facing step (CBFS), duct, NASA hump; periodic hill → points to para-database |
 
 ## By canonical case → where to look FIRST
-- **Periodic hill (Re=5600):** para-database DNS (primary — ships mean fields + Reynolds stresses) → ERCOFTAC KBWiki UFR 3-30 / Breuer LES (**Re=10595 — label its own Re**) → closure-challenge (→ para-database).
+- **Periodic hill (Re=5600):** KKW DNS (Cf, Cp, reattachment: a published bottom-wall file, used directly) → para-database DNS (mean U + Reynolds stresses and the parameterized hills; a Cf derived from it is a labelled fallback) → ERCOFTAC KBWiki UFR 3-30 / Breuer LES (**Re=10595 — label its own Re**) → closure-challenge (→ para-database).
 - **Plane channel:** UT Austin Oden (Lee-Moser Re_τ 180–5200; MKM 590) or JHTDB.
 - **Zero-pressure-gradient flat-plate TBL:** NASA TMR (RANS + experiment) + KTH Schlatter-Örlü DNS.
 - **Backward-facing step:** NASA TMR / ERCOFTAC / closure-challenge (CBFS).
@@ -224,7 +226,18 @@ as numbers. Record the **real** URL/DOI now — it goes in the report verbatim a
 
 ### Periodic hill — Cf / Cp / mean-U vs DNS/LES
 
-1. **para-database — periodic-hill DNS (Re=5600), the PRIMARY for Re=5600.**
+1. **KKW DNS — periodic-hill bottom-wall c_f and c_p (Re=5600), the PRIMARY for Cf, Cp and reattachment.**
+   **Cite:** *Krank, Kronbichler & Wall (2018), Flow, Turbulence and Combustion 101:521–551, DOI
+   10.1007/s10494-018-9941-3*; dataset DOI 10.14459/2018mp1415670 (TUM mediaTUM). It ships the wall c_f/c_p as a
+   file, so nothing is derived: fetch it (Procedure step 3), re-read its own header (the normalization and its bulk
+   velocity, the x/H origin, its separation and reattachment anchors), write it as the reference curve with
+   `postprocess_lib.py wall_table` (the numbers as shipped) and normalize the model curves the same way
+   (`cfd-examples/cases/periodic_hill_re5600_sa/reference/KKW_DNS_Re5600_cf.md` records how the validated run did
+   it). Compare reattachment Cf = 0 crossing to Cf = 0 crossing. If it cannot be fetched, this rung FAILS → go to
+   rung 2.
+
+2. **para-database — periodic-hill DNS (Re=5600): the PRIMARY for mean U, Reynolds stresses and the parameterized
+   hills (α ≠ 1); for Cf, the fallback when rung 1 cannot be fetched or does not cover the geometry.**
    `https://github.com/xiaoh/para-database-for-PIML` → `pehill-5-cases-DNS/case_1p0/` (α=1.0 is the
    standard hill). **Cite:** *Xiao, Wu, Laizet, Duan, "Flows over periodic hills of parameterized
    geometries: a dataset for data-driven turbulence modeling from direct simulations," Computers &
@@ -241,10 +254,13 @@ as numbers. Record the **real** URL/DOI now — it goes in the report verbatim a
      along the curved wall (`τ_w = ν · ∂U_t/∂n` on the true local normal `n̂`), NOT a vertical/global-axis
      `dU/dy` FD — that collapses to ~0 on the sloped hill faces (the DNS bug: 206/512 points exactly
      0.0). Use the SAME declared normalization as the CFD QoI (kinematic; see `cfd-postprocess`'s one-rule),
-     and run `gate.sh qoicheck` on the derived reference CSV — a degenerate/all-zero series FAILs.** If
-     neither the wall data nor the near-wall mean field can be fetched, this rung FAILS → go to rung 2.
+     and run `gate.sh qoicheck` on the derived reference CSV — a degenerate/all-zero series FAILs.** A Cf
+     derived this way came out ≈10% short of the published reattachment, and its magnitude is stencil-sensitive
+     (`cfd-examples/references/periodic_hill.md`): run `postprocess_lib.py sensitivity derive_cf …` and label the
+     curve derived and unverified in the report. If neither the wall data nor the near-wall mean field can be
+     fetched, this rung FAILS → go to rung 3.
 
-2. **ERCOFTAC KBwiki UFR 3-30 — Breuer et al. LES (Re=10595, and the well-known Re=5600 study).**
+3. **ERCOFTAC KBwiki UFR 3-30 — Breuer et al. LES (Re=10595, and the well-known Re=5600 study).**
    `https://www.kbwiki.ercoftac.org/w/index.php/Abstr:2D_Periodic_Hill_Flow` (→ `UFR_3-30_Test_Case`
    / `UFR_3-30_Evaluation` for the data pages). **Cite:** *Breuer, Peller, Rapp, Manhart, "Flow over
    periodic hills — Numerical and experimental study in a wide range of Reynolds numbers," Computers &
@@ -254,19 +270,19 @@ as numbers. Record the **real** URL/DOI now — it goes in the report verbatim a
    curve that must be **labeled with its own Re**, NOT presented as the Re=5600 reference. Never relabel
    a Re=10595 curve as Re=5600.
 
-3. **MIT closure-challenge benchmark** — `https://github.com/rmcconke/closure-challenge-benchmark`.
+4. **MIT closure-challenge benchmark** — `https://github.com/rmcconke/closure-challenge-benchmark`.
    ⚠️ **VERIFIED (do not over-trust the older `../cfd-initial-mesh` note):** its periodic-hill entries
-   (PHLL) point back to the **para-database** for the Re=5600 parametric DNS (rung 1), and its own
+   (PHLL) point back to the **para-database** for the Re=5600 parametric DNS (rung 2), and its own
    *ready* wall-shear file (`data/CBFS/postProcessing/wallShearStress/.../wallShearStress.dat`) is the
    **curved backward-facing step, NOT the periodic hill.** Use this repo for the CBFS/duct/NASA-hump
-   cases it actually ships; for the Re=5600 *hill* Cf it is a pointer to rung 1, not an independent source.
+   cases it actually ships; for the Re=5600 *hill* Cf it is a pointer to rung 2, not an independent source.
 
-4. **Journal supplementary data / author data pages** for the exact case (a paper's supplementary CSV,
+5. **Journal supplementary data / author data pages** for the exact case (a paper's supplementary CSV,
    an author's institutional data page). Admissible only if it is a **stable, citable** machine-readable
    file (DOI or a permanent institutional URL) — cite it verbatim. A random blog/forum table is NOT
    trusted.
 
-5. **Else FAIL** (`status: failed / NEEDS_INFO`, write `reference_acquire_failed.json` with the QoI, Re,
+6. **Else FAIL** (`status: failed / NEEDS_INFO`, write `reference_acquire_failed.json` with the QoI, Re,
    and every URL tried + its error). A reference that cannot be fetched or derived from real data is
    **never** replaced by an invented, digitized-by-eye, or hard-coded curve.
 
@@ -296,9 +312,11 @@ normalization matches the run**:
 - **x-axis:** the periodic-hill lower wall is conventionally `x/h ∈ [0, 9]` (domain `≈ 9h`). Confirm the
   reference x is in `x/h`, not raw meters — rescale by `h` if needed.
 - **Cf scale:** confirm the reference Cf uses the SAME reference velocity as the run. The periodic-hill
-  convention is the **bulk velocity `Ubar` over the crest** (the same `Ubar` in the run's
-  `meanVelocityForce`). If the reference used a different `U_ref`, rescale: `Cf_run = Cf_ref *
-  (U_ref_of_reference / Ubar_of_run)^2`. Mismatched `U_ref` is the silent Cf bug — check it explicitly.
+  convention is the **bulk velocity through the crest plane** (the KKW header's u_b). A `meanVelocityForce`
+  `Ubar` is a volume average, NOT that velocity (the validated template drives `Ubar = 0.7210180` for a crest
+  u_b ≈ 1.0): measure u_b at the crest (a surface-average function object) and normalize by it — the convention
+  `cfd-postprocess-lib` owns. If the reference used a different `U_ref`, rescale: `Cf_run = Cf_ref *
+  (U_ref_of_reference / U_ref_of_run)^2`. Mismatched `U_ref` is the silent Cf bug — check it explicitly.
 
 ### B2 — derive a wall quantity from a raw DNS/LES MEAN FIELD (general method + one tested example)
 
@@ -306,8 +324,8 @@ normalization matches the run**:
 **directly** — NASA-TMR (flat plate, 2D bump, NASA hump, NACA 0012/4412, backward-facing step) tabulates
 `Cf`/`Cp` alongside the grids; closure-challenge ships ready wall-shear files (CBFS, duct, hump);
 experiments report `Cf`/`Cp` tables. If a direct table exists (§B1), USE IT — do NOT derive. You derive
-ONLY when the trusted source ships raw fields but not the wall quantity (the **periodic-hill DNS** is the
-notable such case).
+ONLY when the trusted source ships raw fields but not the wall quantity (the **para-database's periodic-hill
+mean fields**, used for the parameterized hills or when the KKW wall file cannot be fetched, are the notable case).
 
 **The general method (geometry-agnostic — works for ANY wall: BFS floor/step, airfoil surface, hump,
 hill, channel):** `Cf = 2·ν·(dU_t/dn)|wall / Ubar²`, i.e. the **wall-NORMAL** velocity gradient projected
@@ -408,11 +426,28 @@ normalization. `../cfd-viz` overlays it as-is; `../cfd-stats` interpolates for t
 
 ## Procedure (end to end)
 1. **Resolve inputs** (case, QoI, Re, normalization scales) from the task + the run's case dict
-   (`slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; the
-   `meanVelocityForce` `Ubar`; `h` from the geometry). Missing + undeducible → **NEEDS_INFO**.
+   (`slurm_command("cat $SCRATCH/<case>/constant/physicalProperties")` for `nu`; `U_ref` measured in the run
+   where the reference defines it, B1 — never the `meanVelocityForce` `Ubar`; `h` from the geometry). Missing +
+   undeducible → **NEEDS_INFO**.
 2. **Pick the rung** (Section A) that MATCHES Re + geometry + QoI; record the URL/DOI verbatim.
 3. **Fetch on the login node** (`command -v curl` first; login node has internet — mirror
-   `../cfd-initial-mesh`'s curl recipe):
+   `../cfd-initial-mesh`'s curl recipe). Rung 1, the KKW wall file: its DOI opens a landing page (HTML), never the
+   data, so fetch from the dataset's data share. It serves one zip holding a zip per Re_H (5600 and 10595), each
+   with its checksum:
+   ```bash
+   D=$SCRATCH/reference/periodicHill_KKW; mkdir -p "$D"; cd "$D"
+   curl -fsSL -o m1415670.zip https://dataserv.ub.tum.de/index.php/s/m1415670/download
+   python3 -m zipfile -e m1415670.zip .    # m1415670/KKW_DNS_Periodic_Hill_Re{5600,10595}.zip + .sha512
+   (cd m1415670 && sha512sum -c KKW_DNS_Periodic_Hill_Re5600.sha512) || exit 4
+   python3 -m zipfile -e m1415670/KKW_DNS_Periodic_Hill_Re5600.zip .
+   F=KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat
+   head -55 "$F"    # its header: Re_H, the c_f and c_p definitions, x/H = 0 at the crest, the sep/reatt anchors
+   python3 <STUDY_ROOT>/tools/postprocess_lib.py wall_table "$F" Cf 5600 kkw_cf_bottom.csv
+   ```
+   `wall_table` writes the shipped c_f column, found by name, with the declared header the model curves carry, and
+   prints its reattachment (the header's 5.04 ± 0.09). It refuses a table whose header states another Re, and an
+   HTML page saved as the file. `Cp` in place of `Cf` takes the c_p column. The manifest's reference `cf_csv` is
+   that CSV; the citation is the paper and the dataset DOI. Rung 2, the para-database mean fields:
    ```bash
    BASE=https://raw.githubusercontent.com/xiaoh/para-database-for-PIML/master/pehill-5-cases-DNS/case_1p0
    D=$SCRATCH/reference/periodicHill_Re5600; mkdir -p "$D"; cd "$D"
@@ -436,9 +471,9 @@ Return a concise report containing:
 - **SOURCE — cited verbatim, never invented:** URL/DOI + author/year (e.g. *Xiao et al., Comput. Fluids
   200:104431, 2020*; or *Breuer et al., Comput. Fluids 38:433-457, 2009* WITH its Re label).
 - **Provenance:** `acquired tabulated` (which file) OR `derived from DNS mean field` (which field file +
-  the cited `Cf = tau_w/(0.5*rho*Ubar^2)` formula) OR `FAILED` (+ the `reference_acquire_failed.json`).
-- **Normalization used:** the `Ubar`, `rho`, `h` and the axis convention (`x/h`), so the overlay is
-  apples-to-apples; note any rescale applied and why.
+  the cited `Cf = tau_w/(0.5*rho*U_ref^2)` formula) OR `FAILED` (+ the `reference_acquire_failed.json`).
+- **Normalization used:** the `U_ref` and how it was measured, `rho`, `h` and the axis convention (`x/h`), so the
+  overlay is apples-to-apples; note any rescale applied and why.
 - **Reference file path** on `$SCRATCH` (`$D/reference_<qoi>.csv`) + its point count.
 - If **no trusted machine-readable source could be fetched or derived:** say so explicitly and return
   `status: failed / NEEDS_INFO` with every URL tried. **Never** present an eyeballed, digitized, or
@@ -458,8 +493,9 @@ Do NOT auto-invoke `../cfd-viz`, `../cfd-stats`, or `../cfd-stats` — the cosol
   not a different-α case. If only a different-Re/geometry source exists, hand it back **clearly labeled
   with its own Re/geometry as a secondary cross-check**, and say the exact-match reference was not found
   — never silently relabel it.
-- **Same quantity, same axes.** Normalize with the run's OWN `Ubar`/`rho`/`h` and the cited formula
-  `Cf = tau_w/(0.5*rho*Ubar^2)`; an axis or `U_ref` mismatch is a silent error — check it, don't hide it.
+- **Same quantity, same axes.** Normalize with the run's OWN measured `U_ref` (B1; never the forcing `Ubar`),
+  `rho` and `h`, and the cited formula `Cf = tau_w/(0.5*rho*U_ref^2)`; an axis or `U_ref` mismatch is a silent
+  error — check it, don't hide it.
 - **Login-node curl only for fetching; `hpc_download_file`/`upload_file` CANNOT fetch a URL.**
   Verify `command -v curl`/`python3` at runtime; redirect the benign cray-mpich reload notice.
 - **Never edit files outside `$SCRATCH/reference/...`**, never hand-write a NERSC path with local

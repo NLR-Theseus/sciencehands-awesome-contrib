@@ -18,7 +18,8 @@ version: 1.0.0
 # CFD Initial Mesh (mesh-first, geometry-honest acquisition)
 
 ## Operating rules (cfd_worker)
-See `../README.md` for the canonical operating contract; the rules most relevant here:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs; the rules most relevant here:
 - **Issue-driven, never autonomous.** Do exactly the mesh task delegated by the cosolver. Never
   self-decide a new geometry, sweep, or downstream solve. If the task does not pin down the case,
   turbulence approach, Re, or y+ target well enough to choose a mesh, return **NEEDS_INFO** — do
@@ -32,8 +33,9 @@ See `../README.md` for the canonical operating contract; the rules most relevant
   (`module load ... 2>/dev/null`) so a harmless stderr line is not misread as a failure.
 - **Tools = NERSC MCP + FoamAgent MCP only.** Download/convert/verify happen ON Perlmutter via
   `hpc_slurm_command` and staged scripts written with `hpc_hpc_write_file`; a refinement family
-  that needs compute is submitted with `hpc_slurm_submit` (ONE Slurm array) and polled with
-  `hpc_slurm_status`; case dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
+  that needs compute is submitted with `hpc_slurm_submit` (ONE Slurm array), checked once with
+  `hpc_slurm_status` and handed off unless it ends inside the task's time box (worker prompt, hard rule 2); case
+  dictionaries come from `foam_agent_plan` + `foam_agent_input_writer`.
   Do NOT use local Read/Write/Bash, `./Allrun`, `subprocess.run`, or `file_editor`/`terminal` on
   NERSC paths (those hit the local machine).
 - **Parallel-on-Perlmutter is the default** for anything that submits compute; but mesh acquisition
@@ -517,10 +519,11 @@ Return a concise report containing:
 If the mesh acquisition/convert/build involved a Slurm job, always return its **job_id** and support
 the "collect results for job `<id>`" re-entry: re-attach with `hpc_slurm_status` /
 `hpc_slurm_command` (log tails, `checkMesh`, the geometry-gate probes), then produce the step-8
-report. Continuity is the job_id + the GitHub issue — never an on-disk `state.json`/checkpoint.
+report. Continuity is the job_id + the study record (`progress.log`, the files under STUDY_ROOT) — never a
+private `state.json`/checkpoint.
 
 ## Cross-links
-- Canonical operating contract: `../README.md`.
+- Operating contract: your system prompt and `../cfd-worker-workflow/SKILL.md`.
 - Physical case completeness after the mesh (solver/fields/BC-per-patch/sources/**pRef**/**meanVelocityForce**/QoI FOs + the FoamAgent `review`→`apply_fixes` repair loop): `../cfd-case-setup/SKILL.md`.
 - Case generation (mesh routing `custom_mesh`/`copied_case`): `../cfd-foamagent/SKILL.md`.
 - RANS near-wall + quality targets for a BUILT mesh (y+ regime, first-cell height, growth ratio, BL cells, checkMesh bars): `../cfd-mesh-quality/SKILL.md` — applies to meshes built from scratch; a downloaded validated mesh is exempt.

@@ -30,7 +30,9 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
      venv/conda, threads = cores, no MPI launcher; cpu-parallel: the OF-10 source +
      `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
    - the launcher from the profile (e.g. `srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
-3. **Stage inputs** — upload the script + any data to `$SCRATCH` (`hpc_write_file` / `hpc_upload_file`).
+3. **Stage inputs** — upload the script + any data to scratch (`hpc_write_file` / `hpc_upload_file`) at the absolute
+   path from step 1, never a literal `$SCRATCH` or `~`: the file tools and `slurm_submit` take a path as written; only
+   `slurm_command` runs through a shell that expands it.
 4. **Submit** — `slurm_submit` (sbatch). Capture the job id. **NEVER hold the turn on a synchronous run.**
 5. **Poll** — `slurm_status`, falling back to `scontrol show job <id>` when `sacct` lags. For long jobs **decouple
    submit-from-poll**: submit → report the job id → end the turn; a later trigger checks it, so you stay free to

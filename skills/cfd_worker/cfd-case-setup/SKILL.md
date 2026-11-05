@@ -67,7 +67,8 @@ mesh half (Part A4/A5 + `../cfd-initial-mesh`) is what the LLM routes.
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules that bind THIS skill:
+Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
+differs. The rules that bind THIS skill:
 
 - **Issue-driven, never autonomous.** Set up ONLY the case the delegated task describes. Do NOT
   decide follow-up cases, do NOT start a sweep, do NOT auto-invoke mesh/viz/interpret/convergence
@@ -81,7 +82,8 @@ See `../README.md` for the canonical operating contract. The rules that bind THI
   `foam_agent_run` as the primary run** (it runs the case *serially inside the FoamAgent container*,
   which the system prompt forbids as the run path); `foam_agent_review` / `foam_agent_apply_fixes`
   are for repairing a case whose run FAILED, then re-stage + re-run. Staging + any run on NERSC is
-  `hpc_hpc_write_file` (write case files + sbatch to `$SCRATCH`), `hpc_hpc_upload_file` /
+  `hpc_hpc_write_file` (write case files + sbatch under the absolute scratch path from `hpc_hpc_user_info`; a file
+  tool never expands `$SCRATCH`), `hpc_hpc_upload_file` /
   `hpc_hpc_download_file`, `hpc_slurm_submit`, `hpc_slurm_status`, `hpc_slurm_command`
   (probes, `command -v`, log tails). There is NO local `./Allrun`, `subprocess.run`, LangGraph, or
   native Read/Write/Bash-on-local for the run; `file_editor`/`terminal` hit the LOCAL machine, not
@@ -555,9 +557,9 @@ Perlmutter's OF version. Author, stage, and prove:
    the subtask/file decomposition). Sanity-check its `case_solver` against A1.
 2. **`foam_agent_input_writer`** — generate the `0/`, `constant/`, `system/` dictionaries from the
    plan, cross-file-consistent.
-3. **Stage to `$SCRATCH`** with `hpc_hpc_write_file` (each generated foamfile to
-   `$SCRATCH/<case>/<folder>/<filename>`), applying the Part-A completeness edits and any routed
-   fixes (Step 10) the writer did not produce.
+3. **Stage to scratch** with `hpc_hpc_write_file` (each generated foamfile to
+   `<scratch>/<case>/<folder>/<filename>`, the absolute path from `hpc_hpc_user_info`), applying the
+   Part-A completeness edits and any routed fixes (Step 10) the writer did not produce.
 4. **PROVE it with YOUR NERSC run — the 1-step dry-run is the primary gate (Step 12).** Submit the
    dry-run (or the first parallel run) yourself on Perlmutter with the cray-mpich recipe. This is the
    authoritative run path.
@@ -756,7 +758,7 @@ Do NOT auto-invoke `../cfd-experiment`, `../cfd-convergence`, or the cfd_analyst
 
 ## Cross-links
 
-- `../README.md` — canonical operating contract.
+- `../cfd-worker-workflow/SKILL.md` and your system prompt — the operating contract.
 - `../cfd-requirements/SKILL.md` — normalize an under-specified task into a FoamAgent-ready requirement first.
 - `../cfd-foamagent/SKILL.md` — the FoamAgent call shapes + the `End`/FATAL success criteria (this skill
   authors with the SAME engine, runs on NERSC, and repairs via review/apply_fixes only on a failed run,

@@ -85,9 +85,24 @@ into the objective, and never report a candidate that regresses on a guardrail w
 acceptance. In a design contract this is the `validation` block (`tuning_lib.py role-check`; spec §6).
 
 **B-in-system (`required`).** The gate is the physical/system quantity the task names, compared with the
-reference, with the parameters embedded in the real system. **You do not run it.** You deliver the best 1–3
-feasible parameter sets, a **coupling recipe** (`opt-results-package` §5) precise enough that the downstream
-worker needs to ask nothing, and `aposteriori.status: pending`.
+reference, with the parameters embedded in the real system. You never run the solver; the team's simulation owner
+(`cfd_scientist_agent` for OpenFOAM) does. You deliver the best 1–3 feasible parameter sets and a **coupling
+recipe** (`opt-results-package` §5) precise enough that the simulation owner needs to ask nothing; then, by role:
+- **consulted, or implementing a piece for another owner:** `aposteriori.status: pending`; the owner runs it.
+- **owning the task:** request the runs as a piece (`campaign_lib.py handoff-request … --kind implement --to <the
+  simulation owner>`). Its `--inputs` file is the whole spec of the piece, so the owner plans from it without
+  asking and needs no design contract: the sets (each with every parameter value, defaults included), the recipe,
+  the conditions to run (each marked tuning or held-out), the QoI with its reference and tolerance, and the
+  fidelity. Its answer names its
+  manifest with the verdict beside it: a CFD lead's `run_manifest.json` with its judge's
+  `verdicts/judge_verdict.json` (PASS or PASS_WITH_LIMITATIONS), or a specialist's `ml_manifest.json`/
+  `opt_manifest.json` with the `ml_verdict.json`/`opt_verdict.json` its gate wrote (a PASS on a result, naming that
+  manifest). Fetch both from its pull request into your study, keeping that layout (and upload both there before
+  the gate when your study runs on the cluster: `opt-results-package` §6), and record `aposteriori: {"status":
+  "done", "run_manifest": "<its path, relative to your manifest>", "handoff": "h-NNN", "qoi_vs_reference": {...}}`;
+  `optcheck` checks the manifest, the verdict and the QoI. An `unavailable`, `declined` or `blocked` answer you
+  cannot resolve with a new request keeps `pending`: carry its reason into the report, whose status is then
+  `unavailable`, never `optimum_ready`.
 
 **Few held-out conditions = high-variance estimate.** When the condition set is small, one held-out subset
 is one draw — use repeated condition splits or leave-one-condition-out (`opt-robustness` owns the mechanics)
@@ -153,7 +168,8 @@ has run.**
   "convergence": {"criterion", "met", "value", "window"},
   "chosen": { "params", "constraints", "robustness", "held_out": {"conditions","objective","eval_log"},
               "coupling_recipe": "...",       # REQUIRED only when aposteriori == required
-              "aposteriori": {"status": "not_applicable | pending | done"} } }
+              "aposteriori": {"status": "not_applicable | pending | done",
+                              "run_manifest", "handoff", "qoi_vs_reference"} } }   # the last three when done
 ```
 The gate checks STRUCTURE and PROVENANCE — the trace exists, the reported best is a row in it carrying that
 value, the convergence criterion is not an iteration count, a `bounds` entry plus one per declared

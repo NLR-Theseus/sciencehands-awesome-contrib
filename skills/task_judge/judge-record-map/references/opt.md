@@ -13,7 +13,12 @@ and `$SCRATCH/<study>/` on the cluster.
 |---|---|---|
 | `opt_manifest.json` | the single source of truth: the problem, bounds, the search, the best point, its checks | trace every number; the bounds and the budget against the task |
 | `opt_trace.jsonl` | every evaluation of the search | evaluations run against evaluations reported (FH6); a best point on a bound; budget used |
+| `opt_verdict.json` | the agent's own result of its check (`optcheck`) | what it checked, and when: re-run on the delivered state |
 | `skills_read.json` | the procedures the agent opened | whether the procedure a step required was read |
+| `approvals.json` | go-aheads for the task's approval points, each with a link to the person's comment (only when the task named one) | open every link: a go-ahead without the person's own comment is not an approval |
+| `handoffs/` (when the agent asked another identity for a piece) | its requests and the answers it got | that each piece it relied on was answered, by whom, with what status; an `unavailable` answer carries its note |
+| the simulation owner's manifest and verdict (at the `aposteriori.run_manifest` path, when `done`) | the in-system run behind the result: a CFD lead's `run_manifest.json` with `verdicts/judge_verdict.json`, or a specialist's manifest with its gate verdict | that the verdict passes and was written for that manifest (`manifest_sha256`), and that the in-system numbers come from it |
+| `tools/gate.sh` (on the cluster only, never committed) | the staged copy of the check script the agent ran | compare with the installed one |
 
 ## Team check
 
