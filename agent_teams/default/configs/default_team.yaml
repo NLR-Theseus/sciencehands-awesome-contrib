@@ -65,3 +65,11 @@ default_no_docker:  # coordinator profile
   <<: *shared
   mcpServers:
     cosolver: *cosolver_no_docker
+
+#### SUBAGENTS ####
+
+cosolver_subagents:
+  - name: default
+    description: General-purpose worker for independently delegated tasks.
+    system_prompt: default_worker.aa.j2
+    mcpServers: {}
