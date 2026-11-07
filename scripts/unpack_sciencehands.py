@@ -557,10 +557,6 @@ def _prepare_stage(
     # `skills/cosolver`) is NOT checked here: it's a built-in ScienceHands
     # path the team doesn't own, and ScienceHandsAgent already tolerates it
     # being absent at runtime (skipped with a warning, no skills loaded).
-    for value in _yaml_scalar_values(role_config_text, "system_prompt"):
-        prompt = _relative_path(value, "system_prompt")
-        if not (stage / prompt_target_dir / prompt).is_file():
-            raise UnpackError(f"subagent prompt does not resolve: {prompt}")
     for name in identities:
         installed_config = stage / config_target_dir / f"{name}.yaml"
         identity_text = installed_config.read_text(encoding="utf-8")
@@ -657,6 +653,19 @@ def install(team: str | None, variation: str | None, root: Path, mode: str) -> N
     with tempfile.TemporaryDirectory(prefix="sciencehands-team-") as tmp_dir:
         stage = Path(tmp_dir)
         installed = _prepare_stage(team_root, manifest, resolved_variation_id, variation_dict, stage)
+
+        role_config = stage / "agents/config" / role / Path(manifest["role_config"]).name
+        for value in _yaml_scalar_values(role_config.read_text(encoding="utf-8"), "system_prompt"):
+            prompt = _relative_path(value, "system_prompt")
+            relative = Path("agents/prompts") / role / prompt
+            if (stage / relative).is_file():
+                continue
+            # A prior overlay's files will be removed; only unmanaged target
+            # prompts can satisfy references not supplied by the new team.
+            if any(relative.is_relative_to(path) for path in prior_paths):
+                raise UnpackError(f"subagent prompt does not resolve: {prompt}")
+            if not _safe_target(root, relative).is_file():
+                raise UnpackError(f"subagent prompt does not resolve: {prompt}")
 
         rollback_root = stage / "rollback"
         rollback_root.mkdir()

@@ -92,6 +92,12 @@ variation can be supplied without `--team`; the installer searches all teams.
 The default team variation is `SH_DEFAULT_TEAM_0`. The installer uses the first
 declared variation when `--team` is supplied without `--variation`.
 
+Subagent system prompts may reference templates supplied by the overlay or
+existing built-in templates in the target ScienceHands checkout. Built-in
+prompts remain unmanaged and untouched during install and restore. Prompts
+owned by a previous overlay cannot satisfy references unless the new overlay
+also supplies them, since the previous overlay's files are removed.
+
 Identity configs accept `skills_dir` as a single relative path or a YAML list
 (inline or block style). Every listed path must be installed by the team.
 Use `skills_dir: []` for no skills, or omit the field to inherit the base config.
