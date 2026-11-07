@@ -6,6 +6,9 @@ team: default
 role: cosolver
 role_config: configs/default_team.yaml
 
+prompts:
+  - prompts/default_worker_system_prompt.aa.j2
+
 # One entry per identity class this team can install. `config`/`prompt` are
 # paths relative to this team directory.
 identity_classes:

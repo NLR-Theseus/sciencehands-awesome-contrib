@@ -279,6 +279,49 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertIn("`launch-hpc-job`", prompt.read_text())
                 self.assertFalse((target / "skills" / "hpc-run").exists())
 
+    def test_default_variations_bundle_worker_prompt_without_owning_builtin(self) -> None:
+        import yaml
+
+        for variation in ("SH_DEFAULT_TEAM_0", "SH_DEFAULT_TEAM_1"):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                prompt_root = target / "agents/prompts/cosolver"
+                builtin = prompt_root / "default_worker.aa.j2"
+                builtin.write_text("Built-in worker prompt\n", encoding="utf-8")
+                for _ in range(2):
+                    completed = self._run(
+                        "--variation", variation, "--sciencehands-root", str(target),
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    role = yaml.safe_load(
+                        (target / "agents/config/cosolver/default_team.yaml").read_text()
+                    )
+                    worker = next(
+                        agent for agent in role["cosolver_subagents"]
+                        if agent["name"] == "default"
+                    )
+                    self.assertEqual(
+                        worker["system_prompt"], "default_worker_system_prompt.aa.j2",
+                    )
+                    installed = prompt_root / worker["system_prompt"]
+                    source = REPO_ROOT / "agent_teams/default/prompts" / installed.name
+                    self.assertEqual(installed.read_bytes(), source.read_bytes())
+                    ownership = json.loads((target / OWNERSHIP_FILE).read_text())
+                    self.assertIn(
+                        str(installed.relative_to(target)), ownership["installed_paths"],
+                    )
+                    self.assertNotIn(
+                        str(builtin.relative_to(target)), ownership["installed_paths"],
+                    )
+                    active = json.loads((target / ACTIVE_TEAM_FILE).read_text())
+                    self.assertEqual(active["variation_id"], variation)
+                    self.assertEqual(builtin.read_text(), "Built-in worker prompt\n")
+
+                restored = self._run("--restore", "--sciencehands-root", str(target))
+                self.assertEqual(restored.returncode, 0, restored.stderr)
+                self.assertFalse(installed.exists())
+                self.assertEqual(builtin.read_text(), "Built-in worker prompt\n")
+
     def test_identity_skills_dir_yaml_forms_are_validated(self) -> None:
         module = _load_unpack_module()
         cases = [

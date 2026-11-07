@@ -92,6 +92,10 @@ variation can be supplied without `--team`; the installer searches all teams.
 The default team variation is `SH_DEFAULT_TEAM_0`. The installer uses the first
 declared variation when `--team` is supplied without `--variation`.
 
+Both default team variations bundle the general-purpose delegation worker's
+`default_worker_system_prompt.aa.j2` template. This team-owned filename leaves
+ScienceHands' built-in `default_worker.aa.j2` untouched during install and restore.
+
 Identity configs accept `skills_dir` as a single relative path or a YAML list
 (inline or block style). Every listed path must be installed by the team.
 Use `skills_dir: []` for no skills, or omit the field to inherit the base config.
@@ -133,6 +137,7 @@ sciencehands-awesome-contrib/
 │   ├── default/
 │   │   ├── team_config.yaml
 │   │   ├── configs/
+│   │   ├── prompts/
 │   │   └── identity_classes/
 │   └── cfd/
 │       ├── team_config.yaml
