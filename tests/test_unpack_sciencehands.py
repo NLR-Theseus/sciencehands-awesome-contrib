@@ -218,6 +218,9 @@ class ScienceHandsUnpackTests(unittest.TestCase):
         (prompt_dir / "system_prompt.aa.j2").write_text(
             "Built-in prompt\n", encoding="utf-8"
         )
+        (prompt_dir / "default_worker.aa.j2").write_text(
+            "Built-in worker prompt\n", encoding="utf-8"
+        )
         return target
 
     def _run(self, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -278,6 +281,51 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 prompt = target / "agents/prompts/cosolver" / computational["prompt"]
                 self.assertIn("`launch-hpc-job`", prompt.read_text())
                 self.assertFalse((target / "skills" / "hpc-run").exists())
+
+    def test_default_variations_reuse_builtin_worker_prompt(self) -> None:
+        for variation in ("SH_DEFAULT_TEAM_0", "SH_DEFAULT_TEAM_1"):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                relative = Path("agents/prompts/cosolver/default_worker.aa.j2")
+                for _ in range(2):
+                    completed = self._run(
+                        "--variation", variation, "--sciencehands-root", str(target),
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    ownership = json.loads((target / OWNERSHIP_FILE).read_text())
+                    self.assertNotIn(str(relative), ownership["installed_paths"])
+                    self.assertEqual(
+                        (target / relative).read_text(), "Built-in worker prompt\n",
+                    )
+                restored = self._run("--restore", "--sciencehands-root", str(target))
+                self.assertEqual(restored.returncode, 0, restored.stderr)
+                self.assertEqual((target / relative).read_text(), "Built-in worker prompt\n")
+
+    def test_subagent_prompt_must_survive_overlay_replacement(self) -> None:
+        for state in ("missing", "owned-file", "owned-directory", "symlink"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                relative = Path("agents/prompts/cosolver/default_worker.aa.j2")
+                prompt = target / relative
+                if state == "missing":
+                    prompt.unlink()
+                elif state == "symlink":
+                    prompt.unlink()
+                    prompt.symlink_to(target / "agents/prompts/cosolver/system_prompt.aa.j2")
+                else:
+                    owned = relative if state == "owned-file" else relative.parent
+                    (target / OWNERSHIP_FILE).write_text(json.dumps({
+                        "installed_paths": [str(owned)], "mcp_root": "sibling",
+                    }))
+                completed = self._run(
+                    "--variation", "SH_DEFAULT_TEAM_0", "--sciencehands-root", str(target),
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                expected = "symlink" if state == "symlink" else "subagent prompt does not resolve"
+                self.assertIn(expected, completed.stderr)
+                self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+                if state != "missing":
+                    self.assertTrue(prompt.exists())
 
     def test_identity_skills_dir_yaml_forms_are_validated(self) -> None:
         module = _load_unpack_module()
