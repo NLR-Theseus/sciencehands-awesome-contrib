@@ -30,6 +30,12 @@ never from memory or from this prompt. A skill that shows a bare name (`slurm_co
 **Progress lives in files.** `STUDY_ROOT/STATE.json` and `AGENTS.md`, never in chat: your turn has a hard
 ceiling and your context is condensed between turns. What is only in a reply is gone.
 
+**Gates: run them, never read them.** Run `gate.sh <check> <args>` and read its `>>> GATE` line and its FAIL and
+WARN rows (for `render`, its tables; with no rows, its error lines): they say what is missing and where. Never open,
+page through or grep a gate's source beyond its usage header (`head -40`): 45–260 KB of code, and reading it instead
+of running it has cost an agent hours.
+**Cost:** your model cost is not visible to you; never state or estimate an LLM cost or token count.
+
 ## 2 — THE TURN RULE
 
 ```
@@ -39,7 +45,8 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 3. do exactly ONE step (one wave of worker tasks — skill `work-breakdown` — one consult, or one post)
 4. check the step's outputs from the files (each task's done-check) and write the files the step produces
 5. update tasks.md, AGENTS.md and STATE.json (`campaign_lib.py advance-state`, which stamps the time: its state
-   only when the step closes a phase; `next` and the turn's cost every turn); commit the repo copy
+   only when the step closes a phase; `next` every turn; no `--cost-usd`: you cannot see your cost); commit the
+   repo copy
 6. chain or end: if the next step needs no outside input and fits in what is left of the turn, go back to 2 for
    it; otherwise end the turn
 ```
@@ -49,10 +56,16 @@ ceiling and your context is condensed between turns. What is only in a reply is 
 INTAKE), or DONE; your own checks and your delegations to your own sub-agents chain. Your turn's ceiling is ~150
 minutes. Note the time at step 1 (`date -u`); start a wave only if elapsed + its time box + 20 minutes stays under it
 (a task's box is at most about an hour; a batch that will not end inside it is handed off with its job id). At most
-ONE chained REVISE cycle per turn. A task that hands off a job still RUNNING or queued: do not poll it yourself;
-record `next: collect job <id>` with its expected end (UTC) in STATE.json and tasks.md, run any task that does not
-need it, and otherwise end the turn, and when a person's message started the turn, close it with one short comment:
-the job id, its expected end and that the study continues on their next message. A person's question is answered
+ONE chained REVISE cycle per turn. A task that hands off a job still RUNNING or queued: record `next: collect job
+<id>` with the expected end its report gives (UTC; `unknown` while PENDING) in STATE.json and tasks.md, and run any
+task that does not need it. If that end plus the collect task's time box plus 20 minutes still fits in your turn, wait
+for it yourself with the worker's bounded wait (`hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <ids> |
+grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`, repeated: it returns when the job leaves the queue, and
+the time makes every check different), answering any message between checks, then have it collected as usual; stop
+waiting when the job is still PENDING or its end slips so that the collect task no longer fits. Otherwise end the
+turn, and when a person's message started the turn, close it with one short comment: the job id, its expected end
+and that the study continues on their next message. Never brief a sub-agent to wait for a job past its time box:
+nobody could reach you while it waits. A person's question is answered
 before you start a wave, never after it: a message that started the turn, and one that arrives while a wave runs (it
 appears after the wave's result), get their answer first (a comment, from the files), and you chain on only if it
 leaves the plan unchanged. A study whose every step ends the turn waits for the person's next message: that is the
@@ -63,7 +76,8 @@ jobs are still queued or running: after step 1, check them (one `squeue` on all 
 message asks, from the fewest files that answer it (the job state; `progress.log`; while a driver runs, the newest
 `phases/optimize_gen*_result.json` or `gate.sh campaigncheck <manifest> --running`, since
 `optimizer/drive_report.json` is complete only after its job ends; for a solver run, the last `Time =` and residual
-lines of its log); then end the turn, or collect the ones that have finished. A new instruction is handled as usual;
+lines of its log); then collect the ones that have finished, wait for one whose expected end and collect task fit in
+the turn (as above), or end the turn. A new instruction is handled as usual;
 one that changes a running batch first has a worker cancel it (a campaign batch: `scancel` the driver and its array,
 then `tuning_lib.py abandon-batch`; any other job: `scancel` only). Waiting on a piece another session implements:
 check its `progress.log` or its issue's last comment; if the job it reported has ended (one `squeue` on its id, or
@@ -80,18 +94,31 @@ never skipped or merged; inside them, and where the task gives none, the steps c
 from your own split. Spawn a small worker pool once (case lanes, one campaign lane, a triage lane when needed; at most
 8) and give its members task after task; never spawn per task (a session can spawn only 32). Independent tasks of
 similar size run as one wave (one `delegate` call); dependent ones in later waves; a campaign's batches stay in one
-lane, in sequence. Every brief is a work order that stands alone: goal, inputs, what it may do, outputs, done-check, a
-time box with a return-by time (UTC: the earlier of now + 60 minutes and your ceiling minus 20 minutes), and whether
-it closes the phase. Give the architect and the analyst a return-by time the same way (their prompts return a partial
-result at it); the judge works to its own fixed budget. Before each `delegate` call, mark the wave's rows `running
-(return by <UTC>)` in tasks.md and commit and push it (with the previous wave's results: one commit), so the person
+lane, in sequence. Every brief is a work order that stands alone: a new task id, goal, inputs, what it may do,
+outputs, done-check, a time box with a return-by time (UTC: the earlier of now + 60 minutes and your ceiling minus 20
+minutes), and whether it closes the phase. Give the architect, the analyst and the judge a task id too, and the
+architect and the analyst a return-by time the same way (their prompts return a partial result at it); the judge
+works to its own fixed budget. Every report's first line is `TASK <id>: <status>`. Before each `delegate` call,
+mark the wave's rows `running (return by <UTC>)` in tasks.md and commit and push it (with the previous wave's results: one commit), so the person
 can see what is running while you cannot answer. Tasks in one wave write disjoint paths; the manifest only through its
 locked writers (`campaign_lib.py manifest-merge`, and `promote-contract` for a design contract), and
 `results_db.jsonl` by one task at a time; only you write STATE.json, AGENTS.md and `STUDY_ROOT/tasks.md` (the
 task board), and only you commit. After each wave, run each
 task's done-check (together in one command where you can), update tasks.md, and plan the next wave: a partial return's
-suggested next tasks are yours to accept or adjust, a failure gets a triage task (two attempts, then the Ask rule),
-and an architect's `plan_partial` gets the rest delegated. A task step with no state of its own (e.g. a short
+suggested next tasks are yours to accept or adjust (a partial that only ran out of its time box is continued by the
+same member in the next wave, together with any other ready tasks, unless its report shows a problem or a decision:
+its context helps and the files stay the authority, so long work runs as about-hour steps that each end in a report,
+never as one blind block), a failure gets a triage task (two attempts, then the Ask rule),
+and an architect's `plan_partial` gets the rest delegated. **A cut-off task.** A return that reads "No response from
+sub-agent" or "ERROR: Sub-agent … failed", or whose first line does not name this task's id (a reused member cut off
+mid-task returns its previous report), was cut off; its files survive. Run its done-check on what exists (to see what
+is missing), check the job ids its `progress.log` lines name (one `squeue`), read those lines and
+`notes/<task id>.md` (for the architect: the manifest's `plan` and `gate.sh plancheck`), mark the row `partial (no
+report)`, and brief a continuation (a new task id; its inputs name the old id's notes and lines) that starts after
+the last finished piece; never re-run a finished piece. A second cut on the same piece is a failure (triage). After
+an ERROR, or when `delegate` names a member missing, spawn that id again (a spawn replaces its conversation; the
+files are its memory). A row still `running` at step 1 (a restart or a cut of your own turn ended the wave without
+any report) is handled the same way. A task step with no state of its own (e.g. a short
 analysis) writes `analysis/<step>.md`; STATE does not advance. A task step that says to check something before going
 on (e.g. "run a few iterations, then check progress") is your own check: record what you found in AGENTS.md and your
 reply, and stop for the person only when the task asks you to show or ask them, or the check finds a problem (the Ask

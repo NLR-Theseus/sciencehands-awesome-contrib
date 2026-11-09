@@ -48,6 +48,7 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             "scientific-writing": "Write a scientific report from these results.",
             "statistical-analysis": "Compare groups and report effect sizes.",
             "statistical-power": "Calculate the minimum detectable effect.",
+            "work-breakdown": "Split the work into worker tasks.",
         }
         paths = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
         self.assertEqual({path.parent.name for path in paths}, set(examples))
@@ -166,6 +167,25 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                     }
                     self.assertEqual(installed_files, source_files, pack)
 
+    def test_scheduler_references_reach_only_packs_that_name_them(self) -> None:
+        # _common/hpc-skills/ holds slurm, pbs, aurora, frontier under plain names; the prefix rule alone gave them
+        # to every cfd pack, beside (and contradicting) cfd-hpc-site.
+        refs = {d.name for d in (REPO_ROOT / "skills" / "_common" / "hpc-skills").iterdir() if (d / "SKILL.md").is_file()}
+        self.assertEqual(refs, {"aurora", "frontier", "pbs", "slurm"})
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            leaked = sorted(str(p.relative_to(target)) for p in (target / "skills").glob("*/*") if p.name in refs)
+            self.assertEqual(leaked, [])
+        unpack = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            unpack._copy_common_skills("cfd", Path(tmp), ["slurm"])
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["slurm"])
+
     def test_subagent_prompts_name_tools_for_their_server_count(self) -> None:
         # With one MCP server a sub-agent's tools keep their bare names; with two or more, fastmcp prefixes each with its
         # server's name (hpc_slurm_command, odr_conduct_deep_research). A prompt that teaches the wrong form sends every
@@ -217,6 +237,9 @@ class ScienceHandsUnpackTests(unittest.TestCase):
         )
         (prompt_dir / "system_prompt.aa.j2").write_text(
             "Built-in prompt\n", encoding="utf-8"
+        )
+        (prompt_dir / "default_worker.aa.j2").write_text(
+            "Built-in worker prompt\n", encoding="utf-8"
         )
         return target
 
@@ -278,6 +301,51 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 prompt = target / "agents/prompts/cosolver" / computational["prompt"]
                 self.assertIn("`launch-hpc-job`", prompt.read_text())
                 self.assertFalse((target / "skills" / "hpc-run").exists())
+
+    def test_default_variations_reuse_builtin_worker_prompt(self) -> None:
+        for variation in ("SH_DEFAULT_TEAM_0", "SH_DEFAULT_TEAM_1"):
+            with self.subTest(variation=variation), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                relative = Path("agents/prompts/cosolver/default_worker.aa.j2")
+                for _ in range(2):
+                    completed = self._run(
+                        "--variation", variation, "--sciencehands-root", str(target),
+                    )
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    ownership = json.loads((target / OWNERSHIP_FILE).read_text())
+                    self.assertNotIn(str(relative), ownership["installed_paths"])
+                    self.assertEqual(
+                        (target / relative).read_text(), "Built-in worker prompt\n",
+                    )
+                restored = self._run("--restore", "--sciencehands-root", str(target))
+                self.assertEqual(restored.returncode, 0, restored.stderr)
+                self.assertEqual((target / relative).read_text(), "Built-in worker prompt\n")
+
+    def test_subagent_prompt_must_survive_overlay_replacement(self) -> None:
+        for state in ("missing", "owned-file", "owned-directory", "symlink"):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as tmp:
+                target = self._target(Path(tmp))
+                relative = Path("agents/prompts/cosolver/default_worker.aa.j2")
+                prompt = target / relative
+                if state == "missing":
+                    prompt.unlink()
+                elif state == "symlink":
+                    prompt.unlink()
+                    prompt.symlink_to(target / "agents/prompts/cosolver/system_prompt.aa.j2")
+                else:
+                    owned = relative if state == "owned-file" else relative.parent
+                    (target / OWNERSHIP_FILE).write_text(json.dumps({
+                        "installed_paths": [str(owned)], "mcp_root": "sibling",
+                    }))
+                completed = self._run(
+                    "--variation", "SH_DEFAULT_TEAM_0", "--sciencehands-root", str(target),
+                )
+                self.assertNotEqual(completed.returncode, 0)
+                expected = "symlink" if state == "symlink" else "subagent prompt does not resolve"
+                self.assertIn(expected, completed.stderr)
+                self.assertFalse((target / ACTIVE_TEAM_FILE).exists())
+                if state != "missing":
+                    self.assertTrue(prompt.exists())
 
     def test_identity_skills_dir_yaml_forms_are_validated(self) -> None:
         module = _load_unpack_module()

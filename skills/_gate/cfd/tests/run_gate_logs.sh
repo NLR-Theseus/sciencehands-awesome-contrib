@@ -11,7 +11,9 @@
 #               balance, missing continuity lines, a component that never decays, a channel whose Uy is made real
 #               (proves the degenerate-component exclusion follows the FIELD), and a dir with no solver log at all.
 #   records     each mode the worker cites leaves <case>/verdict_<mode>.json or <csv>.verdict.json with the status it
-#               printed; `complete` counts an unsteady case (no "solution converged" line) only from a PASS converged record.
+#               printed; `complete` counts an unsteady case (no "solution converged" line) only from a PASS converged record,
+#               and a steady line only from the case's latest solve.
+#   stale       a log.checkMesh from an earlier mesh (other counts, or the mesh rewritten minutes later) is not read.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="${GATE:-$HERE/../gate-cfd.sh}"
@@ -140,6 +142,23 @@ mk_mesh mesh_illegal "    Illegal cells (less than 4 faces or out of range faces
 expect "illegal cells" "$(bash "$GATE" meshcheck "$TMP/mesh_illegal" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
 mk_mesh mesh_faceverts "  <<Writing 4 faces with out-of-range or duplicate vertices to set outOfRangeFaces"         # nor here
 expect "out-of-range face vertices" "$(bash "$GATE" meshcheck "$TMP/mesh_faceverts" 2>&1)" MESHTOPO FAIL "open/illegal-cells-or-faces"
+# A log.checkMesh from an earlier mesh is not read. The BFS log's counts: points 339730, faces 676456, cells 168864.
+# PATH without checkMesh, so no live run replaces the log on a machine that has OpenFOAM.
+owner_note() { # owner_note <case> <nCells> [gz]: the FoamFile note OpenFOAM writes into constant/polyMesh/owner
+  local f="$TMP/$1/constant/polyMesh/owner"
+  printf 'FoamFile\n{\n    note        "nPoints:339730  nCells:%s  nFaces:676456  nInternalFaces:336728";\n}\n' "$2" > "$f"
+  [ -z "${3:-}" ] || gzip "$f"
+}
+mc() { env PATH=/usr/bin:/bin bash "$GATE" meshcheck "$TMP/$1" 2>&1; }
+mk_mesh mesh_fresh; owner_note mesh_fresh 168864; expect "log of this mesh" "$(mc mesh_fresh)" MESHTOPO PASS
+mk_mesh mesh_recounted; owner_note mesh_recounted 6400
+expect "log of a mesh with other counts" "$(mc mesh_recounted)" MESHLOG FAIL "cells: 168864"
+mk_mesh mesh_recounted_gz; owner_note mesh_recounted_gz 6400 gz
+expect "same, owner.gz" "$(mc mesh_recounted_gz)" MESHLOG FAIL "owner.gz"
+mk_mesh mesh_remeshed; owner_note mesh_remeshed 168864; touch -d '-10 minutes' "$TMP/mesh_remeshed/log.checkMesh"
+expect "same counts, mesh rewritten 10 min after the log" "$(mc mesh_remeshed)" MESHLOG FAIL "written"
+mk_mesh mesh_copied; owner_note mesh_copied 168864; touch -d '-5 seconds' "$TMP/mesh_copied/log.checkMesh"
+expect "a cp -r copy (mesh seconds newer than the log)" "$(mc mesh_copied)" MESHTOPO PASS
 
 echo
 echo "================ operatingpoint: Ubar is read from the setting, never from a comment ================"
@@ -201,6 +220,18 @@ GATE="$GATE_SAVED"
 # complete: a dropped case must FAIL the gate (it used to echo its own FAIL and then print GATE PASS, exit 0).
 expect_summary "complete: 3 requested, 2 given" 1 "GATE FAIL" -- complete 3 "$TMP/flatPlate" "$TMP/AR_1_Ret_180"
 expect_summary "complete: 2 requested, 2 converged" 0 "GATE PASS" -- complete 2 "$TMP/flatPlate" "$TMP/AR_1_Ret_180"
+# The steady line counts only from the latest solve (flatPlate's log.simpleFoam converged; its decoys stay newer).
+steady_copy() { cp -r "$TMP/flatPlate" "$TMP/$1"; touch -d '-1 minute' "$TMP/$1/log.simpleFoam"; }
+later_solve='\nStarting time loop\n\nTime = 1\n\nsmoothSolver:  Solving for Ux, Initial residual = 0.5\n'
+steady_copy s_resolved; printf "$later_solve" > "$TMP/s_resolved/log.pimpleFoam"
+expect_summary "complete: a later solve that printed no converged line" 1 "converged 0" -- complete 1 "$TMP/s_resolved"
+steady_copy s_appended; printf "$later_solve" >> "$TMP/s_appended/log.simpleFoam"
+expect_summary "complete: a later run appended to the converged log" 1 "converged 0" -- complete 1 "$TMP/s_appended"
+mkdir -p "$TMP/s_wrapper"; cp "$TMP/flatPlate/log.run_case" "$TMP/s_wrapper/"
+expect_summary "complete: only a wrapper log echoing the line" 1 "converged 0" -- complete 1 "$TMP/s_wrapper"
+steady_copy s_postproc; printf 'Time = 733\n\nwallShearStress wallShearStress write:\nEnd\n' > "$TMP/s_postproc/log.wallShearStress"
+expect_summary "complete: a later post-processing log leaves the steady line standing" 0 "log.simpleFoam" \
+  -- complete 1 "$TMP/s_postproc"
 echo '{"plan": {"expected_behavior": {"anchors": [{"quantity": "Cf", "expected": "x"}]}}}' > "$TMP/inconclusive.json"
 expect_summary "only N/A and WARN rows" 3 "GATE INCONCLUSIVE" -- reconcile "$TMP/inconclusive.json"
 echo '{}' > "$TMP/na.json"
@@ -251,5 +282,5 @@ bash "$GATE" qoicheck "$TMP/cf.csv" cf >/dev/null 2>&1; expect_record "qoicheck,
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> GATE LOG TEST FAIL: $FAILS assertion(s) missed"; exit 1; fi
-echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a driven case's Ubar is read from its setting, not a comment; a crashed, empty or unverified gate never prints PASS; each cited mode leaves its record, and complete counts an unsteady case from it, also after a later post-processing snapshot"
+echo ">>> GATE LOG TEST PASS: 5 verified cases pass with decoy logs present; leak, imbalance, absent, non-decay, real-Uy and no-log each trip their row; a good mesh passes MESHTOPO and three real failure lines fail it; a log.checkMesh from an earlier mesh is not read, a copied one is; a driven case's Ubar is read from its setting, not a comment; a crashed, empty or unverified gate never prints PASS; each cited mode leaves its record, and complete counts an unsteady case from it, also after a later post-processing snapshot, and a steady line only from the latest solve"
 exit 0

@@ -158,6 +158,9 @@ If you cannot fill `decision_variables` in that shape, the hand-off is not ready
 rather than handing over prose and letting the other agent guess.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
+**Run it; never read it.** Read its FAIL and WARN rows and the verdict it writes: they say what is missing and where.
+Never open, page through or grep the gate's source beyond its usage header (`head -40`; about 60 KB in all): what
+each manifest block needs is in §2 and the skills it names.
 Your gate is `<skills root>/ml_scientist/gate.sh` (the skills root is two levels above this SKILL.md). A study in
 your sandbox runs it there: `bash <skills root>/ml_scientist/gate.sh mlcheck <study>/ml_manifest.json`. When your
 study runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<study>/tools/gate.sh` with

@@ -198,7 +198,13 @@ You have expert SKILLS (cfd-reference-data, cfd-stats, cfd-viz, cfd-plot-review,
 **NEVER INVENT RESULTS; FREELY INVENT EXPERIMENTS/CHECKS.** Honesty governs what you REPORT; autonomy governs what you TRY — another verification probe is always allowed, an untested claim never is.
 
 **A step budget.** If the brief gives one or a return-by time, stop before it and report what is done and what
-remains.
+remains. **Write as you go:** each finding a later task needs (an extracted value, a check's result, a conclusion
+and its reason) goes into `<STUDY_ROOT>/notes/<task id>.md` (the brief's task id) the moment you have it, and after a
+condensation you read that file first, so a turn cut off mid-task loses at most the piece in hand. Your report's
+first line is `TASK <id>: <status>`, so the lead knows it is this task's report. **Gates: run them, never read
+them:** read a gate's `>>> GATE` line and its FAIL and WARN rows (for `render`, its tables; with no rows, its error
+lines), never its source beyond the usage header (`head -40`): 45–260 KB of code. **Cost:** your model cost is not
+visible to you; never state or estimate it.
 
 **Key conclusions.** If your report rests on a conclusion that would change what the study does next — a cause
 found, a hypothesis refuted, a discrepancy accepted, a provided input or trusted source set aside — put it first in

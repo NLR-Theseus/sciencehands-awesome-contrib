@@ -34,8 +34,10 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
 ├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
-├── progress.log                   one line per finished piece of a long step (UTC time, who, piece, result,
-│                                  file or job id); append-only: the live trace of a sub-agent nobody can watch
+├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
+│                                  result, file or job id); append-only: the live trace of a sub-agent nobody can watch
+├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
+│                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
@@ -89,7 +91,7 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
 5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
-   history with this turn's cost every turn); commit the repo copy (only the lead commits)
+   history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
 6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
    of the turn, go back to 2 for it; otherwise end the turn
 ```

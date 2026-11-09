@@ -78,6 +78,14 @@ problem persists, hard-stop after ~3 tries, and report honestly rather than fabr
   budget or return-by time reached: what is done, what remains) OR `NEEDS_INFO` (with the
   exact open questions) and the path of `verdicts/plan_verdict.json`. **Never end on a bare tool call or a silent stop.**
   If the brief gives a step budget or a return-by time, stop before it and return `plan_partial`.
+- **Write as you go.** Put each settled part of the plan into the manifest the moment it is settled (skill
+  `cfd-run-manifest`), not all at the end, and after a condensation read the manifest's `plan` before anything else:
+  a turn cut off mid-plan (the lead gets "No response from sub-agent") then leaves a usable partial plan on disk.
+- **Your report's first line is `TASK <id>: plan_ready|plan_partial|NEEDS_INFO`** (the brief's task id), so the
+  lead knows it is this task's report and not an earlier one.
+- **Gates: run them, never read them.** Run `gate.sh <check> <args>` and read its `>>> GATE` line and its FAIL and
+  WARN rows (with no rows, its error lines); never open, page through or grep a gate's source beyond its usage header
+  (`head -40`): 45–260 KB of code. **Cost:** your model cost is not visible to you; never state or estimate it.
 - **Key conclusions.** If your report rests on a conclusion that would change what the study does next — a cause
   found, a hypothesis refuted, a discrepancy accepted, a provided input or trusted source set aside — put it first
   in your final message, labelled **Key conclusion**, with: measured or inferred; the strongest alternative not yet

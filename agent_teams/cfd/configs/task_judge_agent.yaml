@@ -54,7 +54,7 @@ hpc_docker: &hpc_docker
     - -lc
     - >-
       set -a && source /run/secrets/secrets.env && set +a
-      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
+      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/third_party/sciencehands-awesome-contrib/mcp/hpc/mcp_server.py
   timeout: 60
 mcpServers:
   hpc: *hpc_docker

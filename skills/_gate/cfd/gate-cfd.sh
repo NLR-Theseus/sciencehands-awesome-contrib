@@ -252,6 +252,20 @@ _qoi_history() { # the QoI history `converged` judges: the newest wallShearStres
   printf '%s' "$f"
 }
 
+_steady_converged() { # the log whose "solution converged" line `complete` may count, or nothing. Only the case's
+  # LATEST solve counts: the newest log.* that started a time loop (a -postProcess run, a utility, or a wrapper that
+  # echoes the solver's tail never prints "Starting time loop"), and its converged line must follow its own last
+  # "Starting time loop", so neither an earlier solver's log nor an earlier run appended to this one stands in for it.
+  local D="$1" f newest=""
+  for f in "$D"/log.*; do
+    [ -f "$f" ] && grep -q 'Starting time loop' "$f" 2>/dev/null || continue
+    { [ -z "$newest" ] || [ "$f" -nt "$newest" ]; } && newest="$f"
+  done
+  [ -n "$newest" ] || return 1
+  awk '/Starting time loop/ {c = 0} tolower($0) ~ /solution converged in [0-9]+/ {c = 1} END {exit !c}' "$newest" \
+    && printf '%s' "$(basename "$newest")"
+}
+
 check_complete() { # completeness / dropped-case guard
   local n="$1"; shift; local dirs=("$@")
   echo "### gate.sh complete: expected $n cases, given ${#dirs[@]}"
@@ -259,15 +273,16 @@ check_complete() { # completeness / dropped-case guard
   for D in "${dirs[@]}"; do
     # converged = EITHER the steady-solver residualControl line (simpleFoam-only) OR the record `gate.sh converged`
     # writes (verdict_converged.json, status PASS — required for unsteady/LES and quasi-steady runs, which NEVER print
-    # "solution converged"). The record is the authoritative signal; the grep is the steady fast-path. A record
-    # older than the QoI history it judged is stale: the run was extended or re-solved after the gate ran.
-    local rec="$D/verdict_converged.json" dat; dat="$(_qoi_history "$D")"
-    if grep -qiE 'solution converged in [0-9]+' "$D"/log.* 2>/dev/null; then conv=$((conv+1)); echo "  $(basename "$D"): converged (steady residualControl)"
+    # "solution converged"). The record is the authoritative signal; the line, from the latest solve only
+    # (_steady_converged), is the steady fast-path. A record older than the QoI history it judged is stale: the run
+    # was extended or re-solved after the gate ran.
+    local rec="$D/verdict_converged.json" dat steady; dat="$(_qoi_history "$D")"; steady="$(_steady_converged "$D")"
+    if [ -n "$steady" ]; then conv=$((conv+1)); echo "  $(basename "$D"): converged (steady residualControl, $steady)"
     elif python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("status") == "PASS" else 1)' "$rec" 2>/dev/null; then
       if [ -z "$dat" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json says PASS, but the QoI history it judged is gone — re-run gate.sh converged <case>)"
       elif [ "$dat" -nt "$rec" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json is older than $(basename "$dat"): the run changed after the gate judged it — re-run gate.sh converged <case>)"
       else conv=$((conv+1)); echo "  $(basename "$D"): converged (verdict_converged.json: the QoI plateau passed)"; fi
-    else echo "  $(basename "$D"): NOT converged (no residualControl line and no PASS verdict_converged.json — run gate.sh converged <case>, which writes it)"; fi
+    else echo "  $(basename "$D"): NOT converged (no residualControl line from the latest solve and no PASS verdict_converged.json — run gate.sh converged <case>, which writes it)"; fi
   done
   if [ "${#dirs[@]}" -eq "$n" ] && [ "$conv" -eq "$n" ]; then
     row COMPLETE PASS "$n/$n cases converged"; return 0
@@ -1268,6 +1283,32 @@ PY
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
 }
 
+_checkmesh_log_stale() { # why <case>/log.checkMesh does not describe the current mesh, or nothing if it does. The
+  # mesh's own counts (the owner file's note) are the definite test. Time counts only past 2 minutes: a `cp -r` of a
+  # case (cfd-adapt-case) scrambles mtimes by seconds, a re-mesh comes later. A same-count re-mesh within 2 minutes
+  # is not caught.
+  python3 - "$1" <<'PY'
+import gzip, os, re, sys
+d = sys.argv[1]; log = os.path.join(d, "log.checkMesh"); pm = os.path.join(d, "constant", "polyMesh")
+text = open(log, errors="replace").read()
+for owner in ("owner", "owner.gz"):
+    p = os.path.join(pm, owner)
+    if os.path.isfile(p):
+        with (gzip.open(p, "rt", errors="replace") if owner.endswith(".gz") else open(p, errors="replace")) as f:
+            note = dict(re.findall(r"\bn(Points|Cells|Faces):(\d+)", f.read(4096)))
+        for key in ("Points", "Faces", "Cells"):
+            m = re.search(r"^\s*%s:\s*(\d+)" % key.lower(), text, re.M)
+            if key in note and m and m.group(1) != note[key]:
+                sys.exit(print("its %s: %s, the mesh's (constant/polyMesh/%s): %s" % (key.lower(), m.group(1), owner, note[key])))
+        break
+t = os.path.getmtime(log)
+for name in ("points", "faces", "owner", "neighbour"):
+    for p in (os.path.join(pm, name), os.path.join(pm, name + ".gz")):
+        if os.path.isfile(p) and os.path.getmtime(p) > t + 120:
+            sys.exit(print("constant/polyMesh/%s was written %d s after it" % (os.path.basename(p), os.path.getmtime(p) - t)))
+PY
+}
+
 check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is valid ONLY if cells≈expected, ZERO
   # illegal cells, and NAMED patches exist (not a lone defaultFaces). Catches the -2D-on-3D-grid break
   # (6,400 vs 79,872 cells + 126 illegal + 1 patch) BEFORE a queue round-trip. OF-free: reads the mesh's
@@ -1281,9 +1322,14 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
   local D="$1" mincells="${2:-0}" want="${3:-}" armax="${4:-100000}"
   echo "### gate.sh meshcheck: $D (min_cells=${mincells:-none}, expect_patches=${want:-any-named})"
   [ -d "$D/constant/polyMesh" ] || { row MESH FAIL "no constant/polyMesh in $D — mesh not converted/staged"; return 9; }
-  local cmlog="" ncells="" illegal=""
-  if [ -f "$D/log.checkMesh" ]; then cmlog=$(cat "$D/log.checkMesh")
-  elif command -v checkMesh >/dev/null 2>&1; then cmlog=$(cd "$D" && checkMesh -allGeometry -allTopology -constant 2>/dev/null); fi
+  local cmlog="" ncells="" illegal="" stale=""
+  # A log.checkMesh from an earlier mesh is never read: its numbers would pass or fail the wrong mesh.
+  if [ -f "$D/log.checkMesh" ]; then stale="$(_checkmesh_log_stale "$D")"; [ -n "$stale" ] || cmlog=$(cat "$D/log.checkMesh"); fi
+  if [ -z "$cmlog" ] && command -v checkMesh >/dev/null 2>&1; then cmlog=$(cd "$D" && checkMesh -allGeometry -allTopology -constant 2>/dev/null)
+    [ -z "$stale" ] || echo "  (log.checkMesh is from an earlier mesh: $stale — checkMesh was run live instead)"
+  elif [ -n "$stale" ]; then
+    row MESHLOG FAIL "log.checkMesh is from an earlier mesh ($stale), so it is not read. Re-run checkMesh -allGeometry -allTopology > log.checkMesh in the case, then meshcheck again"
+  fi
   if [ -n "$cmlog" ]; then
     ncells=$(printf '%s\n' "$cmlog" | grep -oE 'cells:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | head -1)
     illegal=$(printf '%s\n' "$cmlog" | grep -iE 'illegal cells.*number of cells:[[:space:]]*[0-9]+' | grep -oE '[0-9]+' | tail -1)

@@ -14,7 +14,7 @@ pull request or `AGENTS.md`.
 | file | what it holds | what you use it for |
 |---|---|---|
 | `issue.md` | the task text the lead saved at intake | compare with the live issue: a difference means the lead worked from a stale or edited task |
-| `STATE.json` | where the study is; `history` with each state's time, author and `cost_usd` | progress; LLM cost per state against the budget |
+| `STATE.json` | where the study is; `history` with each state's time, author and `cost_usd` when a person gave one | progress; time per state (cost only from a person's figure: agents cannot see it) |
 | `approvals.json` | go-aheads for the task's approval points, each with a link to the person's comment | open every link: a go-ahead without the person's own comment is not an approval |
 | `run_manifest.json` | the single source of truth for results, and the claims (task verbatim, objective, acceptance, deliverable, mesh, …) | trace each reported number here, then to its output |
 | `results_db.jsonl` | every evaluation of every phase, append-only | runs started against runs reported (FH6) |

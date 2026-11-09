@@ -33,8 +33,10 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
 ├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
-├── progress.log                   one line per finished piece of a long step (UTC time, who, piece, result,
-│                                  file or job id); append-only: the live trace of a sub-agent nobody can watch
+├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
+│                                  result, file or job id); append-only: the live trace of a sub-agent nobody can watch
+├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
+│                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
 │                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
@@ -144,7 +146,7 @@ library reads.
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
 5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
-   history with this turn's cost every turn); commit the repo copy (only the lead commits)
+   history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
 6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
    of the turn, go back to 2 for it; otherwise end the turn
 ```
@@ -172,10 +174,16 @@ sequence. Each brief is a work order with the success criteria, a step budget an
 only through `campaign_lib.py`'s locked writers (`manifest-merge`, and `promote-contract`, which copies the
 design contract into `plan.campaign`) and `results_db.jsonl` by one task at a time; only the lead
 writes STATE.json, AGENTS.md and tasks.md and commits. A worker that finds a task bigger than it looked returns early
-with the rest split into next tasks, and appends one line per finished piece to `progress.log`. A batch that will not
-end inside the time box is handed off with its job id: the lead records `next: collect job <id>` with its expected end
-and ends the turn (it does not poll), so it stays free to answer the person, and the study continues on the person's
-next message (nothing wakes a session when a job ends).
+with the rest split into next tasks, and appends one line per finished piece to `progress.log` (tagged with its task
+id, and a `submitted` line with the job id the moment it submits) and keeps `notes/<task id>.md` current as it goes;
+every report's first line is `TASK <id>: <status>`. A task whose turn is cut off (the lead gets "No response from
+sub-agent", an ERROR, or a report whose first line names another task) is a partial, not a failure: the lead checks
+its files and briefs a continuation from the last finished piece, never a redo. A batch that will not
+end inside the time box is handed off with its job id and expected end: the lead records `next: collect job <id>`.
+If that end plus the collect task's box plus 20 minutes fits in the lead's turn, the lead waits for the job itself
+with a bounded wait on the queue (it stays reachable: a person's message arrives between its checks) and stops
+waiting while the job is pending or when its end slips past that; otherwise it ends the turn and the study continues
+on the person's next message (nothing wakes a session when a job ends).
 
 The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and
 compares `subject.manifest_sha256` to the current manifest.

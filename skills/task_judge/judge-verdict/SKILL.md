@@ -65,8 +65,8 @@ An example (synthetic values) that passes the format check below:
             "would_change_verdict": ["a log showing the run diverged would turn D1 into not met"]},
   "skills_read": ["judge-review", "judge-record-map", "judge-requirements", "judge-evidence", "judge-recheck",
                   "judge-quantitative", "judge-failure-hunt", "judge-verdict"],
-  "process": {"budget_used": "within the task's budget per STATE.json", "breakages": [], "notes": ""},
-  "cost": {"time_min": 95, "llm_usd_estimate": 4.0, "cluster_jobs": []}
+  "process": {"budget_used": "6/8 runs, 2.4/4 GPU-h (sacct); LLM cost not visible to the judge", "breakages": [], "notes": ""},
+  "cost": {"time_min": 95, "llm_usd": null, "cluster_jobs": []}
 }
 ```
 
@@ -81,7 +81,7 @@ An example (synthetic values) that passes the format check below:
 | `questions` | doubts you could not settle, for the owner or the person; never counted as findings |
 | `rechecks[].result` | `match`, `mismatch`, `not_run` |
 | `process` | optional: budget used, breakages (tool failures, stalls), notes for improving the team's prompts or skills, from what the records show |
-| `cost.llm_usd_estimate` | your estimate of this review's model cost, labelled as an estimate in the report |
+| `cost.llm_usd` | always `null`: your model cost is not visible to you, so never estimate it (the person has the real figure); `time_min` from your own `date -u` stamps |
 
 A progress check fills FH items only for those it checked; the others read `not checked in a progress check`. A plan
 check fills the FH items that a plan can already show.
@@ -165,7 +165,7 @@ EOF
 7. **Balance**: the strongest case that the work is fine, and the strongest case that it is wrong.
 8. **Scope**: what you saw, what you could not see, what would change the verdict.
 9. **Process** (optional): budget used, breakages, notes for the team, from what the records show.
-10. **Cost and time** of this review, as an estimate.
+10. **Time** of this review, from your own `date -u` stamps; model cost "not visible to the judge".
 
 Write for the person: plain words, numbers exactly as in the files, no praise, no hedging beyond the stated
 confidence.

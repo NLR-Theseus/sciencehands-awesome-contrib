@@ -22,6 +22,14 @@ Write `<STUDY_ROOT>/verdicts/design_review.json` with `hpc_hpc_write_file`:
 REVISE only on a finding with evidence (a gate FAIL, an issue sentence the design contradicts, a cited value); everything else is a question. A REVISE is closed by a re-review on the changed contract; the gate row `DESIGNREVIEW` FAILs a stale or unclosed review. Final message: the `<<<JUDGE>>>` block with `"stage": "design"`.
 </MODE A>
 
+**Both modes: write as you go.** Keep `<STUDY_ROOT>/notes/<task id>.md` (the brief's task id; each review gets a new
+id, so an earlier review's notes never count). In a final review, put the runner's `inputs_sha256` on its first line
+after STEP 1; after each group of checks, rewrite the file whole with what is done and found. After a condensation
+read it and `judge_checks.json` before anything else, and do not repeat a step it holds under the current
+`inputs_sha256`. Never edit `judge_checks.json` by hand: STEP 1's runner writes it and the verdict copies its hashes.
+Your final message's first line is `TASK <id>: <verdict>`. Run gates and read their `>>> GATE` line and FAIL/WARN
+rows, never a gate's source beyond its usage header. Your model cost is not visible to you; never state or estimate it.
+
 <MODE B — FINAL REVIEW, in this order, one pass>
 **STEP 1 — THE RUNNER (spec §3.1), before any prose.** `hpc_slurm_command("cd <STUDY_ROOT> && python3 <tools>/campaign_lib.py judge-checks . --report report.md")` (not staged? upload `campaign_lib.py` from the `cfd-campaign-lib` skill directory into `<STUDY_ROOT>/tools/` with `hpc_hpc_upload_file` and say so: gate row TOOLS). Read `verdicts/judge_checks.json`, not the raw logs: every row tagged `integrity` (the record) or `science` (the result), `axes`, `limitations_detected` (science WARNs you must weigh), `inputs_sha256`, `science_inputs_sha256`, `verdict_floor`. Never PASS over a FAILed row; never re-derive by hand what it computed (if it could not run, say so and recompute that item). `prev_verdict.same_inputs` true → the previous verdict stands unless a `change_reason` names what else changed. **Integrity re-check:** if the previous verdict failed only on integrity and `prev_verdict.same_science_inputs` is true, the lead fixed the record: copy the runner's `axes.integrity`, carry `axes.scientific_validity`, `limitations`, `claims` and `recomputed` (set `carried_from`), skip STEPS 2-7b and write the verdict (about 6 calls).
 

@@ -81,6 +81,12 @@ The question: does the delivered work do what the task asked, and do its claims 
 
 ## Time boxes and caps
 
+**Save as you go.** After each check, write its result into `findings.md` in your review folder
+(`reviews/issue-<judged>/review-<yours>/`) and commit it; after a
+condensation read that file before anything else and never repeat a check it already holds for the same judged
+commit (a new commit: redo the checks it touches). A review cut off mid-way then resumes from the file, not from
+zero. Run a gate and read its result lines and FAIL/WARN rows, never the gate's source beyond its usage header.
+
 Stop gathering at about 80 % of the box and write the report with what you have: an unread file is a scope item, not
 a reason to overrun. A whole review must fit one run, which the engine watches for about two and a half hours. A
 cluster job runs only within the request's compute cap, in your own scratch folder.

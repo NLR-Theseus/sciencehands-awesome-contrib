@@ -104,6 +104,10 @@ skills:
   # the lead delegates, so it lives at the top level of skills/ (a _common skill would reach every cfd pack).
   - source: work-breakdown
     target: cosolver/work-breakdown
+  # The literature agent is the default team's, unchanged; its config names skills/literature-search, and the
+  # installer refuses an identity whose skills_dir is not installed.
+  - source: literature-search
+    target: literature-search
   # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
   # every cfd-domain pack via _common/, but the opt/ml packs receive only the
   # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent

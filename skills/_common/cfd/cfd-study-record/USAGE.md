@@ -37,7 +37,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPUNC, CAMPREFFLOOR, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, CAMPCONTRACTREAD, MESHFINAL, CAMPLOCKBOX |
 | `litcheck` | <literature.json> | LIT, LITJSON, LITAVAIL, LITFORM, LITTIER, LITCITE, LITVERIFIED, LITREF, LITEMPTY |
 | `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
-| `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] | MESH, MESHCELLS, MESHILLEGAL, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
+| `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] | MESH, MESHLOG, MESHCELLS, MESHILLEGAL, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
 | `freshcheck` | <case_dir> [min_iters] [walltime_s] | FRESH, FRESHITERS, FRESHFINITE, FRESHWALLTIME |
 | `ofcheck` | <case_dir> | OF, OFMODULE, OFVERSION |
 | `runcheck` | <case_dir> [expected_ranks] | RUN, RUNLOG, RUNPROCS, RUNFLOOR, RUNFINAL, RUNPREP, RUNCONS, RUNTIME |

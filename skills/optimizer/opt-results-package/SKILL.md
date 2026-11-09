@@ -92,6 +92,9 @@ Precise enough that the simulation owner never has to ask you a question:
 6. **A minimal self-check** the simulation owner can run before spending real compute.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
+**Run it; never read it.** Read its FAIL and WARN rows and the verdict it writes: they say what is missing and where.
+Never open, page through or grep the gate's source beyond its usage header (`head -40`; about 46 KB in all): what
+each manifest block needs is in §2 and the skills it names.
 Your gate is `<skills root>/optimizer/gate.sh` (the skills root is two levels above this SKILL.md). A study in your
 sandbox runs it there: `bash <skills root>/optimizer/gate.sh optcheck <study>/opt_manifest.json`. When your study
 runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<study>/tools/gate.sh` with

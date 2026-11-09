@@ -147,11 +147,18 @@ class PromptFilesExist(unittest.TestCase):
                     self.assertIn(n, shipped, f"{cfg.name} names engine prompt {n!r}, which this engine does not ship")
 
     def test_team_prompt_files_exist_in_contrib(self):
+        # A sub-agent prompt the team does not ship may be one the engine ships (the installer resolves it from the
+        # target checkout), never a file an earlier overlay installed there: the installer removes those first.
+        engine = self.ENGINE_PROMPTS.parents[1]
+        ownership = engine / ".sciencehands-awesome-contrib.json"
+        overlay = set(json.loads(ownership.read_text()).get("installed_paths", [])) if ownership.is_file() else set()
         for team in sorted((REPO / "agent_teams").iterdir()):
             if not (team / "configs").is_dir():
                 continue
             have = {p.relative_to(team).as_posix() for p in team.rglob("*.j2")}
             names = {p.name for p in team.rglob("*.j2")}
+            manifest = team / "team_config.yaml"
+            role = (self._yaml(manifest) or {}).get("role", "cosolver") if manifest.is_file() else "cosolver"
             for cfg in sorted((team / "configs").glob("*.yaml")):
                 text = cfg.read_text()
                 for n in sorted(set(re.findall(r"(?m)^\s*prompt:\s*(\S+\.j2)", text))):
@@ -159,7 +166,34 @@ class PromptFilesExist(unittest.TestCase):
                         self.assertIn(n, have, f"{cfg.name} names identity prompt {n!r}, not in {team.name}/")
                 for n in sorted(set(re.findall(r"(?m)^\s*system_prompt:\s*(\S+\.j2)", text))):
                     with self.subTest(config=f"{team.name}/{cfg.name}", prompt=n):
-                        self.assertIn(n, names, f"{cfg.name} names sub-agent prompt {n!r}, not in {team.name}/")
+                        if n in names:
+                            continue
+                        if not self.ENGINE_PROMPTS.is_dir():
+                            self.skipTest(f"{n!r} is not in {team.name}/ and there is no engine checkout to look in")
+                        builtin = f"agents/prompts/{role}/{n}"
+                        self.assertTrue((engine / builtin).is_file() and builtin not in overlay,
+                                        f"{cfg.name} names sub-agent prompt {n!r}: not in {team.name}/, and the "
+                                        f"engine does not ship {builtin}")
+
+
+class HpcServerInImage(unittest.TestCase):
+    """Every Docker-mode HPC server launches THIS repository's copy inside the agent image (cfd.yaml): /tmp/sciencehands
+    is the image's baked engine checkout, with this repo at third_party/sciencehands-awesome-contrib. The installed
+    copy (/tmp/sciencehands/thes_mcp/third_party/hpc) is only in an image built after an overlay install, so upstream's
+    image has none, and an agent whose MCP server fails to start does not start."""
+
+    BAKED = "/tmp/sciencehands/third_party/sciencehands-awesome-contrib/"
+
+    def test_docker_hpc_servers_launch_this_repos_copy(self):
+        import yaml
+        for cfg in sorted((REPO / "agent_teams" / "cfd" / "configs").glob("*.yaml")):
+            server = (yaml.safe_load(cfg.read_text()) or {}).get("hpc_docker")
+            if not server:
+                continue
+            with self.subTest(config=cfg.name):
+                script = server["args"][-1].split()[-1]
+                self.assertTrue(script.startswith(self.BAKED), f"{cfg.name} launches {script}, not this repo's copy")
+                self.assertTrue((REPO / script[len(self.BAKED):]).is_file(), f"{cfg.name}: {script} is not in this repo")
 
 
 class SpecialistClusterAccess(unittest.TestCase):

@@ -4,7 +4,7 @@ description: >
   The cfd_literature agent's method: READ the CFD problem, SIZE the literature effort to it (a
   provided-mesh+reference validation needs 1-2 papers; a discovery task may need many), run ONE bounded, capped
   scan, and emit a cited, structured `literature.json` the architect/analyst/judge consume. Effort is a DECLARED
-  function of problem type (a tier table), scaled in the prompt and HARD-clamped in the tool — never runaway (the
+  function of problem type (a tier table), with explicit caps per call and a round cap — never runaway (the
   That lesson). Every value carries a verbatim quote + a 0-10 confidence; a programmatic cite-strip deletes any
   claim whose citation doesn't resolve to a fetched source. Refuse-not-invent: an un-groundable value is
   `unresolved`. Degrades gracefully: tool absent/timeout -> `unavailable:true` and return. ADAPTIVE: ingests
@@ -59,18 +59,20 @@ cap). Absent an explicit count, the target is the tier's `target refs`. So the e
 (1) an explicit user count → that many; (2) else the tier heuristic (1-2 verify · 2-4 canonical · 4-6 tough ·
 7-15+ discovery); (3) minus whatever **Step 0** already grounded → the **remainder is what you actually scan for.**
 
-## Step 2 — the BOUNDED scan (one call, per-tier caps — the server ALSO clamps them)
+## Step 2 — the BOUNDED scan (one call, per-tier caps)
 Call `conduct_deep_research` **once** (or once per model/operating-point for Tier 2) with the tier's caps:
 
 | tier | max_researcher_iterations | max_academic_search_results | max_react_tool_calls | max_concurrent_research_units |
 |---|---|---|---|---|
-| 0 | 1 | 2 | 2 | 1 |
-| 1 | 1 | 3 | 3 | 1 |
+| 0 | 2 | 2 | 2 | 1 |
+| 1 | 2 | 3 | 3 | 1 |
 | 2 | 2 | 4 | 4 | 2 |
 | 3 | 2 | 5 | 5 | 3 |
 
-Pass these EXPLICITLY. (The ODR server clamps to a hard ceiling regardless, so a mistake can't run away — but
-you must still ask for the minimum the tier needs.) **Stop** as soon as the status readout
+Pass these EXPLICITLY: the server applies no ceiling of its own (a cap you omit falls back to its config), so
+these caps are the only bound. `max_researcher_iterations` is never below 2: the planning step counts as one, so at
+1 the search never runs and the report is the model's recall. A report that cites no URL, DOI or arXiv id found
+nothing: treat it as a failed search, not as literature. **Stop** as soon as the status readout
 `{refs_fetched, quantities_covered, unresolved}` covers the plan's needs, OR the last two searches return the
 same sources, OR you hit the tier's round budget. Do NOT keep researching a Tier-0 validation "to be thorough."
 

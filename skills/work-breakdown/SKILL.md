@@ -50,11 +50,11 @@ TASK <id> (<lane>, phase <PHASE>; closes: the phase | its per-case files for <ca
 Goal:        <one sentence>
 Inputs:      <paths on the cluster / in the study: case dirs, plan, contract, earlier task outputs>
 May:         <read only | edit its own copy under <path> | submit jobs>   (never another task's paths)
-Produce:     <files under STUDY_ROOT, exactly>
+Produce:     <files under STUDY_ROOT, exactly>; as it goes: notes/<id>.md and progress.log lines tagged <id>
 Done-check:  <the gate row or command you will run on those files>
 Time box:    return by <UTC> (the earlier of now + 60 min and your ceiling - 20 min); budget ~150 tool calls
-Report:      status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay), outputs, job ids,
-             suggested next tasks — about 15 lines
+Report:      first line `TASK <id>: <status>`; status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay);
+             then outputs, job ids (with the expected end when handed off), suggested next tasks — about 15 lines
 ```
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
 files are the authority.
@@ -93,7 +93,8 @@ them again under the same ids and continue from tasks.md and the files.
 ```
 | id | phase | lane | goal | depends on | status | outputs / job ids | done-check |
 ```
-Status is `planned`, `running (return by <UTC>)`, `done`, `partial`, `failed` or `handed-off (job <id>)`. Before each
+Status is `planned`, `running (return by <UTC>)`, `done`, `partial`, `partial (no report)`, `failed` or
+`handed-off (job <id>)`. Before each
 `delegate` call, mark the wave's rows `running` and commit and push it (with the previous wave's results: one commit);
 update it again after the wave. It is how the person sees the plan and where it stands without asking; `progress.log`
 (one line per finished piece, appended by workers, on the cluster) shows the pieces of a task still running.
@@ -104,16 +105,32 @@ update it again after the wave. It is how the person sees the plan and where it 
    a report's word.
 2. Update tasks.md and AGENTS.md.
 3. A task that returned **partial** with suggested next tasks: accept, adjust or merge them, then plan the next wave.
+   A partial that only ran out of its time box is continued by the same member in the next wave, together with any
+   other ready tasks, unless its report shows a problem or a decision (its context helps; the files stay the
+   authority): long work runs as about-hour steps that each end in a report, never as one blind block.
 4. A **failed** task gets a triage task (its own lane); at most two triage attempts per failure, then the Ask rule.
    A failure never holds back independent tasks.
+5. **A cut-off task:** a return that reads "No response from sub-agent" or "ERROR: Sub-agent … failed", or whose
+   first line does not name this task's id (a reused member cut off mid-task returns its previous report). Its files
+   survive. Run its done-check on what exists (to see what is missing), check the job ids its `progress.log` lines
+   name, read those lines and `notes/<id>.md`, mark it `partial (no report)`, and brief a continuation (a new id; its
+   inputs name the old id's notes and lines) that starts after the last finished piece; never re-run a finished
+   piece. A second cut on the same piece is a failure (item 4). After an ERROR, spawn that id again (the spawn
+   replaces its conversation; the files are its memory). A row still `running` at the start of a turn (a restart or
+   a cut of your own turn ended the wave without any report) is handled the same way. The cut costs at most the piece
+   in hand, because the worker writes as it goes.
 
 ## 7. Waiting and closing a phase
 
 - Nobody can reach you while a wave runs: a person's message waits until `delegate` returns. Answer it (and a
   question that started the turn) before the next wave, and chain on only if it leaves the plan unchanged.
 - The worker waits for a job only when it ends inside the task's time box; otherwise the task returns the job id
-  (`handed-off`) and a later task collects it. You do not poll; while a handed-off job runs, the study waits for the
-  person's next message.
+  (`handed-off`, with its expected end) and a later task collects it. You wait for a handed-off job yourself only when
+  its expected end plus the collect task's box plus 20 minutes fits in your turn, with a bounded wait on the queue
+  that returns when the job ends and prints the time (on Slurm: `timeout 240 bash -c 'while squeue -h -j <ids> | grep
+  -q .; do sleep 60; done'; date -u`, repeated), answering any message between checks; stop waiting while it is still
+  pending or when its end slips past that. Never brief a sub-agent to wait past its time box: nobody could reach you.
+  Otherwise end the turn: the study waits for the person's next message (nothing wakes a session when a job ends).
 - Name in the brief the task that **closes the phase**: it writes the phase's result file and runs the phase's gate
   (a phase with per-case files, such as BUILD, closes case by case: each case lane writes its own). Advance
   STATE.json only after that task's done-check passes, and for a per-case phase only when every case's has.
