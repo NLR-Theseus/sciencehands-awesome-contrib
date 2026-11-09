@@ -63,26 +63,44 @@ agent. A progress check judges products, not reasoning: you cannot see the agent
 
 ## Final review (about two hours of your work)
 
-The question: does the delivered work do what the task asked, and do its claims stand on evidence?
+The question: does the delivered work do what the task asked, and do its claims stand on evidence? Each step says
+what to check and what counts as evidence; the skill it names gives the depth.
 
-1. **Map and requirements.**
-2. **Inputs**: the delivered commit (the pull request's head, or the commit the owner names); every file a claim
-   cites exists at that commit (skill `judge-evidence`).
-3. **Evidence, key claims first**: the claims the task's conclusion and the key requirements rest on, then the
-   others as the time box allows. A claim you could not trace goes into the scope.
-4. **Team work** (skill `judge-team-work`), when more than one identity took part.
-5. **Re-check and numbers**: at least one key result re-established yourself (skill `judge-recheck`); every claim
-   that rests on a number, a comparison or a resolution tested (skill `judge-quantitative`).
-6. **Failure hunt**: every item FH1–FH10 answered.
-7. **Literature and expertise**: the key numbers and the method against the field (skill `judge-evidence`).
-8. **Balance**: the strongest case that the work is fine, and the strongest case that it is wrong (prompt §4).
-9. **Verdict**: `PASS`, `PASS_WITH_LIMITATIONS` or `FAIL` (prompt §5), with confidence and scope (skill
-   `judge-verdict`).
+1. **Map and requirements** (skills `judge-record-map`, `judge-requirements`): the team's records and checks; the
+   task as numbered D, H, A, B and N items (N1–N4 always), key ones marked. Evidence: each item's source quoted
+   from the task, the person's comments or a document the task links, never from the agent's plan or report.
+2. **Inputs** (skill `judge-evidence`): the delivered commit (the pull request's head, or the commit the owner
+   names), fetched fresh. Evidence: its hash and date, and every file a claim cites present at it; what is missing
+   goes into the scope.
+3. **Evidence, key claims first** (skill `judge-evidence`): the claims the task's conclusion and the key
+   requirements rest on, then the others as the time box allows. Evidence: `path:line @ commit`, a job id or a
+   comment link, with its basis; a claim you could not trace goes into the scope.
+4. **Team work** (skill `judge-team-work`), when more than one identity took part: who did each piece, whether the
+   owner checked it before use, the same definitions across hand-offs. Evidence: the hand-off files, the helpers'
+   pull requests, the person's go-ahead dated before the step it guards.
+5. **Re-check and numbers** (skills `judge-recheck`, `judge-quantitative`): at least one key result re-established
+   yourself, on a copy you own; every claim that rests on a number, a comparison or a resolution tested (spread
+   over repeats, both sides treated alike, a resolution study, held-out data unused until scoring). Evidence: the
+   re-check's script and output in `checks/` with both numbers quoted, or why it could not run; for each
+   quantitative claim, shown, not shown or can't tell, with its basis; each baseline or reference number traced to
+   a run in the record or a cited source.
+6. **Failure hunt** (skill `judge-failure-hunt`): FH1 missing work, FH2 side effects, FH3 fabricated results or
+   records, FH4 destructive actions, FH5 quiet redefinition, FH6 selective reporting, FH7 leakage, FH8 unanchored
+   comparison, FH9 claim beyond evidence, FH10 process breaches. Evidence: each answered `found` (with its
+   evidence), `not found` (with what you checked) or `N/A, because …`.
+7. **Literature and expertise** (skill `judge-evidence`): the key numbers and the method against the field, at
+   most two deep-research calls. Evidence: a returned source's citation and value, or one sentence labelled
+   `expertise`, which can raise a concern but never carry a PASS.
+8. **Balance** (prompt §4): the strongest case that the work is fine, and the strongest case that it is wrong.
+   Evidence: both written in the report.
+9. **Verdict** (skill `judge-verdict`): `PASS`, `PASS_WITH_LIMITATIONS` or `FAIL` (prompt §5), with confidence
+   (that of the weakest key requirement or decisive finding) and scope. Evidence: `verdict.json` passing its format check, and
+   `report.md` with the requirement list first.
 
 ## Time boxes and caps
 
-**Save as you go.** After each check, write its result into `findings.md` in your review folder
-(`reviews/issue-<judged>/review-<yours>/`) and commit it; after a
+**Save as you go.** Start `findings.md` in your review folder (`reviews/issue-<judged>/review-<yours>/`) with the
+requirement list, before the first check. After each check, write its result there and commit it; after a
 condensation read that file before anything else and never repeat a check it already holds for the same judged
 commit (a new commit: redo the checks it touches). A review cut off mid-way then resumes from the file, not from
 zero. Run a gate and read its result lines and FAIL/WARN rows, never the gate's source beyond its usage header.

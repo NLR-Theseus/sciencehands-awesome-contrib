@@ -39,7 +39,8 @@ than a run that FATALs, because it looks like success.
    Open that example and copy the CORRECT placement + syntax for that OF version. The tutorials are the
    ground truth for "where does this element live and how is it spelled."
 3. **Fix the one element in place, re-run, re-check the physics** (not just "it ran"): confirm the run is
-   actually driven and physical with `gate.sh operatingpoint <case>` (|U| must reach ~Ubar) before believing
+   actually driven and physical with `gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (|U|
+   must reach ~Ubar, Re the task's) before believing
    the result. A clean exit is necessary, not sufficient.
 4. **Bounded, DIVERSE retries with trajectory memory — try like a grad student, THEN ask.** Up to ~3
    FoamAgent-assisted attempts. Each attempt must be a *different* hypothesis — never re-submit the same edit

@@ -126,10 +126,12 @@ building one yourself is the LAST resort (step 5); FAIL before running a wrong-g
    gives a mesh at a path (a ready `constant/polyMesh` in a repo/HPC dir, or a grid file to convert at a
    named location), that IS the mesh: stage it to `$SCRATCH` (a ready polyMesh → copy directly, step 3
    path (0); a grid file → convert per step 4), then prove it with `bash $SCRATCH/gate.sh meshcheck
-   <case>`, and check its statistics (cell count, first-cell height, stretching) against what the task or its
-   source states. Do NOT download a different grid or build a `blockMeshDict` when a mesh was provided — that
-   silently swaps the geometry the task asked for. (In MODE A the mesh comes with the copied base case —
-   `cfd-adapt-case` — and is reused as-is.) Only fall to the sources below when NO mesh is provided (MODE C).
+   <case> --domain-volume <m3>` (the plan's `physics_and_modeling.domain_volume_m3`; a 2D mesh: `--domain-area
+   <m2>`; a mesh that fills only part of the domain FAILs), and check its statistics (cell count, first-cell
+   height, stretching) against what the task or its source states. Do NOT download a different grid or build a `blockMeshDict` when
+   a mesh was provided — that silently swaps the geometry the task asked for. (In MODE A the mesh comes with the
+   copied base case — `cfd-adapt-case` — and is reused as-is.) Only fall to the sources below when NO mesh is
+   provided (MODE C).
 1. **NASA Turbulence Modeling Resource** (`https://turbmodels.larc.nasa.gov`) — canonical RANS V&V
    cases (flat plate, 2D bump-in-channel, NASA wall-mounted hump, airfoils): structured **Plot3D**
    grids at multiple refinement levels with documented reference data. Convert with `plot3dToFoam`.
@@ -242,7 +244,8 @@ head -2 grid_file          # line 1 = nBlocks; line 2 = per-block dims
   (Cp = CFL3D SST ±1% at α=10°, Re=6e6; patches `airfoil`/`farfield`/`front`/`back`).
   Extract it and author `0/`+`system/` for the case (Re=6e6/α=10°/M=0.15: U∞=(51.121,0,9.012), ν=8.65e-6).
   **If you MUST convert a raw Plot3D grid instead:** use the 2D `.p2d`/`.p2dfmt` (not the `.p3d`) with
-  `plot3dToFoam -2D <span>`, set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>`**. A very
+  `plot3dToFoam -2D <span>`, set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>
+  --domain-area <m2>`** (the 2D area: the span you chose does not count). A very
   large Max aspect ratio is normal for a wall-resolved airfoil grid (y⁺≪1 cells) and is a WARN, not a defect —
   read the Tier-1/non-orth/skew rows (`cfd-error-triage`). An earlier note blamed `-2D 1` for an SA divergence; a
   mesh with the same aspect ratio converges, so that was not the cause.
@@ -266,9 +269,11 @@ outlet, the upstream symmetry segment, the floor and top walls of every block, t
 and leaves no floor patch (casebook: search "not an external face").
 
 **Do not proceed on an unverified conversion — run the checkMesh PREFLIGHT GATE (step 6 / `gate.sh
-meshcheck`): cell count ≈ Σ(iᵢ-1)(jᵢ-1)(kᵢ-1) over the blocks, ZERO illegal cells, and the expected
-named patches present.** Cells ≪ header-product, illegal cells > 0, or a lone `defaultFaces` mean the
-conversion is WRONG (usually the `-2D`/`-noBlank` flag) — fix the flag and reconvert; never submit it.
+meshcheck`): cell count ≈ Σ(iᵢ-1)(jᵢ-1)(kᵢ-1) over the blocks, ZERO illegal cells, the expected
+named patches present, and the total volume ≈ the plan's domain volume (`--domain-volume <m3>`; a 2D mesh:
+`--domain-area <m2>`; more than 10% off FAILs).**
+Cells ≪ header-product, illegal cells > 0, or a lone `defaultFaces` mean the conversion is WRONG (usually the
+`-2D`/`-noBlank` flag) — fix the flag and reconvert; never submit it.
 
 ### 5. Acquisition genuinely FAILED → BUILD a genuine `blockMeshDict` for the REAL geometry
 **⛔ ENTRY GUARD (read before entering this step).** Enter step 5 ONLY when step 3's `ls`

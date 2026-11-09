@@ -36,7 +36,7 @@ Do not cut where:
   many workers;
 - you can do it yourself in a step or two (read a report, run a gate on existing files, answer a status question).
 
-**Size:** about 20–60 minutes of worker work; the time box (including any waiting) at most about an hour, shorter
+**Size:** about 20–60 minutes of worker work; the time box (including any waiting) at most 60 minutes, shorter
 when you can. Below ~10 minutes the briefing outweighs the work. **Self-test:** if you cannot name one done-check
 for a task, it is too vague (split it) or it is not a worker task.
 
@@ -51,13 +51,18 @@ Goal:        <one sentence>
 Inputs:      <paths on the cluster / in the study: case dirs, plan, contract, earlier task outputs>
 May:         <read only | edit its own copy under <path> | submit jobs>   (never another task's paths)
 Produce:     <files under STUDY_ROOT, exactly>; as it goes: notes/<id>.md and progress.log lines tagged <id>
+             (the library commands add their own lines, tagged `-`)
 Done-check:  <the gate row or command you will run on those files>
-Time box:    return by <UTC> (the earlier of now + 60 min and your ceiling - 20 min); budget ~150 tool calls
+Instructions: <each instruction from a person that bears on the task, verbatim, as `board.py open` lists them>
+Time box:    <the line `board.py open` printed>; budget ~150 tool calls
 Report:      first line `TASK <id>: <status>`; status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay);
              then outputs, job ids (with the expected end when handed off), suggested next tasks — about 15 lines
 ```
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
-files are the authority.
+files are the authority. Take the TASK and time-box lines from `board.py open` (in the `cfd-campaign-lib` skill
+directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --turn-start <your turn's start>
+[--phase P --goal G --depends D --done-check C] [--continues <old id>]` refuses a box over 60 minutes, cuts it to your
+turn's ceiling minus 20 minutes, marks the row `running (return by <UTC>)` and prints the instructions to quote.
 
 ## 3. Waves: parallel and sequential
 
@@ -88,35 +93,50 @@ them again under the same ids and continue from tasks.md and the files.
 
 ## 5. The task board
 
-`STUDY_ROOT/tasks.md`, written only by you, one row per task:
+`STUDY_ROOT/tasks.md`, written only by you and only through `board.py`, holds three things:
 
 ```
+## Instructions from people   - I<n> <UTC> <who> (<link>): "<verbatim>" — supersedes: "<clause>"
+## Open questions             - Q<n> <UTC> to <who> (<link>): "<question>" — OPEN | answered <UTC> (<link>)
 | id | phase | lane | goal | depends on | status | outputs / job ids | done-check |
 ```
-Status is `planned`, `running (return by <UTC>)`, `done`, `partial`, `partial (no report)`, `failed` or
-`handed-off (job <id>)`. Before each
-`delegate` call, mark the wave's rows `running` and commit and push it (with the previous wave's results: one commit);
-update it again after the wave. It is how the person sees the plan and where it stands without asking; `progress.log`
-(one line per finished piece, appended by workers, on the cluster) shows the pieces of a task still running.
+- **Instructions**: `board.py instruction <tasks.md> --from <who> --link <comment> --text-file -
+  [--supersedes '<issue or plan clause>']`, the moment you read one, with the text verbatim on standard input from a
+  quoted here-document (`<<'EOF'` … `EOF`: quotes and `$` stay as written). A later instruction overrides the issue text, the
+  plan and earlier instructions where they differ; your memory of the conversation is condensed, the board is not.
+- **Questions**: `board.py ask <tasks.md> --to <who> --link <your comment> --text-file -`; the reply:
+  `board.py answer <tasks.md> Q<n> --link <their comment> --text-file -` (`--from <who>` when someone else answers),
+  which also records it as an instruction carrying its question (a go-ahead given once is never asked for again).
+- **Tasks**: `board.py open` (above) marks a row running; `board.py close <tasks.md> <id> <status> [--outputs O]`
+  records the result. Status is `planned`, `running (return by <UTC>)`, `done`, `partial`, `partial (no report)`,
+  `failed` or `handed-off (job <id>)`.
+
+`board.py show <tasks.md>` prints the instructions, the open questions and the tasks not done: run it at the start of
+every turn. Before each `delegate` call, open the wave's tasks and commit and push tasks.md (with the previous wave's
+results: one commit). It is how the person sees the plan and where it stands without asking; `progress.log` (one line
+per finished piece, appended by workers and by the library commands, on the cluster) shows the pieces of a task still
+running.
 
 ## 6. After each wave
 
 1. Run each task's done-check on its files (the wave's checks together in one command where you can); do not take
    a report's word.
-2. Update tasks.md and AGENTS.md.
+2. Close each task's row (`board.py close`) and update AGENTS.md.
 3. A task that returned **partial** with suggested next tasks: accept, adjust or merge them, then plan the next wave.
    A partial that only ran out of its time box is continued by the same member in the next wave, together with any
    other ready tasks, unless its report shows a problem or a decision (its context helps; the files stay the
-   authority): long work runs as about-hour steps that each end in a report, never as one blind block.
+   authority): long work runs as about-hour steps that each end in a report, never as one blind block. Open it with
+   `--continues <old id>`: the board warns when the member differs.
 4. A **failed** task gets a triage task (its own lane); at most two triage attempts per failure, then the Ask rule.
    A failure never holds back independent tasks.
 5. **A cut-off task:** a return that reads "No response from sub-agent" or "ERROR: Sub-agent … failed", or whose
    first line does not name this task's id (a reused member cut off mid-task returns its previous report). Its files
    survive. Run its done-check on what exists (to see what is missing), check the job ids its `progress.log` lines
-   name, read those lines and `notes/<id>.md`, mark it `partial (no report)`, and brief a continuation (a new id; its
+   name (its own, tagged with its id, and the library commands' lines tagged `-` since it was opened), read those lines and `notes/<id>.md`, mark it `partial (no report)`, and brief a continuation (a new id; its
    inputs name the old id's notes and lines) that starts after the last finished piece; never re-run a finished
-   piece. A second cut on the same piece is a failure (item 4). After an ERROR, spawn that id again (the spawn
-   replaces its conversation; the files are its memory). A row still `running` at the start of a turn (a restart or
+   piece. A second cut on the same piece is a failure (item 4). After an ERROR, brief the continuation to the same member (its memory
+   may hold steps not yet logged); spawn that id again only when `delegate` names it missing or the continuation errors too
+   (the spawn replaces its conversation; the files are its memory). A row still `running` at the start of a turn (a restart or
    a cut of your own turn ended the wave without any report) is handled the same way. The cut costs at most the piece
    in hand, because the worker writes as it goes.
 

@@ -189,7 +189,8 @@ transform, etc.), apply this discipline to the **ONE failing element** — never
    a BC to a different physical type all "run clean" but produce a **silently wrong** result. The
    physically-correct mechanism has a correct syntax — find it (step 1) and fix it (step 2). A change
    that alters what the case *physically represents* is a bug, not a fix. Physics-level correctness is
-   then backstopped by `gate.sh operatingpoint` (achieved bulk velocity ≈ intended `Ubar`).
+   then backstopped by `gate.sh operatingpoint` (achieved bulk velocity ≈ intended `Ubar`; with `--re <Re> --uref
+   <U_ref> --lref <L_ref>` from the plan's `Re_definition`, the Re the case runs at ≈ the task's).
 
 ---
 

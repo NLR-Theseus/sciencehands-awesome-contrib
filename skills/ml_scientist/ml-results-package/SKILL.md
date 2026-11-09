@@ -37,7 +37,7 @@ $SCRATCH/<study>/
 ## 2 — `ml_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
-  "skills_required": ["machine_learning_agent:<skill>", ...],   # the step skills this mode follows; mlcheck FAILS one never recorded as opened
+  "skills_required": ["machine_learning_agent:<skill>", ...],   # the step skills this mode follows; mlcheck WARNS on one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from ml-domain-ingest... },
   "problem_card": { ...from ml-problem-triage... },
@@ -61,10 +61,15 @@ Update `current_state` at every phase transition. It is what lets a fresh instan
 context, and what a reviewer reads first. Write every path in the manifest absolute or relative to the study
 folder (the manifest's own): `mlcheck` resolves it there, wherever it is run from.
 
+**Save as you go.** Write `ml_manifest.json` and `report.md` to disk first, with what you have, before composing
+the rest; add each block or section as you finish it and commit after each piece. After a condensation, read both
+files (and `progress.log`) before you act: they, not your memory, say what is done.
+
 ## 3 — The provenance rule
 Every number in the manifest and in the report resolves to a **captured run** on disk: a path that exists,
 containing that number. This includes baselines, controls, ablations, robustness spreads, and any figure's
-underlying values. A number you cannot point at does not go in — the node is buggy, or the entry is
+underlying values; the one exception is a published value, cited with its source and labelled `published` (§8).
+A number you cannot point at does not go in — the node is buggy, or the entry is
 `unresolved`. Never re-type a remembered number; read it from the log.
 **Never invent RESULTS; freely invent EXPERIMENTS.** Running another probe is always allowed; asserting an
 untested conclusion never is.
@@ -167,7 +172,7 @@ study runs on the cluster, **STAGE the gate in the study**: upload it to `<scrat
 `hpc_hpc_upload_file`, `<scratch>` being the absolute scratch path from `hpc_hpc_user_info` (a file tool never
 expands `$SCRATCH`). Never at `<scratch>/gate.sh`: the team's agents share one cluster account, and another agent's
 gate there replaces yours. Before each gate run, upload the files the gate reads beside the manifest the same way:
-your latest `skills_read.json` (the gate fails a declared skill without it) and, for an in-system result
+your latest `skills_read.json` (the gate warns on a declared skill without it) and, for an in-system result
 (`aposteriori: done`), the owner's manifest and verdict you fetched, at the path your manifest names (`ml-evaluate`,
 B-in-system). Then run `hpc_slurm_command("bash $SCRATCH/<study>/tools/gate.sh mlcheck
 $SCRATCH/<study>/ml_manifest.json")`. Run the gate before you report: the verdict it writes beside the manifest,
@@ -192,7 +197,8 @@ It is `report.md`, generated from the manifest and committed with it; your pull 
 Concise, and every number sourced:
 1. the problem card in one line — class, tier, why;
 2. what was searched — nodes tried, what the Analyze attributed, what was rejected and why;
-3. the deliverable metric **with** its split, sample count, baseline, and seed spread;
+3. the deliverable metric **with** its split, sample count, baseline, and seed spread; each baseline number
+   labelled "published (<source>)" (a cited value, §3) or "ours, on <split>" (its run log);
 4. the tier-B result — the in-system outcome or `pending` with the coupling recipe path, or the locked
    held-out score with how many times it was scored;
 5. the validity and robustness verdicts, including the extrapolation status;

@@ -32,10 +32,12 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
-├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
+├── tasks.md                       the lead's task board, written with board.py (skill work-breakdown): people's
+│                                  instructions, open questions, one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
 ├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
-│                                  result, file or job id); append-only: the live trace of a sub-agent nobody can watch
+│                                  result, file or job id); append-only, by the workers and the library commands:
+│                                  the live trace of work nobody can watch
 ├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
 │                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
@@ -65,7 +67,9 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ```
 
 The **scratch copy is authoritative during execution**; the **repo copy is the checkpoint**, committed at every
-state transition. `tools/` is never committed (it is a copy of installed skills); everything else is.
+state transition. `tools/` is never committed (it is a copy of installed skills); everything else is, except bulk
+outputs (meshes, fields, full solver logs), whose path and `sha256sum` the record gives instead (`board.py
+commit-check` refuses them before a push).
 
 ## 2. How to locate STUDY_ROOT and the tools — never search
 
@@ -86,14 +90,15 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 
 ```
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
+   and board.py show tasks.md            (people's instructions, open questions, tasks not done)
 2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
    point in plan.team that guards the next state: approvals.json)
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
-5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
-   history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
+5. update tasks.md (board.py close), AGENTS.md and STATE.json (its state only when the step closes a phase; open,
+   next and the history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
 6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
-   of the turn, go back to 2 for it; otherwise end the turn
+   of the turn, go back to 1 for it; otherwise end the turn
 ```
 
 Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUESTED until the response file exists),
@@ -109,7 +114,7 @@ shape: spec §9). Sub-agents do not transition STATE; they write the files the l
 
 **`STATE.json`** — `schema: 1, study_id, issue, shape, state, generation, entered_at, entered_by, open
 {handoffs, verdicts_pending, must_ask}, artifacts {manifest, results_db, tools, last_commit}, next, history
-[{state, entered_at, by, cost_usd}]`. Only the lead writes it: it creates it at INTAKE with `campaign_lib.py
+[{state, entered_at, by}]`. Only the lead writes it: it creates it at INTAKE with `campaign_lib.py
 advance-state <study> INTAKE --by <you> --study-id <id>` and writes every transition with `advance-state <study>
 <STATE> --by <you>`, which stamps `entered_at` from the clock. Never type a timestamp. `advance-state` fills all
 but `issue`, `shape`, `artifacts` and the lists in `open`: those are optional notes for your next turn, read by no
@@ -198,7 +203,8 @@ The rows and exactly when each FAILs are in `STUDY_RECORD_SPEC.md` §8 (the one 
 gate mode with the rows it emits is in `USAGE.md` here. By gate: plancheck — TOOLS, CAMPCONTRACT, MESHFID,
 CAMPSTOPFID, HANDOFFSEQ; meshdepth — MESHDEPTH, MESHRATIO, MESHTOL, MESHQTY, MESHPROD, MESHSPOT; campaigncheck —
 CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX; campaigncheck --running (while the campaign runs) —
-HEALTHRECORDS, HEALTHANCHOR, HEALTHLOCKBOX, HEALTHFAILURES, HEALTHBOUNDS, HEALTHFIDELITY; deliverable —
+HEALTHRECORDS, HEALTHANCHOR, HEALTHLOCKBOX, HEALTHFAILURES, HEALTHBOUNDS, HEALTHFIDELITY, HEALTHGUARDRAIL,
+HEALTHRESPONSE; deliverable —
 TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, POSTED; reportcheck — IDENTCLAIM.
 
 A gate that cannot find `STATE.json` says so and continues; STATE is for agents, gates read the artifacts directly.

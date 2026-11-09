@@ -44,8 +44,10 @@ change is under-specified), return NEEDS_INFO — do not guess a modification.
 cp -r "<BASE_CASE>" "$SCRATCH/<study>/<variant>"   # preserves mesh, 0/, system/, constant/, plotting
 ```
 The copied `constant/polyMesh` is your mesh — **REUSE it, do NOT re-download or re-mesh.** Prove it is
-intact once: `bash $SCRATCH/gate.sh meshcheck $SCRATCH/<study>/<variant>` (a copied valid mesh must still
-PASS — same cells, patches, no illegal). Grid-independence is INHERITED from the base (no refinement study).
+intact once: `bash $SCRATCH/gate.sh meshcheck $SCRATCH/<study>/<variant> --domain-volume <m3>` (2D: `--domain-area
+<m2>`; a copied valid
+mesh must still PASS — same cells, patches, volume, no illegal). Grid-independence is INHERITED from the base (no
+refinement study).
 
 ### 3. Classify the requested change → apply ONLY that
 - **(a) Settings / dictionary change** (a different turbulence model, a coefficient, a scheme, a BC value,
@@ -69,7 +71,8 @@ PASS — same cells, patches, no illegal). Grid-independence is INHERITED from t
 ### 5. Run + gate (same gates as any case)
 Submit via the active HPC site (`cfd-hpc-site`), then the COMPLETION GATE applies unchanged:
 `gate.sh case` (the change is present + model matches the request), `gate.sh converged`,
-`gate.sh operatingpoint` (if driven), `gate.sh qoicheck`, and update `cfd-run-manifest`. If the run
+`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (the Re the variant runs at; |U| vs Ubar if driven),
+`gate.sh qoicheck`, and update `cfd-run-manifest`. If the run
 crashes, drive FoamAgent `review`→`apply_fixes` in a bounded loop (`cfd-error-triage`); if it won't
 converge, extend endTime — do NOT start silently changing base settings to force it (that breaks the
 apples-to-apples contract; if a base setting is genuinely wrong, report it, don't quietly alter it).

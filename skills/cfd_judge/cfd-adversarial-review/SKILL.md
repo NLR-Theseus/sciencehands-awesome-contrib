@@ -33,7 +33,8 @@ the `cfd-campaign-lib` skill directory (the listing gives its path) and say so.
 `gate.sh deliverable <manifest> report.md` (chains reportcheck); campaigns: `gate.sh campaigncheck`. Wall-curve
 quantities: `gate.sh judge <manifest> <csvs>` and `gate.sh refcheck <ref> <Re> <model csv>`; `gate.sh reconcile <manifest>`
 where the task has normalisation anchors (a WARN there you confirm or explain, in either direction). Per-case physics
-gates (converged, residualfloor, operatingpoint, meshcheck, yplus, meshdepth, repaircheck) on the anchor cases and
+gates (converged, residualfloor, operatingpoint with the plan's `--re --uref --lref`, meshcheck with its
+`--domain-volume` (2D: `--domain-area`), yplus, meshdepth, repaircheck) on the anchor cases and
 the cases behind the incumbent only. A gate FAIL is evidence; a WARN is a caveat or a question.
 
 ## Step 3 — independent recompute of the metric

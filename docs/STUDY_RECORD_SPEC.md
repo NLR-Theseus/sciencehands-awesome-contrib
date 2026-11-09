@@ -31,10 +31,12 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
-├── tasks.md                       the lead's task board (skill work-breakdown): one row per worker task
+├── tasks.md                       the lead's task board, written with board.py (skill work-breakdown): people's
+│                                  instructions, open questions, one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
 ├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
-│                                  result, file or job id); append-only: the live trace of a sub-agent nobody can watch
+│                                  result, file or job id); append-only, by the workers and the library commands:
+│                                  the live trace of work nobody can watch
 ├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
 │                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
@@ -64,7 +66,9 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ```
 
 The **scratch copy is authoritative during execution**; the **repo copy is the checkpoint**, committed at every
-state transition. `tools/` is never committed (it is a copy of installed skills); everything else is.
+state transition. `tools/` is never committed (it is a copy of installed skills); everything else is, except bulk
+outputs (meshes, fields, full solver logs), whose path and `sha256sum` the record gives instead (`board.py
+commit-check` refuses them before a push).
 
 Agents locate the record with `STUDY_ROOT` recorded in `plan.environment.study_root` and in AGENTS.md. **No agent
 ever searches the filesystem for a tool or a file that this layout names.**
@@ -102,8 +106,8 @@ library reads.
   },
   "next": "harvest gen02 array job 21023999, append to results_db, run campaign_lib.tell, write phases/optimize_gen02_result.json, then STATE=OPTIMIZE gen 3 or CONFIRM per stop rules",
   "history": [
-    {"state": "INTAKE",   "entered_at": "2026-10-02T20:47:00Z", "by": "CFDScientistAgent", "cost_usd": 0.19},
-    {"state": "PLAN",     "entered_at": "2026-10-02T21:05:00Z", "by": "CFDScientistAgent", "cost_usd": 1.20}
+    {"state": "INTAKE",   "entered_at": "2026-10-02T20:47:00Z", "by": "CFDScientistAgent"},
+    {"state": "PLAN",     "entered_at": "2026-10-02T21:05:00Z", "by": "CFDScientistAgent"}
   ]
 }
 ```
@@ -141,41 +145,47 @@ library reads.
 
 ```
 1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
+   and board.py show tasks.md            (people's instructions, open questions, tasks not done)
 2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
    point in plan.team that guards the next state: approvals.json)
 3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
 4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
-5. update tasks.md, AGENTS.md and STATE.json (its state only when the step closes a phase; open, next and the
-   history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
+5. update tasks.md (board.py close), AGENTS.md and STATE.json (its state only when the step closes a phase; open,
+   next and the history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
 6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
-   of the turn, go back to 2 for it; otherwise end the turn
+   of the turn, go back to 1 for it; otherwise end the turn
 ```
 
 **Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another
 session (CONSULT_REQUESTED, or a piece another session implements, until the response file exists; the one literature
 ask at INTAKE), or when the study is DONE. Everything else chains: the lead's own checks and its delegations to its
 own sub-agents. The turn ceiling is ~9000 s (150 min). Note the time at step 1 (`date -u`) and start a wave of worker
-tasks only if the elapsed time + its time box + 20 minutes stays under it (a task's box is at most about an hour; a
+tasks only if the elapsed time + its time box + 20 minutes stays under it (a task's box is at most 60 minutes; a
 batch that will not end inside it is handed off with its job id). A person's question is answered before the next wave
 starts: a message that started the turn, or one that arrived while a wave ran (the engine queues it and the lead sees
 it once `delegate` returns), gets its comment first, and the lead chains on only if it leaves the plan unchanged.
-Before each `delegate` call the lead commits and pushes tasks.md with the wave's rows `running (return by <UTC>)`. At
+Before each `delegate` call the lead opens each of the wave's tasks with `board.py open` (it prints the return-by and
+the people's instructions to quote, and marks the row `running (return by <UTC>)`) and commits and pushes tasks.md.
+Every instruction a person gives (a go-ahead and an answer included) is recorded with `board.py instruction` the
+moment the lead reads it; a later instruction overrides the issue text and the plan where they differ, and is
+quoted verbatim in every brief it bears on, the judge's included. At
 most one chained REVISE cycle per turn (a fix, re-analysis and re-judge; a second cycle waits for the next turn). Each
 transition writes its files and advances STATE before the next one starts, so a cut turn loses at most the transition
 in progress.
 
 **Long work and waiting.** Worker work goes out as tasks (skill `work-breakdown`): a bounded piece of a phase of about
-20–60 minutes, its time box (waits included) at most about an hour, cut at long waits, dependencies, decision points,
+20–60 minutes, its time box (waits included) at most 60 minutes, cut at long waits, dependencies, decision points,
 changes of skill set and independent items; the task text's steps and approval points come first, kept in order, and
 inside them and where the task gives none, `plan.steps`, else the lead's own split. Independent tasks of similar size
 run as one wave over a small worker pool spawned once (lanes; at most 8); a campaign's batches stay in one lane, in
-sequence. Each brief is a work order with the success criteria, a step budget and a return-by time (the earlier of now
-+ 60 minutes and the lead's ceiling minus 20 minutes). Tasks in a wave write disjoint paths; the manifest is written
+sequence. Each brief is a work order with the success criteria, a step budget and the return-by time `board.py open`
+prints (the earlier of now + the box, at most 60 minutes, and the lead's ceiling minus 20 minutes). Tasks in a wave write disjoint paths; the manifest is written
 only through `campaign_lib.py`'s locked writers (`manifest-merge`, and `promote-contract`, which copies the
 design contract into `plan.campaign`) and `results_db.jsonl` by one task at a time; only the lead
 writes STATE.json, AGENTS.md and tasks.md and commits. A worker that finds a task bigger than it looked returns early
 with the rest split into next tasks, and appends one line per finished piece to `progress.log` (tagged with its task
-id, and a `submitted` line with the job id the moment it submits) and keeps `notes/<task id>.md` current as it goes;
+id, and a `submitted` line with the job id the moment it submits; the library commands add their own lines,
+tagged `-`) and keeps `notes/<task id>.md` current as it goes;
 every report's first line is `TASK <id>: <status>`. A task whose turn is cut off (the lead gets "No response from
 sub-agent", an ERROR, or a report whose first line names another task) is a partial, not a failure: the lead checks
 its files and briefs a continuation from the last finished piece, never a redo. A batch that will not
@@ -305,8 +315,9 @@ report. It writes a **claim table** and **questions** into the verdict:
   `unverifiable` is not `contradicted`: a sentence the files cannot confirm is a question, not a defect.
 - **Idempotence:** the judge records the previous verdict in `previous`; a changed outcome on unchanged
   `inputs_sha256` needs a `change_reason`. Same files, same verdict.
-- **Fixed framing and budget:** the lead hands the judge only `STUDY_ROOT`, the mode and the report name; the task
-  text comes from `issue.md` (the manifest's `task_verbatim` is a restatement). One pass per invocation; the lead re-invokes the judge only when
+- **Fixed framing and budget:** the lead hands the judge only `STUDY_ROOT`, the mode, the report name and the
+  people's later instructions, verbatim with their links; the task text comes from `issue.md` (the manifest's
+  `task_verbatim` is a restatement), amended by those instructions where they differ. One pass per invocation; the lead re-invokes the judge only when
   `inputs_sha256` changed (`campaign_lib.judge_checks` reports `prev_verdict.same_inputs`).
 
 **Evidence classes (the only grounds for a judge FAIL):** (a) a FAILed check in `judge_checks.json`; (b) a FAILed
@@ -389,7 +400,8 @@ in context. So the study declares and records reads:
 - **Carried** from a consulted identity in its handoff response (§5): it records its reads in its own checkout's copy
   of the study, `handoff-response` copies them into the response, and `handoff-consumed` adds them to the requester's
   file (`via: h-NNN`). The responder's `skills_read.json` itself is never copied: two copies overwrite each other.
-- **Gated** by `SKILLREAD` (unmet entries FAIL) and `PLANSKILLS` (WARN when nothing is declared).
+- **Gated** by `SKILLREAD` (unmet entries WARN: the records are self-reported, so only a skill actually opened is
+  recorded) and `PLANSKILLS` (WARN when nothing is declared).
 - It records that a reader opened a file at a content hash. That is compliance, not comprehension.
 
 ---
@@ -630,6 +642,7 @@ the `bounds_decision`); add the fields only the executor knows through `--extra`
 | campaigncheck --running | `HEALTHBOUNDS` | never; WARN when the incumbent sits within `near_bound_frac` of a bound with no decision beyond the library's automatic record |
 | campaigncheck --running | `HEALTHFIDELITY` | never; WARN when, among the points confirmed at the target fidelity, the search fidelity's best is beaten there by another (by more than 0.1 %) |
 | campaigncheck --running | `HEALTHGUARDRAIL` | never; WARN when the latest point checked on the guardrail cases is worse there than the nominal parameters (beyond `validation.guardrail_tol_frac`), or when guardrail rows exist but none has the contract's nominal parameters (no reference) |
+| campaigncheck --running | `HEALTHRESPONSE` | three or more different parameter sets at one fidelity return exactly the same objective (the case does not read the parameters; its rows there are not results); WARN for exactly two; feasible rows only, held-out phases left out |
 | deliverable | `VERDICTS` | `analyst_verdict.json` or `judge_verdict.json` missing, `producer_kind` is `cosolver`, or `subject.manifest_sha256` is stale; a `PASS_WITH_LIMITATIONS` without `limitations[]`, or (with the posted text) a limitation id not disclosed in it |
 | deliverable | `IMPORTCHECK` | never; WARN for an imported piece (`import-piece`, producer `import`) with no check in this study (`verify-import`); the ML and optimizer gates warn the same way |
 | deliverable | `EVALANCHOR` | the result is judged by an official or hidden scorer (`plan.evaluation_protocol.scorer`) and no `evaluation_anchor` with `status: reproduced`, its `run_log` a file (a path relative to the manifest, or absolute), `expected` and `got` numbers, and `got` within its tolerance (`tol`, or `tol_frac` as `anchor-check` writes it, `tol` winning when both are given, every tolerance >= 0, relative to `expected`, absolute when `expected` is 0, with an optional `abs_tol` floor; `abs_tol` alone is an absolute tolerance; an anchor with neither, or with a tolerance that is not a number, fails) is recorded (WARN: `unanchored` or `mismatch` with a reason and the owner's acceptance link; skill `benchmark-evaluation`); the ML and optimizer gates carry the same row, and LOCKBOX (contacts beyond `lockbox.json`'s budget) |

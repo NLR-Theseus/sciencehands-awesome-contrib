@@ -255,10 +255,11 @@ def incumbent(rows, fidelity=None):
         except TypeError:
             pass
     best = None
+    gone = {str(x) for r in rows if isinstance(r.get("supersedes"), list) for x in r["supersedes"]}
     for r in _latest_rows(rows).values():
         if fidelity is not None and r.get("fidelity") != fidelity:
             continue
-        if not _is_feasible(r) or r.get("phase") in _LOCKBOX_PHASES:
+        if not _is_feasible(r) or r.get("phase") in _LOCKBOX_PHASES or r.get("eval_id") in gone:
             continue
         if best is None or float(r["objective"]) < float(best["objective"]):
             best = r
@@ -1413,14 +1414,16 @@ def tell_and_stop(state, rows, contract=None, baseline=None, array_width=None):
     return sc
 
 
-def _run_batch(cl, root, ev, *, generation, candidates, fidelity, phase, key, job_name, deadline_s, hooks):
+def _run_batch(cl, root, ev, *, generation, candidates, fidelity, phase, key, job_name, deadline_s, hooks,
+               supersedes=None):
     post = str(getattr(ev, "POST_CMD", "") or "").strip() or None
     fn = getattr(ev, "array_kwargs", None)
     kw = fn(fidelity) if callable(fn) else getattr(ev, "ARRAY_KWARGS", None)
     return cl.run_generation(root, generation, candidates, fidelity=fidelity,
                              stage_fn=lambda r, e, p: ev.stage(r, e, p, fidelity), run_cmd=ev.RUN_CMD, post_cmd=post,
                              score_fn=None if post else getattr(ev, "score", None), job_name=job_name,
-                             array_kwargs=dict(kw or {}), phase=phase, checkpoint_key=key, deadline_s=deadline_s, **hooks)
+                             array_kwargs=dict(kw or {}), phase=phase, checkpoint_key=key, deadline_s=deadline_s, **hooks,
+                             **({"supersedes": supersedes} if supersedes else {}))
 
 
 def _manifest_mesh(root):
@@ -1457,13 +1460,16 @@ def _finer_mesh(root, production):
     return finer_of(mesh, str(mesh.get("production") or production or ""))
 
 
-def _next_step(contract, status, root=None):
+def _next_step(contract, status, root=None, health=None):
     opt = contract.get("optimizer") or {}
     sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
     cf = (contract.get("confirmation") or {}).get("fidelity")
     if status == "halted":
         return ("fix what `health` names as FAIL (`campaign_lib.py campaign-health <study_root>` prints the rows), then "
-                "drive again: it checks again before it runs a generation")
+                "drive again: it checks again before it runs a generation"
+                + ("; HEALTHRESPONSE: fix the case at the fidelity it names, then run the `tuning_lib.py confirm ... "
+                   "--rerun` its detail gives (the new rows supersede the old ones there), then drive again"
+                   if "HEALTHRESPONSE" in ((health or {}).get("fail") or []) else ""))
     if status != "stopped":
         return "drive again: the state and the checkpoint resume where this call stopped"
     if root is not None and _manifest_mesh(root):
@@ -1496,6 +1502,21 @@ def _health(cl, root, contract):
         return fn(root, contract=contract)
     except Exception as e:                # noqa: BLE001
         return {"rows": [], "fail": [], "warn": ["HEALTHERROR"], "halt": False, "error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def _progress(root, cmd, piece, result, ref=None):
+    """One line in STUDY_ROOT/progress.log for a finished piece of `tuning_lib.py <cmd>` (campaign_lib.append_progress,
+    spec §1); nothing when the staged campaign_lib predates it. Never raises: a trace is never why a command fails."""
+    try:
+        fn = getattr(_campaign_lib(), "append_progress", None)
+        return fn(root, f"tuning_lib {cmd}", piece, result, ref) if fn is not None else None
+    except Exception:                     # noqa: BLE001
+        return None
+
+
+def _num(x):
+    """A number for a progress line: 6 significant digits; anything else as it is."""
+    return f"{x:.6g}" if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
 
 
 def _role_key(cl, root, role, cands):
@@ -1582,8 +1603,9 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
     passes. Writes optimizer/drive_report.json and returns it: status stopped | stretch_done | deadline | pending |
     halted, the generations run, the confirmations, the stop, the incumbents, `health` and the next step. Call it again
     to continue. `health` is campaign_lib.campaign_health, run after each generation and confirmation: a FAIL row
-    (unreadable records, no anchor, a held-out case touched) ends the stretch as `halted` before another evaluation,
-    because more evaluations would only spend the budget; WARN rows are for the owner to act on.
+    (unreadable records, no anchor, a held-out case touched, one objective for 3+ parameter sets at a fidelity) ends
+    the stretch as `halted` before another evaluation, because more evaluations would only spend the budget; WARN rows
+    are for the owner to act on. Each generation and the stretch's end append a line to progress.log (spec §1).
     `submit_fn`, `poll_fn`, `sleep_fn` and `clock` are injected by tests; on a cluster they are sbatch, sacct, sleep."""
     import time as _time
     clock = clock or _time.time
@@ -1637,6 +1659,8 @@ def drive(study_root, contract, evaluator, *, state_path=None, baseline=None, ve
             _write_report(out, report)
         except Exception:                 # noqa: BLE001 - the original error matters more
             pass
+        _progress(root, "drive", "stretch", f"ended with an error: {report['error']}"
+                  + (f"; array {report['pending_job']} still in flight" if report.get("pending_job") else ""), DRIVE_REPORT)
         raise
     finally:
         if _prev_term is not None:
@@ -1889,32 +1913,54 @@ def _drive_loop(root, c, ev, cl, sp, db, read, report, out, *, baseline, verdict
         health = _health(cl, root, c)
         if health is not None:
             report["generations"][-1]["health"] = {"fail": health["fail"], "warn": health["warn"]}
+        _hf = (health or {}).get("fail") or []
+        _progress(root, "drive", f"generation {g}",
+                  f"done: {h['n']} run, {h['n_feasible']} feasible, generation best {_num(h['gen_best_obj'])} "
+                  f"({h['gen_best_eval_id']})" + (", improved" if h["improved"] else "")
+                  + f"; stop rules: {last['action']}" + (f" {last.get('rule_id')}" if last.get("rule_id") else "")
+                  + (f"; health FAIL: {', '.join(_hf)}" if _hf else ""),
+                  f"phases/optimize_gen{g:02d}_result.json; array {res['job_id']}")
     rows = read()
     if state.get("stop_reason"):
         report["stop"] = ({k: last.get(k) for k in ("rule_id", "reason", "provisional", "action")}
                           if last and last.get("stop") else {"reason": state["stop_reason"]})
+    h_end = _health(cl, root, c)
     report.update({"status": status, "ended_at": _now(), "generations_run": ran,
                    "generations_total": int(state["generation"]),
-                   "health": _health(cl, root, c),
+                   "health": h_end,
                    "incumbent": {str(sf): _row_summary(incumbent(rows, sf)),
                                  **({str(tf): _row_summary(incumbent(rows, tf))} if tf and tf != sf else {})},
-                   "next": _next_step(c, status, root)})
+                   "next": _next_step(c, status, root, h_end)})
     _write_report(out, report)
+    _hf = (report.get("health") or {}).get("fail") or []
+    _progress(root, "drive", "stretch",
+              f"{status}: {ran} generation(s) run in this call, {int(state['generation'])} in all"
+              + (f"; stop: {state['stop_reason']}" if state.get("stop_reason") else "")
+              + (f"; waiting on array {report['pending_job']}" if status == "pending" and report.get("pending_job") else "")
+              + (f"; health FAIL: {', '.join(_hf)}" if _hf else ""), DRIVE_REPORT)
     return report
 
 
 def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_fidelity=None, producer="cfd_worker",
-            deadline_s=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json"):
+            deadline_s=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, manifest="run_manifest.json",
+            rerun=False):
     """Run the incumbent at `from_fidelity` (default the screen fidelity), and up to top_k - 1 runners-up with
     different parameters, ONCE at `fidelity` as phase `phase`: `confirm` at the target fidelity after a provisional
     stop, `final_check` on the finer mesh after a single-fidelity campaign. A point already evaluated at `fidelity` is
-    not run again. Writes the rows and phases/<phase>_result.json; returns what was run and the incumbent there."""
+    not run again. Writes the rows and phases/<phase>_result.json; returns what was run and the incumbent there, and
+    `health` (campaign_lib.campaign_health after it, as drive reports it: HEALTHRESPONSE FAILs when the points at a
+    fidelity all return one objective although they differ elsewhere, a case that does not read the parameters).
+    `rerun` is that row's exit once the case is fixed: the points run again under new eval_ids, and their rows
+    supersede EVERY earlier row at `fidelity` (campaign_lib.superseded_ids: no longer done, the incumbent, or judged by
+    HEALTHRESPONSE); the DB stays append-only. A superseded row never counts as done here."""
     cl = _cl_required("confirm")
     root = Path(study_root)
     c = validate_contract(contract)
     ev = load_evaluator(evaluator)
     db = root / "results_db.jsonl"
-    rows = [r for r in (db_rows(db) if db.is_file() else []) if r.get("phase") not in _LOCKBOX_PHASES]
+    all_rows = [r for r in (db_rows(db) if db.is_file() else []) if r.get("phase") not in _LOCKBOX_PHASES]
+    gone = cl.superseded_ids(all_rows) if hasattr(cl, "superseded_ids") else set()
+    rows = [r for r in all_rows if r.get("eval_id") not in gone]
     src = from_fidelity or c["optimizer"].get("screen_fidelity")
     ranked = sorted((r for r in _latest_rows(rows).values() if _is_feasible(r) and r.get("fidelity") == src),
                     key=lambda r: float(r["objective"]))
@@ -1936,7 +1982,14 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
     if not picks:
         raise TuningError(f"no feasible results_db row at fidelity {src!r} to confirm")
     done = lambda p: any(r.get("fidelity") == fidelity and _params_equal(p, r.get("params")) for r in rows)  # noqa: E731
-    todo = [p for p in picks if not done(p)]
+    old = None
+    if rerun:                             # the case at `fidelity` was fixed: run the points again, superseding its rows
+        old = [r.get("eval_id") for r in rows if r.get("fidelity") == fidelity]
+        if not old:
+            raise TuningError(f"--rerun: no row at fidelity {fidelity!r} to supersede; run confirm without --rerun")
+        todo = list(picks)
+    else:
+        todo = [p for p in picks if not done(p)]
     job = None
     if not todo and not any(r.get("phase") == phase for r in rows):
         # every point is already evaluated at this fidelity under another phase (e.g. a periodic confirmation of the
@@ -1952,23 +2005,32 @@ def confirm(study_root, contract, evaluator, *, phase, fidelity, top_k=1, from_f
                            for p in picks],
                 "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
     if todo:
-        n0 = sum(1 for r in rows if r.get("phase") == phase)
+        n0 = sum(1 for r in all_rows if r.get("phase") == phase)   # superseded rows keep their eval_ids
         res = _run_batch(cl, root, ev, generation=None,
                          candidates=[(f"{phase}_{n0 + i:02d}", p) for i, p in enumerate(todo)], fidelity=fidelity,
                          phase=phase, key=f"{phase}@{fidelity}#{n0}",
                          job_name=f"{str(getattr(ev, 'JOB_PREFIX', '') or 'opt')}_{phase}", deadline_s=deadline_s,
-                         hooks={"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn, "interval_s": interval_s})
+                         hooks={"submit_fn": submit_fn, "poll_fn": poll_fn, "sleep_fn": sleep_fn, "interval_s": interval_s},
+                         supersedes=old)
         if res["status"] == "pending":
-            return {"status": "pending", "job_id": res["job_id"], "phase": phase, "fidelity": fidelity}
+            return dict({"status": "pending", "job_id": res["job_id"], "phase": phase, "fidelity": fidelity},
+                        **({"next": "confirm again with the same --rerun: it resumes this job"} if rerun else {}))
         job = res["job_id"]
     cl.record_phase_from_db(root, phase, producer=producer, contract=c)
     rows = db_rows(db)
+    health = _health(cl, root, c)       # as after a drive generation: e.g. HEALTHRESPONSE, a new fidelity whose case
+    hf = (health or {}).get("fail") or []   # returns one objective for every point (coefficients hard-coded in it)
+    inc_f = incumbent(rows, fidelity) or {}
+    _progress(root, "confirm", f"{phase} at {fidelity}",
+              f"done: {len(todo)} point(s) run, {len(picks) - len(todo)} already there; best there "
+              f"{_num(inc_f.get('objective'))} ({inc_f.get('eval_id')})" + (f"; health FAIL: {', '.join(hf)}" if hf else ""),
+              f"phases/{phase}_result.json" + (f"; array {job}" if job else ""))
     return {"status": "done", "phase": phase, "fidelity": fidelity, "from_fidelity": src, "job_id": job,
             "already_done": len(picks) - len(todo),
             "points": [{"params": p, "rows": [_row_summary(r) for r in rows
                                               if r.get("fidelity") == fidelity and _params_equal(p, r.get("params"))]}
                        for p in picks],
-            "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity))}
+            "incumbent_at_fidelity": _row_summary(incumbent(rows, fidelity)), "health": health}
 
 
 def _request_mesh(request):
@@ -2043,6 +2105,22 @@ def run_design(study_root, contract, evaluator, *, design, phase, fidelity=None,
     eval_id is already in the results DB are skipped, a submitted array is waited on, and phases/<phase>_result.json is
     written once every point has a row. `design` is that JSON (a dict with "cases") or the list itself. Call it again
     (e.g. with deadline_s=240 from a login-node command) until status is "done"."""
+    res = _run_design(study_root, contract, evaluator, design=design, phase=phase, fidelity=fidelity, producer=producer,
+                      deadline_s=deadline_s, submit_fn=submit_fn, poll_fn=poll_fn, sleep_fn=sleep_fn,
+                      interval_s=interval_s, allow_unreviewed=allow_unreviewed)
+    if res.get("status") == "done":
+        inc = res.get("incumbent") or {}
+        _progress(study_root, "run-points", f"phase {res.get('phase')} at {res.get('fidelity')}",
+                  f"done: {res.get('n_rows')} row(s), {res.get('n_feasible')} feasible"
+                  + (f", {res.get('skipped_existing')} already in the DB" if res.get("skipped_existing") else "")
+                  + f"; best there {_num(inc.get('objective'))} ({inc.get('eval_id')})",
+                  f"phases/{res.get('phase')}_result.json" + (f"; array {res['job_id']}" if res.get("job_id") else ""))
+    return res
+
+
+def _run_design(study_root, contract, evaluator, *, design, phase, fidelity=None, producer="cfd_worker", deadline_s=None,
+                submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, allow_unreviewed=False):
+    """run_design without its progress line (anchor_check writes its own)."""
     cl = _cl_required("run_design")
     root = Path(study_root)
     c = validate_contract(contract)
@@ -2158,9 +2236,9 @@ def anchor_check(study_root, contract, evaluator, *, producer="cfd_worker", dead
         raise TuningError("the contract's anchor needs a numeric `expected` and a positive `tol_frac` (spec §6)")
     fid = anc.get("fidelity") or (c.get("optimizer") or {}).get("target_fidelity")
     nominal = {k: v["nominal"] for k, v in c["parameters"].items() if isinstance(v, dict) and "nominal" in v}
-    res = run_design(root, contract, evaluator, design=[{"eval_id": "anchor_nominal", "phase": "anchor", "params": nominal}],
-                     phase="anchor", fidelity=fid, producer=producer, deadline_s=deadline_s, submit_fn=submit_fn,
-                     poll_fn=poll_fn, sleep_fn=sleep_fn, interval_s=interval_s, allow_unreviewed=allow_unreviewed)
+    res = _run_design(root, contract, evaluator, design=[{"eval_id": "anchor_nominal", "phase": "anchor", "params": nominal}],
+                      phase="anchor", fidelity=fid, producer=producer, deadline_s=deadline_s, submit_fn=submit_fn,
+                      poll_fn=poll_fn, sleep_fn=sleep_fn, interval_s=interval_s, allow_unreviewed=allow_unreviewed)
     if res["status"] == "pending":
         return dict(res, next="anchor-check again: it resumes this job")
     row = next((r for r in db_rows(root / "results_db.jsonl") if r.get("eval_id") == "anchor_nominal"), {})
@@ -2173,6 +2251,9 @@ def anchor_check(study_root, contract, evaluator, *, producer="cfd_worker", dead
     cl = _cl_required("anchor_check")
     cl.record_phase_from_db(root, "anchor", producer=producer, contract=c,
                             extra={"anchor_pass": passed, "rows": rows, "tol_frac": tol, "fidelity": fid})
+    _progress(root, "anchor-check", f"anchor at {fid}",
+              f"{'PASS' if passed else 'FAIL'}: got {_num(got)}, expected {_num(exp)} (relative error {_num(rel)}, "
+              f"tolerance {_num(tol)})", "phases/anchor_result.json" + (f"; array {res['job_id']}" if res.get("job_id") else ""))
     return {"status": "done", "anchor_pass": passed, "rows": rows, "fidelity": fid,
             "next": "screen: `run-points --phase screen`" if passed else
                     "FIX THE EVALUATOR (wrong sample, column, normalisation or case), then anchor-check again"}
@@ -2413,6 +2494,10 @@ def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cf
         return {"status": "pending", "phase": "final", "job_id": res["job_id"], "next": "final-eval again: it resumes this job"}
     cl.record_phase_from_db(root, "final", producer=producer, contract=c)
     rows = [r for r in db_rows(db) if r.get("phase") == "final" and r.get("eval_id") == eid]
+    _progress(root, "final-eval", f"held-out evaluation {eid} at {fid}",
+              "done: " + (", ".join(f"{r.get('eval_id')} {_num(r.get('objective'))}" + ("" if _is_feasible(r) else " (failed)")
+                                    for r in rows) or "no row recorded"),
+              "phases/final_result.json" + (f"; array {res['job_id']}" if res.get("job_id") else ""))
     return {"status": "done", "phase": "final", "fidelity": fid, "job_id": res.get("job_id"),
             "rows": [_row_summary(r) for r in rows], "contacts_used": len((cl.lockbox_read(root) or {}).get("contacts") or [])}
 
@@ -2475,6 +2560,8 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
     if not isinstance(man, dict):
         raise TuningError(f"{mp} is not a JSON object")
     rows = db_rows(root / "results_db.jsonl")
+    _gone = {str(x) for r in rows if isinstance(r.get("supersedes"), list) for x in r["supersedes"]}
+    rows = [r for r in rows if r.get("eval_id") not in _gone]   # superseded rows (confirm --rerun) are not results
     tf = c["optimizer"].get("target_fidelity")
     inc = incumbent(rows, tf)
     if inc is None:
@@ -2593,7 +2680,8 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
         block["anchor_result"] = {"anchor_pass": a_doc["anchor_pass"], "rows": a_doc.get("rows") or [],
                                   "tol_frac": a_doc.get("tol_frac"), "source": "phases/anchor_result.json"}
     block.pop("written_at", None)
-    if man.get("campaign_result") != block:
+    changed = man.get("campaign_result") != block
+    if changed:
         cl = _campaign_lib()
         if cl is not None and hasattr(cl, "manifest_merge"):   # locked: a task in the same wave may be merging too
             cl.manifest_merge(mp, {"campaign_result": block}, replace=("campaign_result",))
@@ -2602,6 +2690,9 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
             tmp = mp.with_name(mp.name + ".tmp")
             tmp.write_text(json.dumps(man, indent=2) + "\n")
             os.replace(tmp, mp)
+    _progress(root, "campaign-result", "campaign_result",
+              f"{'written' if changed else 'unchanged'}: best {inc['eval_id']} {_num(inc['objective'])} at {tf}; stop {stop}",
+              f"{mp.name} campaign_result")
     return block
 
 
@@ -2828,9 +2919,11 @@ def main(argv=None):
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
     p.add_argument("--producer", default="cfd_worker")
     p.add_argument("--manifest", default="run_manifest.json", help="the manifest whose campaign_result.best a final_check runs")
+    p.add_argument("--rerun", action="store_true",
+                   help="HEALTHRESPONSE's exit, once the case is fixed: run the points again; the new rows supersede every earlier row at --fidelity")
     p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), phase=a.phase, fidelity=a.fidelity,
                                               top_k=a.top_k, from_fidelity=a.from_fidelity, producer=a.producer,
-                                              manifest=a.manifest,
+                                              manifest=a.manifest, rerun=a.rerun,
                                               interval_s=a.poll_s,
                                               deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
     p = sub.add_parser("drive-script", help="write the one-task batch script that runs `drive` for a stretch")
@@ -4111,6 +4204,109 @@ def _selftest():
         rb_ = anchor_check(ds_b, dict(cq_a, anchor=dict(cq_a["anchor"], expected=planted_quadratic(x0) * 2)), _Ev(planted_quadratic), **hooks)
         raises(lambda: run_design(ds_b, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen", **hooks),
                "a FAILED anchor stops the screen" if not rb_["anchor_pass"] else "anchor unexpectedly passed")
+
+        # ---- progress.log (spec §1): each long command leaves one line per finished piece; health after confirm
+        def _plines(root, cmd):
+            p = Path(root) / "progress.log"
+            return [ln.split(" | ") for ln in (p.read_text().splitlines() if p.is_file() else []) if f" | tuning_lib {cmd} | " in ln]
+        _jid_saved = os.environ.pop("SLURM_JOB_ID", None)     # the references below are compared exactly
+        try:
+            ds_pl = new_study("progress_drive")
+            (ds_pl / "STATE.json").write_text("{}")            # a study record: its library commands leave progress lines
+            rp_ = drive(ds_pl, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12,
+                        max_generations=2, **hooks)
+            dl_ = _plines(ds_pl, "drive")
+            g0_ = rp_["generations"][0] if rp_["generations"] else {}
+            check(rp_["status"] == "stretch_done" and [f[3] for f in dl_] == ["generation 0", "generation 1", "stretch"]
+                  and all(len(f) == 6 and f[2] == "-" and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", f[0]) for f in dl_)
+                  and dl_[0][4].startswith(f"done: {g0_.get('n')} run, {g0_.get('n_feasible')} feasible, generation best ")
+                  and dl_[0][5] == f"phases/optimize_gen00_result.json; array {g0_.get('job_id')}"
+                  and dl_[2][4] == "stretch_done: 2 generation(s) run in this call, 2 in all" and dl_[2][5] == DRIVE_REPORT,
+                  "drive appends `<UTC> | tuning_lib drive | - | generation N | done: ... | phase file; array` per "
+                  "generation, and one line at the stretch's end")
+
+            class _EvBlind(_Ev):              # a finer-mesh case built with the coefficients hard-coded: one answer for all
+                def score(self, case_dir):
+                    if json.loads((Path(case_dir) / "in.json").read_text())["fidelity"] == "finer":
+                        return {"objective": 0.0123, "feasible": True, "status": "ok"}
+                    return super().score(case_dir)
+            cb_ = confirm(ds_pl, cq, _EvBlind(planted_quadratic), phase="confirm", fidelity="finer", top_k=3, **hooks)
+            rsp_ = [r for r in (cb_.get("health") or {}).get("rows", []) if r["id"] == "HEALTHRESPONSE"]
+            check(cb_["status"] == "done" and "HEALTHRESPONSE" in cb_["health"]["fail"] and rsp_
+                  and rsp_[0]["detail"].startswith("the evaluator returns the same objective for 3 different parameter sets "
+                                                   "at fidelity finer, while 3 of those sets give 3 different objectives "
+                                                   "at coarse: the case is not reading the parameters")
+                  and "--phase confirm --fidelity finer --top-k 3 --rerun" in rsp_[0]["detail"],
+                  "confirm runs campaign_health after a new fidelity and returns it as `health`: a case that ignores the "
+                  "parameters (one objective for 3 points that differ at coarse) is HEALTHRESPONSE FAIL, naming its exit")
+            cf_ = _plines(ds_pl, "confirm")
+            check(len(cf_) == 1 and cf_[0][3] == "confirm at finer" and cf_[0][4].startswith("done: 3 point(s) run, 0 already there")
+                  and "HEALTHRESPONSE" in cf_[0][4].split("; health FAIL: ")[-1]
+                  and cf_[0][5] == f"phases/confirm_result.json; array {cb_['job_id']}",
+                  "confirm appends its progress line, naming the health FAIL")
+            rh_ = drive(ds_pl, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks)
+            st_l = _plines(ds_pl, "drive")[-1]
+            check(rh_["status"] == "halted" and rh_["generations_run"] == 0 and "HEALTHRESPONSE" in rh_["health"]["fail"]
+                  and st_l[3] == "stretch" and st_l[4].startswith("halted: 0 generation(s) run in this call")
+                  and "HEALTHRESPONSE" in st_l[4], "the next drive halts on HEALTHRESPONSE before spending more; its line says why")
+            check("--rerun" in rh_["next"] and "supersede" in rh_["next"], "the halted drive's `next` names the exit (confirm --rerun)")
+            # the exit: fix the case, then confirm --rerun at that fidelity; the old rows stop counting
+            cs_ = confirm(ds_pl, cq, _Ev(planted_quadratic), phase="confirm", fidelity="finer", top_k=3, **hooks)
+            check(cs_["already_done"] == 3 and cs_["job_id"] is None,
+                  "without --rerun, the fixed case runs nothing: the stale rows count as done (why the exit exists)")
+            raises(lambda: confirm(ds_pl, cq, _Ev(planted_quadratic), phase="confirm", fidelity="nowhere", rerun=True, **hooks),
+                   "--rerun with no row at that fidelity is refused (nothing to supersede)")
+            old_ids = sorted(r["eval_id"] for r in db_rows(ds_pl / "results_db.jsonl") if r.get("fidelity") == "finer")
+            cr_ = confirm(ds_pl, cq, _Ev(planted_quadratic), phase="confirm", fidelity="finer", top_k=3, rerun=True, **hooks)
+            new_rows = [r for r in db_rows(ds_pl / "results_db.jsonl") if r.get("fidelity") == "finer" and r.get("supersedes")]
+            inc_f = incumbent(db_rows(ds_pl / "results_db.jsonl"), "finer")
+            check(cr_["status"] == "done" and cr_["already_done"] == 0 and len(new_rows) == 3
+                  and all(sorted(r["supersedes"]) == old_ids for r in new_rows)
+                  and "HEALTHRESPONSE" not in cr_["health"]["fail"]
+                  and inc_f["eval_id"] in {r["eval_id"] for r in new_rows} and inc_f["objective"] != 0.0123,
+                  "confirm --rerun runs the 3 points again; the new rows supersede the old ones there, HEALTHRESPONSE "
+                  "clears, and the incumbent at that fidelity is a real (re-run) row")
+            ca_ = confirm(ds_pl, cq, _Ev(planted_quadratic), phase="confirm", fidelity="finer", top_k=3, **hooks)
+            rc_go = drive(ds_pl, cq, _Ev(planted_quadratic), baseline=base_q, array_width=12, max_generations=1, **hooks)
+            check(ca_["already_done"] == 3 and ca_["job_id"] is None and rc_go["status"] == "stretch_done"
+                  and rc_go["generations_run"] == 1, "after the re-run the points count as done once, and drive continues")
+            ds_rp = new_study("progress_points")
+            (ds_rp / "run_manifest.json").write_text("{}")
+            rr_ = run_design(ds_rp, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen", **hooks)
+            rl_ = _plines(ds_rp, "run-points")
+            check(rr_["status"] == "done" and len(rl_) == 1 and rl_[0][3] == f"phase screen at {rr_['fidelity']}"
+                  and rl_[0][4].startswith("done: 2 row(s), 2 feasible; best there ")
+                  and rl_[0][5] == f"phases/screen_result.json; array {rr_['job_id']}", "run-points appends its line once the design is done")
+            ds_an = td / "anchor_progress"
+            (ds_an / "optimizer").mkdir(parents=True)
+            (ds_an / "STATE.json").write_text("{}")
+            ran_ = anchor_check(ds_an, cq_a, _Ev(planted_quadratic), **hooks)
+            al_ = _plines(ds_an, "anchor-check")
+            check(ran_["anchor_pass"] and len(al_) == 1 and al_[0][3] == "anchor at coarse" and al_[0][4].startswith("PASS: got ")
+                  and al_[0][5].startswith("phases/anchor_result.json; array ") and not _plines(ds_an, "run-points"),
+                  "anchor-check appends its own verdict line (and no run-points line for the point it runs)")
+            cr_pl = campaign_result(ds, cq)
+            crl_ = _plines(ds, "campaign-result")
+            check(crl_ and crl_[-1][3] == "campaign_result" and crl_[-1][5] == "run_manifest.json campaign_result"
+                  and crl_[-1][4].split(": ", 1)[0] in ("written", "unchanged")
+                  and crl_[-1][4].endswith(f"best {cr_pl['best']['eval_id']} {_num(cr_pl['best']['objective'])} at "
+                                           f"{cr_pl['best']['fidelity']}; stop {cr_pl['stop_reason']}"),
+                  "campaign-result appends its line: written or unchanged, the best and the stop reason")
+            fel_ = _plines(ds_h, "final-eval")
+            check(len(fel_) == 1 and fel_[0][3].startswith("held-out evaluation final_") and fel_[0][4].startswith("done: final_")
+                  and fel_[0][5].startswith("phases/final_result.json; array "),
+                  "final-eval appends one line for the evaluation it ran (none for the calls that ran nothing)")
+            ds_u = new_study("progress_unwritable")
+            (ds_u / "STATE.json").write_text("{}")
+            (ds_u / "progress.log").mkdir()                    # unwritable: a folder where the log should be
+            ru_ = drive(ds_u, cq, _Ev(planted_quadratic), baseline=base_q, verdict=verdict, array_width=12,
+                        max_generations=1, **hooks)
+            cu_ = confirm(ds_u, cq, _Ev(planted_quadratic), phase="confirm", fidelity="fine", **hooks)
+            check(ru_["status"] == "stretch_done" and ru_["generations_run"] == 1 and cu_["status"] == "done"
+                  and (ds_u / "progress.log").is_dir(), "an unwritable progress.log never breaks drive or confirm")
+        finally:
+            if _jid_saved is not None:
+                os.environ["SLURM_JOB_ID"] = _jid_saved
         ds_k = new_study("drive_keep")
         run_design(ds_k, cq, _Ev(planted_quadratic), design={"cases": va}, phase="screen",
                    submit_fn=f_submit, poll_fn=lambda j: {0: "RUNNING"}, sleep_fn=lambda s: None, deadline_s=0)

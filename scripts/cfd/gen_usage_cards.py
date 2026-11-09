@@ -61,13 +61,14 @@ LIBS = [
              "record the check that an imported piece holds in this study: a row (results_db.jsonl, opt_trace.jsonl or "
              "trace.jsonl) matching every value it carries, or every value reproduced with its run log"),
             ("campaign-health <study_root> [--contract <design.contract.json>] [--json]",
-             "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity); exit 1 on a FAIL row"),
+             "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity, guardrail, "
+             "evaluator response); exit 1 on a FAIL row"),
             ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
              "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
             ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
              "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists"),
             ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
-             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester, and an answered design or advice is refused without one"),
+             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester; an answered design or advice without one is still written, with a printed warning (never record a skill you did not open)"),
             ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check (refused until the answered response is in your checkout); adds the skill reads its response carries to your skills_read.json (upload it again)"),
             ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra '<json>'|<file>]",
              "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
@@ -99,6 +100,10 @@ LIBS = [
   harvests into the DB; the pieces are `stage_generation`, `write_array_script`, `submit_array`, `wait_array`,
   `harvest_generation`.
 - **Held-out data:** `lockbox_init(...)` once, then `lockbox_record(...)` before every contact.
+- **progress.log lines from the libraries:** `append_progress(study_root, who, piece, result, ref)` appends one
+  `<UTC time> | <who> | - | <piece> | <result> | <file or job id>` line (`job $SLURM_JOB_ID` added inside a job; never
+  raises). `run_generation` writes one per harvested batch; tuning_lib's drive (each generation, the stretch's end),
+  run-points, confirm, anchor-check, final-eval and campaign-result write theirs.
 - **Before the judge:** `python3 campaign_lib.py judge-checks <study_root> --report report.md`.""",
         groups=[
             ("Skill reads", ["record_skill_read", "record_skill_reads", "read_skills_read", "skills_read_problems"]),
@@ -148,8 +153,10 @@ LIBS = [
              "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
              "optimizer/drive_report.json with `health` (campaign_lib.campaign_health); a FAIL row ends the stretch as halted"),
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
-             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>]",
-             "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
+             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>] [--rerun]",
+             "run the incumbent (+ runners-up) once at a fidelity; skips points already run there; returns `health` "
+             "(campaign_lib.campaign_health) after a batch, as drive does; `--rerun` (HEALTHRESPONSE's exit, once the "
+             "case is fixed) runs the points again and their rows supersede every earlier row at that fidelity"),
             ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
              "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
             ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
@@ -189,8 +196,11 @@ LIBS = [
   `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
   `pending` | `halted`, the generations, the confirmations, the stop, `health` and `next`). `health` is
   `campaign_lib.campaign_health` after each generation: a FAIL row (unreadable records, no anchor, a held-out case
-  touched) halts the stretch before another evaluation; WARN rows (a record gap, rising failures, the incumbent at a
-  bound, the target fidelity not keeping the search's ranking) are for the owner to act on before the next stretch.
+  touched, one objective at a fidelity for parameter sets that differ at another fidelity or for 6+ sets: a case that
+  does not read the parameters, whose exit is `confirm --rerun` once the case is fixed) halts the stretch before
+  another evaluation; WARN rows (a record gap, rising failures, the incumbent at a bound, the target fidelity not
+  keeping the search's ranking, 2-5 parameter sets with one objective and no such evidence) are for the owner to act
+  on before the next stretch.
   `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.

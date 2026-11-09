@@ -36,7 +36,7 @@ $SCRATCH/<study>/
 ## 2 — `opt_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
-  "skills_required": ["parameter_tuning_agent:<skill>", ...],   # the step skills this mode follows; optcheck FAILS one never recorded as opened
+  "skills_required": ["parameter_tuning_agent:<skill>", ...],   # the step skills this mode follows; optcheck WARNS on one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },
@@ -58,6 +58,10 @@ $SCRATCH/<study>/
 Update `current_state` at every phase transition — it is what lets a fresh instance resume without
 re-deriving context, and what a reviewer reads first. Write every path in the manifest absolute or relative to the
 study folder (the manifest's own): `optcheck` resolves it there, wherever it is run from.
+
+**Save as you go.** Write `opt_manifest.json` and `report.md` to disk first, with what you have, before composing
+the rest; add each block or section as you finish it and commit after each piece. After a condensation, read both
+files (and `progress.log`) before you act: they, not your memory, say what is done.
 
 ## 3 — The provenance rule
 Every number in the manifest and the report is a **row in the trace** or a captured `eval_log` on disk. This
@@ -101,7 +105,7 @@ runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<s
 `hpc_hpc_upload_file`, `<scratch>` being the absolute scratch path from `hpc_hpc_user_info` (a file tool never
 expands `$SCRATCH`). Never at `<scratch>/gate.sh`: the team's agents share one cluster account, and another agent's
 gate there replaces yours. Before each gate run, upload the files the gate reads beside the manifest the same way:
-your latest `skills_read.json` (the gate fails a declared skill without it) and, for an in-system result
+your latest `skills_read.json` (the gate warns on a declared skill without it) and, for an in-system result
 (`aposteriori: done`), the owner's manifest and verdict you fetched, at the path your manifest names
 (`opt-evaluate`, B-in-system). Then run `hpc_slurm_command("bash $SCRATCH/<study>/tools/gate.sh optcheck
 $SCRATCH/<study>/opt_manifest.json")`. Run the gate before you report: the verdict it writes beside the manifest,
@@ -128,7 +132,8 @@ Concise, every number sourced:
 1. the problem card in one line — mode, free variables, eval cost, noise, method and why;
 2. the search summary — evaluations spent at each fidelity, feasibility rate, restarts, `stop_reason`;
 3. the objective **at the initial point, at the optimum, and on the held-out conditions** — three numbers,
-   with the repeat spread, because an optimum without its baseline and its spread is uninterpretable;
+   with the repeat spread, because an optimum without its baseline and its spread is uninterpretable; a reference
+   value from elsewhere is labelled "published (<source>)", ours "ours, on <conditions>";
 4. the convergence criterion MET and its value (or budget-limited, said plainly);
 5. constraint status, including any active bound and whether it was cited or assumed;
 6. the robustness verdicts — flat/sharp directions, restart spread, parameter uncertainty, generalization gap;

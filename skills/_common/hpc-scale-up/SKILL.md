@@ -49,8 +49,9 @@ or ask the user.**
 (roughly ≥ 70 % parallel efficiency); otherwise the extra hours buy queue time, not results.
 
 ## 3. Environment
-- Use what the system provides first (its modules). Otherwise a pinned venv or conda env on the project or scratch
-  area, built **once** before any job (skill `environment`) — never inside an array task.
+- Use what the system provides first (its modules). Otherwise a pinned venv or conda env inside your study's
+  directory on scratch, built **once** before any job (skill `environment`, PROVISION rule 2) — never inside an
+  array task.
 - GPU: the framework's CUDA build must match the node's driver. Check with a one-minute test job (e.g.
   `python -c "import torch; print(torch.cuda.is_available(), torch.cuda.device_count())"`) before the real run.
 

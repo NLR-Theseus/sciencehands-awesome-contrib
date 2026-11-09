@@ -193,6 +193,48 @@ def _apply_substitutions(case_dir, values, files):
 
 
 # ----------------------------------------------------------------------------- staging
+# How a relocatable array script (stage_generation, stage_suite_generation) finds its generation folder with no
+# absolute path in it; $CASE (this task's case, relative to that folder) must be set first. Run directly, it is the
+# script's own folder. Under sbatch, Slurm runs a spooled COPY (/var/spool/slurm*/job<id>/slurm_script) whose folder
+# holds no cases: then the folder of the script sbatch was given (scontrol's Command=, e.g. a script submitted by
+# absolute path from the home folder), then the folder sbatch ran in ($SLURM_SUBMIT_DIR). Such a folder counts only
+# when it holds this task's case AND a script byte-identical to the running one: each staging writes a unique
+# `# staging id` line, so another generation's folder (same case names) never qualifies. When none does, the task
+# stops with a message saying where it looked.
+_ARRAY_CD_LINES = (
+    "# Under sbatch, Slurm may run a spooled COPY of this script (/var/spool/slurm*/job<id>/slurm_script) whose folder",
+    "# holds no cases: then look beside the script sbatch was given, then in the folder sbatch ran in, and accept a",
+    "# folder only when it holds this case and a byte-identical copy of this script (its staging id is unique).",
+    'HERE="$(dirname "$(readlink -f "$0")")"',
+    'same_script() { if command -v cmp >/dev/null 2>&1; then cmp -s "$1" "$2"; '
+    'else [ -f "$2" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; fi; }',
+    'if [ ! -d "$HERE/$CASE" ] && [ -n "${SLURM_JOB_ID:-}" ]; then',
+    '  SUBMITTED="$(scontrol show job "$SLURM_JOB_ID" 2>/dev/null | sed -n \'s/^ *Command=//p\' | head -n 1 || true)"',
+    '  case "$SUBMITTED" in /*|"") ;; *) SUBMITTED="${SLURM_SUBMIT_DIR:-.}/$SUBMITTED" ;; esac',
+    '  if [ -n "$SUBMITTED" ] && [ -d "$(dirname "$SUBMITTED")/$CASE" ] && same_script "$0" "$SUBMITTED"; then',
+    '    HERE="$(dirname "$SUBMITTED")"',
+    "  fi",
+    "fi",
+    'if [ ! -d "$HERE/$CASE" ] && [ -n "${SLURM_SUBMIT_DIR:-}" ] && [ -d "$SLURM_SUBMIT_DIR/$CASE" ] \\',
+    '    && same_script "$0" "$SLURM_SUBMIT_DIR/run_array.sh"; then',
+    '  HERE="$SLURM_SUBMIT_DIR"',
+    "fi",
+    'if [ ! -d "$HERE/$CASE" ]; then',
+    '  echo "case folder $CASE not found beside the script ($HERE), beside the script sbatch was given, or in '
+    'SLURM_SUBMIT_DIR (${SLURM_SUBMIT_DIR:-unset}) next to an identical run_array.sh: submit from the generation '
+    'folder (cd <it> && sbatch run_array.sh)" >&2',
+    "  exit 2",
+    "fi",
+    'cd "$HERE"',
+)
+
+
+def _staging_id_line():
+    """A comment unique to one staging, so two generations' scripts (same case names) are never byte-identical."""
+    import uuid
+    return f"# staging id {uuid.uuid4().hex}: a spooled copy runs only beside a byte-identical run_array.sh"
+
+
 def stage_generation(base_case, parameter_sets, root, generation, *,
                      sbatch_header, run_cmd, coeff_dict=None, substitutions=None,
                      case_prefix="case", stage_ignore=None):
@@ -202,6 +244,9 @@ def stage_generation(base_case, parameter_sets, root, generation, *,
                      live site (hpc_user_info). Never hardcoded here: a
                      Perlmutter header on Anvil fails, and vice versa.
     Returns a manifest dict; also written to <root>/gen<N>/manifest.json.
+    The array script holds no absolute path and finds its generation folder itself
+    (_ARRAY_CD_LINES): its own folder, else $SLURM_SUBMIT_DIR, else the folder of the
+    script sbatch was given -- Slurm runs a spooled copy, so its own folder is not enough.
     """
     if not sbatch_header:
         raise CampaignError(
@@ -240,11 +285,12 @@ def stage_generation(base_case, parameter_sets, root, generation, *,
     body += [h if h.startswith("#SBATCH") else f"#SBATCH {h}" for h in sbatch_header]
     body += [f"#SBATCH --array=0-{len(cases) - 1}", "",
              "set -euo pipefail",
+             _staging_id_line(),
              '# Case paths are RELATIVE to this script, so the whole generation',
              '# directory can be staged locally and uploaded to $SCRATCH unchanged.',
-             'cd "$(dirname "$(readlink -f "$0")")"',
              "CASES=(" + " ".join(f'"{Path(c).name}"' for c in cases) + ")",
              'CASE="${CASES[$SLURM_ARRAY_TASK_ID]}"',
+             *_ARRAY_CD_LINES,
              'cd "$CASE"',
              f"{run_cmd} > log.campaign 2>&1",
              'echo "task $SLURM_ARRAY_TASK_ID done in $CASE"']
@@ -593,11 +639,12 @@ def stage_suite_generation(suite, parameter_sets, root, generation, *,
     body += [h if h.startswith("#SBATCH") else f"#SBATCH {h}" for h in sbatch_header]
     body += [f"#SBATCH --array=0-{len(tasks) - 1}", "",
              "set -euo pipefail",
+             _staging_id_line(),
              "# Paths are RELATIVE to this script so the whole generation directory",
              "# can be staged locally and uploaded to $SCRATCH unchanged.",
-             'cd "$(dirname "$(readlink -f "$0")")"',
              "CASES=(" + " ".join(f'"{t["rel_dir"]}"' for t in sorted(tasks, key=lambda x: x["task_id"])) + ")",
              'CASE="${CASES[$SLURM_ARRAY_TASK_ID]}"',
+             *_ARRAY_CD_LINES,
              'cd "$CASE"',
              f"{run_cmd} > log.campaign 2>&1",
              'echo "task $SLURM_ARRAY_TASK_ID done in $CASE"']
@@ -794,6 +841,46 @@ def _write_json_atomic(path, doc):
     os.replace(tmp, p)
     return str(p)
 
+
+# ----------------------------------------------------------------------------- §1 progress.log (the live trace)
+# STUDY_ROOT/progress.log: one line per finished piece of a long step, appended, never rewritten. Agents append their
+# own lines by hand; the libraries' long commands append theirs here, so work done inside a batch job (a driver
+# stretch, a harvested array) leaves a trace even when the turn that started it is cut off.
+PROGRESS_FILE = "progress.log"
+
+
+def _is_study_root(root):
+    """A study record (STUDY_RECORD_SPEC §1) has STATE.json or run_manifest.json at its top."""
+    root = Path(root)
+    return (root / "STATE.json").is_file() or (root / "run_manifest.json").is_file()
+
+
+def _progress_field(v, n=300):
+    s = " ".join(str("-" if v is None else v).split()).replace("|", "/")
+    return (s[: n - 3] + "...") if len(s) > n else (s or "-")
+
+
+def append_progress(study_root, who, piece, result, ref=None):
+    """Append one line to STUDY_ROOT/progress.log, in the agents' format
+    `<UTC time> | <who> | - | <piece> | <result> | <file or job id>` (the task id is `-`: the lead's task board maps job
+    ids to tasks); the reference gains `job $SLURM_JOB_ID` when the command runs inside a Slurm job. Written only when
+    progress.log exists or the folder is a study (STATE.json or run_manifest.json). Best effort: never raises (an
+    unwritable log is skipped) and returns the line written, else None."""
+    try:
+        root = Path(study_root)
+        path = root / PROGRESS_FILE
+        if not path.is_file() and not _is_study_root(root):
+            return None
+        refs = [str(ref)] if ref not in (None, "") else []
+        jid = str(os.environ.get("SLURM_JOB_ID") or "").strip()
+        if jid:
+            refs.append(f"job {jid}")
+        line = " | ".join(_progress_field(x) for x in (_utcnow(), who, "-", piece, result, "; ".join(refs)))
+        with open(str(path), "a") as f:
+            f.write(line + "\n")
+        return line
+    except Exception:                     # noqa: BLE001 - a progress line is a trace, never the reason a command fails
+        return None
 
 
 # ----------------------------------------------------------------------------- shared records: a file lock
@@ -997,6 +1084,9 @@ def validate_db_row(row):
         raise CampaignError(f"db row {eid!r}: case_dir must be a string")
     if not isinstance(row["ts"], str) or not row["ts"].strip():
         raise CampaignError(f"db row {eid!r}: ts must be a non-empty ISO-8601 string")
+    sup = row.get("supersedes")
+    if sup is not None and not (isinstance(sup, list) and all(isinstance(x, str) and x.strip() for x in sup)):
+        raise CampaignError(f"db row {eid!r}: supersedes must be a list of eval_ids")
     return row
 
 
@@ -1038,6 +1128,19 @@ CHECK_ROLES = ("validation", "guardrail")
 CHECK_PHASE = "validation"
 
 
+def superseded_ids(db_rows):
+    """The eval_ids a later row supersedes: a row's optional `supersedes` list names earlier rows that are not results
+    (e.g. a case that ignored the parameters, run again after the fix with `tuning_lib.py confirm --rerun`). The DB
+    stays append-only: those rows are kept, but they are never the best (incumbent), never count as done, and are
+    left out of HEALTHRESPONSE."""
+    out = set()
+    for r in db_rows or ():
+        s = r.get("supersedes") if isinstance(r, dict) else None
+        if isinstance(s, (list, tuple)):
+            out.update(str(x) for x in s)
+    return out
+
+
 def incumbent(db_rows, fidelity):
     """THE definition of best: the feasible row with the minimum objective at `fidelity`.
 
@@ -1046,10 +1149,15 @@ def incumbent(db_rows, fidelity):
     row recorded. There is no other definition — not the optimizer's internal best, not the
     last generation's best, not a number in a chat reply. On #208 the optimizer's incumbent
     (2.4179e-3) was reported while a screen row at 2.1303e-3 sat in the same DB.
+    A row another row supersedes (superseded_ids) is skipped.
     """
+    db_rows = db_rows if isinstance(db_rows, (list, tuple)) else list(db_rows)
+    gone = superseded_ids(db_rows)
     best = None
     for r in db_rows:
         if (fidelity is not None and r.get("fidelity") != fidelity) or r.get("feasible") is not True:
+            continue
+        if gone and r.get("eval_id") in gone:
             continue
         if r.get("phase") in LOCKBOX_PHASES or r.get("phase") == CHECK_PHASE:   # a held-out or role-check score is
             continue                                                            # never the calibrated best
@@ -1199,12 +1307,17 @@ def eval_basis(basis, baseline):
         tree = ast.parse(expr, mode="eval")
     except SyntaxError as e:
         raise CampaignError(f"basis {basis!r} is not an arithmetic expression: {e}") from None
+    # Python < 3.8 parses a number as ast.Num (value in .n), not ast.Constant, so a valid basis was refused there.
+    # Looked up only there: ast.Num is deprecated from 3.8 and removed in 3.14 (the gate's _basis_eval does the same).
+    _num_node = getattr(ast, "Num", None) if sys.version_info < (3, 8) else None
 
     def _ev(n):
         if isinstance(n, ast.Expression):
             return _ev(n.body)
         if isinstance(n, ast.Constant) and _is_num(n.value):
             return float(n.value)
+        if _num_node is not None and isinstance(n, _num_node) and _is_num(n.n):
+            return float(n.n)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
             v = _ev(n.operand)
             return -v if isinstance(n.op, ast.USub) else v
@@ -1874,8 +1987,9 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
     The response also CARRIES the responder's skill reads (`skills_read`): the rows of this study's skills_read.json
     whose role is the request's to_identity_class, recorded in the responder's own checkout. The requester never copies
     that file (two copies overwrite each other); mark_handoff_consumed adds the carried rows to the requester's record,
-    where its gate (SKILLREAD) checks them. An answered design or advice response is refused without one; an
-    implemented piece's reads live in the helper's own study, under its own gate."""
+    where its gate (SKILLREAD) checks them. An answered design or advice response without one is still written, with a
+    printed warning (SKILLREAD then WARNs; a read record is never something to make up); an implemented piece's reads
+    live in the helper's own study, under its own gate."""
     req = handoff_path(study_root, hid, "request")
     if not req.is_file():
         raise CampaignError(f"no request {req} to answer")
@@ -1899,6 +2013,7 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
                and not r.get("via")]
     outs = [str(o) for o in (outputs if isinstance(outputs, (list, tuple)) else [outputs]) if str(o or "").strip()] \
         if outputs else []
+    no_reads = False
     if status == "answered":
         if rkind == "design" and not str(contract or "").strip():
             raise CampaignError("an answered design consult must name the contract it delivers")
@@ -1906,12 +2021,14 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
             raise CampaignError("an answered advice request names its contract, or links the complete written answer (note)")
         if rkind == "implement" and not (str(manifest or "").strip() and outs):
             raise CampaignError("an answered implementation names the helper's own manifest and its outputs")
-        if rkind in ("design", "advice") and not carried:
-            raise CampaignError(f"record the skills you opened for this answer first (campaign_lib.py record_skill_read "
-                                f"{study_root} <SKILL.md> [...] --role {reader or '<your role>'}): the response carries "
-                                f"them to the requester, whose gate checks them")
+        no_reads = rkind in ("design", "advice") and not carried
     if not str(by or "").strip():
         raise CampaignError("handoff response needs `by`")
+    if no_reads:
+        print(f"WARNING: no skill read recorded here for role {reader or '<your role>'}: the response carries none, so the "
+              f"requester's SKILLREAD row will WARN. If you opened skills for this answer, record them (campaign_lib.py "
+              f"record_skill_read {study_root} <SKILL.md> [...] --role {reader or '<your role>'}) and write the response "
+              f"again; never record a skill you did not open", file=sys.stderr)
     doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "kind": rkind, "contract": contract,
            "pr": pr, "answered_at": _utcnow()}
     if manifest:
@@ -2270,7 +2387,7 @@ def record_approval(study_root, approval_id, *, by, link=None, skipped=None):
 
 # ----------------------------------------------------------------------------- campaign health while it runs
 HEALTH_ROWS = ("HEALTHRECORDS", "HEALTHANCHOR", "HEALTHLOCKBOX", "HEALTHFAILURES", "HEALTHBOUNDS", "HEALTHFIDELITY",
-               "HEALTHGUARDRAIL")
+               "HEALTHGUARDRAIL", "HEALTHRESPONSE")
 _AUTO_BOUNDS_DECISIONS = ("reported_not_widened", "none_needed")   # what record_phase_from_db writes by itself
 _HEALTH_NOISE = 1e-3   # a relative difference below 0.1 % between two confirmed points is treated as noise
 
@@ -2319,6 +2436,14 @@ def campaign_health(study_root, contract=None):
                      by another confirmed point (beyond 0.1 %): the fidelities disagree near the optimum
       HEALTHGUARDRAIL WARN: the latest point checked on the guardrail cases is worse there than the nominal parameters
                      (beyond validation.guardrail_tol_frac): it cannot be the deliverable unless the owner accepts it
+      HEALTHRESPONSE FAIL: at a fidelity, every feasible evaluation of 2+ different parameter sets returned exactly the
+                     same objective while those sets give different objectives at another fidelity, or 6+ sets all
+                     tie: the case does not read the parameters (e.g. coefficients hard-coded in it). The detail names
+                     the exit: fix the case, then `tuning_lib.py confirm ... --rerun`, whose rows supersede the old
+                     ones there. WARN: 2-5 sets tie with no such evidence (rounding or a discrete objective can tie
+                     them). Each fidelity is judged on its own; held-out, role-check (validation) and superseded rows
+                     are left out; ties among some points are fine (a parameter can be non-identifiable). N/A below
+                     two different points
     It never raises on a bad record: a record it cannot read is itself a row."""
     root = Path(study_root)
     out = []
@@ -2578,6 +2703,58 @@ def campaign_health(study_root, contract=None):
         else:
             add("HEALTHGUARDRAIL", "PASS", f"the latest checked point keeps the guardrail cases ({float(last['objective']):.6g} "
                                          f"<= {lim:.6g})")
+    # HEALTHRESPONSE
+    # One pass: fidelity -> {canonical parameter set: [objectives]} (numbers to 9 significant digits), so the check stays
+    # linear in the rows; held-out, role-check and superseded rows are left out.
+    gone = superseded_ids(rows)
+    by_fid, phases_at = {}, {}
+    for r in rows:
+        if r.get("feasible") is True and _is_finite(r.get("objective")) and r.get("phase") not in LOCKBOX_PHASES \
+                and r.get("phase") != CHECK_PHASE and isinstance(r.get("params"), dict) and r.get("params") \
+                and r.get("eval_id") not in gone:
+            fk = str(r.get("fidelity"))
+            pk = tuple(sorted((str(k), f"{float(v):.9g}" if _is_finite(v) else repr(v)) for k, v in r["params"].items()))
+            by_fid.setdefault(fk, {}).setdefault(pk, []).append(float(r["objective"]))
+            phases_at.setdefault(fk, []).append(str(r.get("phase")))
+    judged, fails, warns = [], [], []
+    for fid in sorted(by_fid):
+        sets = by_fid[fid]
+        if len(sets) < 2:
+            continue
+        objs = {o for v in sets.values() for o in v}
+        judged.append(f"{fid} ({len(sets)} parameter sets, {len(objs)} distinct objectives)")
+        if len(objs) != 1:
+            continue
+        n, v = len(sets), next(iter(objs))
+        evidence = None                   # the same sets at another fidelity, giving different objectives there
+        for g in sorted(by_fid):
+            shared = [by_fid[g][k][-1] for k in sets if g != fid and k in by_fid[g]]
+            if len(shared) >= 2 and len(set(shared)) >= 2:
+                evidence = (g, len(shared), len(set(shared)))
+                break
+        head = f"the evaluator returns the same objective for {n} different parameter sets at fidelity {fid}"
+        if evidence or n >= 6:
+            ph = [x for x in phases_at[fid] if x in ("confirm", "final_check")]
+            ph = max(set(ph), key=ph.count) if ph else "confirm"
+            fails.append(head + (f", while {evidence[1]} of those sets give {evidence[2]} different objectives at "
+                                 f"{evidence[0]}" if evidence else "")
+                         + f": the case is not reading the parameters (e.g. coefficients hard-coded in the case); objective "
+                           f"{v:.6g} at every point — the rows at {fid} are not results. Exit: fix the case, then "
+                           f"`tuning_lib.py confirm <study_root> --contract <c> --evaluator <e> --phase {ph} --fidelity "
+                           f"{fid} --top-k {n} --rerun`: its new rows supersede every earlier row at {fid} (no longer "
+                           f"done, the incumbent or judged here), then drive again")
+        else:
+            warns.append(head + f": the case may not be reading the parameters (e.g. coefficients hard-coded in the case), "
+                                f"or the objective is rounded or discrete; objective {v:.6g} at every point — check that "
+                                f"the case reads the parameters before more evaluations")
+    if fails:
+        add("HEALTHRESPONSE", "FAIL", "; ".join(fails) + ("; also " + "; ".join(warns) if warns else ""))
+    elif warns:
+        add("HEALTHRESPONSE", "WARN", "; ".join(warns))
+    elif judged:
+        add("HEALTHRESPONSE", "PASS", "the objective changes with the parameters at " + ", ".join(judged))
+    else:
+        add("HEALTHRESPONSE", "N/A", "fewer than two different parameter sets with a feasible evaluation at any fidelity")
     fail = [r["id"] for r in out if r["status"] == "FAIL"]
     warn = [r["id"] for r in out if r["status"] == "WARN"]
     return {"rows": out, "fail": fail, "warn": warn, "halt": bool(fail), "checked_at": _utcnow()}
@@ -3297,7 +3474,8 @@ def checkpoint_write(study_root, doc):
 
 def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, run_cmd, job_name, score_fn=None,
                    post_cmd=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, deadline_s=None,
-                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None, checkpoint_key=None):
+                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None, checkpoint_key=None,
+                   supersedes=None):
     """Run ONE generation end to end, resumably.
 
     candidates  -- list of (eval_id, params); eval_prefix (default f"gen{generation:02d}_") names them when eval_id is None
@@ -3309,6 +3487,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     "harvested" one returns immediately. Returns {"status", "rows", "states", "job_id"}; rows are appended to the DB.
     `checkpoint_key` (default: the generation) names the batch in the checkpoint; give a distinct key to a batch that is
     not an optimizer generation (a confirmation, generation None) so it never resumes another batch's job.
+    `supersedes` (eval_ids) is written into each new row: those earlier rows stop counting (superseded_ids); a resumed
+    batch keeps the list its checkpoint recorded.
     """
     root = Path(study_root)
     prefix = eval_prefix or (f"gen{generation:02d}_" if isinstance(generation, int) else f"{phase}_")
@@ -3339,6 +3519,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
                                 f"not {fidelity!r}: call again with {ck['fidelity']!r}, so its rows are labelled with the mesh they ran on")
         eval_ids, case_dirs, job_id = ck["eval_ids"], ck["case_dirs"], ck["job_id"]
         params_by_id = {e: p for e, p in zip(eval_ids, ck["params"])}
+        if supersedes is None:
+            supersedes = ck.get("supersedes")
     else:
         eval_ids, case_dirs, params_by_id = [], [], {}
         for i, (eid, params) in enumerate(candidates):
@@ -3350,7 +3532,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             job_id = submit_array(script, submit_fn)
             checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
                                     "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script,
-                                    "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
+                                    "fidelity": fidelity, **({"superseded": superseded} if superseded else {}),
+                                    **({"supersedes": [str(x) for x in supersedes]} if supersedes else {})})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
@@ -3388,6 +3571,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             row["objective"], row["feasible"] = None, False
         if isinstance(sc.get("objectives"), dict):         # several named objectives (a Pareto study) travel with the row
             row["objectives"] = {k: float(v) for k, v in sc["objectives"].items() if _is_finite(v)}
+        if supersedes:                                      # earlier rows this re-run replaces (superseded_ids)
+            row["supersedes"] = [str(x) for x in supersedes]
         db_append(root / "results_db.jsonl", row); rows.append(row)
     # `require_sensitivity={param: spec}` (give it on the FIRST generation / the screen): every parameter that
     # varied must have moved the objective. Enforced here, after the rows are in the DB, so it costs the caller
@@ -3397,6 +3582,9 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     checkpoint_write(root, {"key": key, "generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
                             "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"],
                             "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
+    append_progress(root, "campaign_lib run_generation", f"batch {key}",
+                    f"harvested: {len(rows)} row(s), {sum(1 for r in rows if r.get('feasible') is True)} feasible, "
+                    f"phase {phase} at {fidelity}", f"results_db.jsonl; array {job_id}")
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
 
 
@@ -3991,11 +4179,87 @@ def _selftest():
         # --- the array script must be RELOCATABLE (staged locally, run on $SCRATCH)
         check("script has no absolute staging path", td not in script,
               [l for l in script.splitlines() if td in l])
-        check("script cds to its own directory",
-              'cd "$(dirname "$(readlink -f "$0")")"' in script)
+        check("script finds its own directory first, then SLURM_SUBMIT_DIR",
+              'HERE="$(dirname "$(readlink -f "$0")")"' in script and '"$SLURM_SUBMIT_DIR/$CASE"' in script
+              and 'cd "$HERE"' in script)
         check("CASES are bare case names",
               'CASES=("case_0000" "case_0001")' in script,
               [l for l in script.splitlines() if l.startswith("CASES=")])
+
+        # --- run under sbatch: Slurm runs a SPOOLED COPY of the script (/var/spool/slurm*/job<id>/slurm_script), whose
+        # folder holds no cases. Seen live: the array cd'd to the spool folder and every task failed in seconds, no logs.
+        import subprocess as _sp
+
+        def _run_arr(scr, task, cwd, env_extra=None, path_first=None):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
+            env["SLURM_ARRAY_TASK_ID"] = str(task)
+            env.update(env_extra or {})
+            if path_first:
+                env["PATH"] = str(path_first) + os.pathsep + env.get("PATH", "")
+            p = _sp.run(["bash", str(scr)], cwd=str(cwd), env=env, stdout=_sp.PIPE, stderr=_sp.PIPE,
+                        universal_newlines=True, timeout=60)
+            return p.returncode, p.stdout + p.stderr
+
+        xroot = Path(td) / "xspool"
+        xman = stage_generation(base, [{"relax": 0.7}, {"relax": 0.9}], xroot, 0, sbatch_header=["--account=a"],
+                                run_cmd="pwd -P", substitutions=["system/fvSolution"])
+        xgen = Path(xman["array_script"]).parent
+        xlog = lambda i: (xgen / f"case_{i:04d}" / "log.campaign")  # noqa: E731
+        elsewhere = Path(td) / "elsewhere"
+        elsewhere.mkdir()
+        rc_, out_ = _run_arr(xman["array_script"], 1, elsewhere)
+        check("run directly from another folder: the task runs in its own case",
+              rc_ == 0 and xlog(1).is_file() and xlog(1).read_text().strip() == str((xgen / "case_0001").resolve()),
+              (rc_, out_))
+        spool = Path(td) / "var_spool" / "job4242"
+        spool.mkdir(parents=True)
+        shutil.copy(xman["array_script"], spool / "slurm_script")
+        no_ctl, fake_ctl = Path(td) / "bin_no_scontrol", Path(td) / "bin_scontrol"
+        for d_, body_ in ((no_ctl, 'echo "slurm_load_jobs error: Invalid job id specified" >&2\nexit 1\n'),
+                          (fake_ctl, f'echo "   JobId=$3 JobName=run_array.sh"\necho "   Command={xman["array_script"]}"\n')):
+            d_.mkdir()
+            (d_ / "scontrol").write_text("#!/bin/sh\n" + body_)
+            os.chmod(d_ / "scontrol", 0o755)
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4242"},
+                             path_first=no_ctl)
+        check("spooled copy + SLURM_SUBMIT_DIR = the generation folder: the task still finds its case",
+              rc_ == 0 and xlog(0).is_file() and xlog(0).read_text().strip() == str((xgen / "case_0000").resolve()),
+              (rc_, out_))
+        xlog(0).unlink()
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(elsewhere), "SLURM_JOB_ID": "4242"},
+                             path_first=fake_ctl)
+        check("spooled copy submitted from another folder (slurm_submit from home): found beside scontrol's Command",
+              rc_ == 0 and xlog(0).is_file() and xlog(0).read_text().strip() == str((xgen / "case_0000").resolve()),
+              (rc_, out_))
+        xlog(0).unlink()
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(elsewhere), "SLURM_JOB_ID": "4242"},
+                             path_first=no_ctl)
+        check("no folder holds the case (scontrol fails too): exit 2, says where it looked, and runs nothing",
+              rc_ == 2 and "not found" in out_ and "sbatch run_array.sh" in out_ and not xlog(0).exists()
+              and not (spool / "log.campaign").exists(), (rc_, out_))
+        # the WRONG generation: gen1's script submitted from inside gen0 (same case names) must never run gen0's cases
+        xman1 = stage_generation(base, [{"relax": 0.7}, {"relax": 0.9}], xroot, 1, sbatch_header=["--account=a"],
+                                 run_cmd="pwd -P", substitutions=["system/fvSolution"])
+        xgen1 = Path(xman1["array_script"]).parent
+        spool1 = Path(td) / "var_spool" / "job4244"
+        spool1.mkdir(parents=True)
+        shutil.copy(xman1["array_script"], spool1 / "slurm_script")
+        rc_, out_ = _run_arr(spool1 / "slurm_script", 0, spool1, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4244"},
+                             path_first=no_ctl)
+        check("gen1's spooled script submitted from inside gen0 (no scontrol): refused, gen0's case not run (two "
+              "stagings are never byte-identical)",
+              rc_ == 2 and "not found" in out_ and not xlog(0).exists()
+              and Path(xman["array_script"]).read_bytes() != Path(xman1["array_script"]).read_bytes(), (rc_, out_))
+        fake_ctl1 = Path(td) / "bin_scontrol1"
+        fake_ctl1.mkdir()
+        (fake_ctl1 / "scontrol").write_text(f'#!/bin/sh\necho "   Command={xman1["array_script"]}"\n')
+        os.chmod(fake_ctl1 / "scontrol", 0o755)
+        rc_, out_ = _run_arr(spool1 / "slurm_script", 0, spool1, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4244"},
+                             path_first=fake_ctl1)
+        _l1 = xgen1 / "case_0000" / "log.campaign"
+        check("... with scontrol, Command= (tried before SLURM_SUBMIT_DIR) runs gen1's own case, still not gen0's",
+              rc_ == 0 and _l1.is_file() and _l1.read_text().strip() == str((xgen1 / "case_0000").resolve())
+              and not xlog(0).exists(), (rc_, out_))
 
         # --- staging noise must NOT be copied into every case
         noisy = Path(td) / "noisy"
@@ -4176,6 +4440,16 @@ def _selftest():
         sscript = Path(sman["array_script"]).read_text()
         check("suite array directive", "#SBATCH --array=0-3" in sscript)
         check("suite script relocatable", 'readlink -f "$0"' in sscript and td not in sscript)
+        xsman = stage_suite_generation(suite, psets, Path(td) / "xspool_suite", 0, sbatch_header=["--account=a"],
+                                       run_cmd="pwd -P", substitutions=["system/fvSolution"], roles=("train",))
+        xsgen = Path(xsman["array_script"]).parent
+        sspool = Path(td) / "var_spool" / "job4343"
+        sspool.mkdir(parents=True)
+        shutil.copy(xsman["array_script"], sspool / "slurm_script")
+        rc_, out_ = _run_arr(sspool / "slurm_script", 3, sspool, {"SLURM_SUBMIT_DIR": str(xsgen)})
+        _sl = xsgen / "p0001" / "bfs" / "log.campaign"
+        check("suite: a spooled copy + SLURM_SUBMIT_DIR runs task 3 in p0001/bfs",
+              rc_ == 0 and _sl.is_file() and _sl.read_text().strip() == str((xsgen / "p0001" / "bfs").resolve()), (rc_, out_))
         check("suite rel dirs used", 'CASES=("p0000/pehill" "p0000/bfs" "p0001/pehill" "p0001/bfs")' in sscript,
               [l for l in sscript.splitlines() if l.startswith("CASES=")])
         check("task_id mapping is reproducible",
@@ -4340,6 +4614,9 @@ def _selftest():
                     {"id": "STOP-C", "type": "stall", "window": 4, "min_rel_improvement": 0.01, "max_restarts": 2},
                     {"id": "STOP-D", "type": "feasibility_collapse", "min_feasible_fraction": 0.5}]}
     check("eval_basis arithmetic", abs(eval_basis("0.9 * baseline.objective_coarse", baseline) - 0.0024624) < 1e-12)
+    # Python < 3.8 parses each literal below as ast.Num (inside UnaryOp and parentheses): accepted there too
+    check("eval_basis numeric literals, unary minus and parentheses (ast.Num on Python < 3.8)",
+          abs(eval_basis("-(0.5) + 2 * (1 + 0.25) - +1", baseline) - 1.0) < 1e-12)
     check("eval_basis refuses unknown name", raises(lambda: eval_basis("baseline.nope * 2", baseline)))
     check("eval_basis refuses code", raises(lambda: eval_basis("__import__('os').getpid()", baseline)))
     sc = stop_check(contract, rows208,
@@ -4929,6 +5206,7 @@ def _selftest():
             eid = Path(case_dir).name
             return {"objective": None, "feasible": False, "status": "failed"} if eid.endswith("01") else {"objective": 1.0 + int(eid[-1]), "feasible": True, "status": "ok", "wall_s": 3.0}
         cands = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
+        (gr / PROGRESS_FILE).write_text("")     # an existing progress.log is written even outside a study record
         r1 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="simpleFoam > log.simpleFoam 2>&1",
                             job_name="gen00", score_fn=fake_score, submit_fn=fake_submit, poll_fn=fake_poll, sleep_fn=lambda s: None, deadline_s=0)
         check("driver returns pending when the array is still running (deadline hit)", r1["status"] == "pending" and r1["job_id"] == "4242", r1)
@@ -4952,6 +5230,11 @@ def _selftest():
         check("two batches with generation None but distinct checkpoint keys each run their own job (no false resume)",
               r4["job_id"] == "5001" and r5["job_id"] == "5002" and r5["rows"][0]["eval_id"] == "confirm_b_00"
               and r5["rows"][0]["generation"] is None and len(read_db(gr / "results_db.jsonl")) == 5, (r4, r5))
+        _gpl = (gr / PROGRESS_FILE).read_text().splitlines()
+        check("progress.log: one line per HARVESTED batch (none while pending, none for an idempotent re-call)",
+              len(_gpl) == 3 and " | campaign_lib run_generation | - | batch 0 | harvested: 3 row(s), 2 feasible, phase "
+              "optimize at warm_start_2500 | results_db.jsonl; array 4242" in _gpl[0]
+              and "batch confirm_after_gen06" in _gpl[2] and "array 5002" in _gpl[2], _gpl)
         # a kill part-way through the harvest: some rows in the DB, checkpoint still `submitted` -> the resume finishes it
         pr = root / "pstudy"; (pr / "optimizer").mkdir(parents=True)
         pc = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
@@ -5134,10 +5417,23 @@ def _selftest():
         _sk.parent.mkdir()
         _sk.write_text("triage")
         _ans = lambda: write_handoff_response(_hc, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
-        check("an answered design consult is refused before the helper recorded a skill read",
-              raises_msg(_ans, "record the skills you opened"))
+        import contextlib as _ctx
+        import io as _io
+
+        def _warned(fn):                  # (the response written, what was printed on stderr)
+            _buf = _io.StringIO()
+            with _ctx.redirect_stderr(_buf):
+                _out = json.loads(Path(fn()).read_text())
+            return _out, _buf.getvalue()
+        _w0, _e0 = _warned(_ans)
+        check("an answered design consult with no skill read recorded is still written, carrying none, with a printed "
+              "warning (no pressure toward a made-up read record)",
+              _w0["status"] == "answered" and not _w0.get("skills_read") and "WARNING: no skill read recorded" in _e0
+              and "never record a skill you did not open" in _e0, (_w0, _e0))
         record_skill_read(_hc, _sk, role="cfd_scientist_agent")
-        check("... and a read by another role is not the helper's", raises_msg(_ans, "record the skills you opened"))
+        _w1, _e1 = _warned(_ans)
+        check("... and a read by another role is not the helper's (still warned, carries none)",
+              not _w1.get("skills_read") and "WARNING: no skill read recorded" in _e1, (_w1, _e1))
         record_skill_read(_hc, _sk, role="parameter_tuning_agent")
         rp = _ans()
         _rd = json.loads(Path(rp).read_text())
@@ -5161,8 +5457,9 @@ def _selftest():
         (_hc2 / "handoffs").mkdir(parents=True)
         shutil.copy(hp, _hc2 / "handoffs" / "h-001.request.json")
         shutil.copy(root / SKILLS_READ_FILE, _hc2 / SKILLS_READ_FILE)
-        check("relayed reads (`via`) do not count as the helper's own reads for a new answer",
-              raises_msg(lambda: write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json"), "record the skills you opened"))
+        _w2, _e2 = _warned(lambda: write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json"))
+        check("relayed reads (`via`) do not count as the helper's own reads for a new answer (warned, carries none)",
+              not _w2.get("skills_read") and "WARNING: no skill read recorded" in _e2, (_w2, _e2))
         record_skill_read(_hc2, _sk, role="parameter_tuning_agent")      # same skill, same hash, as a relayed row
         _rc = json.loads(Path(write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json")).read_text())
         check("a re-consult: the helper's own read of a skill already relayed in is recorded and carried",
@@ -5225,9 +5522,10 @@ def _selftest():
         check("an unknown handoff kind is refused", raises(lambda: _adv("h-004", "chat")))
         check("answered advice with neither contract nor written-answer link is refused",
               raises_msg(lambda: write_handoff_response(_ml, "h-002", by="tuner"), "complete written answer"))
-        check("answered advice is refused before the helper recorded a skill read",
-              raises_msg(lambda: write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer"),
-                         "record the skills you opened"))
+        _w3, _e3 = _warned(lambda: write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer"))
+        check("answered advice with no skill read recorded is written with a printed warning, carrying none",
+              _w3["status"] == "answered" and not _w3.get("skills_read") and "WARNING: no skill read recorded" in _e3,
+              (_w3, _e3))
         check("answered implementation without manifest and outputs is refused",
               raises(lambda: write_handoff_response(_ml, "h-003", by="tuner", outputs=["x.json"])))
         _ri = json.loads(Path(write_handoff_response(_ml, "h-003", by="tuner", manifest="opt_manifest.json",
@@ -5416,6 +5714,134 @@ def _selftest():
         _lb7["contacts"] = [{}, {}]
         _write_json_atomic(hr7 / LOCKBOX_FILE, _lb7)
         check("held-out contacts beyond the budget -> LOCKBOX FAIL", st_(campaign_health(hr7, contract=hc2))["HEALTHLOCKBOX"] == "FAIL")
+
+        # HEALTHRESPONSE: does the evaluator respond to the parameters? Seen live: a finer-mesh case built with the
+        # coefficients hard-coded ran the stock model for every point a confirm sent it; only bit-identical objectives showed it.
+        _resp = lambda h: [r for r in h["rows"] if r["id"] == "HEALTHRESPONSE"][0]  # noqa: E731
+        hrr1 = root / "health_resp1"
+        hrr1.mkdir()
+        for r_ in (_row("s0", "screen", None, 1.25, {"a": 0.5, "b": 0.5}),
+                   _row("f0", "final_check", None, 1.25, {"a": 0.4, "b": 0.5}, fid="finer"),
+                   _row("f0r", "final_check", None, 1.25, {"a": 0.4, "b": 0.5}, fid="finer")):   # the same point again
+            db_append(hrr1 / "results_db.jsonl", r_)
+        h11 = campaign_health(hrr1, contract=hc2)
+        check("one parameter set per fidelity (a repeat is not a second set; fidelities never pooled) -> RESPONSE N/A",
+              _resp(h11)["status"] == "N/A" and not h11["halt"], h11)
+        for r_ in (_row("s1", "screen", None, 0.8, {"a": 0.3, "b": 0.5}),
+                   _row("f1", "final_check", None, 1.25, {"a": 0.3, "b": 0.5}, fid="finer")):
+            db_append(hrr1 / "results_db.jsonl", r_)
+        h14 = campaign_health(hrr1, contract=hc2)
+        check("2 parameter sets tie at a fidelity with no evidence elsewhere -> RESPONSE WARN, no halt (rounding or a "
+              "discrete objective can tie them)",
+              _resp(h14)["status"] == "WARN" and not h14["halt"] and "HEALTHRESPONSE" in h14["warn"]
+              and _resp(h14)["detail"].startswith("the evaluator returns the same objective for 2 different parameter sets "
+                                                  "at fidelity finer: the case may not be reading the parameters")
+              and _resp(h14)["detail"].endswith("check that the case reads the parameters before more evaluations"), h14)
+        db_append(hrr1 / "results_db.jsonl", _row("f2", "final_check", None, 1.25, {"a": 0.6, "b": 0.7}, fid="finer"))
+        h15 = campaign_health(hrr1, contract=hc2)
+        check("3 sets tie and no other fidelity holds two of them -> still WARN, no halt",
+              _resp(h15)["status"] == "WARN" and not h15["halt"]
+              and "same objective for 3 different parameter sets at fidelity finer" in _resp(h15)["detail"], h15)
+        db_append(hrr1 / "results_db.jsonl", _row("s2", "screen", None, 0.95, {"a": 0.4, "b": 0.5}))
+        h12 = campaign_health(hrr1, contract=hc2)
+        check("the same 3 tie at finer while two of them differ at coarse -> RESPONSE FAIL and halt, naming the exit "
+              "(confirm --rerun at that fidelity)",
+              _resp(h12)["status"] == "FAIL" and h12["halt"] and "HEALTHRESPONSE" in h12["fail"]
+              and _resp(h12)["detail"].startswith("the evaluator returns the same objective for 3 different parameter sets "
+                                                  "at fidelity finer, while 2 of those sets give 2 different objectives at "
+                                                  "coarse: the case is not reading the parameters (e.g. coefficients "
+                                                  "hard-coded in the case)")
+              and "--phase final_check --fidelity finer --top-k 3 --rerun" in _resp(h12)["detail"], h12)
+        hrr3 = root / "health_resp3"
+        hrr3.mkdir()
+        for r_ in (_row("c0", "screen", None, 0.9, {"a": 0.1, "b": 0.5}), _row("c1", "screen", None, 0.7, {"a": 0.2, "b": 0.5}),
+                   _row("k0", "confirm", None, 3.0, {"a": 0.1, "b": 0.5}, fid="fine"),
+                   _row("k1", "confirm", None, 3.0, {"a": 0.2, "b": 0.5}, fid="fine")):
+            db_append(hrr3 / "results_db.jsonl", r_)
+        h16 = campaign_health(hrr3, contract=hc2)
+        check("a cross-fidelity PAIR (2 sets: one objective at fine, two at coarse) -> RESPONSE FAIL",
+              _resp(h16)["status"] == "FAIL" and h16["halt"] and "--phase confirm --fidelity fine --top-k 2 --rerun"
+              in _resp(h16)["detail"], h16)
+        for i_, (a_, o_) in enumerate(((0.1, 1.1), (0.2, 0.95))):   # the case fixed; the re-run supersedes k0, k1
+            db_append(hrr3 / "results_db.jsonl", dict(_row(f"k{2 + i_}", "confirm", None, o_, {"a": a_, "b": 0.5}, fid="fine"),
+                                                      supersedes=["k0", "k1"]))
+        h17 = campaign_health(hrr3, contract=hc2)
+        _rows17 = read_db(hrr3 / "results_db.jsonl")
+        check("re-run rows that supersede the tied ones clear it (PASS), and the incumbent there is a real row",
+              _resp(h17)["status"] == "PASS" and not h17["halt"] and superseded_ids(_rows17) == {"k0", "k1"}
+              and incumbent(_rows17, "fine")["eval_id"] == "k3", (h17, incumbent(_rows17, "fine")))
+        check("a malformed `supersedes` is not a §4 row",
+              raises(lambda: validate_db_row(dict(_row("z", "confirm", None, 1.0, {"a": 0.1}), supersedes="k0"))))
+        hrr4 = root / "health_resp4"
+        hrr4.mkdir()
+        for i_ in range(5):
+            db_append(hrr4 / "results_db.jsonl", _row(f"m{i_}", "confirm", None, 2.0, {"a": 0.1 * (i_ + 1), "b": 0.5}, fid="mid"))
+        h18 = campaign_health(hrr4, contract=hc2)
+        db_append(hrr4 / "results_db.jsonl", _row("m5", "confirm", None, 2.0, {"a": 0.6, "b": 0.5}, fid="mid"))
+        h19 = campaign_health(hrr4, contract=hc2)
+        check("5 sets tie with nothing elsewhere -> WARN; a 6th tied set -> FAIL (no rounding ties six spread points)",
+              _resp(h18)["status"] == "WARN" and _resp(h19)["status"] == "FAIL" and h19["halt"]
+              and _resp(h19)["detail"].startswith("the evaluator returns the same objective for 6 different parameter sets "
+                                                  "at fidelity mid: the case is not reading the parameters"), (h18, h19))
+        hrr2 = root / "health_resp2"
+        hrr2.mkdir()
+        for r_ in (_row("t0", "screen", None, 0.9, {"a": 0.1, "b": 0.5}), _row("t1", "screen", None, 0.9, {"a": 0.2, "b": 0.5}),
+                   _row("t2", "screen", None, 0.7, {"a": 0.3, "b": 0.5}),
+                   _row("x0", "final", None, 2.0, {"a": 0.1, "b": 0.5}, fid="fine"),      # held-out: other cases
+                   _row("x1", "final", None, 2.0, {"a": 0.3, "b": 0.5}, fid="fine"),
+                   _row("v0", CHECK_PHASE, None, 4.0, {"a": 0.1, "b": 0.5}, fid="fine@validation"),   # role checks
+                   _row("v1", CHECK_PHASE, None, 4.0, {"a": 0.2, "b": 0.5}, fid="fine@validation"),
+                   _row("d0", "confirm", None, 3.0, {"a": 0.3, "b": 0.5}, fid="dup"),   # one set: equal to 1e-13
+                   _row("d1", "confirm", None, 3.0, {"a": 0.3 + 1e-13, "b": 0.5}, fid="dup"),
+                   dict(_row("y0", "screen", None, 5.0, {"a": 0.1, "b": 0.5}, fid="mid"), feasible=False),   # infeasible
+                   dict(_row("y1", "screen", None, 5.0, {"a": 0.2, "b": 0.5}, fid="mid"), feasible=False)):
+            db_append(hrr2 / "results_db.jsonl", r_)
+        h13 = campaign_health(hrr2, contract=hc2)
+        check("a partial tie (two of three points equal: a parameter can be non-identifiable) -> RESPONSE PASS; held-out, "
+              "role-check and infeasible rows are not judged; parameters equal to 1e-13 are one set",
+              _resp(h13)["status"] == "PASS" and _resp(h13)["detail"] == "the objective changes with the parameters at "
+              "coarse (3 parameter sets, 2 distinct objectives)" and not h13["halt"], h13)
+        import time as _tm_
+        hrr5 = root / "health_resp5"
+        hrr5.mkdir()
+        with (hrr5 / "results_db.jsonl").open("w") as f_:                 # 4000 rows, written in one go
+            for i_ in range(4000):
+                f_.write(json.dumps(_row(f"q{i_}", "screen", None, 1.0 + (i_ % 7) * 1e-3,
+                                         {"a": i_ * 1e-4, "b": 0.5})) + "\n")
+        _t0 = _tm_.time()
+        h20 = campaign_health(hrr5, contract=hc2)
+        _dt20 = _tm_.time() - _t0
+        check("HEALTHRESPONSE stays linear: 4000 rows judged in well under the 6 s the pairwise version took",
+              _resp(h20)["status"] == "PASS" and "coarse (4000 parameter sets, 7 distinct objectives)" in _resp(h20)["detail"]
+              and _dt20 < 3.0, (_dt20, _resp(h20)))
+
+        # progress.log (spec §1): one line per finished piece of a long library command, in the agents' format
+        pg_ = root / "progress_t"
+        pg_.mkdir()
+        check("not a study and no progress.log: nothing is written",
+              append_progress(pg_, "w", "p", "r") is None and not (pg_ / PROGRESS_FILE).exists())
+        (pg_ / "STATE.json").write_text("{}")
+        _jid0 = os.environ.pop("SLURM_JOB_ID", None)
+        try:
+            _ln1 = append_progress(pg_, "tuning_lib drive", "generation 3", "done: 12 run | 12\nfeasible", "phases/x.json")
+            os.environ["SLURM_JOB_ID"] = "98765"
+            _ln2 = append_progress(pg_, "campaign_lib run_generation", "batch 3", "harvested")
+        finally:
+            os.environ.pop("SLURM_JOB_ID", None)
+            if _jid0 is not None:
+                os.environ["SLURM_JOB_ID"] = _jid0
+        _pgl = (pg_ / PROGRESS_FILE).read_text().splitlines()
+        _pf = _pgl[0].split(" | ") if _pgl else []
+        check("a study gets progress.log lines: <UTC time> | who | - | piece | result | ref ('|' and newlines folded)",
+              len(_pgl) == 2 and len(_pf) == 6 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", _pf[0]) is not None
+              and _pf[1:] == ["tuning_lib drive", "-", "generation 3", "done: 12 run / 12 feasible", "phases/x.json"]
+              and _ln1 == _pgl[0], _pgl)
+        check("inside a Slurm job the reference names the job ($SLURM_JOB_ID)", _ln2 == _pgl[1]
+              and _pgl[1].endswith(" | campaign_lib run_generation | - | batch 3 | harvested | job 98765"), _pgl)
+        pg3_ = root / "progress_t3"
+        (pg3_ / PROGRESS_FILE).mkdir(parents=True)              # unwritable: a folder where the file should be
+        (pg3_ / "run_manifest.json").write_text("{}")
+        check("an unwritable progress.log never raises (the command carries on)", append_progress(pg3_, "w", "p", "r") is None)
         ar_ = root / "approvals"
         ar_.mkdir()
         (ar_ / "run_manifest.json").write_text(json.dumps({"plan": {"team": {"approvals": [

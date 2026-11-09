@@ -37,7 +37,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPUNC, CAMPREFFLOOR, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, CAMPCONTRACTREAD, MESHFINAL, CAMPLOCKBOX |
 | `litcheck` | <literature.json> | LIT, LITJSON, LITAVAIL, LITFORM, LITTIER, LITCITE, LITVERIFIED, LITREF, LITEMPTY |
 | `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
-| `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] | MESH, MESHLOG, MESHCELLS, MESHILLEGAL, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
+| `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | MESH, MESHLOG, MESHCELLS, MESHILLEGAL, MESHVOL, MESHAREA, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
 | `freshcheck` | <case_dir> [min_iters] [walltime_s] | FRESH, FRESHITERS, FRESHFINITE, FRESHWALLTIME |
 | `ofcheck` | <case_dir> | OF, OFMODULE, OFVERSION |
 | `runcheck` | <case_dir> [expected_ranks] | RUN, RUNLOG, RUNPROCS, RUNFLOOR, RUNFINAL, RUNPREP, RUNCONS, RUNTIME |
@@ -47,7 +47,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `residualfloor` | <case_dir> [floor] [window] | RESID, RESIDFLOOR, RESIDPLATEAU |
 | `stationary` | <case_dir> [coeff=Cd] [flat_tol=0.02] | STATIONARY |
 | `conservation` | <case_dir> [imbalance_tol%=1.0] | CONSERV, CONTINUITY, MASSBALANCE |
-| `operatingpoint` | <case_dir> [Ubar] | OPPOINT |
+| `operatingpoint` | <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | OPRE, OPPOINT |
 | `refcheck` | <ref_csv> <run_Re> [fresher_than_file] | REFZONES, REFVARS, REFRE, REFPRIMARY, REFFRESH, REFCITE |
 | `magnitude` | <model_csv>... [reference_csv] | MAGNITUDE |
 | `meshindep` | <tol%> <coarse> <medium> [fine] | MESHINDEP |
@@ -124,9 +124,6 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 - a-posteriori 'done' but has no QoI-vs-reference
 - a-posteriori required but no coupling_recipe -> the simulation owner cannot run it
 - SKILLREAD: skills_required must be a list of `role:name` or `name` entries
-- SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, nev
-- SKILLREAD: skills_read.json is not valid JSON
-- SKILLREAD: declared but never opened:
 - OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes
 - OVERLAYPROV: provenance/overlay.json not valid JSON: …
 - LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
@@ -160,6 +157,9 @@ It WARNs (does not fail) when:
 - a-posteriori pending — deliverable NOT final until it is run + validated downstream
 - validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable
 - SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened
+- SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — the records are self-reported: record only skills actually opened (campaign_lib.py record_sk
+- SKILLREAD: skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened
+- SKILLREAD: declared but never opened:
 - OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran
 - EVALANCHOR: the scorer is … (…), accepted by the owner (…): the report must say so
 - IMPORTCHECK: imported piece(s) … never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, o
@@ -191,6 +191,7 @@ It WARNs (does not fail) when:
 - no best objective recorded
 - best objective references an eval_log that does not exist: …
 - best.eval_id '…' is not a row in the trace -> the reported optimum has no provenance
+- best.eval_id '…' is superseded by a later row (its `supersedes` names it) -> not a result; take the best from the rows that replaced it
 - best.objective … does not match trace row … (…) -> reported value is not the evaluated value
 - best.eval_id not recorded -> the reported optimum cannot be located in the trace
 - best.objective … lies outside the range of feasible evaluated values in the trace -> not an evaluated result
@@ -218,9 +219,6 @@ It WARNs (does not fail) when:
 - a-posteriori 'done' but has no QoI-vs-reference
 - a-posteriori required but no coupling_recipe -> the simulation owner cannot run it
 - SKILLREAD: skills_required must be a list of `role:name` or `name` entries
-- SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, nev
-- SKILLREAD: skills_read.json is not valid JSON
-- SKILLREAD: declared but never opened:
 - OVERLAYPROV: provenance/overlay.json lacks variation_id or file hashes
 - OVERLAYPROV: provenance/overlay.json not valid JSON: …
 - LOCKBOX: … held-out contacts recorded, budget … — every look at a held-out or hidden test counts, a submission included
@@ -247,6 +245,9 @@ It WARNs (does not fail) when:
 - a-posteriori pending — deliverable NOT final until it is run + validated downstream
 - validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable
 - SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened
+- SKILLREAD: … skill(s) declared but no skills_read.json next to the manifest — the records are self-reported: record only skills actually opened (campaign_lib.py record_sk
+- SKILLREAD: skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened
+- SKILLREAD: declared but never opened:
 - OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran
 - EVALANCHOR: the scorer is … (…), accepted by the owner (…): the report must say so
 - IMPORTCHECK: imported piece(s) … never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, o

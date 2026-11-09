@@ -22,6 +22,8 @@
 # Usage:
 #   gate.sh optcheck <opt_manifest.json>   # provenance + real convergence + constraints + bounds + depth
 #   gate.sh selftest                       # known-answer test of THIS gate (run once per study)
+#   SKILLREAD (each declared skill recorded in skills_read.json beside the manifest) WARNs, never FAILs: the read
+#   records are self-reported, so record only skills actually opened. A skills_required that is not a list FAILs.
 
 set -uo pipefail
 
@@ -189,7 +191,10 @@ else:
     except Exception as e:
         fails.append(f"trace at {tp} unreadable: {e}")
 
-# 3) the reported best is a REAL row in the trace, carrying that value.
+# 3) the reported best is a REAL row in the trace, carrying that value. A row a later row supersedes (its `supersedes`
+#    list: tuning_lib.py confirm --rerun, once a case that ignored the parameters is fixed) is not a result: never the
+#    best, and out of the range of evaluated values (campaign_lib.superseded_ids). No `supersedes` key: as before.
+_gone = {str(x) for r in rows if isinstance(r, dict) and isinstance(r.get("supersedes"), list) for x in r["supersedes"]}
 best = as_dict(m.get("best"), "best")
 if not has(best) or not has(best.get("objective", best.get("apriori_objective"))):
     fails.append("no best objective recorded")
@@ -204,12 +209,14 @@ else:
             match = [r for r in rows if str(r.get("eval_id")) == str(bid)]
             if not match:
                 fails.append(f"best.eval_id '{bid}' is not a row in the trace -> the reported optimum has no provenance")
+            elif str(bid) in _gone:
+                fails.append(f"best.eval_id '{bid}' is superseded by a later row (its `supersedes` names it) -> not a result; take the best from the rows that replaced it")
             elif num(bval) and num(match[0].get("objective")) and abs(match[0]["objective"] - bval) > 1e-9 * max(1.0, abs(bval)):
                 fails.append(f"best.objective {bval} does not match trace row {bid} ({match[0].get('objective')}) -> reported value is not the evaluated value")
         else:
             fails.append("best.eval_id not recorded -> the reported optimum cannot be located in the trace")
         if num(bval):
-            objs = [r.get("objective") for r in rows if num(r.get("objective")) and r.get("feasible") is not False]
+            objs = [r.get("objective") for r in rows if num(r.get("objective")) and r.get("feasible") is not False and str(r.get("eval_id")) not in _gone]
             if objs and (bval < min(objs) - 1e-9 * max(1.0, abs(bval)) or bval > max(objs) + 1e-9 * max(1.0, abs(bval))):
                 fails.append(f"best.objective {bval} lies outside the range of feasible evaluated values in the trace -> not an evaluated result")
 if not has(m.get("initial")):
@@ -352,6 +359,8 @@ else:
 # Declared -> OPENED: each skill in skills_required must appear in skills_read.json
 # next to this manifest (written by campaign_lib.py record_skill_read). `role:name` must be opened by THAT reader, a
 # bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
+# A declared skill with no read record WARNs too, never FAILs: the records are self-reported, and a FAIL here pushed two
+# agents of a live run into writing read records for skills never opened. A malformed declaration still FAILs.
 def _obj(x): return x if isinstance(x, dict) else {}
 _sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
 if not isinstance(_sqr, list):
@@ -364,15 +373,16 @@ if os.path.isfile(_srp):
 if not _sqr:
     warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
 elif _srd is None:
-    fails.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — record each read with campaign_lib.py record_skill_read; an untriggered skill is LISTED, never injected")
+    warns.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — the records are self-reported: record only skills actually opened (campaign_lib.py record_skill_read); an untriggered skill is LISTED, never injected, so open the ones whose steps you follow")
 elif not isinstance(_srd, dict):
-    fails.append("SKILLREAD: skills_read.json is not valid JSON")
+    warns.append("SKILLREAD: skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened")
 else:
     _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
     _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
     _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
     if _unread:
-        fails.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]))
+        warns.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread])
+                     + " — the records are self-reported: record only skills actually opened; open one a step still needs, or say in the report why it was not needed")
 _ovp = os.path.join(_base, "provenance", "overlay.json")
 if not os.path.isfile(_ovp):
     warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
@@ -631,15 +641,28 @@ PYX
     local o; if o="$(optcheck "$1" 2>&1)"; then echo "SELFTEST FAIL: $3 was allowed to PASS"; rc=1
     elif ! printf '%s\n' "$o" | grep -qF -- "$2"; then echo "SELFTEST FAIL: $3 failed, but not on '$2'"; rc=1; fi
   }
+  # SKILLREAD on a declared skill without a read record only WARNs (the records are self-reported): the gate must pass
+  # AND print the WARN, since a passing exit alone cannot tell a WARN from a silent pass.
+  _warns_with() { # _warns_with <manifest> <needle> <what>
+    local o; if ! o="$(optcheck "$1" 2>&1)"; then echo "SELFTEST FAIL: $3 FAILed; it must only WARN"; rc=1
+    elif ! printf '%s\n' "$o" | grep -F -- "WARN optcheck:" | grep -qF -- "$2"; then echo "SELFTEST FAIL: $3 passed without a WARN on '$2'"; rc=1; fi
+  }
   mkdir -p "$d/sr/provenance"
   python3 - "$d/b.json" "$d/sr/m.json" <<'PYX'
 import json,sys
 m=json.load(open(sys.argv[1])); m["skills_required"]=["parameter_tuning_agent:opt-search-loop"]
 json.dump(m,open(sys.argv[2],"w"))
 PYX
-  _fails_with "$d/sr/m.json" "SKILLREAD: 1 skill(s) declared but no skills_read.json" "a declared skill with no read record"
+  _warns_with "$d/sr/m.json" "SKILLREAD: 1 skill(s) declared but no skills_read.json next to the manifest — the records are self-reported" "a declared skill with no read record"
+  printf '{not json\n' > "$d/sr/skills_read.json"
+  _warns_with "$d/sr/m.json" "SKILLREAD: skills_read.json is not valid JSON" "an unreadable skills_read.json"
   printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"optimizer","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
-  _fails_with "$d/sr/m.json" "opened only by: optimizer" "a skill opened only under a misspelled role"
+  _warns_with "$d/sr/m.json" "(opened only by: optimizer)'] — the records are self-reported" "a skill opened only under a misspelled role"
+  python3 - "$d/sr/m.json" "$d/sr/bad.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["skills_required"]=m["skills_required"][0]; json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _fails_with "$d/sr/bad.json" "SKILLREAD: skills_required must be a list" "a skills_required that is not a list"
   printf '{"schema":1,"read":[{"name":"opt-search-loop","role":"parameter_tuning_agent","path":"x","sha256":"0"}]}\n' > "$d/sr/skills_read.json"
   optcheck "$d/sr/m.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a declared skill opened by its own role did not PASS"; rc=1; }
   echo '{}' > "$d/sr/provenance/overlay.json"
@@ -662,8 +685,21 @@ PYX
   if out="$(cd "$d/rel" && optcheck "$d/rel2/m.json" 2>&1)"; then echo "SELFTEST FAIL: files found only in the gate's cwd were accepted as the manifest's"; rc=1
   elif [[ $out != *"trace_path missing or not on disk"* ]]; then echo "SELFTEST FAIL: a manifest with files only in the cwd failed, but not on its missing trace"; rc=1; fi
 
+  # (14) a re-run row that supersedes a stale one (`supersedes`, written by tuning_lib.py confirm --rerun): the stale row
+  #      is never the best, the re-run's is. The trace gains e3 (a = 2.0 run again, objective 0.21) superseding e2.
+  mkdir -p "$d/sup"
+  printf '{"eval_id":"e1","params":{"a":1.0},"objective":0.5,"feasible":true}\n{"eval_id":"e2","params":{"a":2.0},"objective":0.2,"feasible":true}\n{"eval_id":"e3","params":{"a":2.0},"objective":0.21,"feasible":true,"supersedes":["e2"]}\n' > "$d/sup/trace.jsonl"
+  python3 - "$d/b.json" "$d/sup" <<'PYX'
+import json,sys,os
+m=json.load(open(sys.argv[1])); m["trace_path"]=os.path.join(sys.argv[2],"trace.jsonl")
+json.dump(m,open(os.path.join(sys.argv[2],"stale.json"),"w"))      # best still names the superseded e2
+m["best"]["eval_id"]="e3"; m["best"]["objective"]=0.21; json.dump(m,open(os.path.join(sys.argv[2],"rerun.json"),"w"))
+PYX
+  _fails_with "$d/sup/stale.json" "best.eval_id 'e2' is superseded by a later row" "a best that a re-run superseded"
+  optcheck "$d/sup/rerun.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: the re-run's row as the best did not PASS"; rc=1; }
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 31 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 35 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

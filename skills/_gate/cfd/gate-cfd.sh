@@ -18,20 +18,20 @@
 #   the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
 #
 # Usage:
-#   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker)
-#   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches; Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
+#   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker); CHURN FAILs a 9th gate run on the case within 60 minutes
+#   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5] [--domain-volume <m3>] [--domain-area <m2>]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches, MESHVOL total volume vs the plan's physics_and_modeling.domain_volume_m3 / MESHAREA a 2D mesh's area (volume over its empty-direction extent): PASS within 1%, WARN to 10%, FAIL beyond (WARN when not given); Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
 #   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
 #   gate.sh residualfloor <case_dir> [floor] [window] # RESIDUAL dual-gate half: momentum/pressure Initial-residual decayed >=100x to < floor (plateau=WARN) (worker/judge)
 #   gate.sh yplus       <case_dir> <wall_treatment>   # y+ appropriateness: wall-resolved y+~1 / wall-function y+ in [30,300] (worker/judge)
 #   gate.sh meshdepth   <manifest.json>               # PROVENANCE-conditional mesh depth: self-built=>independence study; trusted/provided=>quality+y+ +cited source; the study in mesh.levels: MESHRATIO/MESHTOL/MESHQTY/MESHPROD (+MESHSPOT trusted) (worker/judge)
-#   gate.sh operatingpoint <case_dir> [Ubar]          # PHYSICS: achieved |U| vs intended Ubar (the #87 under-driven-flow backstop) (worker)
+#   gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>]  # PHYSICS: achieved |U| vs intended Ubar (the #87 under-driven-flow backstop); OPRE: |U_ref|·L_ref/ν (ν from the case) = the task's Re within 2%, inputs from the plan's physics_and_modeling.Re_definition (WARN when not given, or with no python3) (worker)
 #   gate.sh qoicheck    <csv> [quantity]              # extracted-QoI integrity; quantity=cf|cp|reynolds|profile|force (worker/analyst)
 #   gate.sh refcheck    <ref_csv> <run_Re> [fresher_than]  # REFERENCE authenticity: file's own header Re/source vs the run (#94 wrong-Re/mislabel/stale net) + multi-ZONE/named-column net (#15/#16 pass-the-raw-Tecplot trap) (analyst/judge)
 #   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
 #   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ (architect)
-#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl (worker/judge)
+#   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl; a row another row `supersedes` is never the best, a confirmation or the final check (worker/judge)
 #   gate.sh campaigncheck <manifest.json> --running   # WHILE the campaign runs: campaign_lib.campaign_health rows HEALTH* (records, anchor, held-out, failures, bounds, fidelity) (lead/worker/judge)
-#   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ (analyst self-runs; cosolver re-runs)
+#   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ + SKILLREAD (a WARN: the read records are self-reported) (analyst self-runs; cosolver re-runs)
 #   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
 #   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
@@ -68,6 +68,7 @@ map_model() {
 
 pass=0; fail=0; warn=0
 ROWS=()   # assigned, not just declared: under set -u an unassigned array is "unbound" and the summary crashed
+GATE_CASE=""   # the case folder a mode that takes flags parsed (meshcheck, operatingpoint): THE RECORD goes there, not to $1
 row() { # row NAME PASS|FAIL|WARN|N/A|INFO "detail"
   ROWS+=("$1|$2|$3")
   printf "  %-12s %-4s %s\n" "$1" "$2" "$3"
@@ -221,9 +222,14 @@ check_case() {
   done
   [ -z "$badhdr" ] && row FOAMHEADER PASS "all scanned dicts/fields carry a FoamFile{} header" || row FOAMHEADER FAIL "missing FoamFile{} header — FATALs at line 1 (the #161 decomposeParDict crash: a bare 'numberOfSubdomains 4;' → decomposePar FATAL → MPI_ABORT):$badhdr. Every OF dict/field must open with FoamFile{version;format;class;object;}."
 
-  # 8) CHURN GUARD (mechanical) — the prose "<=3 resubmits" was ignored (12 dry-runs); count gate runs per case
-  local CNT; CNT=$(( $(cat "$D/.gate_runs" 2>/dev/null || echo 0) + 1 )); echo "$CNT" > "$D/.gate_runs" 2>/dev/null
-  if [ "$CNT" -gt 8 ]; then row CHURN FAIL "this case gated $CNT times (>8) — you are CHURNING; STOP and return status partial or failed with the diagnosis, do NOT resubmit again"; fi
+  # 8) CHURN GUARD (mechanical) — the prose "<=3 resubmits" was ignored (12 dry-runs); count gate runs per case.
+  #    Only the runs of the last 60 minutes (a task's time box) count: a case re-gated by several tasks over hours is
+  #    not churning (a never-reset counter FAILed one in a 12-hour run). $D/.gate_runs holds one UTC epoch per line,
+  #    older lines are dropped; the old single-count file (a small integer, not a recent epoch) counts as no runs.
+  local NOW RECENT CNT; NOW=$(date -u +%s)
+  RECENT=$(awk -v now="$NOW" '$1 ~ /^[0-9]+$/ && $1+0 > now-3600' "$D/.gate_runs" 2>/dev/null)
+  CNT=$(( $(printf '%s' "$RECENT" | grep -c .) + 1 )); printf '%s\n' $RECENT "$NOW" > "$D/.gate_runs" 2>/dev/null
+  if [ "$CNT" -gt 8 ]; then row CHURN FAIL "this case gated $CNT times in the last 60 minutes (>8) — you are CHURNING; STOP and return status partial or failed with the diagnosis, do NOT resubmit again"; fi
 
   # verdict.json
   { printf '{"case":"%s","requested_model":"%s","pass":%d,"fail":%d,"rows":[' "$D" "$REQMODEL" "$pass" "$fail"
@@ -431,8 +437,8 @@ else:
         emit("OVERLAYPROV", False, f"provenance/overlay.json not valid JSON: {e}")
 # --- PLANSKILLS: which skills this task's steps depend on, named by the lead. A sub-agent only has a skill
 # if a trigger keyword happened to appear in the brief or it read the file itself, so "which procedure did it
-# follow?" is unanswerable unless somebody declares the set. Absent -> WARN; declared -> the result side must
-# show each one was OPENED (SKILLREAD).
+# follow?" is unanswerable unless somebody declares the set. Absent -> WARN; declared -> the result side shows
+# whether each one was OPENED (SKILLREAD in deliverable; a WARN, as the read records are self-reported).
 _sq=p.get("skills_required")
 if _sq is None:
     warn("PLANSKILLS","no plan.skills_required — name the skills this task's steps depend on; trigger matching depends on the words the brief happens to use, so an undeclared set cannot be checked")
@@ -711,9 +717,13 @@ def _basis_eval(basis, bl):
         return repr(float(bl[k]))
     expr=re.sub(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)",_sub,str(basis))
     tree=ast.parse(expr,mode="eval")
+    # Python < 3.8 parses a number as ast.Num (value in .n), not ast.Constant: on a cluster whose default python was
+    # 3.6 a valid basis FAILed here. Looked up only there: ast.Num is deprecated from 3.8 and removed in 3.14.
+    _Num=getattr(ast,"Num",None) if sys.version_info<(3,8) else None
     def _ev(n):
         if isinstance(n,ast.Expression): return _ev(n.body)
         if isinstance(n,ast.Constant) and _isnum(n.value): return float(n.value)
+        if _Num is not None and isinstance(n,_Num) and _isnum(n.n): return float(n.n)
         if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)): v=_ev(n.operand); return -v if isinstance(n.op,ast.USub) else v
         if isinstance(n,ast.BinOp) and isinstance(n.op,(ast.Add,ast.Sub,ast.Mult,ast.Div)):
             a,b=_ev(n.left),_ev(n.right)
@@ -938,6 +948,11 @@ if _rows is None:
     warn("CAMPBOUNDS","no §4 results_db — near-bound incumbents not checked")
     warn("CAMPPHASES","no §4 results_db — phase files vs DB rows not checked")
 else:
+    # A row a later row supersedes (its `supersedes` list: tuning_lib.py confirm --rerun, once a case that ignored the
+    # parameters is fixed) is not a result: never the best, a confirmation or the final check (campaign_lib.superseded_ids).
+    # The DB stays append-only, so CAMPPHASES and CAMPLOCKBOX still read every row. No `supersedes` key: as before.
+    _gone={str(x) for r in _rows if isinstance(r.get("supersedes"),list) for x in r["supersedes"]}
+    _live=[r for r in _rows if str(r.get("eval_id")) not in _gone] if _gone else _rows
     _ct=_load(os.path.join(_base,"contracts","design.contract.json")); _ct=_ct if isinstance(_ct,dict) else {}
     _cfp=os.path.join(_base,"contracts","design.contract.json")
     if os.path.isfile(_cfp) and not isinstance(_load(_cfp),dict): emit("CAMPCONTRACTREAD", False, "contracts/design.contract.json does not read as a JSON object: the role choice falls back to plan.campaign (as the judge's does), but the contract is the campaign's record; fix the file")
@@ -1008,18 +1023,18 @@ else:
     if _tf is None: _prob.append("target fidelity undeclared (contract.optimizer.target_fidelity / plan.campaign.optimizer / campaign_result.best.fidelity)")
     else:
         _bf=_best.get("fidelity") or _tf
-        inc=_inc(_rows,_bf)
+        inc=_inc(_live,_bf)
         bo=_best.get("objective")
         if _byval:
-            _vp=_validation_choice(_rows,_tf,_bparams,bo,c.get("selection") if isinstance(c.get("selection"),dict) else {})
+            _vp=_validation_choice(_live,_tf,_bparams,bo,c.get("selection") if isinstance(c.get("selection"),dict) else {})
             if _vp: _prob.append(_vp)
         elif inc is None: _prob.append(f"no feasible results_db row at fidelity {_bf!r}")
         elif not _isnum(bo) or abs(float(bo)-inc["objective"])>1e-9: _prob.append(f"incumbent {bo!r} but results_db min at {_bf} is {inc['objective']:.7g} ({inc['eval_id']}, phase {inc['phase']})")
         elif not _same_params(_bparams, inc.get("params")): _prob.append(f"best.parameters differ from the results_db minimum row {inc['eval_id']} at {_bf}")
         if _bf!=_tf: _prob.append(f"campaign_result.best is at fidelity {_bf!r} but the target fidelity is {_tf!r} — the final claim was never evaluated at the target fidelity (CONFIRM missing)")
         if _sf and _sf!=_tf:
-            sinc=_inc(_rows,_sf)
-            if sinc is not None and not any(r.get("fidelity")==_tf and _isnum(r.get("objective")) and _same_params(sinc.get("params"),r.get("params")) for r in _rows):
+            sinc=_inc(_live,_sf)
+            if sinc is not None and not any(r.get("fidelity")==_tf and _isnum(r.get("objective")) and _same_params(sinc.get("params"),r.get("params")) for r in _live):
                 _prob.append(f"incumbent at {_sf} ({sinc['eval_id']}, {sinc['objective']:.7g}) was never evaluated at {_tf} — confirmation must include db_best (§6 confirmation.candidates)")
     _screen_planned=bool(_camp.get("screen")) or bool(_ct.get("screen"))
     if _screen_planned and not any(r.get("phase")=="screen" for r in _rows): _prob.append("plan.campaign.screen exists but results_db has NO phase='screen' rows — the screen never entered the campaign's results (the #208 defect)")
@@ -1029,7 +1044,7 @@ else:
     _dbfix=("re-run campaign-result: it derives the validation choice from the DB" if _byval else
             "incumbent(db, fidelity) is the feasible DB minimum and there is NO other definition of best (§4); re-derive campaign_result.best from the DB")
     emit("CAMPDBMIN", not _prob,
-         f"campaign_result.best == {_dbwhat} = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen) in {_dbsrc}" if not _prob
+         f"campaign_result.best == {_dbwhat} = {float(_best.get('objective')):.7g}; {len(_rows)} rows ({_n_screen} screen{f', {len(_rows)-len(_live)} superseded' if _gone else ''}) in {_dbsrc}" if not _prob
          else f"{'; '.join(_prob[:3])} — {_dbfix}")
     # --- CAMPBOUNDS: the incumbent (at EVERY fidelity, i.e. any row better than the claimed best) off the bounds, or a recorded decision
     _nbf=_first((_ct.get("bounds_protocol") or {}).get("near_bound_frac"), (_camp.get("bounds_protocol") or {}).get("near_bound_frac"))
@@ -1054,8 +1069,8 @@ else:
             return out
         cands=[]
         if _bparams: cands.append(("campaign_result.best",_bparams,_best.get("objective")))
-        for fid in sorted({str(r.get("fidelity")) for r in _rows if r.get("fidelity") and "@" not in str(r.get("fidelity"))}):
-            inc=_inc(_rows,fid)
+        for fid in sorted({str(r.get("fidelity")) for r in _live if r.get("fidelity") and "@" not in str(r.get("fidelity"))}):
+            inc=_inc(_live,fid)
             if inc is not None: cands.append((f"{inc['eval_id']}@{fid}",inc.get("params"),inc.get("objective")))
         hits=[(n,o,_near(p)) for n,p,o in cands if _near(p)]
         if not hits: emit("CAMPBOUNDS", True, f"incumbent(s) interior — no parameter within {_nbf:g} of a bound: {[n for n,_,_ in cands]}")
@@ -1109,14 +1124,14 @@ else:
     else:
         _fine=_ln[_ln.index(str(_mprod))+1]; _mprod=str(_mprod)
         _mt=_fnum(_mesh.get("tolerance_pct")); _mt=_mt if (_mt is not None and 0<_mt<=2) else 2.0
-        _fr=[r for r in _rows if r.get("fidelity")==_fine and _isnum(r.get("objective")) and _same_params(_bparams, r.get("params"))]
+        _fr=[r for r in _live if r.get("fidelity")==_fine and _isnum(r.get("objective")) and _same_params(_bparams, r.get("params"))]
         _bo=_best.get("objective")
         if not _fr: emit("MESHFINAL", False, f"the final result was never run on the finer mesh {_fine!r}: evaluate the incumbent once there (results_db row with fidelity {_fine!r}, phase final_check)")
         elif not _isnum(_bo): warn("MESHFINAL", f"final check on {_fine} found, but campaign_result.best.objective is not a number")
         else:
             _fo=_fr[-1]["objective"]
             _eff=(abs(_fo-_bo)/abs(_fo)*100) if _fo else (0.0 if _bo==_fo else float("inf"))
-            _b=next((r["objective"] for r in _rows if r.get("phase") in ("baseline","anchor") and r.get("fidelity")==_mprod and _isnum(r.get("objective"))), None)
+            _b=next((r["objective"] for r in _live if r.get("phase") in ("baseline","anchor") and r.get("fidelity")==_mprod and _isnum(r.get("objective"))), None)
             if _b is None:
                 _bp=_load(os.path.join(_base,"phases","baseline_result.json")) or {}
                 _b=next((v for v in (_bp.get(f"objective_{_mprod}"), (_bp.get("baseline") or {}).get(f"objective_{_mprod}")) if _isnum(v)), None)
@@ -1309,18 +1324,37 @@ for name in ("points", "faces", "owner", "neighbour"):
 PY
 }
 
+_extent_class() { # _extent_class <measured> <expected> -> "PASS|WARN|FAIL <percent off>" for MESHVOL/MESHAREA. The expected
+  # value is computed by hand before the mesh exists (curved walls, a provided grid's far field), so only a gross miss
+  # is clear evidence: within 1% PASS, to 10% WARN, beyond 10% FAIL (the #265 half-filled mesh was ~50% off).
+  awk -v t="$1" -v e="$2" 'BEGIN{d=(t-e)/e; d=(d<0?-d:d); printf "%s %.3g\n", (d>0.10?"FAIL":(d>0.01?"WARN":"PASS")), 100*d}'
+}
+
 check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is valid ONLY if cells≈expected, ZERO
   # illegal cells, and NAMED patches exist (not a lone defaultFaces). Catches the -2D-on-3D-grid break
   # (6,400 vs 79,872 cells + 126 illegal + 1 patch) BEFORE a queue round-trip. OF-free: reads the mesh's
   # own files (owner FoamFile note + boundary) and any log.checkMesh; runs checkMesh live only if on PATH.
-  # args: <case_dir> [min_cells] [comma,sep,expected,patches] [aspect_ratio_warn_ceiling=1e5]
+  # args: <case_dir> [min_cells] [comma,sep,expected,patches] [aspect_ratio_warn_ceiling=1e5] [--domain-volume <m3>]
+  #       [--domain-area <m2>]
   #   NOTE: aspect ratio is WARN-only (never a hard-fail) — see the CAUTIONARY block. Tier-1 = truly-broken topology
   #   (negative/zero cell volume, inside-out face pyramids, zero/collapsed face area, open or illegal cells,
   #   out-of-range face vertices). Tier-2 =
   #   solver-killers (non-orth >85, skewness >20). checkMesh's OWN aspect-ratio number already EXCLUDES the empty
   #   (spanwise) direction (primitiveMeshTools::cellClosedness, meshD[dir]==1), so it is the true in-plane stretch.
-  local D="$1" mincells="${2:-0}" want="${3:-}" armax="${4:-100000}"
-  echo "### gate.sh meshcheck: $D (min_cells=${mincells:-none}, expect_patches=${want:-any-named})"
+  #   --domain-volume: the volume the mesh must fill (m^3), from the plan's physics_and_modeling.domain_volume_m3 (3D).
+  #   --domain-area: a 2D mesh's area (m^2) = its total volume / its extent along the empty direction, so the span the
+  #   worker chose does not count. Flags, not further positions, so the optional positions stay as they were.
+  local dvol="" darea="" _pos=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --domain-volume) dvol="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --domain-volume=*) dvol="${1#*=}"; shift;;
+    --domain-area) darea="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --domain-area=*) darea="${1#*=}"; shift;;
+    *) _pos+=("$1"); shift;;
+  esac; done
+  set -- ${_pos[@]+"${_pos[@]}"}
+  local D="${1:-}" mincells="${2:-0}" want="${3:-}" armax="${4:-100000}"; GATE_CASE="$D"
+  echo "### gate.sh meshcheck: $D (min_cells=${mincells:-none}, expect_patches=${want:-any-named}${dvol:+, domain_volume=$dvol m^3}${darea:+, domain_area=$darea m^2})"
   [ -d "$D/constant/polyMesh" ] || { row MESH FAIL "no constant/polyMesh in $D — mesh not converted/staged"; return 9; }
   local cmlog="" ncells="" illegal="" stale=""
   # A log.checkMesh from an earlier mesh is never read: its numbers would pass or fail the wrong mesh.
@@ -1346,6 +1380,68 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
     row MESHILLEGAL FAIL "checkMesh: $illegal ILLEGAL cells (<4 faces / out-of-range) — broken conversion; never submit. Reconvert with the correct flags (§4a)."
   elif [ -n "$cmlog" ]; then row MESHILLEGAL PASS "no illegal cells"
   else row MESHILLEGAL WARN "no checkMesh output (OF not sourced + no log.checkMesh) — run checkMesh before submit"; fi
+  # --- domain extent (MESHVOL 3D, MESHAREA 2D): a mesh that fills only part of the domain (a swapped grading triplet,
+  #     a wrong block extent) has legal cells and good quality, so only its total volume shows it. checkMesh prints
+  #     "Total volume = V." (the number ends before the sentence's full stop); -allTime/-allRegions print several, which
+  #     count only when they agree. Within 1% PASS, to 10% WARN, beyond FAIL (_extent_class).
+  local tvs="" tvn=0 tvol="" isnum='BEGIN{exit !(v ~ /^[+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$/ && v+0 > 0)}'
+  if [ -n "$cmlog" ]; then
+    tvs=$(printf '%s\n' "$cmlog" | grep -oE 'Total volume[[:space:]]*=[[:space:]]*[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?' | sed -E 's/.*=[[:space:]]*//')
+    tvn=$(printf '%s' "$tvs" | grep -c .)
+    tvol=$(printf '%s\n' "$tvs" | awk 'NF{if(n++==0)f=$1; else {d=$1-f; if(d<0)d=-d; if(d>1e-6*(f<0?-f:f))bad=1}} END{if(n && !bad)print f}')
+  fi
+  local tvwhy=""
+  if [ "$tvn" -eq 0 ]; then tvwhy="no 'Total volume' found in the checkMesh output — run checkMesh -allGeometry -allTopology > log.checkMesh in the case, then meshcheck again"
+  elif [ -z "$tvol" ]; then tvwhy="the checkMesh output holds $tvn 'Total volume' lines that disagree ($(printf '%s' "$tvs" | tr '\n' ' ')) — ambiguous (-allTime/-allRegions?); run checkMesh -allGeometry -allTopology > log.checkMesh for the one mesh, then meshcheck again"; fi
+  if [ -z "$dvol" ] && [ -z "$darea" ]; then
+    row MESHVOL WARN "no expected domain volume given — pass the plan's physics_and_modeling.domain_volume_m3 (--domain-volume <m3>; a 2D mesh: its area, --domain-area <m2>) so a mesh that fills only part of the domain is caught"
+  elif [ -n "$dvol" ]; then
+    if ! awk -v v="$dvol" "$isnum"; then
+      row MESHVOL WARN "expected domain volume '$dvol' is not a positive number of m^3 — pass the plan's physics_and_modeling.domain_volume_m3 (--domain-volume <m3>)"
+    elif [ -n "$tvwhy" ]; then row MESHVOL WARN "expected domain volume $dvol m^3 given, but $tvwhy"
+    else
+      local vst vrel; read -r vst vrel <<<"$(_extent_class "$tvol" "$dvol")"
+      case "$vst" in
+        PASS) row MESHVOL PASS "mesh total volume $tvol m^3 matches the expected domain volume $dvol m^3 (${vrel}% off, within 1%)";;
+        WARN) row MESHVOL WARN "mesh total volume $tvol m^3 vs expected domain volume $dvol m^3 (${vrel}% off: beyond 1%, within 10%) — check the expected value (a hand-computed volume misses curved walls or a provided grid's far field) and the mesh extent; a 2D mesh compares its area (--domain-area <m2>)";;
+        *)    row MESHVOL FAIL "mesh total volume $tvol m^3 vs expected domain volume $dvol m^3 (${vrel}% off, > 10%) — the mesh does not span the domain (a swapped grading triplet, a wrong block extent); fix the mesh before submit (a 2D mesh whose span is not the plan's: compare --domain-area <m2>)";;
+      esac
+    fi
+  fi
+  if [ -n "$darea" ]; then
+    if ! awk -v v="$darea" "$isnum"; then
+      row MESHAREA WARN "expected domain area '$darea' is not a positive number of m^2 — pass the 2D domain's area (--domain-area <m2>)"
+    elif [ -n "$tvwhy" ]; then row MESHAREA WARN "expected domain area $darea m^2 given, but $tvwhy"
+    else
+      # "Mesh has 2 geometric (non-empty/wedge) directions (1 1 0)" (older releases print -1 for the empty direction)
+      # and "Overall domain bounding box (x0 y0 z0) (x1 y1 z1)": area = total volume / the box's extent along it.
+      local gd box ar; gd=$(printf '%s\n' "$cmlog" | grep -E 'geometric \(non-empty/wedge\) directions' | sed -E 's/^[[:space:]]+//' | sort -u)
+      box=$(printf '%s\n' "$cmlog" | grep -E 'Overall domain bounding box' | sed -E 's/^[[:space:]]+//' | sort -u)
+      if [ "$(printf '%s' "$gd" | grep -c .)" -ne 1 ] || [ "$(printf '%s' "$box" | grep -c .)" -ne 1 ]; then ar="UNREAD"
+      else ar=$(awk -v gd="$gd" -v box="$box" -v v="$tvol" 'BEGIN{
+          n = gd; sub(/.*Mesh has /, "", n); n = n + 0
+          c3 = gd; sub(/.*directions *\(/, "", c3); sub(/\).*/, "", c3); k = split(c3, c, " ")
+          b = box; sub(/.*box *\(/, "", b); gsub(/[()]/, " ", b); m = split(b, x, " ")
+          if (n != 2) { print "NOT2D " n; exit }
+          if (k != 3 || m != 6) { print "UNREAD"; exit }
+          e = 0; for (i = 1; i <= 3; i++) if (c[i] + 0 <= 0) { e++; dir = i }
+          if (e != 1 || x[dir + 3] - x[dir] <= 0) { print "UNREAD"; exit }
+          printf "AREA %.6g %s %.6g\n", v / (x[dir + 3] - x[dir]), substr("xyz", dir, 1), x[dir + 3] - x[dir] }'); fi
+      local atag aval adir aext; read -r atag aval adir aext <<<"$ar"
+      if [ "$atag" = NOT2D ]; then
+        row MESHAREA WARN "the mesh is not 2D (checkMesh: $aval geometric directions) — the area check is for a 2D mesh; pass the domain volume instead (--domain-volume <m3>)"
+      elif [ "$atag" != AREA ]; then
+        row MESHAREA WARN "cannot read the empty direction and the bounding box from the checkMesh output (one 'Mesh has 2 geometric (non-empty/wedge) directions (…)' and one 'Overall domain bounding box' line) — area not checked; run checkMesh -allGeometry -allTopology > log.checkMesh, then meshcheck again"
+      else
+        local ast arel; read -r ast arel <<<"$(_extent_class "$aval" "$darea")"
+        case "$ast" in
+          PASS) row MESHAREA PASS "mesh area $aval m^2 (total volume $tvol m^3 over its $adir extent $aext m) matches the expected domain area $darea m^2 (${arel}% off, within 1%)";;
+          WARN) row MESHAREA WARN "mesh area $aval m^2 (total volume $tvol m^3 over its $adir extent $aext m) vs expected domain area $darea m^2 (${arel}% off: beyond 1%, within 10%) — check the expected value (a hand-computed area misses curved walls or a provided grid's far field) and the mesh extent";;
+          *)    row MESHAREA FAIL "mesh area $aval m^2 (total volume $tvol m^3 over its $adir extent $aext m) vs expected domain area $darea m^2 (${arel}% off, > 10%) — the mesh does not span the domain (a swapped grading triplet, a wrong block extent); fix the mesh before submit";;
+        esac
+      fi
+    fi
+  fi
   # === MESH-QUALITY GATE (two-tier — parse the NUMBERS, never trust the "Mesh OK" summary line). Tier-1
   #     degenerate topology → ALWAYS FAIL; Tier-2 metrics → FAIL above the hard threshold, else WARN. y+/first-cell
   #     spacing is SOLUTION-dependent → the post-run `gate.sh yplus`, not here. This is the gate #159 slipped. ===
@@ -1835,9 +1931,74 @@ check_operatingpoint() { # PHYSICS-SANITY: did the flow reach its intended opera
   # A driven internal/periodic flow declares a target bulk velocity (meanVelocityForce Ubar). If the
   # ACHIEVED velocity is far below it, the flow is under-driven -> effective Re + Cf normalization are
   # INVALID even though the run "converged". Catches the #87 fixed-force-instead-of-meanVelocityForce bug.
-  local D="$1" ubar="${2:-}"
-  echo "### gate.sh operatingpoint: $D (intended Ubar=${ubar:-auto})"
+  # args: <case_dir> [Ubar] [--re <target Re> --uref <U_ref> --lref <L_ref>] — the flags feed OPRE (below).
+  local re_t="" u_ref="" l_ref="" _pos=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --re)     re_t="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --re=*)   re_t="${1#*=}"; shift;;
+    --uref)   u_ref="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --uref=*) u_ref="${1#*=}"; shift;;
+    --lref)   l_ref="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --lref=*) l_ref="${1#*=}"; shift;;
+    *) _pos+=("$1"); shift;;
+  esac; done
+  set -- ${_pos[@]+"${_pos[@]}"}
+  local D="${1:-}" ubar="${2:-}"; GATE_CASE="$D"
+  echo "### gate.sh operatingpoint: $D (intended Ubar=${ubar:-auto}${re_t:+, target Re=$re_t})"
   [ -d "$D" ] || { echo "  OPPOINT FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
+  # OPRE — the Reynolds number the case RUNS at vs the task's. OPPOINT compares |U| with the case's OWN Ubar (0.3–3x),
+  # so a case set up at Re ~7767 for a task at Re 5600 passed it. Re = |U_ref|·L_ref/ν: U_ref measured the way the
+  # plan's physics_and_modeling.Re_definition defines it (passed in), ν read from the case. Before OPPOINT, whose
+  # early returns (inlet-driven, no U field) must not skip it. Without the flags, or without python3, it WARNs in
+  # bash: the rest of this mode is bash/awk only and must keep running on a host with no python3.
+  local opre="" _miss=""
+  [ -n "$re_t" ] || _miss="$_miss --re"; [ -n "$u_ref" ] || _miss="$_miss --uref"; [ -n "$l_ref" ] || _miss="$_miss --lref"
+  if [ -n "$_miss" ]; then
+    row OPRE WARN "no${_miss} given — pass the plan's physics_and_modeling.Re_definition: target Re, U_ref measured as it defines, L_ref (--re <Re> --uref <U_ref> --lref <L_ref>), so a case run at another Reynolds number than the task's is caught"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    row OPRE WARN "no python3: Re not checked — compute |U_ref|·L_ref/ν by hand against the task's Re (ν from constant/physicalProperties or transportProperties), or run this gate where python3 is"
+  else opre=$(py - "$D" "$re_t" "$u_ref" "$l_ref" <<'PY'
+import io, os, re, sys
+out = io.open(sys.stdout.fileno(), "w", encoding="utf-8", closefd=False)   # a C-locale python 3.6 cannot print "—"
+def say(st, msg): out.write("%s|%s\n" % (st, msg)); out.flush(); sys.exit(0)
+D = sys.argv[1]; given = list(zip(("--re", "--uref", "--lref"), sys.argv[2:5]))   # all three given (checked in bash)
+def num(s):
+    try: x = float(s)
+    except ValueError: return None
+    return x if (x == x and x not in (0.0, float("inf"), float("-inf"))) else None
+vals = [num(v) for _, v in given]
+bad = ["%s %r" % (k, v) for (k, v), x in zip(given, vals) if x is None]
+if bad:
+    say("WARN", "%s: not a nonzero number — pass the plan's physics_and_modeling.Re_definition: target Re, U_ref measured as it "
+        "defines, L_ref (--re <Re> --uref <U_ref> --lref <L_ref>)" % ", ".join(bad))
+NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+nu = src = None; why = []
+for name in ("physicalProperties", "transportProperties"):   # OpenFOAM 10 reads physicalProperties first
+    p = os.path.join(D, "constant", name)
+    if not os.path.isfile(p): continue
+    txt = open(p, errors="replace").read()
+    txt = re.sub(r"//[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", txt, flags=re.S))
+    # nu 1e-05;   nu [0 2 -1 0 0 0 0] 1e-05;   nu nu [0 2 -1 0 0 0 0] 1e-05;
+    vs = sorted(set(float(x) for x in re.findall(r"(?m)^\s*nu\s+(?:nu\s+)?(?:\[[^\]]*\]\s*)?(" + NUM + r")\s*;", txt)))
+    if not vs:
+        why.append("constant/%s has no numeric nu entry" % name); continue
+    if len(vs) > 1 or vs[0] <= 0:
+        why.append("constant/%s holds nu %s, not one positive value" % (name, vs[:4])); break
+    nu, src = vs[0], "constant/" + name; break
+if nu is None:
+    say("WARN", "cannot read ν from the case (%s) — Re not checked; give the case one numeric `nu` in constant/physicalProperties "
+        "(or transportProperties)" % ("; ".join(why) or "no constant/physicalProperties or constant/transportProperties"))
+re_t, u, l = abs(vals[0]), abs(vals[1]), abs(vals[2])
+re_a = u * l / nu; d = re_a / re_t - 1
+txt = "Re = |U_ref|·L_ref/ν = %.6g·%.6g/%.6g = %.6g vs target Re %.6g (%+.2f%%" % (u, l, nu, re_a, re_t, 100 * d)
+if abs(d) > 0.02:
+    say("FAIL", txt + ", beyond 2%%) — the case runs at another Reynolds number than the task's: check ν in %s, the driving "
+        "velocity (Ubar) and L_ref against the plan's Re_definition before any result counts" % src)
+say("PASS", txt + ", within 2%%; ν from %s)" % src)
+PY
+)
+  fi
+  [ -n "$opre" ] && row OPRE "${opre%%|*}" "${opre#*|}"
   if [ -z "$ubar" ]; then   # derive |Ubar| from meanVelocityForce in fvConstraints
     # The SETTING line only: a comment such as "// Ubar (volume average ...)" came first and was parsed as 0,
     # which turned every driven case into "N/A" — an under-driven run included.
@@ -1962,7 +2123,8 @@ def _provenance_rows(d):
     def emit(n, ok, msg): out.append((n, "PASS" if ok else "FAIL", msg))
     def warn(n, msg): out.append((n, "WARN", msg))
     # --- SKILLREAD: declared -> OPENED. A trigger is a hope; a read is a fact. Same move as the anchor
-    # (declared -> executed) and the results DB (reported -> complete by rule).
+    # (declared -> executed) and the results DB (reported -> complete by rule). A WARN, never a FAIL: the records are
+    # self-reported, and a FAIL here pushed two agents of a live run into writing read records for skills never opened.
     _sqr=[str(x) for x in (((d.get("plan") or {}).get("skills_required")) or [])]
     _srd=None
     _srp=os.path.join(_base,"skills_read.json")
@@ -1972,9 +2134,9 @@ def _provenance_rows(d):
     if not _sqr:
         warn("SKILLREAD","plan.skills_required is empty — nothing to check (declare it so this becomes checkable)")
     elif _srd is None:
-        emit("SKILLREAD", False, f"{len(_sqr)} skill(s) declared but no skills_read.json records that any was opened — record each with campaign_lib.record_skill_read; an untriggered skill is LISTED, never injected, so a prompt claiming it is 'in your context' can be false")
+        warn("SKILLREAD", f"{len(_sqr)} skill(s) declared but no skills_read.json records that any was opened — the records are self-reported: record only skills actually opened (campaign_lib.record_skill_read); an untriggered skill is LISTED, never injected, so open the ones whose steps you follow")
     elif _srd == "INVALID":
-        emit("SKILLREAD", False, "skills_read.json is not valid JSON")
+        warn("SKILLREAD", "skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened")
     else:
         # `role:name` must be opened by THAT reader; a bare `name` by anyone (campaign_lib.skills_read_problems).
         _reads=[(str(r.get("role","")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r,dict)]
@@ -1983,7 +2145,8 @@ def _provenance_rows(d):
         # otherwise reads as "never opened", which sends the fix to the wrong place.
         _seen={q: sorted({rr for rr,n in _reads if n==q.rpartition(":")[2]}) for q in _unread}
         _unread=[q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread]
-        emit("SKILLREAD", not _unread, f"all {len(_sqr)} declared skill(s) recorded as opened" if not _unread else f"declared but never opened: {_unread} — the procedure it was supposed to follow was not in front of it")
+        if _unread: warn("SKILLREAD", f"declared but never opened: {_unread} — the records are self-reported: record only skills actually opened; open one a step still needs, or say in the report why it was not needed")
+        else: emit("SKILLREAD", True, f"all {len(_sqr)} declared skill(s) recorded as opened")
     # --- ENVRESOLVED / ENVSELFCODED: environment provenance. Deliberately at the TOP level of this block, not
     # inside the results-DB branch: whether the run was provisioned as planned is independent of whether a
     # results_db exists, and a row that only fires when some other artifact is present is a row you cannot rely on.
@@ -3150,7 +3313,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"
@@ -3166,7 +3329,8 @@ fi
 _rec=""
 case "$mode" in
   converged|residualfloor|operatingpoint|stationary|conservation|freshcheck|ofcheck|runcheck|meshcheck|yplus|repaircheck)
-             [ -d "${1:-}" ] && _rec="${1%/}/verdict_$mode.json";;
+             # the case folder the check parsed (its flags may come first), else the first argument
+             _c="${GATE_CASE:-${1:-}}"; [ -d "$_c" ] && _rec="${_c%/}/verdict_$mode.json";;
   qoicheck)  [ -f "${1:-}" ] && _rec="$1.verdict.json";;
   meshdepth) [ -f "${1:-}" ] && _rec="$(dirname "$1")/meshdepth_verdict.json";;
 esac

@@ -142,7 +142,7 @@ if mode == "final" and verdict != "NEEDS_INFO":
         bad.append("balance: write both cases before a final verdict")
 for s in ("judge-review", "judge-record-map", "judge-requirements", "judge-verdict"):
     if s not in v.get("skills_read", []):
-        bad.append(f"skills_read lacks {s}")
+        bad.append(f"skills_read lacks {s}: open it and use it, then list it; never list a skill you did not open")
 texts = [path.read_text()] + [p.read_text() for p in [path.parent / "report.md"] if p.is_file()]
 secret = re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|\bsk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
                     r"|lsv2_[a-z]{2}_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY")
@@ -155,8 +155,8 @@ EOF
 
 ## report.md, in this order
 
-1. **Verdict, confidence, summary**: one paragraph: what was asked, what was delivered, the decisive findings.
-2. **Requirements**: the table from skill `judge-requirements`, filled in.
+1. **Requirements**: the table from skill `judge-requirements`, filled in.
+2. **Verdict, confidence, summary**: one paragraph: what was asked, what was delivered, the decisive findings.
 3. **Findings**, most severe first: what it is, its evidence and basis, its effect on the claim, and the one action
    that would address it, written as advice to the person.
 4. **Questions**: the doubts you could not settle, each addressed to the owner or the person.
@@ -172,7 +172,8 @@ confidence.
 
 ## Hand-over
 
-1. Commit your review folder on your own branch (one commit per review round), push it, and open your pull request
+1. Commit your review folder on your own branch (as you go: after each check, skill `judge-review`), push it once
+   per review round, and open your pull request
    titled `Review of <judged issue>: <verdict>`. Link the pull request only to your own review issue. Never write
    "closes", "fixes" or "resolves" before the judged issue's number: merging your pull request would close it.
 2. Post ONE comment on your review issue, addressed to whoever asked (a person by @-name): the verdict, the

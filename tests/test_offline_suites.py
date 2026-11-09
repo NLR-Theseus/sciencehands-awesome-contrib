@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 485),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 508),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
      r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 44),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 256),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 272),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -46,9 +46,9 @@ SUITES = [
     ("check_skill_triggers", [sys.executable, str(REPO / "scripts/check_skill_triggers.py")],
      r"no trigger collisions", None),
     ("gate-ml selftest", ["bash", str(SK / "_gate/gate-ml.sh"), "selftest"],
-     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 37),
+     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 39),
     ("gate-opt selftest", ["bash", str(SK / "_gate/gate-opt.sh"), "selftest"],
-     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 31),
+     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 35),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
      r">>> FIXTURE TEST PASS", None),
     ("gate-cfd logs", ["bash", str(SK / "_gate/cfd/tests/run_gate_logs.sh")],
@@ -112,9 +112,12 @@ class StudyRecordRowsInSpecialistGates(unittest.TestCase):
                                 str(t / "sk" / "skill-opened" / "SKILL.md"), "--role", role])
                 self.assertEqual(rc, 0, out)
                 rc, out = _run(["bash", str(SK / "_gate" / gate), check, str(study / manifest)])
-                line = next((l for l in out.splitlines() if "SKILLREAD" in l), "")
-                self.assertNotEqual(rc, 0, out)
-                self.assertIn("declared but never opened", line, out)
+                lines = [l for l in out.splitlines() if "SKILLREAD" in l]
+                line = next(iter(lines), "")
+                # a WARN, never a FAIL: the read records are self-reported (a FAIL pushed agents into false records)
+                self.assertTrue(line.startswith(f"WARN {check}: SKILLREAD: declared but never opened"), out)
+                self.assertFalse([l for l in lines if l.startswith("FAIL")], out)
+                self.assertIn("the records are self-reported: record only skills actually opened", line)
                 self.assertIn(f"{role}:skill-not-opened", line)
                 self.assertNotIn(f"{role}:skill-opened'", line,
                                  "a read recorded by campaign_lib was not seen by the gate: the formats disagree")
@@ -2053,9 +2056,10 @@ class MilestonesAreRecordedNotPosted(unittest.TestCase):
 
 class SkillReadsReachTheGate(unittest.TestCase):
     """`record_skill_read` runs in the sandbox, where the SKILL.md paths exist, and writes skills_read.json there;
-    the ML and tuning gates read it next to the manifest and fail a declared skill without it (SKILLREAD). The CFD
-    roles are told to upload it to the cluster study; the ML and tuning prompts and skills were not, so a cluster
-    study's gate failed. Both `.ba` §5 and both results packages §6 now upload it before each gate run."""
+    the ML and tuning gates read it next to the manifest and WARN on a declared skill without it (SKILLREAD; it was a
+    FAIL until the self-reported records it forced turned out false). The CFD roles are told to upload it to the
+    cluster study; the ML and tuning prompts and skills were not, so a cluster study's gate failed. Both `.ba` §5 and
+    both results packages §6 now upload it before each gate run."""
 
     PROMPTS = ("machine_learning_agent.ba.j2", "parameter_tuning_agent.ba.j2")
     PACKAGES = ("ml_scientist/ml-results-package", "optimizer/opt-results-package")
@@ -2077,7 +2081,7 @@ class SkillReadsReachTheGate(unittest.TestCase):
             text = " ".join((SK / s / "SKILL.md").read_text().split())
             with self.subTest(skill=s):
                 self.assertIn("Before each gate run, upload the files the gate reads beside the manifest the same "
-                              "way: your latest `skills_read.json` (the gate fails a declared skill without it)", text)
+                              "way: your latest `skills_read.json` (the gate warns on a declared skill without it)", text)
 
 
 class ExpensiveEvaluationsAreOneJobArray(unittest.TestCase):

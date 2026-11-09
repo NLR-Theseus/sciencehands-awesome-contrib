@@ -31,8 +31,9 @@ only a physical QoI can miss that the quantity being OPTIMIZED moves more than t
    **Trusted sources:** a mesh supplied with the task (still check its statistics), NASA TMR, ERCOFTAC, the
    meshes used in JFM papers, the meshes used in AIAA papers, curated databases (e.g. the para-database, the
    closure-challenge sets).
-2. **Every mesh, trusted or not:** quality (`gate.sh meshcheck <case>`) and y+ (`gate.sh yplus <case>
-   <wall_treatment>`) on OUR setup: this study's solver, boundary conditions and wall treatment, not the source's.
+2. **Every mesh, trusted or not:** quality (`gate.sh meshcheck <case> --domain-volume <m3>`, 2D: `--domain-area <m2>`)
+   and y+ (`gate.sh yplus <case> <wall_treatment>`) on OUR setup: this study's solver, boundary conditions and wall
+   treatment, not the source's.
 3. **A mesh that is not trusted → the refinement loop:**
    - Refine by a ratio **r >= 1.3 per direction** (about 1.7x the cells in 2-D, 2.2x in 3-D). "Slightly finer"
      shows nothing; the gate FAILs a smaller ratio.
@@ -75,10 +76,12 @@ wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cf
    one generator family. Never swap the physics between levels (`cfd-error-triage`). Each level gets its own case
    dir: copy only `0/`, `system/` and `constant/` without `polyMesh`, so no old mesh, log or result comes along
    (the run scripts skip `blockMesh` when a mesh is there, and `meshcheck` reads an existing `log.checkMesh`), or
-   give it that level's converted grid. Then `gate.sh meshcheck <case> <min_cells>`, with min_cells above the
-   previous level's count, FAILs a level still on the old mesh.
+   give it that level's converted grid. Then `gate.sh meshcheck <case> <min_cells> --domain-volume <m3>` (2D:
+   `--domain-area <m2>`), with min_cells above the previous level's count, FAILs a level still on the old mesh (and one
+   that misses part of the domain).
 2. Run each level to iteration convergence (`gate.sh converged`) at a valid operating point
-   (`gate.sh operatingpoint`). An unconverged level makes the comparison meaningless.
+   (`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`). An unconverged level makes the
+   comparison meaningless.
 3. Extract every tracked quantity with the same library routine (`cfd-postprocess-lib`), never by hand per mesh.
 4. Per quantity: `gate.sh meshindep <tol%> <q_level1> <q_level2> [<q_level3>]`.
 5. Report the trend, not only the final number: a table of cells, each quantity, and % change from the previous

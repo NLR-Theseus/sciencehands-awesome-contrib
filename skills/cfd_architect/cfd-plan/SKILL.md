@@ -53,7 +53,12 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    change physics. → `plan.inventory`.
 5. **Regime + modeling strategy** (skill `cfd-physics-modeling`). Re/Ma/Pr; steady/unsteady; incompressible
    (Ma<0.3)/compressible; wall-resolved (y+≈1)/wall-functions (y+ 30-300); turbulence family matched to the
-   physics AND the reference, with its known limitation stated. → `plan.physics_and_modeling`.
+   physics AND the reference, with its known limitation stated. State how the task's Re is defined: which velocity
+   (and where and how the run measures it), which length, which ν (`Re_definition`), and the size of the domain the
+   mesh must fill, from the geometry (`domain_volume_m3`; a 2D case: its area, `domain_area_m2`, whatever the span).
+   The worker passes them to the gates that compare them (`operatingpoint --re --uref --lref`, `meshcheck
+   --domain-volume` or `--domain-area`): a case at the wrong Re, or a mesh filling part of the domain, otherwise
+   passes every other check. → `plan.physics_and_modeling`.
 6. **Expected answer** (the literature review + skill `cfd-case-knowledge`). The grounded, cited ballpark +
    qualitative behavior; or "exploratory" if none is groundable. **FIRST read the literature review** the lead
    gave you (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier): its expected
@@ -134,6 +139,10 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "must_ask": [] },
   "physics_and_modeling": {                     // job 5 (cfd-physics-modeling)
      "Re": 5600, "Ma": 0.0, "Pr": null, "regime": "steady incompressible, separated",
+     "Re_definition": {"velocity": "bulk velocity through the crest plane, measured by the case's crestUb function object",
+                       "length_m": 1.0, "nu_m2s": 1.785714e-4, "source": "the reference's definition (Re_H = u_b H / nu)"},
+     "domain_volume_m3": "<3D: the fluid volume of the geometry, from its definition>",
+     "domain_area_m2": "<2D: the fluid area of the geometry, from its definition (no span)>",
      "wall_treatment": "resolved (y+~1)", "turbulence": "kEpsilon",
      "model_rationale": "matches the reference setup; how it over- or under-predicts is a finding to report, not an expectation",
      "grounded_by": "reference setup + cfd-examples/cases/periodic_hill_re5600_sa/README.md" },

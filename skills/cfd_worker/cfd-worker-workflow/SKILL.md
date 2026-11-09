@@ -51,7 +51,8 @@ requirements ledger (step 0 below) and every gate apply to ALL modes; only the M
   Then go straight to steps 5–9 (submit/monitor/collect/gate) — the mesh and most dicts already exist.
 - **MODE B — CREATE the case; MESH + REFERENCE are provided.** A mesh (or grid file) is provided at a location
   and a DNS/LES/exp reference is provided, but there is no ready case. → Use the PROVIDED mesh (step 1,
-  "provided" branch: stage it + `gate.sh meshcheck`; do NOT re-download or rebuild it), author the case
+  "provided" branch: stage it + `gate.sh meshcheck <case> --domain-volume <the plan's m3>` (2D:
+  `--domain-area <m2>`); do NOT re-download or rebuild it), author the case
   (steps 2+) with FoamAgent + `cfd-case-setup`, and compare against the provided reference.
 - **MODE C — BUILD everything.** Only the geometry + physics are described; no case, no mesh. → Acquire a
   validated grid, else build a GENUINE `blockMeshDict` for the real geometry (never a flat box), then author
@@ -225,9 +226,11 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
    fresh, plus real fresh attempts that blew up to 5e109 or stalled to Cl≈0). Solve each case genuinely in its
    OWN fresh dir; pass sacct `Elapsed` (converted to seconds) as `wall_time_s`. (i-c) `gate.sh ofcheck <case>` PASSES for every case — ran on **OpenFOAM 10** (solver-log Version 10) with no `module load openfoam` (wrong-OF net). **(i-d) in the task that settles the mesh (state MESH_SETTLED; a single-case build records only the case's mesh fields), `gate.sh meshdepth <manifest>` PASSES — the mesh check DEPTH matches its provenance (a trusted mesh also needs its finer spot-check or a recorded waiver, row MESHSPOT): a SELF-BUILT mesh carries a PASSED independence study (`gate.sh meshindep`, 2–3 resolutions), a TRUSTED/PROVIDED mesh carries quality + y+ (`gate.sh meshcheck` + `gate.sh yplus`) + a cited `mesh.source` (the citation is the proof the study was already done). Record `mesh.provenance` + those gate results in the manifest, and the study itself as `mesh.levels` + `mesh.production` + `mesh.tolerance_pct` + `mesh.dim` (`cfd-mesh-independence`); unknown provenance is treated as self-built (fail-safe).** (ii) `gate.sh converged <case>` PASSES for every case — a mechanical QoI-plateau check on the run's
    own history (last-5 drift < 2%); reaching `endTime` with drift ≥ 2% is NOT converged (the kEpsilon
-   bug), extend endTime / tighten residualControl, (ii-b) `gate.sh operatingpoint <case>` PASSES for every
-   DRIVEN case — the achieved bulk velocity matches the intended `Ubar` (the under-driven-flow bug: a
-   fixed force instead of `meanVelocityForce` left the flow at ~10% of Ubar → silently ~10× wrong), **(ii-c)
+   bug), extend endTime / tighten residualControl, (ii-b) `gate.sh operatingpoint <case> --re <Re> --uref <U_ref>
+   --lref <L_ref>` PASSES for every DRIVEN case — the achieved bulk velocity matches the intended `Ubar` (the
+   under-driven-flow bug: a fixed force instead of `meanVelocityForce` left the flow at ~10% of Ubar → silently ~10×
+   wrong) — and its OPRE row holds for every case: Re = |U_ref|·L_ref/ν within 2% of the task's (the three inputs from
+   the plan's `physics_and_modeling.Re_definition`, U_ref measured as it defines), **(ii-c)
    `gate.sh residualfloor <case>` PASSES for every case — the RESIDUAL half of the dual gate: the momentum +
    pressure Initial-residuals decayed (≥100×) to a floor (a still-descending residual is WARNED, not failed —
    the binding plateau is the QoI's). `converged` proves the QoI/Cp plateau;
@@ -421,10 +424,12 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
          Initial-residuals must have decayed (≥100×) to a floor. `converged` proves the QoI plateau;
          `residualfloor` proves the residuals — BOTH are required (a flat QoI whose residuals never dropped is
          NOT converged). A still-descending residual is WARNED, not failed — the binding plateau is the QoI's.
-       - **`gate.sh operatingpoint <case>`** — PHYSICS sanity: the achieved bulk velocity must match the
-         intended `Ubar` (an under-driven flow is silently ~10× wrong even when
-         "converged"). A FAIL means the driving force is wrong: fix it (use `meanVelocityForce` in
-         `fvConstraints`, NOT a fixed body force) and re-run — do NOT report done on an under-driven flow.
+       - **`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`** — PHYSICS sanity: the achieved
+         bulk velocity must match the intended `Ubar` (an under-driven flow is silently ~10× wrong even when
+         "converged"), and the Re the case runs at (|U_ref|·L_ref/ν, ν read from the case) the task's within 2% (OPRE;
+         the inputs from the plan's `physics_and_modeling.Re_definition`). An OPPOINT FAIL means the driving force is
+         wrong: fix it (use `meanVelocityForce` in `fvConstraints`, NOT a fixed body force) and re-run — do NOT report
+         done on an under-driven flow. An OPRE FAIL means ν, Ubar or L_ref does not give the task's Re: fix the case.
        - **`gate.sh qoicheck <csv> <quantity>`** — non-degenerate + declared-convention header (a wrong-frame
          or all-zero series FAILs). **Pass the quantity** (`cf`/`cp`/`reynolds`/`profile`/`force`) so the
          exact-zero test is applied correctly — strict for Cf (curved-wall FD collapse), relaxed for a

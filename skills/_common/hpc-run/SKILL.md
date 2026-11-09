@@ -45,6 +45,8 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
    deliverable is acquired LOCALLY for post-processing.
 
 ## Guardrails
+- **Cluster hygiene** (no `pip install --user`, no compute on a login node, every request within the stated cap):
+  skill `environment`, "On a cluster: three rules for every role".
 - **Always sbatch, never synchronous.** A multi-minute in-turn run hits the ~900 s SSH/API stall AND the SDK
   stuck-detector — the run dies with the traceback lost. Submit + poll, every time.
 - **Right-size the request.** GPU-train: only the GPUs the model needs (don't over-request); more than one node

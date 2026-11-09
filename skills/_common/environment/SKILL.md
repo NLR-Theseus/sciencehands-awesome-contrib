@@ -39,6 +39,18 @@ is absent, install it pinned. The rule is the same; only step 2 of the probe dif
 Both need the same contract (§DECLARE / §RESOLVE). They differ in the mechanism and in the blast radius: a
 mistake in a container costs you a re-install; a mistake on a cluster can change someone else's run.
 
+## On a cluster: three rules for every role
+
+1. **Never `pip install --user`.** Use the site's modules; else, if your role may install on the cluster, a venv
+   inside your own study's directory on scratch (PROVISION rule 2). A reviewer of another agent's work installs
+   nothing there: modules, or its own sandbox.
+2. **No compute on a login node.** A login node is for light work: an import or version probe, a listing, a gate, a
+   library command that records or submits, a wait that only polls the scheduler, file transfers, and a step your
+   role's skill tells you to run there (such as a probe capped at a minute). A solve, training or evaluating a
+   model, a test that computes on data, and anything else long go through the scheduler as a batch job.
+3. **Every job request within the cap.** Wall time, nodes and GPUs stay within the task's cap, or the plan's where it
+   is tighter; a request above it breaks the cap even when the job ends early.
+
 ---
 
 ## PROBE — the order is the content
