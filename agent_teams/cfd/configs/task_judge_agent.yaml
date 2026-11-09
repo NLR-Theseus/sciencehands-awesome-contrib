@@ -24,7 +24,9 @@ known_limitations: >
   delegate with identity_class task_judge_agent and leave identity empty. The class gives the judge its prompt and
   skills; no identity means no role memory carries from one review to the next, so no review leans on an earlier
   one. Never omit the class: without it the delegation starts the default cosolver, which has neither. It reads the judged work but never writes to it: no commits to the
-  judged branch, no comments on the judged issue, no jobs or files in the judged study on the cluster. Its verdict
+  judged branch, no comments on the judged issue, its pull request or any issue but its own review issue (ask it to
+  post elsewhere and it answers on its review issue, for you to relay), no jobs or files in the judged study on the
+  cluster. Its verdict
   (verdict.json on its own pull request) is advice to the person, who decides; it blocks nothing. At most two final
   review rounds per task unless the person asks for more.
 

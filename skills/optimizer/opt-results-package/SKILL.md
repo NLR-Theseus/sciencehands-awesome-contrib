@@ -1,15 +1,14 @@
 ---
 name: opt-results-package
 description: >
-  Turn a converged search into a deliverable another agent can use, for the Optimizer agent. Defines the
-  artifact layout on scratch, the complete opt_manifest.json (contract, problem card, method, trace,
-  initial and best, convergence, constraints, robustness, held-out result, coupling recipe, current_state),
-  the provenance rule that every reported number is a row in the trace, the parameter card a downstream
-  consumer needs, the coupling recipe contract when the parameters must run inside a real system, running
-  gate.sh optcheck yourself and fixing every FAIL before you report, committing work products out of
-  purge-eligible scratch, and the report — what it must quote, the honest-unavailable path, and the one
-  status your result carries. Domain-agnostic; the report never contains a number the trace
-  cannot source.
+  Use this when the Optimizer turns a converged search into a deliverable another agent can use. Defines the artifact
+  layout on scratch, the complete opt_manifest.json (contract, problem card, method, trace, initial and best,
+  convergence, constraints, robustness, held-out result, coupling recipe, current_state), the provenance rule that
+  every reported number is a row in the trace, the parameter card a downstream consumer needs, the coupling recipe
+  contract when the parameters must run inside a real system, running gate.sh optcheck yourself and fixing every FAIL
+  before you report, committing work products out of purge-eligible scratch, and the report — what it must quote, the
+  honest-unavailable path, and the one status your result carries. Domain-agnostic; the report never contains a number
+  the trace cannot source.
 triggers: ["/opt-results-package", "opt_manifest", "optcheck", "package the result", "coupling recipe", "parameter card", "final report", "how do I report", "commit the parameters", "state marker"]
 version: 1.4.0
 ---

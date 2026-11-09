@@ -10,7 +10,7 @@ description: >
   (tuning_lib drive), never a turn per case or per generation. Use when the architect's plan is MODE E
   (CAMPAIGN) — a parametric sweep, a calibration, or a closure-coefficient search over a base case that is already
   validated. Do NOT use it to build a case from scratch.
-triggers: ["/cfd-evaluator-build", "evaluator", "build evaluator", "campaign", "calibration", "coefficient search", "iterative search", "mode e", "anchor check", "generation loop", "many evaluations"]
+triggers: ["/cfd-evaluator-build", "build evaluator", "coefficient search", "iterative search", "anchor check", "generation loop", "many evaluations"]
 version: 1.0.0
 ---
 # cfd-evaluator-build — build the evaluator, PROVE it, then let the loop do the work

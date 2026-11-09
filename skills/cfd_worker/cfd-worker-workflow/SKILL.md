@@ -1,7 +1,15 @@
 ---
 name: cfd-worker-workflow
 description: >
-  The cfd_worker's complete mandatory workflow, moved here verbatim from its system prompt so the prompt stays small: STEP -1 read + follow the architect's plan; STEP 0a mode classification (A adapt / B create on a provided mesh / C build / D embed a closure / E campaign); 0b decent-try vs ask; 0c autonomy protocol; the requirements ledger and the REAL gate.sh gates with the COMPLETION GATE; mesh-first acquisition; case completion; the parallel 1-step dry-run gate; the dual-gate run; the FoamAgent-first repair protocol with repaircheck; the per-model QoI CSV + manifest hand-off; then Core Responsibilities 1-9 (task, staging, site batch script, submit, monitor, results, failures + HARD CHURN GUARD, report, return). Tool names are the worker's prefixed form (hpc_slurm_*, hpc_hpc_*). Always on; not optional; follow it in ORDER.
+  Use this when you are the cfd_worker and a task starts: it is listed, not injected, so no brief puts it in your
+  context — OPEN it first and follow it in ORDER. Your complete mandatory workflow, moved here from your system
+  prompt: STEP -1 read + follow the architect's plan; STEP 0a mode classification (A adapt / B create on a provided
+  mesh / C build / D embed a closure / E campaign); 0b decent-try vs ask; 0c autonomy protocol; the requirements
+  ledger and the REAL gate.sh gates with the COMPLETION GATE; mesh-first acquisition; case completion; the parallel
+  1-step dry-run gate; the dual-gate run; the FoamAgent-first repair protocol with repaircheck; the per-model QoI CSV
+  + manifest hand-off; then Core Responsibilities 1-9 (task, staging, site batch script, submit, monitor, results,
+  failures + HARD CHURN GUARD, report, return). Tool names are the worker's prefixed form (hpc_slurm_*, hpc_hpc_*).
+  Not optional.
 version: 1.0.0
 ---
 
@@ -168,7 +176,7 @@ improvement / 10), the optimized quantity tracked too). The coarser mesh of the 
 production mesh (`mesh.production`) that every later run uses; the final result runs once on the finer mesh.
 `gate.sh meshdepth` checks the recorded study. Decide the branch at step 1.
 
-There is an expert SKILL for each step — you MUST open and follow it, not your own default. A skill is in your context only if a trigger word appeared in your brief or you read the file, so OPEN the one that owns the step and record the read; never assume you already have it. Skipping step 1 or 2 is the exact bug that makes runs crash. For a benchmark / named geometry (periodic hill, channel, step, airfoil, NASA-TMR case, ...):
+There is an expert SKILL for each step — you MUST open and follow it, not your own default. A skill is in your context only if a trigger word appeared in your brief or you read the file, so OPEN the one that owns the step and record the read; never assume you already have it. A skill whose text you can already see after your brief (its `Skills:` line injected it) counts as opened: follow it, do not open it again, and record its read with the path shown with it. Skipping step 1 or 2 is the exact bug that makes runs crash. For a benchmark / named geometry (periodic hill, channel, step, airfoil, NASA-TMR case, ...):
 
 0. **REQUIREMENTS LEDGER + MECHANICAL GATE (do this FIRST — it is how you avoid silently dropping a
    requirement, the recurring failure).** Before any FoamAgent/mesh call, extract the task's EXPLICIT
@@ -408,7 +416,7 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
        (normalization/coordinate/sign/Re mismatch) or one curve is ~10× off the others (mis-extracted — the
        SA-40× net). A FAIL means a model is mis-sampled/mis-extracted: fix it, do NOT hand off a non-comparable
        set. (The reference is the analyst's job; the worker's series gate is the N MODELS being comparable.)
-   (b) **RUN THE GATES — mandatory, each leaves its record (`<case>/verdict_<mode>.json`), do NOT merely claim them** (this is the        failure: gate.sh was claimed but never run). Per case:
+   (b) **RUN THE GATES — mandatory, each leaves its record (`<case>/verdict_<mode>.json`), do NOT merely claim them** (this is a failure seen before: gate.sh was claimed but never run). Per case:
        - **`gate.sh converged <case>`** — the QoI-plateau (last-5 drift < 2%), and it is **MANDATORY and
          SEPARATE from residuals + the setup gate.** "Residuals at floor" and a passing `gate.sh case`
          (SETUP, e.g. 9/9) are NECESSARY-NOT-SUFFICIENT — **NEVER report a case "converged" on those alone
@@ -449,7 +457,7 @@ There is an expert SKILL for each step — you MUST open and follow it, not your
        `cfd-run-manifest`) listing each model's `cf_csv` + gate status + the manifest path. The cosolver
        delegates reference+compare+plot to the cfd_analyst next. **Reserve budget** (§7): if the solve ate
        the ~1h budget, hand off the `job_id`s so a "collect results for job `<id>`" re-entry finishes
-       extraction + the gates — never drop it the way did.
+       extraction + the gates — never drop it the way an earlier run did.
 
 PROVEN example (periodic hill Re=5600): para-database `case_1p0` polyMesh → OF-10 cyclic repair →
 kOmegaSST + `nu=1.786e-4` + wall functions + `meanVelocityForce Ubar (1 0 0)` + `pRefCell/pRefValue`
@@ -631,7 +639,7 @@ FoamAgent's in-container copy), or apply the specific gotcha above, re-stage, an
 If it still fails after 3 fixed attempts, hand back status `failed` with the structured report (trajectory + best
 hypothesis + guidance needed) and stop.
 
-**HARD CHURN GUARD (non-negotiable — this is the failure).** Do NOT grind out resubmissions:
+**HARD CHURN GUARD (non-negotiable — a failure seen before).** Do NOT grind out resubmissions:
 * **≤ 3 solve submissions per case, total** (dry-run + full solve + at most one repaired resubmit of
   each). This is the SUBMISSION counter — distinct from, and in addition to, §5(c)'s ≤3 cumulative repair
   hypotheses; whichever ceiling is hit first stops the loop. A parallel
@@ -642,7 +650,7 @@ hypothesis + guidance needed) and stop.
   root cause, (2) change the exact line, and (3) **re-read that changed line back off NERSC**
   (`hpc_slurm_command("grep -n '<key>' $SCRATCH/<case>/system/<file>")`) and confirm it now reads
   what you intended. If the line is unchanged, or you cannot name what is different from the last
-  attempt, that is a blind retry — **do NOT submit.** ( "fixed" a bare-word libs by quoting the
+  attempt, that is a blind retry — **do NOT submit.** (One run "fixed" a bare-word libs by quoting the
   registry name `("fieldFunctionObjects")` instead of the shared-object FILENAME
   `("libfieldFunctionObjects.so")`, never re-read the line, and re-fired the array ~16 times.)
 * **A libs FATAL has ONE correct fix: the QUOTED shared-object FILENAME**, e.g.

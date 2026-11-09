@@ -1,15 +1,15 @@
 ---
 name: cfd-hpc-site
 description: >
-  Make the batch script AND all narration correct for whatever HPC cluster is ACTIVE this run
-  (Perlmutter / Anvil / Kestrel), instead of hardcoding one site. The `hpc_slurm_*` / `hpc_hpc_*` tools transparently
-  target the active cluster, so tool NAMES never change — but the #SBATCH directives, the MPI launcher
-  (`srun`+cray-mpich vs `mpirun`+OpenMPI), the module / OpenFOAM-source lines, and the site NAME you
-  write in comments DO change per site. This skill is the single source of truth for those: DETECT the
-  active site from `hpc_hpc_user_info`, take account/partition/scratch from that tool VERBATIM, and take
-  launcher/MPI/modules/OF-source/name from the table here. NEVER assume Perlmutter, never mix two
-  sites' directives, always name the active site correctly. Consult this before writing ANY batch
-  script; all CFD logic (mesh, convergence, gate.sh) is site-independent — every site runs OpenFOAM-10.
+  Use this when you, the cfd_worker, are about to write ANY batch script or name the cluster in a report: it is
+  listed, not injected, so OPEN it. It makes the batch script AND all narration correct for whatever HPC cluster is
+  ACTIVE this run, instead of hardcoding one site. The `hpc_slurm_*` / `hpc_hpc_*` tools transparently target the
+  active cluster, so tool NAMES never change — but the #SBATCH directives, the MPI launcher (`srun`+cray-mpich vs
+  `mpirun`+OpenMPI), the module / OpenFOAM-source lines, and the site NAME you write in comments DO change per site.
+  This skill is the single source of truth for those: DETECT the active site from `hpc_hpc_user_info`, take
+  account/partition/scratch from that tool VERBATIM, and take launcher/MPI/modules/OF-source/name from the table here.
+  NEVER assume a site, never mix two sites' directives, always name the active site correctly. All CFD logic (mesh,
+  convergence, gate.sh) is site-independent — every site runs OpenFOAM-10.
 ---
 
 # cfd-hpc-site — the active cluster is data, not an assumption

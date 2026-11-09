@@ -1,12 +1,11 @@
 ---
 name: cfd-interpret
 description: >
-  Physics-plausibility + convergence interpretation of ONE finished CFD run. Reads the case's
-  residual log tails and (if present) diagnostic figures, judges whether the flow is physically
-  sensible and whether the delegated requirement was met, and surfaces a PROCEED / REVISE / RERUN
-  *recommendation* in the text report. The cosolver delegates this after a run completes (or via
-  "interpret results for job <id>") when it needs a judgment on result quality — not just raw
-  numbers. Interpretation only: it never rewrites requirements, resubmits, or feeds a paper skill.
+  Use this when the analyst must judge the quality of ONE finished CFD run, not just report its numbers (after a run
+  completes, or "interpret results for job <id>"): physics-plausibility + convergence interpretation. Reads the case's
+  residual log tails and (if present) diagnostic figures, judges whether the flow is physically sensible and whether
+  the delegated requirement was met, and surfaces a PROCEED / REVISE / RERUN *recommendation* in the text report.
+  Interpretation only: it never rewrites requirements, resubmits, or feeds a paper skill.
 triggers: ["/cfd-interpret", "interpret this run", "is this result physical", "did it meet the requirement", "interpret results for job"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-interpret  (adapted for ScienceHands)
 version: 1.0.0

@@ -1,15 +1,14 @@
 ---
 name: ml-structure-discovery
 description: >
-  Discover the model FORM rather than fit a known one, for the ML Scientist agent — sparse regression over a
-  candidate library, symbolic regression, and dictionary methods, where the deliverable is an expression a
-  human will read and a system will run. Covers checking that the form is really the unknown, constructing
-  the library as the scientific decision it is (dimensional consistency, required invariances built in,
-  column conditioning), reading the sparsity path as a complexity-versus-error Pareto curve instead of
-  taking one cross-validated pick, stability selection across resamples so a term counts only if it keeps
-  being chosen, diagnosing the collinearity that makes several different expressions fit equally well, and
-  the standing rule that a discovered equation is validated by USING it — substituted into the system and
-  run — never by its fit quality. Domain-agnostic.
+  Use this when the ML Scientist must discover the model FORM rather than fit a known one — sparse regression over a
+  candidate library, symbolic regression, and dictionary methods, where the deliverable is an expression a human will
+  read and a system will run. Covers checking that the form is really the unknown, constructing the library as the
+  scientific decision it is (dimensional consistency, required invariances built in, column conditioning), reading the
+  sparsity path as a complexity-versus-error Pareto curve instead of taking one cross-validated pick, stability
+  selection across resamples so a term counts only if it keeps being chosen, diagnosing the collinearity that makes
+  several different expressions fit equally well, and the standing rule that a discovered equation is validated by
+  USING it — substituted into the system and run — never by its fit quality. Domain-agnostic.
 triggers: ["/ml-structure-discovery", "discover the equation", "symbolic regression", "sparse regression", "SINDy", "candidate library", "find the form", "governing equation", "which terms", "stability selection", "sparsity path", "parsimony", "interpretable model"]
 version: 1.0.0
 ---

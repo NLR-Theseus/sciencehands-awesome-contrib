@@ -1,14 +1,13 @@
 ---
 name: cfd-revise-from-feedback
 description: >
-  How to REVISE existing work in response to feedback — a human review comment relayed to you by the
-  cosolver, or a judge blocker — instead of starting over. The disciplined loop a good graduate student
-  runs when a supervisor comments on a draft: find the ROOT CAUSE of the flagged item, change ONLY that,
-  re-verify it, and report exactly what changed. Use this whenever you are handed work on a case that
-  ALREADY has prior attempts/outputs and something specific is flagged. This is the field's highest-leverage
-  reliability mechanism (a bounded diagnose→minimal-fix→re-verify loop outweighs any amount of up-front
-  knowledge). It is CASE-FREE: the discipline is the same for every geometry, model, and quantity.
-triggers: ["/cfd-revise-from-feedback", "review comment", "reviewer said", "human feedback", "judge blocker", "fix the", "redo", "you got X wrong", "revise", "address the comment", "follow-up", "re-run with", "wrong Re", "sign is flipped", "please change"]
+  Use this when you are handed work that ALREADY has prior attempts or outputs and something specific is flagged (a
+  human review comment relayed by the cosolver, or a judge blocker): how to REVISE it instead of starting over. The
+  disciplined loop a good graduate student runs when a supervisor comments on a draft: find the ROOT CAUSE of the
+  flagged item, change ONLY that, re-verify it, and report exactly what changed. This is the field's highest-leverage
+  reliability mechanism (a bounded diagnose→minimal-fix→re-verify loop outweighs any amount of up-front knowledge). It
+  is CASE-FREE: the discipline is the same for every geometry, model, and quantity.
+triggers: ["/cfd-revise-from-feedback", "review comment", "reviewer said", "human feedback", "judge blocker", "you got X wrong", "address the comment", "re-run with", "sign is flipped", "please change"]
 version: 1.0.0
 ---
 

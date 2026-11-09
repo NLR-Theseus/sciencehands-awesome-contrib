@@ -1,12 +1,13 @@
 ---
 name: hpc-run
 description: >
-  Write, submit, monitor, and retrieve an HPC batch job on the ACTIVE site (resolved by hpc-site-profile) via
-  the hpc MCP tools (slurm_*, hpc_*) — for ANY compute: a GPU training / optimization job, or an OpenFOAM parallel run. The
+  Use this when you, the ML Scientist or the Optimizer, first run anything on the cluster, and for every batch job
+  after: write, submit, monitor, and retrieve an HPC batch job on the ACTIVE site (resolved by hpc-site-profile) via
+  the hpc MCP tools (slurm_*, hpc_*) — for ANY compute: a GPU training or optimization job, or a solver run. The
   science agent supplies the PAYLOAD (the commands to run) + the RESOURCE request; this skill turns that into a
-  correct Slurm script for the site + job kind, submits it, polls to completion, and stages the results back
-  locally. NEVER run compute synchronously in the agent turn — ALWAYS sbatch + poll.
-triggers: ["/hpc-run", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results", "run on Perlmutter"]
+  correct Slurm script for the site + job kind, submits it, polls to completion, and stages the results back locally.
+  NEVER run compute synchronously in the agent turn — ALWAYS sbatch + poll.
+triggers: ["/hpc-run", "submit the job", "sbatch", "run on HPC", "run the training job", "slurm", "monitor the job", "retrieve results"]
 version: 1.1.0
 ---
 # hpc-run — submit + monitor + retrieve, for any compute, on the active site

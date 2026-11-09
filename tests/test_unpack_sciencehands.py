@@ -491,7 +491,8 @@ class ScienceHandsUnpackTests(unittest.TestCase):
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             active_team = json.loads((target / ACTIVE_TEAM_FILE).read_text(encoding="utf-8"))
-            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0")
+            # The first declared variation is the default; the team lists the one to install (not a retired one) first.
+            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0_BA")
 
     def test_restore_removes_the_overlay_and_leaves_default_untouched(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -1,13 +1,11 @@
 ---
 name: cfd-requirements
 description: >
-  Turn the ONE delegated CFD task (from a GitHub issue) into a single, validated,
-  FoamAgent-ready case requirement — a self-contained English paragraph specifying
-  geometry, solver, BCs, mesh, and run-control that FoamAgent can execute as-is.
-  The cosolver delegates this when a task is stated in plain physics language and
-  must be normalized into an unambiguous case spec before generation/execution.
-  If the task omits something FoamAgent needs (solver, BCs, mesh size, run controls),
-  return NEEDS_INFO to the cosolver rather than inventing it.
+  Use this when a CFD task is stated in plain physics language and must become an unambiguous case spec before
+  generation or execution: turn the ONE delegated task into a single, validated, FoamAgent-ready case requirement — a
+  self-contained English paragraph specifying geometry, solver, BCs, mesh, and run-control that FoamAgent can execute
+  as-is. If the task omits something FoamAgent needs (solver, BCs, mesh size, run controls), return NEEDS_INFO to the
+  cosolver rather than inventing it.
 triggers: ["/cfd-requirements", "requirements", "make it foamagent-ready", "case spec", "normalize the case"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-requirements  (adapted for ScienceHands)
 version: 1.0.0

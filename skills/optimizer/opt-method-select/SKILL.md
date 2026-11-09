@@ -1,17 +1,16 @@
 ---
 name: opt-method-select
 description: >
-  Choose the optimization METHOD from the problem card, for the Optimizer agent. Maps dimensionality,
-  evaluation cost and parallelism, noise, gradient availability, variable types, constraint kind, objective
-  count and available fidelities onto a method class — gradient and quasi-Newton when derivatives exist,
-  surrogate/Bayesian methods when evaluations are expensive and few, evolution strategies for tens of
-  black-box variables, trust-region surrogates in higher dimensions, tree-structured or mixed-variable
-  surrogates for categorical spaces, multi-fidelity and successive-halving schedules when cheap
-  approximations exist, and dedicated multi-objective methods instead of a silent weighted sum. Carries the
-  space-filling initial design, sane starting settings and restart policies, the gradient verification test
-  that a hand-written adjoint or AD-through-a-solver must pass before its results count, the
-  use-a-tested-library rule, and the anti-patterns that waste budget. Domain-agnostic.
-triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "CMA-ES", "gradient based", "trust region", "multi-fidelity", "Pareto front", "categorical variables", "restart policy", "initial design", "check the gradient", "adjoint", "finite difference check", "Taylor test"]
+  Use this when the Optimizer chooses its METHOD from the problem card. Maps dimensionality, evaluation cost and
+  parallelism, noise, gradient availability, variable types, constraint kind, objective count and available fidelities
+  onto a method class — gradient and quasi-Newton when derivatives exist, surrogate/Bayesian methods when evaluations
+  are expensive and few, evolution strategies for tens of black-box variables, trust-region surrogates in higher
+  dimensions, tree-structured or mixed-variable surrogates for categorical spaces, multi-fidelity and
+  successive-halving schedules when cheap approximations exist, and dedicated multi-objective methods instead of a
+  silent weighted sum. Carries the space-filling initial design, sane starting settings and restart policies, the
+  gradient verification test that a hand-written adjoint or AD-through-a-solver must pass before its results count,
+  the use-a-tested-library rule, and the anti-patterns that waste budget. Domain-agnostic.
+triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "gradient based", "trust region", "Pareto front", "categorical variables", "restart policy", "initial design", "check the gradient", "adjoint", "finite difference check", "Taylor test"]
 version: 2.1.0
 ---
 # opt-method-select — the method follows the problem card, not preference

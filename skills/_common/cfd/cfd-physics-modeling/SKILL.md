@@ -1,12 +1,13 @@
 ---
 name: cfd-physics-modeling
 description: >
-  The architect's modeling-strategy layer: characterize the flow regime (Re/Ma/Pr, steady vs unsteady,
-  compressible vs incompressible, wall-resolved vs wall-functions) and commit the turbulence model + wall
-  treatment + numerical game plan — INCLUDING each model's known limitation for this flow and the divergence
-  risks to pre-warn. These are case-FREE CFD decision tables (established turbulence-modeling knowledge + the
-  lab's verified runs); case-specific expected numbers come from cfd-case-knowledge. Fills plan.physics_and_modeling
-  and plan.numerics_strategy. The architect DECIDES the strategy; the worker implements it.
+  Use this when the architect must choose the turbulence model, wall treatment and numerics for a CFD case, with each
+  model's known limits and divergence risks: the modeling-strategy layer. Characterize the flow regime (Re/Ma/Pr,
+  steady vs unsteady, compressible vs incompressible, wall-resolved vs wall-functions) and commit the turbulence model
+  + wall treatment + numerical game plan — INCLUDING each model's known limitation for this flow and the divergence
+  risks to pre-warn. These are case-FREE CFD decision tables (established turbulence-modeling knowledge + the lab's
+  verified runs); case-specific expected numbers come from cfd-case-knowledge. Fills plan.physics_and_modeling and
+  plan.numerics_strategy. The architect DECIDES the strategy; the worker implements it.
 triggers: ["/cfd-physics-modeling", "which turbulence model", "modeling strategy", "y+ wall treatment", "numerics strategy", "will it diverge", "relaxation schemes"]
 version: 1.0.0
 ---

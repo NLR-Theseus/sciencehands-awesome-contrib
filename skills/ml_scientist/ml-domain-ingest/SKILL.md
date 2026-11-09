@@ -1,15 +1,14 @@
 ---
 name: ml-domain-ingest
 description: >
-  STEP 0 for the ML Scientist agent: become domain-aware for ANY science by building the DOMAIN CONTRACT
-  from the task + literature.json + the provided data — the agent has NO hardwired domain. Fills the
-  contract slots (target quantity, candidate model forms, input representation and required symmetries,
-  admissibility constraints, the fast selection metric, the deliverable gate and its validation depth,
-  the reference yardstick, the three data domains, resources), acquires what the task points at as LOCAL
-  paths, and records the result in ml_manifest.json.domain so every other skill reads the CONTRACT and
-  never a domain name. Also carries the template for AUTHORING a new ml-domain-<x> pack, so a new science
-  plugs in without touching the general skills. Use whenever grounding a task, running standalone on a
-  non-CFD problem, or when no domain pack exists.
+  Use this when the ML Scientist starts a task (STEP 0), runs standalone on a non-CFD problem, or finds no domain
+  pack: become domain-aware for ANY science by building the DOMAIN CONTRACT from the task, the literature review and
+  the provided data — the agent has NO hardwired domain. Fills the contract slots (target quantity, candidate model
+  forms, input representation and required symmetries, admissibility constraints, the fast selection metric, the
+  deliverable gate and its validation depth, the reference yardstick, the three data domains, resources), acquires
+  what the task points at as LOCAL paths, and records the result in ml_manifest.json.domain so every other skill reads
+  the CONTRACT and never a domain name. Also carries the template for AUTHORING a new ml-domain-<x> pack, so a new
+  science plugs in without touching the general skills.
 triggers: ["/ml-domain-ingest", "ground the agent", "domain contract", "what domain is this", "no domain skill", "standalone use", "new domain pack", "what is the target", "what data do we have"]
 version: 2.2.0
 ---
@@ -24,8 +23,8 @@ by name; they read contract slots. That indirection is the whole generality mech
 | Slot | What it is | Source (in priority order) |
 |---|---|---|
 | `target` | the quantity the model must predict, with UNITS and shape | task → literature → data files |
-| `candidate_forms` | model forms worth drafting (each with a `ref_id`) | literature.json methods/results |
-| `inputs` | the feature/state representation the cited methods use | literature.json + task |
+| `candidate_forms` | model forms worth drafting (each with a `ref_id`) | the literature review's methods and results |
+| `inputs` | the feature/state representation the cited methods use | the literature review + task |
 | `required_symmetries` | invariances/equivariances the science demands of ANY valid model | literature + task physics |
 | `admissibility` | the hard constraints a prediction must satisfy to be physically meaningful (bounds, signs, conservation, monotonicity, positivity of a variance/rate) — the domain's analogue of "this answer is not merely inaccurate, it is impossible" | literature + task |
 | `selection_metric` | the FAST offline score that ranks candidates during search (+ its direction) | task QoI + literature |
@@ -89,7 +88,7 @@ Then run `ml-data-discipline` before you look at any of it as train/test.
 ## 5 — Grounding sources, in priority order
 1. **A matching `ml-domain-<x>` pack** (e.g. `ml-domain-cfd`) — a pre-filled contract + worked example.
    A CONVENIENCE, never a requirement, and never authoritative over the task.
-2. **The literature review** (`literature/review.md`, the literature agent's report; or `literature.json`) — the PRIMARY source, surveyed per THIS task. Works for any domain.
+2. **The literature review** (`literature/review.md`, the literature agent's report) — the PRIMARY source, surveyed per THIS task. Works for any domain.
 3. **The task/issue text** — equations, constraints, target, data paths given directly.
 4. **The data itself** — shapes, ranges, units, missingness. Read it to CHECK 1–3, never to replace them.
 Conflict rule: the **TASK wins** over a pack; the **literature wins** over your prior; a measured property of

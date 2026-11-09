@@ -1,16 +1,16 @@
 ---
 name: ml-evaluate
 description: >
-  The two-tier evaluation contract for the ML Scientist agent. A fast offline SELECTION metric ranks nodes
-  during search and is never the deliverable; the DELIVERABLE is gated on a second tier — a locked held-out
-  or official score when the task is scored offline, or the model's behaviour inside the real system when
-  the task demands it. Carries the coder/evaluator anti-fabrication split (a number exists only if a
-  captured run printed it), verification of the evaluation code itself before its verdicts count, the
-  test-validity rule (a threshold state, not a delta; name what would make the test pass vacuously), the
-  self-refutation step before any success claim, robust final-node selection against selection-overfitting,
-  and the manifest schema the mlcheck gate reads. Domain-agnostic; a failing tier-B is a failed deliverable
-  reported honestly, never upgraded on tier A. Includes the small-data CV route and the reference-is-an-instrument calibration rule.
-triggers: ["/ml-evaluate", "score the model", "held-out metric", "deliverable gate", "a-priori", "a-posteriori", "did it actually work", "does it generalize", "validity check", "is the result real"]
+  Use this when the ML Scientist scores a model or decides if a result is a deliverable: the two-tier evaluation
+  contract. A fast offline SELECTION metric ranks nodes during search and is never the deliverable; the DELIVERABLE is
+  gated on a second tier — a locked held-out or official score when the task is scored offline, or the model's
+  behaviour inside the real system when the task demands it. Carries the coder/evaluator anti-fabrication split (a
+  number exists only if a captured run printed it), verification of the evaluation code before its verdicts count, the
+  test-validity rule (a threshold state, not a delta; name what would pass it vacuously), the self-refutation step
+  before any success claim, robust final-node selection against selection-overfitting, and the manifest schema the
+  mlcheck gate reads. Domain-agnostic; a failing tier-B is a failed deliverable, reported honestly, never upgraded on
+  tier A. Includes the small-data CV route and the reference-is-an-instrument calibration rule.
+triggers: ["/ml-evaluate", "score the model", "held-out metric", "a-priori", "a-posteriori", "did it actually work", "does it generalize", "validity check", "is the result real"]
 version: 2.3.0
 ---
 # ml-evaluate — the search runs on tier A; the deliverable is decided on tier B

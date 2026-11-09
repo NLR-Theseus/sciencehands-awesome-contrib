@@ -9,10 +9,10 @@ description: >
   improvising a substitute. The architect declares the environment contract at plan time; whoever executes
   realises it and records what actually happened, so the two can be compared. Scope is narrow on purpose:
   can the code RUN. It says nothing about whether the physics is right.
-triggers: ["/environment", "ImportError", "ModuleNotFoundError", "no module named", "pip install", "module load", "module avail", "package missing", "environment conflict", "version conflict", "which python", "provision environment", "venv", "dependency"]
+triggers: ["/environment", "ImportError", "ModuleNotFoundError", "no module named", "pip install", "module avail", "package missing", "environment conflict", "version conflict", "which python", "provision environment"]
 version: 1.0.0
 ---
-# cfd-environment — make the code able to run, and record how
+# environment — make the code able to run, and record how
 
 **Scope: can the code RUN.** Interpreter, packages, paths, permissions. Nothing about whether a result is
 correct — that is the worker's and judge's business. Success here is binary and testable: an import either

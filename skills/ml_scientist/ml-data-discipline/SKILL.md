@@ -11,7 +11,7 @@ description: >
   that measures how far the held-out partition is shifted from the training one. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence
   units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
-triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "cross validation", "is my split valid", "duplicates", "data inventory", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
 version: 1.5.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping

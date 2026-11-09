@@ -48,6 +48,7 @@ and where the task gives none, take the steps from the plan (`plan.steps`), else
 ```
 TASK <id> (<lane>, phase <PHASE>; closes: the phase | its per-case files for <cases> | nothing)
 Goal:        <one sentence>
+Skills:      /<skill> /<skill>   (worker tasks: the step skills this task follows, from references/<team>.md: usually two or three)
 Inputs:      <paths on the cluster / in the study: case dirs, plan, contract, earlier task outputs>
 May:         <read only | edit its own copy under <path> | submit jobs>   (never another task's paths)
 Produce:     <files under STUDY_ROOT, exactly>; as it goes: notes/<id>.md and progress.log lines tagged <id>
@@ -58,6 +59,13 @@ Time box:    <the line `board.py open` printed>; budget ~150 tool calls
 Report:      first line `TASK <id>: <status>`; status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay);
              then outputs, job ids (with the expected end when handed off), suggested next tasks — about 15 lines
 ```
+The `Skills:` line is for worker tasks only: the CFD team's architect, analyst and judge get none (their prompts open
+each step's skill). The slash names inject those skills into the sub-agent's message, once per member: what a
+member's first brief injects the engine keeps for its whole life (a later brief's is condensed away), so name the
+skills this task's steps need and no others (`cfd-worker-workflow` and `cfd-study-record` have no trigger: the worker
+opens them itself). A skill already injected for this member is not injected again, even if named again: write
+`open skill <name>` in that brief instead. A path or a bare word in the brief that contains a skill's trigger
+injects that skill too.
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
 files are the authority. Take the TASK and time-box lines from `board.py open` (in the `cfd-campaign-lib` skill
 directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --turn-start <your turn's start>

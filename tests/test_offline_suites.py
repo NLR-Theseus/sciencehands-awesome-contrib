@@ -1792,7 +1792,7 @@ class ForeignSkillsNameTheirOwner(unittest.TestCase):
     OWNER = re.compile(r"the (?:ML|tuning) agent's|the ML and tuning agents'")
 
     def test_every_foreign_skill_name_says_whose_it_is(self):
-        files = [f for pack in ("cfd_worker", "cfd_architect", "cfd_analyst", "cfd_judge", "cfd_literature")
+        files = [f for pack in ("cfd_worker", "cfd_architect", "cfd_analyst", "cfd_judge")
                  for f in sorted((SK / pack).rglob("*.md"))]
         files += [f for f in sorted((SK / "_common").rglob("*.md"))
                   if not f.relative_to(SK / "_common").parts[0].startswith("hpc-")]
@@ -2161,7 +2161,7 @@ class PlanPrecedenceHasNoArchitect(unittest.TestCase):
             with self.subTest(skill=s):
                 self.assertIn("**The plan you work to** — your own recorded plan when you own the task; the "
                               "requester's plan or contract when you are consulted or implementing a piece", text)
-                self.assertIn("**The literature review** (`literature/review.md`, or `literature.json`)", text)
+                self.assertIn("**The literature review** (`literature/review.md`)", text)
                 self.assertIn("a requester's plan you never patch", text)
 
     def test_each_triage_routes_a_plan_change_by_role(self):

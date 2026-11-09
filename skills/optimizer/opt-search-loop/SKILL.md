@@ -10,7 +10,7 @@ description: >
   wasted, explicit handling of failed and timed-out evaluations, seed and determinism control, restart
   policy, and honest stopping on a stated criterion with the reason recorded. Domain-agnostic; a value that
   is not in the trace does not exist.
-triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "checkpoint", "restart", "budget spent"]
+triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "budget spent"]
 version: 1.3.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point

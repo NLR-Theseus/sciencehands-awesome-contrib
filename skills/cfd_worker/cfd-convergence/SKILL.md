@@ -1,19 +1,15 @@
 ---
 name: cfd-convergence
 description: >
-  Decide WHEN a delegated CFD run is actually done, using a "QoI-plateau AND
-  residual-floor" stopping rule. Identify the physical QoI(s) from the task
-  (reattachment length via wallShearStress/Cf sign-change, force/force-coeffs,
-  bulk-flow rate, probe values), register them as OpenFOAM FUNCTION OBJECTS so
-  they are written every k steps, and treat endTime/step-cap as a GENEROUS SAFETY
-  CAP not the target. CONVERGED iff BOTH the governing-field initial residuals sit
-  below a field-appropriate floor AND the QoI's relative change over a trailing
-  moving window is below tol (a genuine plateau). Reads the log / postProcessing
-  tables off NERSC (hpc_slurm_command), composes cfd-stats' residual-plateau +
-  QoI-drift math, and emits a stop / continue recommendation (never autonomous
-  control) in the TEXT report. The cosolver delegates this when the task asks
-  "is it converged?", "was endTime long enough?", "should we continue this run?",
-  or "did the QoI plateau?".
+  Decide WHEN a delegated CFD run is actually done, using a "QoI-plateau AND residual-floor" stopping rule. Identify
+  the physical QoI(s) from the task (reattachment length via wallShearStress/Cf sign-change, force/force-coeffs,
+  bulk-flow rate, probe values), register them as OpenFOAM FUNCTION OBJECTS so they are written every k steps, and
+  treat endTime/step-cap as a GENEROUS SAFETY CAP not the target. CONVERGED iff BOTH the governing-field initial
+  residuals sit below a field-appropriate floor AND the QoI's relative change over a trailing moving window is below
+  tol (a genuine plateau). Reads the log / postProcessing tables off the cluster (hpc_slurm_command), composes
+  cfd-stats' residual-plateau + QoI-drift math, and emits a stop / continue recommendation (never autonomous control)
+  in the TEXT report. The cosolver delegates this when the task asks "is it converged?", "was endTime long enough?",
+  "should we continue this run?", or "did the QoI plateau?".
 triggers: ["/cfd-convergence", "is it converged?", "did the qoi plateau", "was endTime long enough", "should we continue this run", "stop the run?", "convergence verdict", "qoi plateau and residual floor"]
 version: 1.0.0
 ---

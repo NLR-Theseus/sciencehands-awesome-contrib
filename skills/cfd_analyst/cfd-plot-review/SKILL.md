@@ -1,15 +1,15 @@
 ---
 name: cfd-plot-review
 description: >
-  VLM (vision) review of a finished comparison plot — actually SEE the PNG and judge whether it makes
-  sense, then CROSS-CHECK what you see against the numbers you independently computed. This is the net for
-  the failures that pure number-checks miss: a sign-flipped curve, a reference overlay that came from the
-  wrong/mislabeled file, a plot drawn from a different copy of the data than the CSV, a curve an order of
-  magnitude off, a missing model or missing reference, unreadable axes. The mechanism is concrete and
-  built-in: the agent LLM is vision-capable, and the `file_editor` tool's `view` command on a LOCAL image
-  file (.png/.jpg/.jpeg/.gif/.webp/.bmp) feeds the actual pixels to the model. A plot you did not `view`
-  is a plot you did NOT review — do not claim to have looked at it from the CSV alone. Used by cfd_judge
-  (adversarial gate before posting) and by cfd_analyst (self-review its own plot before hand-off).
+  Use this when a comparison plot is finished and must be judged, by the cfd_judge before posting or by the
+  cfd_analyst before hand-off: VLM (vision) review — actually SEE the PNG and judge whether it makes sense, then
+  CROSS-CHECK what you see against the numbers you independently computed. This is the net for the failures that pure
+  number-checks miss: a sign-flipped curve, a reference overlay that came from the wrong/mislabeled file, a plot drawn
+  from a different copy of the data than the CSV, a curve an order of magnitude off, a missing model or missing
+  reference, unreadable axes. The mechanism is concrete and built-in: the agent LLM is vision-capable, and the
+  `file_editor` tool's `view` command on a LOCAL image file (.png/.jpg/.jpeg/.gif/.webp/.bmp) feeds the actual pixels
+  to the model. A plot you did not `view` is a plot you did NOT review — do not claim to have looked at it from the
+  CSV alone.
 triggers: ["/cfd-plot-review", "review the plot", "look at the plot", "vlm check", "see the figure", "does the plot make sense", "visual check", "inspect the png", "plot sanity"]
 version: 1.0.0
 ---

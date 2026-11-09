@@ -1,15 +1,14 @@
 ---
 name: opt-domain-ingest
 description: >
-  STEP 0 for the Optimizer agent: become domain-aware by building the DOMAIN CONTRACT from the task +
-  literature.json + the provided objective code and data — the agent has NO hardwired domain. Fills
-  the contract slots (objective and direction, decision variables with types, bounds and transforms,
-  initial point and priors, constraints including hidden ones, the cheap search objective and cheaper
-  fidelities, noise and evaluation cost, operating conditions, deliverable gate and validation depth,
-  reference yardstick, resources), acquires what the task points at as LOCAL paths, and records it in
-  opt_manifest.json.domain so every other skill reads the CONTRACT and never a domain name. Reads the
-  ml_scientist hand-off block as the starting contract when present — verified, not trusted; its split
-  is binding. Also holds the template for AUTHORING a new opt-domain-<x> pack.
+  Use this when the Optimizer starts a task (STEP 0): become domain-aware by building the DOMAIN CONTRACT from the
+  task, the literature review and the provided objective code and data — the agent has NO hardwired domain. Fills the
+  contract slots (objective and direction, decision variables with types, bounds and transforms, initial point and
+  priors, constraints including hidden ones, the cheap search objective and cheaper fidelities, noise and evaluation
+  cost, operating conditions, deliverable gate and validation depth, reference yardstick, resources), acquires what
+  the task points at as LOCAL paths, and records it in opt_manifest.json.domain so every other skill reads the
+  CONTRACT and never a domain name. Reads the ml_scientist hand-off block as the starting contract when present —
+  verified, not trusted; its split is binding. Also holds the template for AUTHORING a new opt-domain-<x> pack.
 triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "hand-off block", "continuing ml_scientist work", "coupling notes"]
 version: 2.2.0
 ---
@@ -97,7 +96,7 @@ citation/licence. A resource you could not acquire is a `GAP` with a reason, nev
 ## 5 — Grounding sources, in priority order
 1. **A matching `opt-domain-<x>` pack** — a pre-filled contract + worked example. A convenience, never
    authoritative over the task.
-2. **The literature review** (`literature/review.md`, the literature agent's report; or `literature.json`) — the PRIMARY source for bounds, priors, initial points, and known-good sets.
+2. **The literature review** (`literature/review.md`, the literature agent's report) — the PRIMARY source for bounds, priors, initial points, and known-good sets.
 3. **The task/issue text** — the parametrization, objective, and data paths given directly.
 4. **The objective code itself** — read it. It tells you the true variable count, the real constraints, the
    failure modes, and the units. A measured property of the code wins over a claim about it.

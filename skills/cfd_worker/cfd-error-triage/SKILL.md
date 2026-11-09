@@ -1,15 +1,15 @@
 ---
 name: cfd-error-triage
 description: >
-  How the worker recovers from an OpenFOAM failure WITHOUT changing the physics. A FOAM FATAL ERROR (or a
-  silently wrong run — flow not driven, fields NaN, mesh broken) is fixed by finding the ONE wrong element
-  and correcting THAT element in place — never by substituting a different mechanism that dodges the error
-  but changes what is being solved (meanVelocityForce FATAL'd, someone swapped it for a
-  body-force semiImplicitSource, the flow then ran at 10% of Ubar and every Cf was 10x too small). Ships a
-  compact FATAL->fix table for the errors this system actually hits, plus the one general recovery method
-  (grep the shipped tutorials for a WORKING use of the exact feature, copy its correct placement/syntax).
-  This is the skill that keeps complex cases recoverable instead of quietly wrong.
-triggers: ["/cfd-error-triage", "foam fatal", "solver diverged", "run failed", "error recovery", "unknown fvModel", "keyword undefined", "nan residual", "flow not driven", "checkMesh failed", "debug openfoam"]
+  Use this when an OpenFOAM run fails (a FOAM FATAL ERROR) or runs silently wrong (flow not driven, fields NaN, mesh
+  broken): how the worker recovers WITHOUT changing the physics. A failure is fixed by finding the ONE wrong element
+  and correcting THAT element in place — never by substituting a different mechanism that dodges the error but changes
+  what is being solved (meanVelocityForce FATAL'd, someone swapped it for a body-force semiImplicitSource, the flow
+  then ran at 10% of Ubar and every Cf was 10x too small). Ships a compact FATAL->fix table for the errors this system
+  actually hits, plus the one general recovery method (grep the shipped tutorials for a WORKING use of the exact
+  feature, copy its correct placement/syntax). This is the skill that keeps complex cases recoverable instead of
+  quietly wrong.
+triggers: ["/cfd-error-triage", "solver diverged", "run failed", "error recovery", "unknown fvModel", "keyword undefined", "nan residual", "flow not driven", "checkMesh failed", "debug openfoam"]
 version: 1.0.0
 ---
 # cfd-error-triage — fix the ONE wrong element, never swap the physics

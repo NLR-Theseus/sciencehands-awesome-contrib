@@ -1,8 +1,15 @@
 ---
 name: cfd-campaign-lib
 description: >
-  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design, stage_generation (a VALIDATED base case per parameter set, runtime-read coeff dict, ONE sbatch array from a caller-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), stop_check, bound_report, phase files, STATE.json, verdicts, migrate_legacy_db. Generations run as code (tuning_lib drive), never a turn per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
-triggers: ["/cfd-campaign-lib", "campaign_lib", "results_db", "incumbent", "stop_check", "bound_report", "phase_result", "STATE.json"]
+  Use this when a CFD study runs MANY cases as a CAMPAIGN, or any agent reads or writes the study record that gates it
+  (results_db, phase files, STATE.json, verdicts) or the lead's task board (board.py): the ONE tested library
+  (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design, stage_generation (a
+  VALIDATED base case per parameter set, runtime-read coeff dict, ONE sbatch array from a caller-supplied site
+  header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization,
+  explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append,
+  incumbent (THE definition of best: the feasible DB minimum at a fidelity), stop_check, bound_report, phase files,
+  STATE.json, verdicts, migrate_legacy_db. Generations run as code (tuning_lib drive), never a turn per case.
+triggers: ["/cfd-campaign-lib", "campaign_lib", "stop_check", "bound_report", "phase_result"]
 version: 1.1.0
 ---
 # cfd-campaign-lib — call the tested campaign loop; do NOT re-author it per task

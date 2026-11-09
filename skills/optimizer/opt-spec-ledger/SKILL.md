@@ -10,7 +10,7 @@ description: >
   anything it would otherwise re-derive, labels every setting GIVEN or CHOSEN, and defines the deviation
   protocol — run the specified method, state a concern with evidence, never substitute silently. A
   specification binds method choices but can never waive an integrity rule.
-triggers: ["/opt-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "use CMA-ES", "given bounds", "fixed variables", "did I follow the spec", "given vs chosen", "deviation", "precedence", "specified method"]
+triggers: ["/opt-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "use CMA-ES", "given bounds", "fixed variables", "did I follow the spec", "given vs chosen", "precedence", "specified method"]
 version: 1.2.0
 ---
 # opt-spec-ledger — the task's words are the contract; your defaults fill only what it left open
@@ -58,7 +58,7 @@ fallback to a default.
 1. **An explicit instruction in the task/issue, or a human review comment.**
 2. **The plan you work to** — your own recorded plan when you own the task; the requester's plan or contract
    when you are consulted or implementing a piece; a plan verifier's `method_contract` when one was grounded.
-3. **The literature review** (`literature/review.md`, or `literature.json`) — cited bounds, priors, known-good
+3. **The literature review** (`literature/review.md`) — cited bounds, priors, known-good
    sets.
 4. **Your own default** — the `opt-method-select` table, the standard settings.
 Higher always wins; lower never silently overrides higher. A material conflict between 1 and 2 → follow 1,

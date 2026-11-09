@@ -1,17 +1,16 @@
 ---
 name: cfd-reference-data
 description: >
-  Reference-first, citation-honest acquisition of a TRUSTED, MACHINE-READABLE DNS/LES/experiment
-  reference for ANY validation quantity — Cf, Cp, Cd/Cl/Cm, mean-velocity profiles, Reynolds stresses
-  (u'u', u'v', ...), TKE, reattachment length — BEFORE any comparison plot or error metric (a plot
-  against a fabricated reference is worse than none). Consult the QUANTITY REGISTRY per quantity: what
-  it is, common examples, whether the DNS ships it DIRECTLY (mean-U + Reynolds stresses = robust) or it
-  must be DERIVED (Cf = the one hard case: wall-NORMAL gradient, never vertical FD), its normalization,
-  and its degeneracy signature. Walk the trusted-source ladder (e.g. KKW or para-database DNS / ERCOFTAC-Breuer /
-  NASA-TMR), fetch with curl on a login node, NORMALIZE to the run's exact non-dimensional quantity,
-  run gate.sh qoicheck, return a cited CSV. If NO trusted source can be fetched or derived, STOP
-  (failed / NEEDS_INFO) — NEVER invent numbers or digitize a plot by eye.
-triggers: ["/cfd-reference-data", "reference data", "DNS reference", "LES reference", "compare to reference", "vs DNS", "vs LES", "trusted source", "validation reference", "benchmark data", "Cf reference", "Cp reference", "reynolds stress reference", "velocity profile reference", "tke reference", "force coefficient reference", "reattachment reference", "get the reference"]
+  Use this when a CFD validation needs the reference to compare against (Cf, Cp, Cd/Cl/Cm, velocity profiles, Reynolds
+  stresses, TKE, reattachment length), BEFORE any comparison plot or error metric: reference-first, citation-honest
+  acquisition of a TRUSTED, MACHINE-READABLE DNS/LES/experiment reference (a plot against a fabricated one is worse
+  than none). Consult the QUANTITY REGISTRY per quantity: what it is, common examples, whether the DNS ships it
+  DIRECTLY (mean-U + Reynolds stresses = robust) or it must be DERIVED (Cf = the one hard case: wall-NORMAL gradient,
+  never vertical FD), its normalization, and its degeneracy signature. Walk the trusted-source ladder (e.g. KKW or
+  para-database DNS / ERCOFTAC-Breuer / NASA-TMR), fetch with curl on a login node, NORMALIZE to the run's exact
+  non-dimensional quantity, run gate.sh qoicheck, return a cited CSV. If NO trusted source can be fetched or derived,
+  STOP (failed / NEEDS_INFO) — NEVER invent numbers or digitize a plot by eye.
+triggers: ["/cfd-reference-data", "LES reference", "compare to reference", "vs DNS", "vs LES", "trusted source", "validation reference", "benchmark data", "Cf reference", "Cp reference", "reynolds stress reference", "velocity profile reference", "tke reference", "force coefficient reference", "reattachment reference", "get the reference"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands)
 version: 1.0.0
 ---
@@ -24,16 +23,16 @@ and normalized to the SAME non-dimensional QoI the run produces — before `cfd-
 comparison line or `cfd-stats`/`cfd-experiment` computes a single RMSE. This skill acquires that
 reference or **fails honestly**; it never manufactures the curve.
 
-## FIRST — read the `literature.json` dossier (from cfd_literature)
-Before acquiring anything, read the dossier the cfd_literature agent produced. Its `references` give the
-reference's Re / geometry / **convention** (normalization + reference velocity + sign) and `source_quality`; its
-`expected_values` give the cited, quoted TARGET values and — critically — **the metric the study actually
-reports**. Use it two ways: (1) normalize the fetched reference to the dossier's stated convention so you compare
-**like-with-like** (the wrong-ruler trap); (2) confirm you are answering the **requested PRIMARY metric**, not
-silently substituting a secondary one — this is the drift, where a reattachment "win" buried a *worse*
-Cf-RMSE that the task actually asked for. The dossier does not replace fetching the real machine-readable
-reference (below) — it tells you WHICH reference, in WHICH convention, and WHAT value to expect. If the dossier
-is `unavailable`, proceed with the source ladder as before.
+## FIRST — read the literature review (`literature/review.md`)
+Before acquiring anything, read `literature/review.md` in the study: the literature agent's report, which the lead
+copies into the study. Take from it the reference's Re / geometry / **convention** (normalization + reference
+velocity + sign) and how trustworthy its source is, the cited TARGET values it quotes, and — critically — **the
+metric the study actually reports**. Use it two ways: (1) normalize the fetched reference to the stated convention
+so you compare **like-with-like** (the wrong-ruler trap); (2) confirm you are answering the **requested PRIMARY
+metric**, not silently substituting a secondary one — a drift seen before, where a reattachment "win" buried a
+*worse* Cf-RMSE that the task actually asked for. The review does not replace fetching the real machine-readable
+reference (below) — it tells you WHICH reference, in WHICH convention, and WHAT value to expect. If the study has
+no review, proceed with the source ladder as before.
 
 ## The bug this skill exists to kill (read this)
 A task asked for exactly this comparison (periodic-hill Re=5600 Cf: base SA / k-epsilon / k-omega

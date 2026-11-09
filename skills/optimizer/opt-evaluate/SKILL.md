@@ -1,16 +1,16 @@
 ---
 name: opt-evaluate
 description: >
-  The two-tier objective contract for the Optimizer agent. A fast cheap objective drives the search and
-  decides nothing; the DELIVERABLE is gated on a second tier — the frozen parameters scored on held-out
-  conditions when the task is scored offline, or their behaviour inside the real system when the task
-  demands it. Adds the proxy-agreement check that catches a cheap objective which ranks candidates
-  differently from the true one, convergence as a criterion actually MET rather than an iteration count,
-  verification of the objective code itself before its values count, the test-validity rule, the
-  self-refutation step before any success claim, robust final selection over a flat or noisy landscape, and
-  the manifest schema the optcheck gate reads. Domain-agnostic; an optimum that fails tier B is a failed
-  deliverable reported honestly.
-triggers: ["/opt-evaluate", "objective function", "did it converge", "is the optimum real", "cheap objective", "held-out conditions", "deliverable gate", "proxy", "overfitting the objective", "convergence criterion"]
+  Use this when the Optimizer sets up its objective, judges convergence or decides whether an optimum is a
+  deliverable: the two-tier objective contract. A fast cheap objective drives the search and decides nothing; the
+  DELIVERABLE is gated on a second tier — the frozen parameters scored on held-out conditions when the task is scored
+  offline, or their behaviour inside the real system when the task demands it. Adds the proxy-agreement check that
+  catches a cheap objective which ranks candidates differently from the true one, convergence as a criterion actually
+  MET rather than an iteration count, verification of the objective code itself before its values count, the
+  test-validity rule, the self-refutation step before any success claim, robust final selection over a flat or noisy
+  landscape, and the manifest schema the optcheck gate reads. Domain-agnostic; an optimum that fails tier B is a
+  failed deliverable reported honestly.
+triggers: ["/opt-evaluate", "objective function", "did it converge", "is the optimum real", "cheap objective", "held-out conditions", "proxy", "overfitting the objective", "convergence criterion"]
 version: 2.4.0
 ---
 # opt-evaluate — the search runs on the cheap objective; the deliverable is decided elsewhere

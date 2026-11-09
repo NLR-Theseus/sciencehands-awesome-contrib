@@ -7,7 +7,7 @@ description: >
   (`campaign_lib.py promote-contract`) so plancheck can gate it before anything is built. You never design the
   search yourself: with no contract on disk you plan the baseline and say the campaign follows. STAY IN LANE: you
   plan and record; cfd_worker executes the campaign via cfd-evaluator-build.
-triggers: ["/cfd-campaign-design", "campaign", "mode e", "parametric study", "parameter sweep", "calibration", "coefficient search", "optimize coefficients", "many cases", "design a campaign", "sweep plan", "budget evaluations"]
+triggers: ["/cfd-campaign-design", "parametric study", "parameter sweep", "coefficient search", "optimize coefficients", "design a campaign", "sweep plan", "budget evaluations"]
 version: 1.0.0
 ---
 # cfd-campaign-design — plan the campaign, promote the contract, let plancheck gate it

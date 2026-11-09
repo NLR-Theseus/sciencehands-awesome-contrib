@@ -1,15 +1,14 @@
 ---
 name: cfd-case-setup
 description: >
-  Make a delegated OpenFOAM-10 case PHYSICALLY COMPLETE + CORRECT before it burns a full Perlmutter
-  job: a physics->settings framework (solver, required fields, BC-per-patch, sources, pRefCell,
-  meanVelocityForce, QoI function objects, numerics, properties). Author with FoamAgent plan +
-  input_writer, prove it with YOUR parallel Perlmutter run, and use FoamAgent review -> apply_fixes
-  ONLY to repair a run that FAILED. Route what authoring can't cover (acquired mesh + OF-10 cyclic
-  repair, HPC sizing, y+/wall-function, convergence-on-QoI) to the sibling skills. Ends at a
-  COMPLETENESS GATE (a NERSC 1-step dry-run) that refuses to submit a case with known FATALs; returns
-  a TEXT report. The cosolver delegates this to make a case runnable / physically complete from a
-  physics description before the full solve — ~90% of standard RANS + common LES external/internal cases.
+  Make a delegated OpenFOAM-10 case PHYSICALLY COMPLETE + CORRECT before it burns a full cluster job: a
+  physics->settings framework (solver, required fields, BC-per-patch, sources, pRefCell, meanVelocityForce, QoI
+  function objects, numerics, properties). Author with FoamAgent plan + input_writer, prove it with YOUR parallel run
+  on the cluster, and use FoamAgent review -> apply_fixes ONLY to repair a run that FAILED. Route what authoring can't
+  cover (acquired mesh + OF-10 cyclic repair, HPC sizing, y+/wall-function, convergence-on-QoI) to the sibling skills.
+  Ends at a COMPLETENESS GATE (a 1-step dry-run on the cluster) that refuses to submit a case with known FATALs;
+  returns a TEXT report. The cosolver delegates this to make a case runnable / physically complete from a physics
+  description before the full solve — ~90% of standard RANS + common LES external/internal cases.
 triggers: ["/cfd-case-setup", "set up the case", "make the case runnable", "complete the case setup", "physics to settings", "which solver / fields / BCs", "case completeness", "is the case set up correctly", "case setup gate"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands)
 version: 1.0.0
@@ -422,7 +421,7 @@ Repair recipe: for each FO, look up its row in the A6 loader map (`wallShearStre
 etc.), and rewrite the `libs` entry to the QUOTED `"lib*.so"` from that row (`wallShearStress` ->
 `"libfieldFunctionObjects.so"`; `surfaces`/`probes`/`sets` -> `"libsampling.so"`;
 `forceCoeffs`/`forces` -> `"libforces.so"`; `residuals`/`runTimeControl` -> `"libutilityFunctionObjects.so"`).
-Do NOT hand this class of FATAL to `foam_agent_apply_fixes` blind — it re-authored it wrong ( churned
+Do NOT hand this class of FATAL to `foam_agent_apply_fixes` blind — it re-authored it wrong (one run churned
 ~16 submissions and never landed the fix); apply this one-line map yourself, then re-run the grep check
 (A6.3) before re-submitting. **Never "fix" a libs FATAL by deleting the QoI FO** — that silently discards
 the QoI half of the convergence dual gate (`../cfd-convergence`); the FO must survive with a correct
@@ -447,7 +446,7 @@ for so in $(grep -oE '"lib[A-Za-z0-9_]+\.so"' $SCRATCH/<case>/system/controlDict
 
 `LIBS CHECK FAIL` or any `MISSING` = do NOT submit. This mechanical check is what a passive prose rule
 did not enforce in one case — it is now a hard pre-submit gate (Step 12) that runs **once per case**, so the
-multi-case / job-array path cannot bypass it the way did.
+multi-case / job-array path cannot bypass it the way an earlier run did.
 
 **Write the QoI densely so the convergence plateau test is valid.** The FO must emit on a fine cadence
 (`writeControl timeStep; writeInterval <~50>;` — or `runTime` with a small interval) and the run must

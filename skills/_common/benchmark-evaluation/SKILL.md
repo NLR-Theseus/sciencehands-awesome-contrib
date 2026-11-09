@@ -8,7 +8,7 @@ description: >
   rules); anchors the scorer on a known answer before any model work; dry-runs the deliverable format; builds a
   validation split shaped like the hidden test; and counts every submission as a held-out contact in
   lockbox.json. What is specific to one benchmark is information recorded here, never new code.
-triggers: ["/benchmark-evaluation", "benchmark score", "benchmark submission", "leaderboard", "closure challenge", "challenge submission", "challenge leaderboard", "competition", "benchmark-evaluation", "official scorer", "official metric", "hidden test", "blind test", "test server", "submission budget", "submission format"]
+triggers: ["/benchmark-evaluation", "benchmark score", "benchmark submission", "leaderboard", "closure challenge", "challenge submission", "challenge leaderboard", "competition", "benchmark-evaluation", "official scorer", "official metric", "hidden test", "blind test", "test server", "submission budget"]
 version: 1.3.0
 ---
 # benchmark-evaluation — when someone else decides how the result is judged

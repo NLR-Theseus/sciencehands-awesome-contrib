@@ -1,15 +1,14 @@
 ---
 name: opt-domain-cfd
 description: >
-  The CFD domain pack for the Optimizer agent — an OPTIONAL, pre-filled domain contract (see
-  opt-domain-ingest) demonstrating how one science plugs into the general method: calibrating the
-  coefficients of a turbulence closure. Supplies the parametrization and what its coefficients are, cited
-  bounds and the baseline coefficient set as the initial point, the offline objective against high-fidelity
-  reference fields, the in-solver deliverable gate, realizability and solver stability as constraints
-  including their hidden-constraint behaviour, the multi-flow tuning versus held-out condition split, the
-  method note for this dimensionality, and the OpenFOAM embedding hand-off to the simulation owner.
-  Worked-example numbers are labelled and must be re-verified. Pluggable: a materials or kinetics pack is a
-  sibling file; the general skills never change.
+  Use this when the Optimizer calibrates the coefficients of a turbulence closure: the CFD domain pack, an OPTIONAL,
+  pre-filled domain contract (see opt-domain-ingest) showing how one science plugs into the general method. Supplies
+  the parametrization and what its coefficients are, cited bounds and the baseline coefficient set as the initial
+  point, the offline objective against high-fidelity reference fields, the in-solver deliverable gate, realizability
+  and solver stability as constraints including their hidden-constraint behaviour, the multi-flow tuning versus
+  held-out condition split, the method note for this dimensionality, and the OpenFOAM embedding hand-off to the
+  simulation owner. Worked-example numbers are labelled and must be re-verified. Pluggable: a materials or kinetics
+  pack is a sibling file; the general skills never change.
 triggers: ["/opt-domain-cfd", "closure calibration", "tensor basis coefficients", "RANS coefficients", "calibrate turbulence model", "eddy viscosity", "anisotropy fit", "realizability", "embed coefficients in OpenFOAM"]
 version: 2.0.0
 ---

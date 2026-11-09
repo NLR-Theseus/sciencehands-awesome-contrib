@@ -1,11 +1,11 @@
 ---
 name: cfd-site-recon
 description: >
-  The architect's environment + service reconnaissance: DETECT the active HPC site and READ its
-  scratch/account/partition/OpenFOAM-source/MPI-launcher VERBATIM from the cluster, and probe which CFD
-  services are up (FoamAgent MCP, litellm) — then record them in plan.environment with the exact command that
-  verified each fact. It NEVER reasons or guesses a site fact (the Foam-Agent failure mode: LLM-memorized Slurm
-  + fabricated cluster defaults). Any fact it cannot read is `must_verify`/`must_ask`, never invented.
+  Use this when the architect fills plan.environment before any compute: environment + service reconnaissance. DETECT
+  the active HPC site and READ its scratch/account/partition/OpenFOAM-source/MPI-launcher VERBATIM from the cluster,
+  and probe which CFD services are up (FoamAgent MCP, litellm) — then record them in plan.environment with the exact
+  command that verified each fact. It NEVER reasons or guesses a site fact (the Foam-Agent failure mode: LLM-memorized
+  Slurm + fabricated cluster defaults). Any fact it cannot read is `must_verify`/`must_ask`, never invented.
 triggers: ["/cfd-site-recon", "which cluster", "site profile", "environment recon", "is foamagent up", "probe the site", "plan.environment"]
 version: 1.0.0
 ---
@@ -42,9 +42,9 @@ Prefix matches none → STOP, `must_ask` ("unknown HPC site: `<scratch>` — nee
 | site | launcher | MPI | OpenFOAM-10 source |
 |---|---|---|---|
 | perlmutter | `srun -n <N> <solver> -parallel` | cray-mpich (`module load PrgEnv-gnu cray-mpich`) | `source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc` |
-| anvil | `mpirun -np <N> <solver> -parallel` | OpenMPI | `source /home/x-rpathak/OpenFOAM-10/etc/bashrc` |
+| anvil | `mpirun -np <N> <solver> -parallel` | OpenMPI | the site's OpenFOAM-10 source as skill `cfd-hpc-site` gives it (there: auto-sourced by the login shell) |
 
-VERIFY the OF-source before trusting it: `slurm_command("ls <of_bashrc> && command -v blockMesh checkMesh plot3dToFoam")` — record that as `verified_by`. If a binary is missing, `must_verify`. (The batch-script ASSEMBLY from these facts is the worker's job, skill `cfd-hpc-site` — you only RESOLVE + RECORD them.)
+VERIFY the OF-source before trusting it: `slurm_command("ls <of_bashrc> && command -v blockMesh checkMesh plot3dToFoam")` (where the login shell sources OpenFOAM, as on Anvil: `command -v blockMesh checkMesh plot3dToFoam` alone) — record that as `verified_by`. If a binary is missing, `must_verify`. (The batch-script ASSEMBLY from these facts is the worker's job, skill `cfd-hpc-site` — you only RESOLVE + RECORD them.)
 
 ### 4. PROBE the CFD services (record up/down, don't assume)
 - **FoamAgent MCP** — configured at `http://172.17.0.1:7860/mcp`. Lightweight reachability check (Terminal):

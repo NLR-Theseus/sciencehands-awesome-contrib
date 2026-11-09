@@ -11,7 +11,7 @@ description: >
   documented extensions: pressure-drop/K, Nu/wallHeatFlux, wall U-profiles. Turns wallShearStress
   into a signed Cf(x), locates separation/reattachment as Cf=0 crossings, and hands cfd-stats a
   clean CSV. The cosolver delegates this when a task needs Cf/Cp/y+/forces extracted or plotted.
-triggers: ["/cfd-postprocess", "extract cf", "skin friction", "pressure coefficient", "cp plot", "cf plot", "wall shear stress", "y+", "yplus", "force coefficients", "cd cl", "reattachment", "separation point", "wall quantity", "postprocess"]
+triggers: ["/cfd-postprocess", "extract cf", "skin friction", "pressure coefficient", "cp plot", "cf plot", "wall shear stress", "force coefficients", "cd cl", "separation point", "wall quantity"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands; new for the post-processing gap)
 version: 1.0.0
 ---

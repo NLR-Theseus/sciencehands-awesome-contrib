@@ -45,7 +45,7 @@ both spellings in the card (`tier` and `mode`) so the gate and a reader find whi
 | **2 discover** = MODE D | the model itself is the research question | full search per `ml-tree-search` | `drafts=3, max_nodes=30, debug_prob=0.3, max_debug_depth=3` |
 | **C compare** = MODE C | the task NAMES two or more candidates and asks which is better | one fair run per candidate under ONE protocol | equal budget per candidate; the deliverable is a TABLE (`ml-compare-models`) |
 | **E evaluate-only** = MODE E | a trained model already exists (ours, or handed in) | NO search | evaluate, harden, package |
-| **R revise** = OVERLAY R | prior artifacts + a specific reviewer/judge objection | change ONLY the flagged thing | see §C |
+| **R revise** = MODE R | prior artifacts + a specific reviewer/judge objection | change ONLY the flagged thing | see §C |
 Also cap **compute-hours** and **wall-clock**. When any cap is reached, STOP and report the best node so far
 with the cap named — a spent budget is a result, not a failure to hide.
 Corollary: **capacity is not effort.** For tiers 0/1 the right answer is usually the smallest cited model with
@@ -79,7 +79,7 @@ re-verify, report the delta). The ML-specific delta:
 ## E — The PROBLEM CARD (emit before writing code)
 ```
 problem_card: { class, secondary_class|null, unknown: "<what is actually unknown>",
-                tier, mode: "<the same letter — the prompt's spelling>",
+                tier, mode: "<the same letter — the prompt's spelling; a CONSULT's card carries the mode of the work it shapes>",
                 tier_rationale: "<one line, quoting the task>",
                 method_class: "<from ml-method-select>",
                 budget: {drafts, max_nodes, compute_hours, wall_clock_h},

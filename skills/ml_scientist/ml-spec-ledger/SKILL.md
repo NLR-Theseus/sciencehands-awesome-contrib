@@ -10,7 +10,7 @@ description: >
   so a reviewer sees which knobs were the user's, and defines the deviation protocol — build the spec, state
   a concern with evidence, never substitute silently. Draws the boundary that a specification binds design
   choices but can never waive an integrity rule.
-triggers: ["/ml-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "hidden layers", "activation function", "did I follow the spec", "given vs chosen", "deviation", "specified architecture", "who wins", "precedence"]
+triggers: ["/ml-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "hidden layers", "activation function", "did I follow the spec", "given vs chosen", "specified architecture", "who wins", "precedence"]
 version: 1.2.0
 ---
 # ml-spec-ledger — the task's words are the contract; your defaults fill only what it left open
@@ -57,7 +57,7 @@ fallback to a default.
 1. **An explicit instruction in the task/issue, or a human review comment** — highest.
 2. **The plan you work to** — your own recorded plan when you own the task; the requester's plan or contract
    when you are consulted or implementing a piece; a plan verifier's `method_contract` when one was grounded.
-3. **The literature review** (`literature/review.md`, or `literature.json`) — what the cited methods used.
+3. **The literature review** (`literature/review.md`) — what the cited methods used.
 4. **Your own documented default** — the `ml-method-select` ladder, the `ml-train-loop` optimizer table.
 A higher level always wins, and a lower level never silently overrides a higher one. If levels 1 and 2
 conflict materially (the plan may predate the comment), follow level 1, flag the conflict, and get the plan

@@ -1,16 +1,15 @@
 ---
 name: cfd-stats
 description: >
-  Numerical convergence / QoI statistics AND per-quantity physical comparison metrics for a CFD
-  validation study: residual-plateau + QoI-drift convergence checks (kept thresholds), a generic
-  ratio/agreement score, and — Pattern 5 — the QUANTITY-SPECIFIC physical metric for whatever is
-  being compared: skin-friction separation/reattachment via the MAIN Cf=0 crossing (not the windward
-  secondary dip), Cp pressure-recovery/stagnation/min-Cp, mean-velocity + Reynolds-stress + TKE
-  profile RMSE / normalized-L2 + peak magnitude & location, and force-coefficient percent-error. Data
-  comes from the NERSC-read solver log / postProcessing tables + the reference CSV from
-  cfd-reference-data. The analyst/cosolver uses this to answer "is it converged?", "report the
-  residuals / drift", or "score quantity X (Cf/Cp/forces/Reynolds stress/profile) vs reference Y".
-triggers: ["/cfd-stats", "residual plateau", "qoi drift", "converged?", "check convergence", "ratio metric", "reattachment length", "separation point", "pressure recovery", "profile rmse", "peak reynolds stress", "force error", "compare vs reference"]
+  Use this when the analyst or the judge must answer "is it converged?" or score a quantity (Cf/Cp/forces/Reynolds
+  stress/profile) against a reference in a CFD validation study: convergence / QoI statistics AND per-quantity
+  physical comparison metrics: residual-plateau + QoI-drift convergence checks (kept thresholds), a generic
+  ratio/agreement score, and — Pattern 5 — the QUANTITY-SPECIFIC physical metric for whatever is being compared:
+  skin-friction separation/reattachment via the MAIN Cf=0 crossing (not the windward secondary dip), Cp
+  pressure-recovery/stagnation/min-Cp, mean-velocity + Reynolds-stress + TKE profile RMSE / normalized-L2 + peak
+  magnitude & location, and force-coefficient percent-error. Data comes from the solver log / postProcessing tables
+  read from the cluster + the reference CSV from cfd-reference-data.
+triggers: ["/cfd-stats", "residual plateau", "qoi drift", "converged?", "check convergence", "ratio metric", "separation point", "pressure recovery", "profile rmse", "peak reynolds stress", "force error", "compare vs reference"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-stats  (adapted for ScienceHands)
 version: 1.0.0
 ---

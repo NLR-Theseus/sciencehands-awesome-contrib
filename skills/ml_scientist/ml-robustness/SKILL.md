@@ -9,7 +9,7 @@ description: >
   measure, calibrated predictive uncertainty and its empirical coverage, input perturbation stress tests,
   and a failure catalogue that says whether the model fails loudly or quietly. Cheap relative to the search
   that produced the model, and the difference between a number and a result. Domain-agnostic.
-triggers: ["/ml-robustness", "how confident", "error bars", "seed variance", "sensitivity", "extrapolation", "out of distribution", "uncertainty", "calibration", "conformal", "learning curve", "where does it fail"]
+triggers: ["/ml-robustness", "how confident", "error bars", "seed variance", "extrapolation", "out of distribution", "conformal", "learning curve", "where does it fail"]
 version: 1.2.0
 ---
 # ml-robustness — a single number is an anecdote; this is what turns it into a result

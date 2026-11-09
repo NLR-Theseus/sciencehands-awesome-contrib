@@ -9,7 +9,7 @@ description: >
   calibration where the answer may be a set rather than a point, correlated or non-identifiable directions,
   and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
   the difference between a number and a defensible recommendation. Domain-agnostic.
-triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
+triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction"]
 version: 1.2.0
 ---
 # opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation

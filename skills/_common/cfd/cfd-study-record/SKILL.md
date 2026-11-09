@@ -1,7 +1,15 @@
 ---
 name: cfd-study-record
 description: >
-  The study record is the protocol between every CFD identity and sub-agent (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory, schema 1). One STUDY_ROOT per issue holds STATE.json, run_manifest.json, results_db.jsonl, tools/, verdicts/, handoffs/, contracts/ and phases/. Every handoff is a typed JSON file with a fixed name, a producer and a timestamp; every turn starts by reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, the lead's turn rule, every file schema with its exact name, the artifacts-are-the-protocol rules, the gate rows that enforce them, and how to locate STUDY_ROOT and the staged tools WITHOUT searching the filesystem. Always on for every cfd pack. Exists because in one run every wrong turn came from an agent not knowing something that already existed on disk.
+  Use this when you, any CFD identity or sub-agent, are about to write a study-record file (STATE.json, a hand-off, a
+  contract, a verdict, a phase file): it is listed, not injected, so OPEN it and record the read. The study record is
+  the protocol between every CFD identity and sub-agent (STUDY_RECORD_SPEC.md in this skill's directory, schema 1).
+  One STUDY_ROOT per issue holds STATE.json, run_manifest.json, results_db.jsonl, tools/, verdicts/, handoffs/,
+  contracts/ and phases/. Every handoff is a typed JSON file (fixed name, producer, timestamp); every turn starts by
+  reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, the lead's turn
+  rule, every file schema with its exact name, the artifacts-are-the-protocol rules, the gate rows that enforce them,
+  and how to locate STUDY_ROOT and the staged tools WITHOUT searching the filesystem. Exists because in one run every
+  wrong turn came from an agent not knowing something that already existed on disk.
 version: 1.0.0
 ---
 

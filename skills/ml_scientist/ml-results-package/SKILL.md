@@ -1,16 +1,15 @@
 ---
 name: ml-results-package
 description: >
-  Turn a trained candidate into a deliverable another agent can use, for the ML Scientist agent. Defines
-  the artifact layout on scratch, the complete ml_manifest.json (contract, problem card, data card,
-  candidates, chosen model, robustness, coupling recipe, current_state), the provenance rule that every
-  reported number resolves to a captured run, the model card a downstream consumer needs, the coupling
-  recipe contract when the deliverable must run inside a real system, the TUNING HAND-OFF block that carries
-  decision variables, the measured evaluation cost and the SPLIT across to `parameter_tuning_agent` in its own
-  machine-checkable shape, running gate.sh mlcheck yourself and
-  fixing every FAIL before you report, committing work products out of purge-eligible scratch, and the
-  report — what it must quote, the honest-unavailable path, and the one status your result carries.
-  Domain-agnostic; the report never contains a number the manifest cannot source.
+  Use this when the ML Scientist turns a trained candidate into a deliverable another agent can use. Defines the
+  artifact layout on scratch, the complete ml_manifest.json (contract, problem card, data card, candidates, chosen
+  model, robustness, coupling recipe, current_state), the provenance rule that every reported number resolves to a
+  captured run, the model card a downstream consumer needs, the coupling recipe contract when the deliverable must run
+  inside a real system, the TUNING HAND-OFF block that carries decision variables, the measured evaluation cost and
+  the SPLIT across to `parameter_tuning_agent` in its own machine-checkable shape, running gate.sh mlcheck yourself
+  and fixing every FAIL before you report, committing work products out of purge-eligible scratch, and the report —
+  what it must quote, the honest-unavailable path, and the one status your result carries. Domain-agnostic; the report
+  never contains a number the manifest cannot source.
 triggers: ["/ml-results-package", "hand off to the optimizer", "tuning handoff", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
 version: 1.5.0
 ---

@@ -3,7 +3,7 @@
 
 Reads a team's ``team_config.yaml`` manifest (schema_version 2): a map of
 installable identity classes plus named "variations" (config ids, e.g.
-``SH_CFD_TEAM_0``) that each select a subset of those identities and may
+``SH_CFD_TEAM_0_BA``) that each select a subset of those identities and may
 override a field on one (currently ``skills_dir`` or ``prompt``). Unlike the
 schema_version 1 ``team.json`` flow this replaces, the team's role config is
 installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
@@ -751,7 +751,7 @@ def parse_args() -> argparse.Namespace:
     operation.add_argument("--restore", action="store_true")
     parser.add_argument(
         "--variation",
-        help="Variation id to install (e.g. SH_CFD_TEAM_0). Defaults to the "
+        help="Variation id to install (e.g. SH_CFD_TEAM_0_BA). Defaults to the "
         "team's first declared variation when omitted; may be passed alone "
         "to search all teams for a matching variation id.",
     )

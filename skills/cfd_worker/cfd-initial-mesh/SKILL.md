@@ -1,16 +1,15 @@
 ---
 name: cfd-initial-mesh
 description: >
-  Mesh-first, geometry-honest: acquire a VALIDATED, physics-appropriate mesh BEFORE any solver runs,
-  because auto/blockMesh meshes are frequently poor — or geometrically WRONG — on the first try.
-  Given a delegated CFD task, identify the case + turbulence physics, select a real mesh source
-  (NASA TMR / ERCOFTAC / GitHub / OpenFOAM tutorials), download it ON Perlmutter (fetch-in-container +
-  hpc_hpc_upload_file/download_file), convert with the correct OpenFOAM converter, verify with
-  checkMesh + a y+ estimate, and hand the mesh to FoamAgent so it writes ONLY the dictionaries whose
-  boundaryField entries match the mesh's ACTUAL patches. If acquisition fails, BUILD a genuine
-  blockMeshDict for the real geometry from a cited reference — NEVER a flat/placeholder rectangle —
-  and pass a hard GEOMETRY GATE before any solve. The cosolver delegates this when the task needs a
-  trustworthy starting mesh (a new geometry, a V&V case, or a run whose first mesh looked bad).
+  Mesh-first, geometry-honest: acquire a VALIDATED, physics-appropriate mesh BEFORE any solver runs, because
+  auto/blockMesh meshes are frequently poor — or geometrically WRONG — on the first try. Given a delegated CFD task,
+  identify the case + turbulence physics, select a real mesh source (NASA TMR / ERCOFTAC / GitHub / OpenFOAM
+  tutorials), download it ON the cluster (fetch-in-container + hpc_hpc_upload_file/download_file), convert with the
+  correct OpenFOAM converter, verify with checkMesh + a y+ estimate, and hand the mesh to FoamAgent so it writes ONLY
+  the dictionaries whose boundaryField entries match the mesh's ACTUAL patches. If acquisition fails, BUILD a genuine
+  blockMeshDict for the real geometry from a cited reference — NEVER a flat/placeholder rectangle — and pass a hard
+  GEOMETRY GATE before any solve. The cosolver delegates this when the task needs a trustworthy starting mesh (a new
+  geometry, a V&V case, or a run whose first mesh looked bad).
 triggers: ["/cfd-initial-mesh", "initial mesh", "acquire mesh", "validated mesh", "get a mesh", "mesh source", "download mesh", "starting mesh", "mesh-first", "build the geometry", "geometry gate"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-initial-mesh  (adapted for ScienceHands)
 version: 1.0.0

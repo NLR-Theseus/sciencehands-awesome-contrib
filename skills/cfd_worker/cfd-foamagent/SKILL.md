@@ -1,12 +1,11 @@
 ---
 name: cfd-foamagent
 description: >
-  Generate ONE OpenFOAM case from a natural-language requirement using the FoamAgent MCP
-  (plan -> input_writer -> review), stage it to $SCRATCH, run it PARALLEL on Perlmutter via
-  the NERSC SFAPI MCP, verify checkMesh + convergence, and return a TEXT report. The cosolver
-  delegates this when the issue task needs a fresh case built from a physics description
-  (the first case of a new physics group, or a case that needs RAG grounding in similar tutorials).
-triggers: ["/cfd-foamagent", "generate a case", "build an OpenFOAM case", "new case from requirement", "foamagent"]
+  Use this when the task needs a fresh case built from a physics description (the first case of a new physics group,
+  or a case that needs RAG grounding in similar tutorials): generate ONE OpenFOAM case from a natural-language
+  requirement using the FoamAgent MCP (plan -> input_writer -> review), stage it to $SCRATCH, run it PARALLEL on the
+  active cluster via the hpc MCP tools, verify checkMesh + convergence, and return a TEXT report.
+triggers: ["/cfd-foamagent", "generate a case", "build an OpenFOAM case", "new case from requirement"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-foamagent  (adapted for ScienceHands)
 version: 1.0.0
 ---

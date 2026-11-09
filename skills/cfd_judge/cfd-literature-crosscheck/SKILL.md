@@ -1,16 +1,15 @@
 ---
 name: cfd-literature-crosscheck
 description: >
-  The judge's defense against a plausible-but-wrong deliverable that passed every internal gate: is the
-  REFERENCE the right one AND comparable to the models like-with-like (same quantity, Re, geometry/case,
-  coordinate, sign, and QoI measurement DEFINITION)? Benchmark-agnostic method: (1) PROVENANCE — know
-  what the reference IS from its exact source, not a label; (2) VERIFY BY RE-FETCH, NOT RECALL —
+  Use this when you are the judge and a deliverable has passed every internal gate: the defense against a
+  plausible-but-wrong result — is the REFERENCE the right one AND comparable to the models like-with-like (same
+  quantity, Re, geometry/case, coordinate, sign, and QoI measurement DEFINITION)? Benchmark-agnostic method: (1)
+  PROVENANCE — know what the reference IS from its exact source, not a label; (2) VERIFY BY RE-FETCH, NOT RECALL —
   re-fetch the SAME source the reference claims (curl on the login node) and recompute the QoI with
-  cfd-postprocess-lib, the SAME method the models used, then compare; (3) a SMELL TEST from your own
-  knowledge only POINTS to what to verify, it never decides — different datasets and QoI definitions
-  legitimately disagree, so a recalled "expected value" is not evidence; (4) REFERENCE SENSITIVITY — if
-  the "best model" flips under a plausible alternative reference, the conclusion is fragile → caveat.
-  Applies to hill, airfoil, BFS, hump, channel — any benchmark; NEVER hardcode a case's numbers.
+  cfd-postprocess-lib, the models' SAME method, then compare; (3) a SMELL TEST from your own knowledge only POINTS to
+  what to verify, never decides — datasets and QoI definitions legitimately differ, so a recalled "expected value" is
+  not evidence; (4) REFERENCE SENSITIVITY — if the "best model" flips under a plausible alternative reference, the
+  conclusion is fragile → caveat. Any benchmark (hill, airfoil, BFS, hump, channel); NEVER hardcode a case's numbers.
 triggers: ["/cfd-literature-crosscheck", "cross-check the literature", "is the reference right", "reference disagrees", "published value", "literature value", "wrong reference", "mislabelled reference", "reference sensitivity", "like-with-like"]
 version: 1.0.0
 ---
@@ -58,9 +57,9 @@ conclusion FLIPS under a plausible alternative same-Re / same-geometry reference
 spread exceeds the gap between models — the conclusion is FRAGILE and MUST be stated as a caveat. An
 unqualified "model X is best" on a within-reference-spread margin is over-claiming.
 
-**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier). When a result CONTRADICTS the plan's
-grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
-RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
+**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report). When a result CONTRADICTS the plan's
+grounded anchor, consult the review: the sources it cites give alternative same-Re / same-geometry references to
+RE-FETCH and recompute (§2), and its reported values and failure modes give a cited cross-check. If alternative
 sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
 **caveat**. The review itself is the `literature_agent`'s; you re-fetch + recompute.
 
@@ -75,7 +74,7 @@ as a failed search. Save its text under a heading for this review in
 a check is re-fetched from the cited source (§2), or it stays a question. If the call errors or finds nothing, do
 not retry — the gap is a question in the verdict. Never a second search in the same review, and never a search
 in place of reading the review.
-Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
+Absent a review, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers
 - **periodic hill** (Re=5600) — for Cf, Cp and reattachment, the KKW DNS bottom-wall c_f file (Krank, Kronbichler &

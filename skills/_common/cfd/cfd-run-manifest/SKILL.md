@@ -1,14 +1,14 @@
 ---
 name: cfd-run-manifest
 description: >
-  The shared, durable "remembrance" for a multi-agent CFD run. Facts (job_ids, case dirs,
-  Cf CSV paths, convergence verdicts, gate results, reference status, plot path) live in ONE
-  JSON manifest on scratch — NEVER only in conversation memory (which gets summarized/lost).
-  Every agent READS the manifest to learn what is done and WRITES its own facts back; the
-  cross-agent handoff carries the same facts verbatim in a machine-readable STATE block. This
-  is how cfd_worker (execution) and cfd_analyst (aggregation) coordinate through the cosolver
-  without depending on each other's memory. Use it in EVERY CFD run.
-triggers: ["/cfd-run-manifest", "run manifest", "manifest", "state block", "handoff", "remembrance", "what is done so far"]
+  Use this when a CFD agent records or looks up what a run has done (job ids, case dirs, CSV paths, verdicts, gate
+  results) or writes the STATE block of its hand-off: the shared, durable "remembrance" for a multi-agent CFD run.
+  Facts (job_ids, case dirs, Cf CSV paths, convergence verdicts, gate results, reference status, plot path) live in
+  ONE JSON manifest on scratch — NEVER only in conversation memory (which gets summarized/lost). Every agent READS the
+  manifest to learn what is done and WRITES its own facts back; the cross-agent handoff carries the same facts
+  verbatim in a machine-readable STATE block. This is how cfd_worker (execution) and cfd_analyst (aggregation)
+  coordinate through the cosolver without depending on each other's memory. Use it in EVERY CFD run.
+triggers: ["/cfd-run-manifest", "run manifest", "state block", "remembrance", "what is done so far"]
 source: new (ScienceHands multi-agent memory convention)
 version: 1.0.0
 ---

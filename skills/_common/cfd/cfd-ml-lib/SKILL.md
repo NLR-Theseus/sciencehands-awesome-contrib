@@ -1,15 +1,16 @@
 ---
 name: cfd-ml-lib
 description: >
-  The ONE tested library for the CFD+ML ("shape 5") path — CALL it, never re-author the parsing, the
-  invariants, the split or the metric. Ships `ml_lib.py`: read_openfoam_field (ASCII vol*Field internalField,
-  uniform/nonuniform, binary refused), features_from_gradients (Pope/Ling invariants of S and R from a
-  function-object `grad(U)`, strain/rotation magnitudes, Re_t, wall-distance ratios — invariant by
-  construction), build_dataset (eta/beta rows from TRAIN cases only; REFUSES a split where a test id is in
-  train), train/evaluate/paired_bootstrap_ci (linear/ridge in numpy, random_forest/mlp via lazy scikit-learn),
+  Use this when a CFD+ML task (the ML identity or cfd_worker) reads OpenFOAM fields, builds invariant features or a
+  train/test dataset, trains, scores or deploys a correction: the ONE tested library — CALL it, never re-author the
+  parsing, the invariants, the split or the metric. Ships `ml_lib.py`: read_openfoam_field (ASCII vol*Field
+  internalField, uniform/nonuniform, binary refused), features_from_gradients (Pope/Ling invariants of S and R from a
+  function-object `grad(U)`, strain/rotation magnitudes, Re_t, wall-distance ratios — invariant by construction),
+  build_dataset (eta/beta rows from TRAIN cases only; REFUSES a split where a test id is in train),
+  train/evaluate/paired_bootstrap_ci (linear/ridge in numpy, random_forest/mlp via lazy scikit-learn),
   deploy_table/deploy_coefficients (a solver-readable per-cell OpenFOAM field or JSON weights), and
-  write_model_contract/aposteriori_record (the §6 contract and the §4/§7 held-out study-record rows; refuses
-  a training case). Common to the ML identity, cfd_worker and cfd_judge.
+  write_model_contract/aposteriori_record (the §6 contract and the §4/§7 held-out study-record rows; refuses a
+  training case).
 triggers: ["/cfd-ml-lib", "ml_lib", "field inversion dataset", "eta beta", "held-out cases", "model contract", "a-posteriori test", "deploy correction field"]
 version: 1.0.0
 ---

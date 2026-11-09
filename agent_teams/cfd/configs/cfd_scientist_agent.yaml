@@ -16,11 +16,13 @@ known_limitations: >
   that task (an implement request).
 
 
-# Prompt ARM. Both versions are live on purpose: `.aa` is the full procedural prompt, `.ba` is the
+# Prompt ARM. `.ba` is the installed one (SH_CFD_TEAM_0_BA, the default); `.aa`, the full procedural prompt, is kept
+# for reference only (its variations are retired). `.ba` is the
 # restructured one (obligations and contracts only -- role, turn rule, collaboration, read obligation, ask
 # rule, verification, and the mode QUESTION; everything procedural moved to a skill). Switch arms by installing
 # with `--variation SH_CFD_TEAM_0_BA`: the installer writes the prompt it installed into this line, so a hand
-# edit here is overwritten. Run the same issue both ways. Before comparing, fix the task, the metric and the number of
+# edit here is overwritten. To compare arms again, run the same issue both ways; before comparing, fix the task, the
+# metric and the number of
 # runs IN ADVANCE: two single runs and a preference for the winner is post-hoc selection, which is the thing
 # this system exists to prevent. Readable metrics: gate rows passed first try, turns and cost to deliverable,
 # the judge verdict, and -- from skills_read.json -- which procedures the agent actually opened.

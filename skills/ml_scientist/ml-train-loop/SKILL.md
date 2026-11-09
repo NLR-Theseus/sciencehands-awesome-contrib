@@ -1,16 +1,15 @@
 ---
 name: ml-train-loop
 description: >
-  Make ONE fit converge and be diagnosable, for the ML Scientist agent — distinct from choosing which
-  hyperparameters to search. Picks the training optimizer by problem shape (adaptive first-order,
-  quasi-Newton, momentum SGD, or a dedicated convex solver) plus the learning rate, warmup, decay and
-  gradient clipping that decide whether a fit works. Dual convergence gate: training loss AND
-  validation metric must both plateau over a stated window; an epoch count is never convergence.
-  Diagnostic signatures (overfitting, underfitting, divergence/NaN, chance-level plateau, oscillation)
-  and their causes. COMPOSITE losses: declared terms with units, per-term logging, dominant-term
-  diagnostic, balancing at initialization, held-out residual. Plus determinism, checkpointing, and the
+  Use this when the ML Scientist must make ONE fit converge and be diagnosable — distinct from choosing which
+  hyperparameters to search. Picks the training optimizer by problem shape (adaptive first-order, quasi-Newton,
+  momentum SGD, or a dedicated convex solver) plus the learning rate, warmup, decay and gradient clipping that decide
+  whether a fit works. Dual convergence gate: training loss AND validation metric must both plateau over a stated
+  window; an epoch count is never convergence. Diagnostic signatures (overfitting, underfitting, divergence/NaN,
+  chance-level plateau, oscillation) and their causes. COMPOSITE losses: declared terms with units, per-term logging,
+  dominant-term diagnostic, balancing at initialization, held-out residual. Plus determinism, checkpointing, and the
   rule that a failed fit is never evidence about the model class. Domain-agnostic.
-triggers: ["/ml-train-loop", "training optimizer", "adam", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau", "composite loss", "loss weights", "physics informed", "collocation points", "residual term"]
+triggers: ["/ml-train-loop", "training optimizer", "adamw", "l-bfgs", "sgd momentum", "learning rate schedule", "warmup", "gradient clipping", "loss is nan", "training diverged", "is the training converged", "overfitting", "underfitting", "loss plateau", "composite loss", "loss weights", "physics informed", "collocation points", "residual term"]
 version: 1.2.0
 ---
 # ml-train-loop — one fit, converged, diagnosed, and honestly reported

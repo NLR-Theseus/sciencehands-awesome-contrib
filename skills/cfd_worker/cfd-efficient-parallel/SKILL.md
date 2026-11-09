@@ -1,15 +1,14 @@
 ---
 name: cfd-efficient-parallel
 description: >
-  Right-size HPC parallelism so runs use cores efficiently and never over-request. For ONE case: read
-  the real cell count (checkMesh), target ~10,000 cells/rank, drop to SERIAL below ~20k cells, enforce
-  numberOfSubdomains == --ntasks == srun -n N, write decomposeParDict (scotch), and request ONLY N
-  cores under the `shared` QOS (billed per core, not a whole node). For N simulations (model comparison
-  / sweep): size each and PACK them — submit all as concurrent right-sized jobs so `shared`
-  co-schedules sub-node cases on shared nodes, `-q regular` only when a case fills a node; never a whole
-  node per tiny case, never drop a case (N sims => N converged results). Emits the sbatch/srun mapping,
-  hands off to cfd-experiment. The cosolver delegates this whenever rank count / node layout / #SBATCH
-  sizing must be chosen for one case or a set — never over-allocating.
+  Use this when the rank count, node layout or #SBATCH sizing must be chosen for one case or a set: right-size HPC
+  parallelism so runs use cores efficiently and never over-request. For ONE case: read the real cell count
+  (checkMesh), target ~10,000 cells/rank, drop to SERIAL below ~20k cells, enforce numberOfSubdomains == --ntasks ==
+  srun -n N, write decomposeParDict (scotch), and request ONLY N cores under the `shared` QOS (billed per core, not a
+  whole node). For N simulations (model comparison / sweep): size each and PACK them — submit all as concurrent
+  right-sized jobs so `shared` co-schedules sub-node cases on shared nodes, `-q regular` only when a case fills a
+  node; never a whole node per tiny case, never drop a case (N sims => N converged results). Emits the sbatch/srun
+  mapping, hands off to cfd-experiment.
 triggers: ["/cfd-efficient-parallel", "how many ranks", "size the decomposition", "how many cores", "numberOfSubdomains", "parallel sizing", "decompose sizing", "cells per rank", "serial or parallel", "run multiple simulations", "pack simulations on nodes", "run N cases in parallel", "how many nodes"]
 version: 1.0.0
 ---

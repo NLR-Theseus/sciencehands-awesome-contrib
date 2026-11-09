@@ -58,9 +58,6 @@ skill_packs:
     # including the ML/tuning/physics packs the judge never reads). cfd-examples: the cfd-reference-data copied in
     # below points into its references and the hill template's reference pointer.
     common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation, cfd-examples]
-  - source: cfd_literature
-    target: cfd_literature
-    domain: cfd
   - source: cfd_worker
     target: cfd_worker
     domain: cfd
@@ -89,7 +86,7 @@ skill_packs:
 skills:
   - source: exploratory-data-analysis
     target: cosolver/exploratory-data-analysis
-  # The lead cosolver uses skills/cosolver (not a cfd pack), so the always-on study-record skill
+  # The lead cosolver uses skills/cosolver (not a cfd pack), so the study-record skill (listed, opened when needed)
   # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
   - source: _common/cfd/cfd-study-record
     target: cosolver/cfd-study-record
@@ -109,10 +106,10 @@ skills:
   - source: literature-search
     target: literature-search
   # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
-  # every cfd-domain pack via _common/, but the opt/ml packs receive only the
-  # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
-  # and machine_learning_agent identities consult through handoffs/ + contracts/,
-  # so they need the schemas too.
+  # every cfd-domain pack via _common/; the opt/ml packs receive only the shared
+  # skills their common_skills list names (above), so it is installed for them here:
+  # the parameter_tuning_agent and machine_learning_agent identities consult
+  # through handoffs/ + contracts/ and need the schemas too.
   # The judge must SEE the plot (rubric), know the quantity registry and the stats patterns; these live in the
   # analyst pack and were referenced by the judge prompt without being installed for it.
   - source: cfd_analyst/cfd-plot-review
@@ -163,24 +160,11 @@ mcp_servers:
 # team's identity classes get installed, and may override a subset of an
 # identity's fields (skills_dir, enabled, prompt, mcpServers).
 variations:
-  SH_CFD_TEAM_0:
-    description: >
-      Full CFD team: all identity classes enabled (five working identities and the task judge), no overrides.
-      RETIRED for now (2026-10-24): the shared
-      worker prompt and skills follow the task-based work breakdown (skill work-breakdown), which only the .ba lead
-      knows; install SH_CFD_TEAM_0_BA.
-    identities:
-      - cfd_scientist_agent
-      - machine_learning_agent
-      - parameter_tuning_agent
-      - data_analysis_agent
-      - literature_agent
-      - task_judge_agent
   SH_CFD_TEAM_0_BA:
     description: >
-      The B arm of the aa/ba prompt comparison: SH_CFD_TEAM_0 with the restructured (.ba) identity prompts for the
-      lead and both specialists. Everything else (sub-agent prompts, skills, configs) is identical, so the identity
-      prompt is the only varying factor. Install this variation to run the B arm; never hand-edit a config's prompt.
+      The CFD team to install (the default: listed first, so an install without --variation gets it): every
+      identity class, with the restructured (.ba) identity prompts for the lead and both specialists, the ones the
+      sub-agent prompts and skills follow. Never hand-edit a config's prompt.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent
@@ -195,12 +179,26 @@ variations:
         prompt: identity_classes/machine_learning_agent.ba.j2
       parameter_tuning_agent:
         prompt: identity_classes/parameter_tuning_agent.ba.j2
+  SH_CFD_TEAM_0:
+    description: >
+      Full CFD team: all identity classes enabled (five working identities and the task judge), no overrides.
+      RETIRED for now (2026-10-24): the shared
+      worker prompt and skills follow the task-based work breakdown (skill work-breakdown), which only the .ba lead
+      knows; install SH_CFD_TEAM_0_BA.
+    identities:
+      - cfd_scientist_agent
+      - machine_learning_agent
+      - parameter_tuning_agent
+      - data_analysis_agent
+      - literature_agent
+      - task_judge_agent
   SH_CFD_TEAM_1:
     description: >
       Lean CFD team: parameter tuning is disabled, and the machine-learning
       agent uses the optimizer skill pack instead of ml_scientist (demonstrates
       both the "disable an identity" and "swap an identity's skills_dir"
-      override kinds).
+      override kinds). RETIRED for now (2026-11-09), like SH_CFD_TEAM_0: it installs the .aa lead, which does not
+      know the task-based work breakdown the shared worker prompt and skills follow; install SH_CFD_TEAM_0_BA.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent

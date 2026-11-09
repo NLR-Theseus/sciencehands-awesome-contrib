@@ -1,14 +1,12 @@
 ---
 name: cfd-experiment
 description: >
-  Execute a delegated CFD experiment on Perlmutter: either ONE case or a
-  DEFINED sweep (fixed list of variant x condition specs) submitted as a
-  single Slurm array. Generates cases via FoamAgent, runs them in parallel,
-  applies run-validity + CFL-aware retry triage, extracts the named QoI, and
-  returns a text report. The cosolver delegates this when the GitHub issue
-  names a concrete case or a bounded parameter set to run and measure — NOT
-  an open-ended "explore" (that adaptive loop stays with the cosolver).
-triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "sweep", "enumerated points", "bounded sweep", "collect results for job"]
+  Use this when the task names a concrete case or a bounded parameter set to run and measure (NOT an open-ended
+  "explore": that adaptive loop stays with the cosolver): execute a delegated CFD experiment on the active HPC
+  cluster, either ONE case or a DEFINED sweep (fixed list of variant x condition specs) submitted as a single Slurm
+  array. Generates cases via FoamAgent, runs them in parallel, applies run-validity + CFL-aware retry triage, extracts
+  the named QoI, and returns a text report.
+triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "enumerated points", "bounded sweep"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-experiment  (adapted for ScienceHands)
 version: 1.1.0
 ---

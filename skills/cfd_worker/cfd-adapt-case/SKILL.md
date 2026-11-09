@@ -1,15 +1,14 @@
 ---
 name: cfd-adapt-case
 description: >
-  MODE A of the worker: adapt a PROVIDED, complete, working base case (given at a git/local/HPC path
-  with system/ constant/ 0/ + plotting + a DNS/LES/exp reference) by changing ONLY what the task asks
-  — a dictionary/settings edit, or a custom-equation change via cfd-code-modify — while REUSING its
-  mesh, BCs, numerics, plotting, and reference verbatim. The cosolver delegates this when the task
-  names an example/base case at a location and asks to run "the same thing with a specific change"
-  (e.g. "base SA case + DNS are at <path>; modify the SA production term and re-run + compare"). This
-  is the copy-then-minimally-perturb path: it does NOT rebuild from scratch and does NOT let FoamAgent
-  generate the case (FoamAgent is info/repair only here). Output a text report + a DELTA of what changed.
-triggers: ["/cfd-adapt-case", "adapt existing case", "base case is at", "example case is at", "use the provided setup", "modify and re-run the same case", "reuse the base case", "same setup with a change", "MODE A"]
+  Use this when the task names an example/base case at a location and asks for "the same thing with a specific
+  change": MODE A of the worker, adapt a PROVIDED, complete, working base case (given at a git/local/HPC path with
+  system/ constant/ 0/ + plotting + a DNS/LES/exp reference) by changing ONLY what the task asks — a
+  dictionary/settings edit, or a custom-equation change via cfd-code-modify — while REUSING its mesh, BCs, numerics,
+  plotting, and reference verbatim. (E.g. "base SA case + DNS are at <path>; modify the SA production term and re-run
+  + compare".) This is the copy-then-minimally-perturb path: it does NOT rebuild from scratch and does NOT let
+  FoamAgent generate the case (FoamAgent is info/repair only here). Output a text report + a DELTA of what changed.
+triggers: ["/cfd-adapt-case", "adapt existing case", "base case is at", "example case is at", "use the provided setup", "modify and re-run the same case", "reuse the base case", "same setup with a change"]
 version: 1.0.0
 ---
 

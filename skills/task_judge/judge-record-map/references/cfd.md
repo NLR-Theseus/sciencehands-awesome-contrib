@@ -21,7 +21,7 @@ pull request or `AGENTS.md`.
 | `phases/*_result.json` | one result per executed phase | what was done, in which order |
 | `verdicts/`, and `*_verdict.json` at the study root | the team's own reviews (plan, plan verification, analyst, design review, the judge runner's checks, a run card, the CFD judge sub-agent's `judge_verdict.json` and `referee_report.md`) and check results (deliverable, report, identifiability) | what the team checked and concluded, and when: evidence, not a substitute for your judgment |
 | `lockbox.json`, `held_out_*_result.json` | the looks at held-out data, and the held-out evaluation | test reuse and held-out discipline (FH7) |
-| `literature.json`, `bounds.json`, `optimizer/` | the literature record; a calibration's bounds and its search records | bounds against the literature; best point on a bound; evaluations against those reported |
+| `literature/review.md`, `bounds.json`, `optimizer/` | the literature record; a calibration's bounds and its search records | bounds against the literature; best point on a bound; evaluations against those reported |
 | `handoffs/h-NNN.request.json`, `.response.json`; `contracts/` | requests and answers between identities; what a specialist delivers | skill `judge-team-work` |
 | `tasks.md`, `manifest_parts/`, `progress.log` | the lead's task board, each worker task's merged keys, the live trace of long steps | who did what; progress checks; work nobody watched |
 | `skills_read.json` | the procedures the agents opened | whether the procedure a step required was read |

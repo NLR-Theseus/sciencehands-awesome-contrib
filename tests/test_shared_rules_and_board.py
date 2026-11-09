@@ -2,8 +2,8 @@
 
     python3 -m pytest tests/test_shared_rules_and_board.py -q
 
-The rules learned from issue #265 and the UMich 3.2 run (bounded tasks, people's instructions, a check believed
-wrong, only what happened, what to commit) hold for every role of every team, so they are ONE text pasted into each
+The rules learned from issue #265 and the UMich 3.2 run (bounded tasks, people's instructions, running checks,
+only what happened, what goes into the repository, files over memory) hold for every role of every team, so they are ONE text pasted into each
 prompt. Copies drift unless something compares them; a prompt that names a `board.py` command the tool does not have
 sends an agent into an error at the worst moment.
 """
@@ -51,12 +51,13 @@ class SharedRulesAreOneText(unittest.TestCase):
             with self.subTest(prompt=p.name):
                 self.assertEqual(_block(p.read_text()), first, f"{p.name}: the shared rules drifted; edit all copies")
 
-    def test_the_block_holds_the_five_rules(self):
+    def test_the_block_holds_the_six_rules(self):
         b = " ".join(_block(PROMPTS[0].read_text()).split())
-        for rule in ("Bounded work.", "People's instructions win.", "A check you believe is wrong.",
-                     "Only what happened.", "What goes into the repository"):
+        for rule in ("Bounded work.", "People's instructions win.", "Run a check; never read its code.",
+                     "Only what happened.", "What goes into the repository", "Files over memory."):
             self.assertIn(rule, b)
         self.assertIn("60 minutes", b)
+        self.assertIn("about 500 actions", b)
         self.assertIn('not even as "no spend"', b)
         self.assertIn("a lead's brief is not a person", b)
         self.assertIn("never switches off a gate, the judge or a held-out lockbox", b)

@@ -1,12 +1,13 @@
 ---
 name: cfd-case-knowledge
 description: >
-  The architect's GROUNDED memory — the lab's validated-case library (proven runs with metadata, expected
-  anchors, and known-risk dictionaries), the trusted reference-source registry (URLs, never bare numbers), and
-  the MODE-A nearest-case match_level mechanism. It supplies plan.expected_behavior (the converged≠correct
-  tripwire), plan.known_risks (this case's gotchas + fixes), and plan.case_selection. Every anchor is CITED and
-  VERIFIED BY RE-FETCH against the actual reference — it is a memory aid, never a hardcoded answer key. Where no
-  anchor can be grounded, the plan says "exploratory, no expected value."
+  Use this when the architect grounds a plan in what is already known: the expected behaviour, the known risks, the
+  nearest validated case and the trusted reference source for this case. The architect's GROUNDED memory — the lab's
+  validated-case library (proven runs with metadata, expected anchors, and known-risk dictionaries), the trusted
+  reference-source registry (URLs, never bare numbers), and the MODE-A nearest-case match_level mechanism. It supplies
+  plan.expected_behavior (the converged≠correct tripwire), plan.known_risks (this case's gotchas + fixes), and
+  plan.case_selection. Every anchor is CITED and VERIFIED BY RE-FETCH against the actual reference — it is a memory
+  aid, never a hardcoded answer key. Where no anchor can be grounded, the plan says "exploratory, no expected value."
 triggers: ["/cfd-case-knowledge", "expected answer", "validated case", "nearest case", "match level", "known risks for this case", "which reference source", "reference registry"]
 version: 1.0.0
 ---

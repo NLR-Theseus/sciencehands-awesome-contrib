@@ -1,16 +1,15 @@
 ---
 name: opt-objective-design
 description: >
-  BUILD the scalar the search minimizes, for the Optimizer agent — the six decisions that turn reference
-  data into an objective, each of which moves the optimum. Defines residuals against a reference that has
-  its own uncertainty, per-quantity normalization so the largest-magnitude field cannot silently win,
-  weighting by measurement uncertainty so the objective becomes a likelihood with an interpretable value,
-  robust residuals when the reference has outliers and the honesty rule that comes with them, condition
-  weighting and the aggregation choice that lets one catastrophic case hide behind many good ones, what a
-  FAILED evaluation is allowed to contribute, and the two cheap checks that catch a mis-built objective
-  before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and an objective
-  assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
-triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "residual", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
+  Use this when the Optimizer BUILDS the scalar the search minimizes — the six decisions that turn reference data into
+  an objective, each of which moves the optimum. Defines residuals against a reference that has its own uncertainty,
+  per-quantity normalization so the largest-magnitude field cannot silently win, weighting by measurement uncertainty
+  so the objective becomes a likelihood with an interpretable value, robust residuals when the reference has outliers
+  and the honesty rule that comes with them, condition weighting and the aggregation choice that lets one catastrophic
+  case hide behind many good ones, what a FAILED evaluation is allowed to contribute, and the two cheap checks that
+  catch a mis-built objective before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and
+  an objective assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
+triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
 version: 1.0.0
 ---
 # opt-objective-design — the objective IS the science; the optimizer only obeys it

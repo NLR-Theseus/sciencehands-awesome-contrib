@@ -1,15 +1,15 @@
 ---
 name: cfd-viz
 description: >
-  Two rendering modes for a CFD study. (A) DIAGNOSTIC mode: PyVista figures (mesh, |U|/p contours,
-  streamlines, y+, residual history) for ONE completed case + a short physics read. (B) COMPARISON
-  mode: the cross-case VALIDATION overlay — a matplotlib plot of ANY comparison quantity (Cf, Cp,
-  Cd/Cl, mean-velocity or Reynolds-stress or TKE profiles) vs its coordinate, overlaying every model
-  curve PLUS the cited reference from cfd-reference-data, in ONE declared normalization, with physical
-  markers (reattachment at the MAIN Cf=0 crossing, suction peak, etc.). Comparison mode draws ONLY
-  from real model CSVs + a real reference CSV — never a fabricated reference line. Reads data from HPC
-  via the NERSC MCP, renders headless, returns figures + a short read in the TEXT report (no paper
-  stage). The analyst uses comparison mode for the deliverable plot; the worker uses diagnostic mode.
+  Use this when the analyst needs figures for a CFD study: DIAGNOSTIC figures for one completed case, or the
+  COMPARISON plot of the models against the cited reference for the deliverable. Two rendering modes. (A) DIAGNOSTIC
+  mode: PyVista figures (mesh, |U|/p contours, streamlines, y+, residual history) for ONE completed case + a short
+  physics read. (B) COMPARISON mode: the cross-case VALIDATION overlay — a matplotlib plot of ANY comparison quantity
+  (Cf, Cp, Cd/Cl, mean-velocity or Reynolds-stress or TKE profiles) vs its coordinate, overlaying every model curve
+  PLUS the cited reference from cfd-reference-data, in ONE declared normalization, with physical markers (reattachment
+  at the MAIN Cf=0 crossing, suction peak, etc.). Comparison mode draws ONLY from real model CSVs + a real reference
+  CSV — never a fabricated reference line. Reads data from the cluster via the hpc MCP tools, renders headless,
+  returns figures + a short read in the TEXT report (no paper stage).
 triggers: ["/cfd-viz", "cfd viz", "visualize case", "diagnostic figures", "plot the case", "render figures", "comparison plot", "overlay vs reference", "cf comparison plot", "cp plot", "profile overlay", "validation plot"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-viz  (adapted for ScienceHands)
 version: 1.0.0

@@ -1,14 +1,15 @@
 ---
 name: hpc-site-profile
 description: >
-  Resolve the ACTIVE HPC site and its profile — backend (SFAPI/SSH), account, partition/QOS, modules, MPI/job
+  Use this when any compute agent is about to write a batch job or pick its account, partition, modules or launcher:
+  resolve the ACTIVE HPC site and its profile — backend (SFAPI/SSH), account, partition/QOS, modules, MPI/job
   launcher, scratch, and (for GPU) the ML stack — instead of hardcoding one cluster. The hpc MCP tools (slurm_*,
   hpc_*) transparently target the active site (tool NAMES never change), but the #SBATCH directives, launcher, and
   modules DO change per site AND per job kind (GPU training vs CPU-parallel). DETECT the active site from
   hpc_user_info; take partition/scratch from that tool and the account the task names for the job kind (else the
-  tool's default); take launcher/modules from the reference table here (verify, don't assume). Domain-agnostic —
-  used by ANY compute agent (cfd_worker for OpenFOAM, machine_learning_agent and parameter_tuning_agent for
-  training and searches) through the shared hpc-run skill.
+  tool's default); take launcher/modules from the reference table here (verify, don't assume). Domain-agnostic
+  (machine_learning_agent and parameter_tuning_agent, for training and searches), used through the shared hpc-run
+  skill.
 triggers: ["/hpc-site-profile", "which site", "which hpc", "Perlmutter or Anvil", "SFAPI or SSH", "GPU partition", "which modules", "batch directives"]
 version: 1.0.0
 ---

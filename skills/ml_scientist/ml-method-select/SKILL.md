@@ -1,14 +1,14 @@
 ---
 name: ml-method-select
 description: >
-  Choose the MODEL CLASS and how its scientific constraints are imposed, for the ML Scientist agent. Walks
-  a capability ladder from the trivial baseline through linear and sparse/symbolic forms, kernel and GP
-  models, tree ensembles, small structured networks, and only then large architectures — climbing a rung
-  only when evidence says the current one is beaten. Covers matching capacity to sample count, imposing
-  symmetry and admissibility BY CONSTRUCTION rather than by penalty or clipping, choosing a loss that
-  matches the metric and the noise, deployment cost when the model runs inside an expensive outer loop,
-  and picking a form that can carry uncertainty or be inspected when the deliverable demands it. Emits a
-  cited method decision; never invents an architecture the literature does not support. Domain-agnostic.
+  Use this when the ML Scientist chooses the MODEL CLASS and how its scientific constraints are imposed. Walks a
+  capability ladder from the trivial baseline through linear and sparse/symbolic forms, kernel and GP models, tree
+  ensembles, small structured networks, and only then large architectures — climbing a rung only when evidence says
+  the current one is beaten. Covers matching capacity to sample count, imposing symmetry and admissibility BY
+  CONSTRUCTION rather than by penalty or clipping, choosing a loss that matches the metric and the noise, deployment
+  cost when the model runs inside an expensive outer loop, and picking a form that can carry uncertainty or be
+  inspected when the deliverable demands it. Emits a cited method decision; never invents an architecture the
+  literature does not support. Domain-agnostic.
 triggers: ["/ml-method-select", "which model", "which architecture", "model class", "how much capacity", "impose constraints", "invariance", "which loss", "small data"]
 version: 1.2.0
 ---

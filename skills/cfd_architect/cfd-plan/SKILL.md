@@ -61,13 +61,11 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    passes every other check. → `plan.physics_and_modeling`.
 6. **Expected answer** (the literature review + skill `cfd-case-knowledge`). The grounded, cited ballpark +
    qualitative behavior; or "exploratory" if none is groundable. **FIRST read the literature review** the lead
-   gave you (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier): its expected
-   values, reported improvements and settings — in a `literature.json`, its `expected_values` (each cited +
-   convention-tagged), `methods.reported_improvement`, and `conditions_enforcement` ARE your grounded anchors —
-   carry them into `plan.expected_behavior` WITH their citation + convention (never strip the convention — that
-   is the wrong-ruler trap). For anything the dossier lists under `gaps`, or if it is `unavailable`, ground from
-   `cfd-case-knowledge` / your own knowledge or mark `must_verify` / `must_ask` — never a recalled number. You do
-   NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
+   gave you (`literature/review.md`, the `literature_agent`'s report): its cited expected values, reported
+   improvements and settings ARE your grounded anchors — carry them into `plan.expected_behavior` WITH their
+   citation + convention (never strip the convention — that is the wrong-ruler trap). For anything the review
+   leaves open, or if there is no review, ground from `cfd-case-knowledge` / your own knowledge or mark
+   `must_verify` / `must_ask` — never a recalled number. You do NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
 7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
    convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
    pre-warn the known-hard part. **Mesh plan** (skill `cfd-mesh-independence`, the workflow every CFD task

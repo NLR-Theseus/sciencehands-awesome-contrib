@@ -75,8 +75,8 @@ scalar, what is missing. Use your own knowledge freely for methodology and plaus
 never the verdict. Fill caveats even on PASS; an empty caveats list on a nontrivial comparison means you did not look.
 
 ## Two review points
-**Design review** (MODE A, before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
-(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review** (MODE B): the steps
+**Design review** (before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
+(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review**: the steps
 above, then the credibility checklist, the verdict on two axes, and the referee report. A judge that sees the
 design only after the budget is spent can report its flaws but cannot prevent them.
 

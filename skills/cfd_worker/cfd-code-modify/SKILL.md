@@ -1,14 +1,13 @@
 ---
 name: cfd-code-modify
 description: >
-  Implement ONE custom OpenFOAM-10 model (custom viscosity law, in-family turbulence-closure
-  tweak, or fvModels source term) as a case-local compiled library — write .H/.C + Make/, build
-  with `wmake libso` in a bounded compile-fix loop, smoke-test, and return a text report.
-  The cosolver delegates this when a GitHub issue asks to "implement / modify / add" a specific
-  model with a given formula + constants (e.g. Bingham/power-law/Carreau viscosity, a Cmu(function)
-  or extra k/epsilon term, an SA closure change). The model + formula + constants come from the
-  DELEGATED task, never from a self-driven hypothesis. Requires a working Perlmutter `wmake`
-  toolchain — verified at runtime; if absent, return BLOCKED (never fake a build).
+  Use this when the task asks to "implement / modify / add" a specific model with a given formula + constants:
+  implement ONE custom OpenFOAM-10 model (custom viscosity law, in-family turbulence-closure tweak, or fvModels source
+  term) as a case-local compiled library — write .H/.C + Make/, build with `wmake libso` in a bounded compile-fix
+  loop, smoke-test, and return a text report. Examples: Bingham/power-law/Carreau viscosity, a Cmu(function) or extra
+  k/epsilon term, an SA closure change. The model + formula + constants come from the DELEGATED task, never from a
+  self-driven hypothesis. Requires a working `wmake` toolchain on the cluster — verified at runtime; if absent, return
+  BLOCKED (never fake a build).
 triggers: ["/cfd-code-modify", "implement custom model", "modify viscosity model", "custom viscosity model", "compile custom OpenFOAM library", "codedSource", "Bingham", "power-law viscosity", "custom fvModels source"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-code-modify  (adapted for ScienceHands)
 version: 1.0.0

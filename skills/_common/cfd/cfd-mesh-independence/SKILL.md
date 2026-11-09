@@ -9,7 +9,7 @@ description: >
   get quality + y+, plus one finer spot-check when the optimized quantity is not what the source validated.
   Reports the QoI-vs-resolution trend and a verdict; a value still drifting with refinement is reported as
   mesh-dependent, never as converged.
-triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough", "production mesh", "refinement ratio"]
+triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough", "refinement ratio"]
 version: 2.0.0
 ---
 # cfd-mesh-independence — one production mesh, chosen by evidence

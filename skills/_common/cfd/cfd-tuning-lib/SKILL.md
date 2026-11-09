@@ -1,23 +1,23 @@
 ---
 name: cfd-tuning-lib
 description: >
-  The ONE tested library for the parameter_tuning specialist's search machinery, CALLED by the specialist
-  and the cfd_worker, never re-authored. `tuning_lib.py` ships: screen_design (SALib Morris trajectories +
-  scipy Latin hypercube + the nominal anchor), identifiability (Morris mu*/sigma verdict per parameter and
-  a local-quadratic Hessian for joint aliasing, with an UNDERDETERMINATION GUARD that reports
-  "underdetermined" instead of fitting more coefficients than points), CMA-ES ask/tell with pickled state
-  whose resume reproduces the ask sequence, batch_size (popsize rounded up to the array width), stop_check
-  (target_met with fidelity+basis, budget, stall with restarts, feasibility_collapse), bound_report, and
-  the schema-1 design.contract.json writer/validator. JSON-in/JSON-out CLI; no LLM inside any loop;
+  Use this when the parameter_tuning specialist or a cfd_worker designs a screen, judges identifiability, runs or
+  resumes CMA-ES, or applies stop rules and bound checks: the ONE tested library for that search machinery — CALL it,
+  never re-author it. `tuning_lib.py` ships: screen_design (SALib Morris trajectories + scipy Latin hypercube + the
+  nominal anchor), identifiability (Morris mu*/sigma verdict per parameter and a local-quadratic Hessian for joint
+  aliasing, with an UNDERDETERMINATION GUARD that reports "underdetermined" instead of fitting more coefficients than
+  points), CMA-ES ask/tell with pickled state whose resume reproduces the ask sequence, batch_size (popsize rounded up
+  to the array width), stop_check (target_met with fidelity+basis, budget, stall with restarts, feasibility_collapse),
+  bound_report, and the schema-1 design.contract.json writer/validator. JSON-in/JSON-out CLI; no LLM inside any loop;
   deterministic for a seed; selftest with planted known answers.
-triggers: ["/cfd-tuning-lib", "tuning_lib", "identifiability screen", "morris screen", "cma-es", "ask tell", "popsize", "design contract"]
+triggers: ["/cfd-tuning-lib", "tuning_lib", "ask tell", "popsize"]
 version: 1.0.0
 ---
 # cfd-tuning-lib — the specialist configures it, the worker calls it, nobody re-writes it
 
 > **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
 
-On the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
+In an earlier run the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
 propose, CMA-ES update, two smoke tests). They worked once. This library is those scripts with planted-answer
 tests, so that every campaign runs the SAME loop and two campaigns stay comparable. `campaign_lib` owns the
 cases and the results DB; `tuning_lib` owns the search decisions that turn DB rows into the next generation.

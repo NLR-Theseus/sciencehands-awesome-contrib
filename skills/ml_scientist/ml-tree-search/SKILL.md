@@ -1,15 +1,15 @@
 ---
 name: ml-tree-search
 description: >
-  The search loop of the ML Scientist agent, sized by the problem card: a journal of solution nodes on
-  disk and four operators over them — Draft a deliberately simple candidate, Debug a broken one from its
-  real error, Analyze which component actually carries the score, and Improve exactly one thing. Greedy is
-  the default policy because operator quality dominates policy cleverness; richer policies are earned, not
-  assumed. Covers seeding candidates from the literature, cheap-probe-before-full-fit, per-node progress
-  instrumentation, scoped memory (siblings for exploring, ancestors for debugging), complexity control,
-  bounded debug retries with structured escalation, hard budget caps, and honest stop rules. A one-node
-  tree is the correct shape for an implementation task. Domain-agnostic.
-triggers: ["/ml-tree-search", "run the ML search", "train the model", "draft debug improve", "search loop", "journal", "ablation", "which change helped", "how many drafts", "stop the search"]
+  Use this when the ML Scientist runs its model search (drafting, debugging and improving candidates until a stop
+  rule): the search loop, sized by the problem card: a journal of solution nodes on disk and four operators over them
+  — Draft a deliberately simple candidate, Debug a broken one from its real error, Analyze which component actually
+  carries the score, and Improve exactly one thing. Greedy is the default policy because operator quality dominates
+  policy cleverness; richer policies are earned, not assumed. Covers seeding candidates from the literature,
+  cheap-probe-before-full-fit, per-node progress instrumentation, scoped memory (siblings for exploring, ancestors for
+  debugging), complexity control, bounded debug retries with structured escalation, hard budget caps, and honest stop
+  rules. A one-node tree is the correct shape for an implementation task. Domain-agnostic.
+triggers: ["/ml-tree-search", "run the ML search", "train the model", "draft debug improve", "search loop", "ablation", "which change helped", "how many drafts", "stop the search"]
 version: 2.0.0
 ---
 # ml-tree-search — a journal of nodes, four operators, and a budget you cannot exceed

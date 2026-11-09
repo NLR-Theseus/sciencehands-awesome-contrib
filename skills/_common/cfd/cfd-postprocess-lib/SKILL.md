@@ -1,15 +1,15 @@
 ---
 name: cfd-postprocess-lib
 description: >
-  The ONE tested, uniform, data-format-robust wall post-processing library — CALL it, never re-author the
-  numerics. Ships `postprocess_lib.py` with validated primitives: extract_cf (signed Cf from an OpenFOAM
-  wallShearStress wall sample, columns located BY HEADER so it is immune to per-model sampler layout
-  differences), derive_cf_from_meanfield (Cf from a DNS/LES mean field via the wall-NORMAL gradient),
-  main_reattachment (separation-anchored — the primary bubble's end, not the windward-foot secondary
-  crossing), all_crossings, and qoicheck (degeneracy + sign-structure gate). Every recurring correctness
-  bug (SA Cf 40x, sign-flip, misread columns, wrong "DNS reattachment") came from an LLM
-  authoring these numerics fresh per model/run; this library replaces that with one routine run
-  IDENTICALLY for every model AND the reference. Common to cfd_worker, cfd_analyst, and cfd_judge.
+  Use this when a cfd_worker, cfd_analyst or cfd_judge extracts a wall QoI (signed Cf, reattachment, crossings) from
+  OpenFOAM output or a DNS/LES mean field, or gates one: the ONE tested, uniform, data-format-robust wall
+  post-processing library — CALL it, never re-author the numerics. Ships `postprocess_lib.py` with validated
+  primitives: extract_cf (signed Cf from an OpenFOAM wallShearStress wall sample, columns located BY HEADER, immune to
+  per-model sampler layouts), derive_cf_from_meanfield (Cf from a DNS/LES mean field via the wall-NORMAL gradient),
+  main_reattachment (separation-anchored — the primary bubble's end, not the windward-foot secondary crossing),
+  all_crossings, and qoicheck (degeneracy + sign-structure gate). Every recurring correctness bug (SA Cf 40x,
+  sign-flip, misread columns, wrong "DNS reattachment") came from an LLM authoring these numerics fresh per model/run;
+  this library replaces that with one routine run IDENTICALLY for every model AND the reference.
 triggers: ["/cfd-postprocess-lib", "postprocess_lib", "postprocess lib", "derive dns cf", "compute cf", "wall shear to cf", "cf from wallShearStress", "uniform extraction", "tested qoi extraction"]
 version: 1.0.0
 ---

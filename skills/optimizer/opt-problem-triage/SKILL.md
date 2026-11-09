@@ -10,7 +10,7 @@ description: >
   screening, then Jacobian rank and profile likelihood) saying which variables the data can constrain,
   which only in combination, and which are structurally non-identifiable — a calibration delivers a
   confidence region, not a point. Domain-agnostic; reads only the domain contract.
-triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "identifiability", "Morris screening", "Sobol indices", "profile likelihood", "is it identifiable", "how many objectives", "calibration or design"]
+triggers: ["/opt-problem-triage", "what kind of optimization", "how many variables", "problem card", "size the budget", "is it noisy", "do I have gradients", "Morris screening", "Sobol indices", "profile likelihood", "is it identifiable", "how many objectives", "calibration or design"]
 version: 1.2.0
 ---
 # opt-problem-triage — characterize the problem before you pick a method
@@ -96,8 +96,9 @@ Follow `cfd-revise-from-feedback` for the general discipline. The optimizer-spec
 - Always state the before/after of the affected number.
 
 ## E — The PROBLEM CARD (emit before choosing a method)
-(The card's mode words ARE the prompt's MODE letters — T=TUNE, C=CALIBRATE, D=DESIGN, S=RESUME,
-R=REVISE — one vocabulary, two spellings; a reader grepping either must find this card.)
+(The card's mode words are the prompt's modes, by name: TUNE, CALIBRATE, DESIGN, RESUME, and REVISE for a
+revision; no letters, so a mode name means one thing. A CONSULT's card carries the mode of the campaign it shapes,
+usually CALIBRATE, because that mode decides the method and the budget.)
 ```
 problem_card: { mode: "TUNE|CALIBRATE|DESIGN|RESUME|REVISE",
                 n_free, variable_types, bounds_source: "cited|assumed",
@@ -121,23 +122,23 @@ Key the decision on **what is unknown and what is provided** (a verifiable path,
 on the topic's name. The mode decides the budget, the method family and what "done" means.
 
 The shapes:
-- **MODE T — TUNE.** A parametrization and an objective are given; find good values. → the standard path. A learned
+- **TUNE.** A parametrization and an objective are given; find good values. → the standard path. A learned
   model's hyperparameters are `machine_learning_agent`'s (it tunes them itself) unless the task assigns them to
   you.
-- **MODE C — CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
+- **CALIBRATE.** Match parameters so the model reproduces reference observations (an inverse
   problem). → **identifiability comes first**: screen each variable's sensitivity and fix the ones the
   data cannot constrain at their cited values, saying so. Use the budget-tiered ladder in
   `opt-problem-triage` §C (one-at-a-time, then Morris/Sobol screening, then Jacobian rank and profile
   likelihood) and record WHICH rung you reached. **The misfit you assemble decides the answer**, so build
   it deliberately (`opt-objective-design`). The deliverable is a parameter *and its uncertainty* — a
   confidence region, possibly a set rather than a point.
-- **MODE D — DESIGN.** Search a design/configuration space. → feasibility and constraints usually dominate;
+- **DESIGN.** Search a design/configuration space. → feasibility and constraints usually dominate;
   the space is often mixed-typed, which rules out several otherwise-obvious methods.
-- **MODE S — RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
+- **RESUME.** A prior trace exists (a budget-limited stop, or new budget). → warm-start from it.
   **Never restart a search you have already paid for.**
-- **OVERLAY R — REVISION.** Prior artifacts plus a specific objection → see skill `cfd-revise-from-feedback`.
-- **OVERLAY K — CONSULT.** You were asked to SHAPE someone else's campaign, not to run a search yourself (typically
-  a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is shaped). Consulted
+- **REVISE (an overlay).** Prior artifacts plus a specific objection → §D and skill `cfd-revise-from-feedback`.
+- **CONSULT (an overlay; the card carries the shaped campaign's mode).** You were asked to SHAPE someone else's
+  campaign, not to run a search yourself (typically a CFD coefficient calibration: the CFD agent owns the simulations, you own how the search is shaped). Consulted
   for advice or a design, your HPC tools are read-only: read the owner's files, submit no job, write nothing on the
   cluster (an `implement` request is a piece you own). (Decide by the request's `kind`, not by who sent it — any
   identity may ask: a `kind: advice` request is answered with a complete written answer and `handoff-response

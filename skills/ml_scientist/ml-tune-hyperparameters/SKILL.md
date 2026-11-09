@@ -1,17 +1,16 @@
 ---
 name: ml-tune-hyperparameters
 description: >
-  Tune a model's OWN hyperparameters, for the ML Scientist agent — and know when not to. Draws the boundary
-  first (a model's fitting knobs are yours; a scientific model's physical parameters against an objective
-  belong to parameter_tuning_agent), then asks whether tuning is warranted at
-  all, defines the search space with log-scaled ranges taken from the citation, and picks the search by
-  evaluation cost: random search over a declared space, successive-halving schedules when a cheap fidelity
-  such as epochs or a subsample exists, surrogate/Bayesian search when trials are expensive and few, and
-  tree-structured surrogates for conditional or categorical spaces. Carries the hard leakage rule — tuning IS
-  selection, so it runs on the selection split only and never touches the deliverable partition — plus trial
-  budgeting against the node cap, per-trial instrumentation, and the rule that a gain inside the seed spread
-  is not a gain.
-triggers: ["/ml-tune-hyperparameters", "hyperparameter", "hyperparameter tuning", "learning rate", "grid search", "random search", "successive halving", "early stopping", "how many trials", "should I tune", "regularization strength", "sweep"]
+  Use this when the ML Scientist would tune a model's OWN hyperparameters — and to know when not to. Draws the
+  boundary first (a model's fitting knobs are yours; a scientific model's physical parameters against an objective
+  belong to parameter_tuning_agent), then asks whether tuning is warranted at all, defines the search space with
+  log-scaled ranges taken from the citation, and picks the search by evaluation cost: random search over a declared
+  space, successive-halving schedules when a cheap fidelity such as epochs or a subsample exists, surrogate/Bayesian
+  search when trials are expensive and few, and tree-structured surrogates for conditional or categorical spaces.
+  Carries the hard leakage rule — tuning IS selection, so it runs on the selection split only and never touches the
+  deliverable partition — plus trial budgeting against the node cap, per-trial instrumentation, and the rule that a
+  gain inside the seed spread is not a gain.
+triggers: ["/ml-tune-hyperparameters", "hyperparameter", "hyperparameter tuning", "grid search", "random search", "successive halving", "early stopping", "how many trials", "should I tune", "regularization strength"]
 version: 1.1.0
 ---
 # ml-tune-hyperparameters — tuning is SELECTION, so it obeys the split and the budget
