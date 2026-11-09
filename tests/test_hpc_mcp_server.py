@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,6 +33,70 @@ def _load_server(**env: str):
 class _FakeChannel:
     def recv_exit_status(self):
         return 0
+
+
+class CorporateSSLTests(unittest.TestCase):
+    def test_bundle_uses_private_temp_directory_with_read_only_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            public = root / "public.pem"
+            corporate = root / "corporate.pem"
+            public.write_text("public roots\n", encoding="utf-8")
+            corporate.write_text("corporate roots\n", encoding="utf-8")
+            original_write_text = Path.write_text
+
+            def guarded_write_text(path, *args, **kwargs):
+                if path.is_relative_to(source):
+                    raise PermissionError(f"Read-only source directory: {path}")
+                return original_write_text(path, *args, **kwargs)
+
+            servers = [_load_server(), _load_server()]
+            bundles = []
+            with (
+                mock.patch.dict(os.environ, {"CORPORATE_SSL_PATH": str(corporate)}),
+                mock.patch("certifi.where", return_value=str(public)) as where,
+                mock.patch.object(Path, "write_text", guarded_write_text),
+            ):
+                for server in servers:
+                    server.parent_dir = source
+                    where.return_value = str(public)
+                    # Reset the shared certifi module between independent server launches.
+                    server.certifi.where = where
+                    server._setup_corporate_ssl()
+                    self.addCleanup(server._ca_bundle_dir.cleanup)
+                    bundle = Path(os.environ["SSL_CERT_FILE"])
+                    bundles.append(bundle)
+                    self.assertFalse(bundle.is_relative_to(source))
+                    self.assertEqual(os.environ["REQUESTS_CA_BUNDLE"], str(bundle))
+                    self.assertEqual(server.certifi.where(), str(bundle))
+                    self.assertEqual(
+                        bundle.read_text(encoding="utf-8"),
+                        "public roots\n\ncorporate roots\n",
+                    )
+                self.assertNotEqual(bundles[0].parent, bundles[1].parent)
+                self.assertTrue(all(bundle.is_file() for bundle in bundles))
+                self.assertEqual(list(source.iterdir()), [])
+                for server, bundle in zip(servers, bundles):
+                    server._ca_bundle_dir.cleanup()
+                    self.assertFalse(bundle.exists())
+
+    def test_unset_or_missing_corporate_ca_does_not_change_trust_store(self):
+        server = _load_server()
+        with tempfile.TemporaryDirectory() as directory:
+            for value in ("", str(Path(directory) / "missing.pem")):
+                with (
+                    self.subTest(value=value),
+                    mock.patch.dict(os.environ, {"CORPORATE_SSL_PATH": value}),
+                    mock.patch.object(server, "TemporaryDirectory") as temporary_directory,
+                    mock.patch("certifi.where") as where,
+                ):
+                    before = dict(os.environ)
+                    server._setup_corporate_ssl()
+                    self.assertEqual(dict(os.environ), before)
+                    temporary_directory.assert_not_called()
+                    where.assert_not_called()
 
 
 class _FakeStream(io.BytesIO):

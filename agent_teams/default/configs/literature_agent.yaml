@@ -37,4 +37,26 @@ openhands_tools:
   - name: file_editor
 # Optional (examples): further customize this class.
 
-#skills_dir: skills/literature   # or [] for no skills
+skills_dir: [skills/literature-search]
+
+odr_docker: &odr_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
+  timeout: 300
+
+odr_no_docker: &odr_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    thes_mcp/third_party/odr/.venv/bin/python -u {project_root}/thes_mcp/third_party/odr/mcp_server.py
+  timeout: 300
+
+#### PROFILES #####
+
+# merged onto the cosolver default profile
+mcpServers:
+  odr: *odr_docker

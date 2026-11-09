@@ -15,12 +15,12 @@ identity_classes:
   literature_agent:
     config: configs/literature_agent.yaml
     prompt: identity_classes/literature_agent.aa.j2
-  hpc_agent:
-    config: configs/hpc_agent.yaml
-    prompt: identity_classes/hpc_agent.aa.j2
+  computational_scientist_agent:
+    config: configs/computational_scientist.yaml
+    prompt: identity_classes/computational_scientist_agent.aa.j2
   plan_verifier_agent:
-    config: configs/plan_verifier_agent.yaml
-    prompt: identity_classes/plan_verifier_agent.aa.j2
+     config: configs/plan_verifier_agent.yaml
+     prompt: identity_classes/plan_verifier_agent.aa.j2
   reviewer_agent:
     config: configs/reviewer_agent.yaml
     prompt: identity_classes/reviewer_agent.aa.j2
@@ -33,6 +33,20 @@ identity_classes:
 skills:
   - source: exploratory-data-analysis
     target: exploratory-data-analysis
+  - source: experimental-design
+    target: experimental-design
+  - source: launch-hpc-job
+    target: launch-hpc-job
+  - source: pytorch-lightning
+    target: pytorch-lightning
+  - source: scholar-evaluation
+    target: scholar-evaluation
+  - source: statistical-analysis
+    target: statistical-analysis
+  - source: statistical-power
+    target: statistical-power
+  - source: literature-search
+    target: literature-search
   - source: plan_verifier/plan-verify
     target: plan_verifier
 
@@ -55,6 +69,14 @@ variations:
     identities:
       - data_analysis_agent
       - literature_agent
-      - hpc_agent
+      - computational_scientist_agent
+      - reviewer_agent
       - plan_verifier_agent
+  SH_DEFAULT_TEAM_1:
+    description: >
+      Default team without plan verifier agent enabled.
+    identities:
+      - data_analysis_agent
+      - literature_agent
+      - computational_scientist_agent
       - reviewer_agent

@@ -21,6 +21,8 @@ The skill catalog lives in `skills/` and is organized by domain and role. The cu
 - `optimizer/` — optimization and robustness assessment skills
 - `plan_verifier/` — plan validation and verification support
 - `exploratory-data-analysis/` — scientific data analysis helper material
+- `launch-hpc-job/` — NERSC batch-job submission, monitoring, and retrieval for the default team;
+  distinct from the CFD team's shared `_common/hpc-run/` skill
 - `_common/` — shared support skills (environment, HPC, and the campaign library and revise-from-feedback skill that
   the ML and optimizer packs also use); `_common/cfd/` groups the shared skills used only through the CFD team
   (study record, tuning, ML and post-processing libraries, casebook, examples). The sub-folder only groups files:
@@ -90,6 +92,10 @@ variation can be supplied without `--team`; the installer searches all teams.
 The default team variation is `SH_DEFAULT_TEAM_0`. The installer uses the first
 declared variation when `--team` is supplied without `--variation`.
 
+Identity configs accept `skills_dir` as a single relative path or a YAML list
+(inline or block style). Every listed path must be installed by the team.
+Use `skills_dir: []` for no skills, or omit the field to inherit the base config.
+
 To restore the original role config and remove the managed overlay:
 
 ```bash
@@ -154,6 +160,11 @@ sciencehands-awesome-contrib/
 
 Each leaf skill directory contains a `SKILL.md` entry point and the supporting files needed for that workflow.
 
+Top-level skills declare a `/<skill-name>` trigger and task-specific phrases for
+automatic instruction injection by the ScienceHands/OpenHands SDK. Their metadata
+is also listed for on-demand discovery. The installer tests verify these triggers
+with the SDK, including case-insensitive matching and unique trigger phrases.
+
 ---
 
 ## Team installation notes
@@ -167,6 +178,86 @@ The current team install path is intentionally ScienceHands-specific:
 - `unpack_sciencehands.py --restore` removes only paths owned by the overlay
 
 This is the behavior that the repo currently enforces in `scripts/unpack_sciencehands.py` and validated by the tests in `tests/test_unpack_sciencehands.py`.
+
+## Live HPC MNIST skill test
+
+[`tests/test_hpc_mnist_cosolver.py`](tests/test_hpc_mnist_cosolver.py) exercises a
+ScienceHands **cosolver** with the contributed `computational_scientist_agent`
+identity, the current `launch-hpc-job` skill, and this checkout's HPC MCP server. It runs
+in a **DockerWorkspace**, in a fresh bind-mounted workspace, with a standalone
+test prompt instead of GitHub issue intake. The identity overlay is copied
+byte-for-byte: all declared skills (including `pytorch-lightning`), tools
+(including `delegate`), and MCP settings are preserved. In particular, the
+agent uses the overlay's **`hpc_docker`** command without replacing it with a
+host-side command. Current skill and HPC server sources are mounted into the
+container; no team installation over your checkout is needed.
+
+Use the existing ScienceHands Python environment, including its SDK, FastMCP,
+and SFAPI dependencies. Docker must be running, and
+`SCIENCEHANDS_AGENT_SERVER_IMAGE` must name a compatible ScienceHands agent-server
+image (not a plain OpenHands image). Source your trusted secrets file in the shell;
+credentials are mounted read-only, not copied into the test workspace. Set
+`LLM_MODEL` and, as appropriate for your provider, `LLM_API_KEY` and `LLM_BASE_URL`.
+Host-loopback proxy URLs are mapped to `host.docker.internal` for the container.
+The SFAPI key must be valid and the allocation must allow GPU jobs. No local
+GPU is required: Docker runs the agent; Perlmutter runs CUDA training.
+
+```bash
+cd /path/to/sciencehands-awesome-contrib
+set -a
+source ../sciencehands/secrets.env
+set +a
+
+# Offline validation only; the paid live test is skipped by default.
+../sciencehands/.venv/bin/python -m unittest discover \
+  -s tests -p test_hpc_mnist_cosolver.py -v
+
+# Use a tag (colon), not a repository path ending in /1.8.0.
+export SCIENCEHANDS_AGENT_SERVER_IMAGE=ghcr.io/nlr-theseus/agent-server-source-theseus:1.8.0
+# Explicit opt-in: launches Docker and spends LLM tokens/NERSC GPU time.
+RUN_HPC_MNIST=1 ../sciencehands/.venv/bin/python -m unittest discover \
+  -s tests -p test_hpc_mnist_cosolver.py -v
+```
+
+`HPC_MNIST_SECRETS` can select a different secrets file (default:
+`../sciencehands/secrets.env`); source that same file before running.
+The unchanged `hpc_docker` command sources `/run/secrets/secrets.env`. This is a
+test-only wrapper that sources the original read-only secrets mount, maps
+`SFAPI_KEY_PATH` (and optional `CORPORATE_SSL_PATH`) to their read-only container
+mounts, and sets `HPC_BACKEND=sfapi`, `SFAPI_SYSTEM=perlmutter`,
+`NERSC_CONSTRAINT=gpu`, and `NERSC_QOS=debug`.
+It maps `NERSC_PARTITION=debug` to an empty partition, because Perlmutter debug is
+a **QoS**, not a partition. Other partition values and the account are preserved.
+No original secrets file or identity MCP command is modified.
+
+The supplied [PyTorch payload](tests/fixtures/mnist_gpu.py) trains a small CNN
+on all 60,000 MNIST training images for **60-120 seconds** of real GPU training,
+then evaluates all 10,000 test images. Data downloading, module startup, queue
+time, and agent turns are additional. The agent requests one node, one task,
+one GPU, and five minutes of Slurm walltime. Dataset download runs before
+submission; the compute node needs no internet connection.
+
+Passing requires CUDA metrics, at least two epochs, test classification error
+below 5%, downloaded stdout/stderr and the unchanged payload, an agent response
+reporting the exact measured error and cross-entropy loss, and an independent
+Slurm accounting check for `COMPLETED`, `0:0`, debug QoS (`debug` or the site's
+resolved `gpu_debug`), and one GPU node. Perlmutter debug may allocate an exclusive
+four-GPU node even though the script requests only one GPU; this is accepted.
+Submission alone, CPU fallback, NaN metrics, and an invented final answer fail.
+The harness permits 100 agent iterations and a 30-minute conversation deadline;
+on ordinary failure or timeout it attempts to cancel only jobs observed in this
+test's submission responses. Independent accounting and cancellation also run
+inside Docker using the same `hpc_docker` MCP configuration, before the container
+is torn down. Hard process termination cannot guarantee cleanup.
+
+Artifacts (conversation event trace, manifest, downloaded script, metrics,
+stdout/stderr, accounting, final response, and verification result) persist in a unique directory
+under the system temporary directory's `sciencehands-hpc-tests/`, printed at
+startup. Set `HPC_MNIST_OUTPUT_DIR` to retain them elsewhere. Inspect these files
+for an actual job traceback if the test fails; “output error” on a successful run
+means the **test-set misclassification fraction**, also printed as a percentage.
+Remote inputs/results remain in the unique `$SCRATCH/sciencehands-mnist/` run
+directory for diagnosis. Treat traces as private and do not commit them.
 
 ---
 

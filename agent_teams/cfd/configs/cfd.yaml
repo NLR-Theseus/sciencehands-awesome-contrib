@@ -8,17 +8,16 @@ shared: &shared
   condenser_model: litellm_proxy/us.anthropic.claude-haiku-4-5-20251001-v1:0
 
   # ENGINE prompt files (they live in sciencehands/agents/prompts/, not in this repo). The names must match
-  # the engine checkout this overlay is installed into: engine main d0a44400 ships the un-suffixed names;
-  # upstream's later engine renames them to *.aa.j2 (contrib fba9705 followed that rename). A mismatch
-  # crashes EVERY cosolver at start (FileNotFoundError in the agent server, issue #225). When the engine
-  # is updated past the rename, switch these five names to the .aa.j2 form.
+  # the engine checkout this overlay is installed into: engine v1.8.0-alpha and later ship only the *.aa.j2
+  # names. A name the engine does not ship stops every cosolver at start; the engine has no fallback name.
+  # tests/test_offline_suites.py PromptFilesExist checks these names against the engine.
   system_prompt:
-    filename: system_prompt.j2
+    filename: system_prompt.aa.j2
     kwargs:
-      coding_filename: coding.j2
-      github_research_filename: github_research.j2
-      version_control_filename: version_control.j2
-      communication_filename: communication.j2
+      coding_filename: coding.aa.j2
+      github_research_filename: github_research.aa.j2
+      version_control_filename: version_control.aa.j2
+      communication_filename: communication.aa.j2
   skills_dir: skills/cosolver # relative to sciencehands/sciencehands
   openhands_tools:
   - name: terminal
