@@ -28,7 +28,7 @@ every gate on Anvil. Change only what a task requires, and record the delta.
   `crestUb` surfaceFieldValue area-average of U at x = 0.01, residual monitor for the dual convergence gate.
 
 ## Validated by (provenance)
-Source: GitHub `rabipathak9/sciencehands-cfd-demo`, branch `sciencehands/issue-208-build-brand-periodic`
+Source (provenance only; the template carries everything it needs): GitHub `rabipathak9/sciencehands-cfd-demo`, branch `sciencehands/issue-208-build-brand-periodic`
 (PR #212, open at template-creation time), commit `0d105429c1d5f11753e912de5ba9f88c4f13b3c1`,
 path `cases/pehill_issue208_sa_calib/` (dicts under `case_dicts/`, `run_manifest.json`, `results/`).
 

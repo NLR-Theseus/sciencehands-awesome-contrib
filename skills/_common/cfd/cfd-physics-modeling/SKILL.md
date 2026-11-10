@@ -15,17 +15,9 @@ version: 1.0.0
 # cfd-physics-modeling — regime → modeling + numerical strategy
 
 ## When to use
-The case-free CFD **decision layer** for the whole team — the always-available "which solver / model / y+ /
-schemes / BCs, and why" procedure (established turbulence-modeling knowledge, NOT a specific case). The
-**architect** uses it at Steps 5 + 7 of `cfd-plan` to DECIDE the strategy BEFORE mesh/case (y+/wall-treatment
-constrains the mesh; the turbulence model dictates the inlet BC set). The **worker** consults it to
-SANITY-CHECK the plan's solver/model/y+/schemes/BCs before building, to fill a thin plan, in MODE C
-(build-from-scratch), and when revising a flagged model/numerics issue — it does NOT override a complete plan,
-it verifies against it. One decision layer for decider and executor, so the choice never drifts between them.
-The **analyst** and **judge** use only the model-LIMITATION knowledge here (the per-model "known limitation for
-this flow" rows) — to INTERPRET a result and smell-test whether a model's behaviour is physically EXPECTED (e.g.
-standard k-ε under-predicting separation, base RANS over-predicting a bubble). They do NOT decide or change the
-modeling — that is the architect's, implemented by the worker.
+- The **worker** does NOT override a complete plan with it; it verifies the plan against it.
+- The **analyst** and **judge** use only the per-model "known limitation for this flow" rows, to interpret a
+  result; they do NOT decide or change the modeling (the architect's).
 
 ## 1. Characterize the regime (compute, don't eyeball)
 - **Re** = U·L/ν (pick the case's reference length). Sets turbulent vs transitional; near-wall stiffness.

@@ -18,6 +18,7 @@
 #   the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
 #
 # Usage:
+#   All 27 modes (`bash gate.sh` with no arguments prints each with its arguments): case meshcheck converged residualfloor yplus meshdepth operatingpoint qoicheck refcheck complete plancheck campaigncheck deliverable reportcheck repaircheck render litcheck contractcheck freshcheck ofcheck runcheck stationary conservation magnitude meshindep judge reconcile
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker); CHURN FAILs a 9th gate run on the case within 60 minutes
 #   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5] [--domain-volume <m3>] [--domain-area <m2>]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches, MESHVOL total volume vs the plan's physics_and_modeling.domain_volume_m3 / MESHAREA a 2D mesh's area (volume over its empty-direction extent): PASS within 1%, WARN to 10%, FAIL beyond (WARN when not given); Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
 #   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
@@ -396,7 +397,7 @@ else:
 # of_source="module load openfoam/8-20210316", of_verified=True ("the module exists"), PASSed.
 _ofs=str(env.get("of_source","")).lower()
 if "module load openfoam" in _ofs:
-    emit("PLANOFVER", False, f"plan commits to a SYSTEM OpenFOAM module ({str(env.get('of_source',''))[:60]!r}) — that is the WRONG version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or `source ~/OpenFOAM-10/etc/bashrc`). `of_verified:true` meaning 'the module exists' is not the same as the right version.")
+    emit("PLANOFVER", False, f"plan commits to a SYSTEM OpenFOAM module ({str(env.get('of_source',''))[:60]!r}) — that is the WRONG version and silently different physics. Use the site's VERIFIED OF-10 source: the active row's `of_source` in HPC_SITES.md (skill cfd-site-recon). `of_verified:true` meaning 'the module exists' is not the same as the right version.")
 elif ("etc/bashrc" in _ofs) or _ofs.startswith("source "):
     emit("PLANOFVER", True, f"OF source is a verified source path: {str(env.get('of_source',''))[:60]}")
 else:
@@ -1681,7 +1682,7 @@ check_ofcheck() { # ENFORCE the PROJECT INVARIANT: every solve runs on OpenFOAM 
   # (1) PRE-SUBMIT: run/batch scripts must NOT `module load openfoam` — use the site's VERIFIED OF-10 source (cfd-hpc-site)
   local badmod; badmod=$(grep -rilE '^[[:space:]]*module[[:space:]]+load[[:space:]]+openfoam' "$D"/*.sh "$D"/*.slurm "$D"/Allrun* 2>/dev/null | head -1)
   if [ -n "$badmod" ]; then
-    row OFMODULE FAIL "$(basename "$badmod") does \`module load openfoam\` — a SYSTEM OpenFOAM module (e.g. openfoam/8) is the WRONG version. Use the site's VERIFIED OF-10 source (cfd-hpc-site): Anvil auto-sources OF-10 (or \`source ~/OpenFOAM-10/etc/bashrc\`); Perlmutter \`source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc\`. Remove the module load and re-submit."
+    row OFMODULE FAIL "$(basename "$badmod") does \`module load openfoam\` — a SYSTEM OpenFOAM module (e.g. openfoam/8) is the WRONG version. Use the site's VERIFIED OF-10 source: \`plan.environment.of_source\` (the active site's row in HPC_SITES.md, skill cfd-hpc-site). Remove the module load and re-submit."
   else row OFMODULE PASS "no \`module load openfoam\` in run scripts (uses the site OF-10 source)"; fi
   # (2) POST-RUN: the solver log header records the ACTUAL OF version that ran — it MUST be 10
   local LOG; LOG=$(_solver_log "$D")
@@ -2942,7 +2943,7 @@ PY
 check_repaircheck() { # ENFORCE the FoamAgent-consult — the "natural but not ENFORCED" gap. A solve handed back as
   # BLOCKED/FAILED must carry PROOF that foam_agent_review was consulted with the FULL trio (problem statement +
   # complete case + the exact error) BEFORE escalating — the un-skippable half of the grad-student repair loop
-  # (worker prompt §5 / cfd-error-triage §CONSULT). A gate cannot intercept the runtime MCP call, so it demands the
+  # (cfd-error-triage §CONSULT and §LEAVE THE PROOF). A gate cannot intercept the runtime MCP call, so it demands the
   # ARTIFACT the loop must leave behind: foamagent_repair.json. Provenance-aware: review only sees a case FoamAgent
   # AUTHORED (MODE B/C), so a non-authored case (MODE A = adapt a provided base) is NOT forced to fake a FoamAgent
   # record — it must instead document a REAL fallback (tutorial-grep + cfd-error-triage). A CONFIRMED clean success

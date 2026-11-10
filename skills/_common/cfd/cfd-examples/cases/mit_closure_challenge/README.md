@@ -5,8 +5,8 @@ test case (8 test cases, mean score; stock SST 0.1036; leaderboard 0.058–0.078
 over them, a model learned and embedded in the solver. Never train or validate on the 8 test cases (lockbox).
 
 **Verified base cases (start here, do not rebuild).** 27 stock-SST OpenFOAM-10 cases, run from scratch and verified
-(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): workstation `/work/MITTCL/cases/{train,validation,
-test,guardrail}_base_cases/<name>/`; cluster copy: the project-space path the issue names. Each case: `0/ constant/
+(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): the local and cluster copies: the paths the issue names (this team's workstation copy was
+`/work/MITTCL/cases/{train,validation,test,guardrail}_base_cases/<name>/`). Each case: `0/ constant/
 system/`, the converged run (`<time>/` with U p k omega nut C wallShearStress), `shipped/<time>/` (dataset solution,
 also the warm-start state; hills carry `bijDelta`, `kDeficit`, `Pk`), `reference/0/{U_LES,k_LES,tauij_LES,C}`,
 `evaluation_points.csv` on test cases. `manifest.json` and `split.json` name every path. Report: `VERIFICATION_REPORT.md`.

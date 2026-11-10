@@ -17,7 +17,7 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
 
 ## Inputs (the science agent supplies)
 - **payload** — the commands to run, e.g. `python train.py --config ...` (gpu-train), or the OpenFOAM sequence
-  `decomposePar; srun -n N <solver> -parallel; reconstructPar` (cpu-parallel).
+  `decomposePar; <the active row's launcher, {n}=N, {solver}=<solver>>; reconstructPar` (cpu-parallel).
 - **resource** — nodes, GPUs-or-ranks, walltime.
 - **job kind** — `gpu-train | cpu-train | cpu-parallel` (from `hpc-site-profile`).
 
@@ -27,10 +27,9 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
    - `#SBATCH` from the resolved profile (account, partition/constraint, nodes, gpus/ranks, time) — the account the
      task names for this job kind, else `hpc_user_info`'s (an agent with more than one MCP server sees
      `hpc_hpc_user_info`).
-   - env/module lines from the profile (gpu-train: `module load pytorch` + the venv/conda; cpu-train: the
-     venv/conda, threads = cores, no MPI launcher; cpu-parallel: the OF-10 source +
-     `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system`).
-   - the launcher from the profile (e.g. `srun` on Perlmutter, `mpirun` on Anvil) wrapping the payload.
+   - env/module lines from the profile (gpu-train: the row's `gpu_train.env_lines` + the venv/conda; cpu-train:
+     the venv/conda, threads = cores, no MPI launcher; cpu-parallel: the row's `env_lines`, verbatim).
+   - the launcher from the profile (the active row's `launcher`) wrapping the payload.
 3. **Stage inputs** — upload the script + any data to scratch (`hpc_write_file` / `hpc_upload_file`) at the absolute
    path from step 1, never a literal `$SCRATCH` or `~`: the file tools and `slurm_submit` take a path as written; only
    `slurm_command` runs through a shell that expands it.
@@ -49,7 +48,8 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
 - **Cluster hygiene** (no `pip install --user`, no compute on a login node, every request within the stated cap):
   skill `environment`, "On a cluster: three rules for every role".
 - **Always sbatch, never synchronous.** A multi-minute in-turn run hits the ~900 s SSH/API stall AND the SDK
-  stuck-detector — the run dies with the traceback lost. Submit + poll, every time.
+  stuck-detector — the run dies with the traceback lost. Submit + poll, every time. Login nodes are shared: the
+  centre kills such processes and can suspend the account.
 - **Right-size the request.** GPU-train: only the GPUs the model needs (don't over-request); more than one node
   only after measured scaling (skill `hpc-scale-up`). CFD: ~10k cells/rank (over-decomposition is slower).
 - **cpu-parallel: dry-run the decomposition first** (`decomposePar` + a 1-step solve) — a serial dry-run misses
@@ -65,27 +65,3 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
 - If `hpc-site-profile` reports the site un-reachable (stale SFAPI key, dead SSH), STOP and surface it — do not
   fabricate a result.
 
-## NEVER SYNCHRONOUS COMPUTE ON A LOGIN NODE — ALWAYS sbatch
-A real solve is **submitted as a batch job**, never run in the foreground on a login node. This is not a style
-preference:
-* **Login nodes are shared infrastructure.** The centre monitors them, kills the process, and can suspend the
-  account for repeat offences. That is the serious one.
-* **You lose the machine.** A login node gives you a couple of cores; a compute node gives the whole node. A
-  real case is simply not runnable there.
-* **It dies with the connection.** A foreground run is tied to the ssh session; a batch job survives.
-* **The allocation is never charged** — `sacct` shows nothing, so the work has no record.
-* **It blocks the agent.** Foreground means holding a turn open next to a running solver. With `sbatch` you
-  submit, get a `job_id` immediately, and poll cheaply — which is also the only way a campaign's
-  `--array` economics work at all.
-
-Observed in one run: the plan said *"foreground, no sbatch"*, `plancheck` had no row for it and PASSed 6/6,
-the solve itself took 5.5 minutes, and the conversation hit its 9000-second ceiling **34 minutes after the
-science was already finished** — with nothing committed and `sacct` empty. `gate.sh plancheck` now FAILs
-**PLANEXEC** on a foreground/login-node launcher unless `environment.foreground_justification` is set, which is
-reserved for things that genuinely are not solves (a sub-minute dry-run, a `checkMesh`).
-
-**And the OpenFOAM you name is part of this decision.** `module load openfoam/<x>` is a SYSTEM module: the wrong
-version and silently different physics. Use the ACTIVE site's VERIFIED OF-10 source. `gate.sh plancheck` FAILs
-**PLANOFVER** on a `module load openfoam` in `environment.of_source` — and note that marking `of_verified: true`
-because the module *exists* is not the same as it being the right version. That exact mistake shipped in one case
-(`module load openfoam/8-20210316`, `of_verified: true`).

@@ -7,7 +7,8 @@ site and returns a text report, with its results written into the study record.
 This file restates none of the worker's rules, so it cannot drift from them. They live in:
 - its system prompt, `agent_teams/cfd/prompts/cfd_worker_system_prompt.aa.j2`: role, lanes, hard rules, how it
   returns work;
-- skill `cfd-worker-workflow`: the mandatory workflow, in order;
+- skill `cfd-worker-workflow`: the task router (each family's steps, the skill that owns each step, the gate that
+  closes it) and the checklist before done;
 - skill `cfd-study-record` and `docs/STUDY_RECORD_SPEC.md`: the study record;
 - skill `cfd-hpc-site`: the active site.
 

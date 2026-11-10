@@ -57,7 +57,7 @@ skill_packs:
     # The judge gets only the shared skills it uses (prompt mass: the default copies every _common skill,
     # including the ML/tuning/physics packs the judge never reads). cfd-examples: the cfd-reference-data copied in
     # below points into its references and the hill template's reference pointer.
-    common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation, cfd-examples]
+    common_skills: [casebook, environment, cfd-study-record, task-board, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation, cfd-examples]
   - source: cfd_worker
     target: cfd_worker
     domain: cfd
@@ -66,17 +66,19 @@ skill_packs:
     domain: ml
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill. cfd-ml-lib and cfd-campaign-lib: the identity prompt names ml_lib and
-    # requires campaign_lib (read records); a library that is not listed is a library the agent cannot find.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib, benchmark-evaluation]
+    # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-ml-lib and
+    # cfd-campaign-lib: the identity prompt names ml_lib and requires campaign_lib (read records); a library that is
+    # not listed is a library the agent cannot find.
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib, benchmark-evaluation]
   - source: optimizer
     target: optimizer
     domain: opt
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill. cfd-tuning-lib and cfd-campaign-lib: the identity prompt names tuning_lib
-    # and requires campaign_lib (read records); tuning_lib imports its sibling cfd-campaign-lib.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
+    # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-tuning-lib and
+    # cfd-campaign-lib: the identity prompt names tuning_lib and requires campaign_lib (read records); tuning_lib
+    # imports its sibling cfd-campaign-lib.
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
   - source: plan_verifier
     target: plan_verifier
     domain: cfd
@@ -87,12 +89,15 @@ skills:
   - source: exploratory-data-analysis
     target: cosolver/exploratory-data-analysis
   # The lead cosolver uses skills/cosolver (not a cfd pack), so the study-record skill (listed, opened when needed)
-  # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
+  # (the layout, where each file's schema is, how to locate STUDY_ROOT) must be registered for it explicitly.
   - source: _common/cfd/cfd-study-record
     target: cosolver/cfd-study-record
   # The lead records its own skill reads and runs the judge runner before delegating; both need campaign_lib listed.
   - source: _common/cfd-campaign-lib
     target: cosolver/cfd-campaign-lib
+  # The lead's task board and the push check (board.py).
+  - source: _common/task-board
+    target: cosolver/task-board
   # A result someone else scores (an official or hidden scorer): the lead records the evaluation anchor and owns
   # the submissions, so it needs the benchmark rule the deliverable gate's EVALANCHOR points at.
   - source: _common/benchmark-evaluation
@@ -147,6 +152,9 @@ skills:
   # write records; the judge reads the owner's installed copy (judge-record-map, references/ml.md) instead.
   - source: _common/environment
     target: task_judge/environment
+  # The push check (board.py commit-check) before the judge pushes its review branch.
+  - source: _common/task-board
+    target: task_judge/task-board
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/
 # tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked

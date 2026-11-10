@@ -82,31 +82,13 @@ short `slurm_command` step), then `hpc_download_file` the PNG to `./figs/`.
 ## Operating rules (cfd_analyst)
 See your cfd_analyst operating contract (system prompt). The rules most relevant here:
 
-- **Issue-driven, never autonomous.** Visualize only the case(s) the delegated task names. Do
-  not self-pick extra cases, decide the "next figure campaign," or chain into interpret / paper.
-  If the task doesn't say which `case_dir` (or job_id) to render, or which physics/QoI it cares
-  about, return **NEEDS_INFO** to the cosolver — don't guess.
-- **Tools = FoamAgent / NERSC MCP.** The case lives on Perlmutter. Pull time-dir listings, field
-  names, and small artifacts via `slurm_command` (remote `ls`/`foamListTimes`, log tails)
-  and `hpc_download_file` / `hpc_write_file`. Do NOT assume the case is on the local
-  disk. **Verify binaries at runtime** (`command -v python`, `command -v pvpython`/`xvfb-run`)
-  before promising a render path — do not hard-code that PyVista or xvfb exists.
-- **Parallel-on-Perlmutter is the default for compute.** Rendering itself is a small
-  post-processing job; run it where the data is (a short interactive/`slurm_command` step
-  on Perlmutter, or a tiny single-node Slurm step) rather than copying a large case to the local
-  machine. Never move mesh geometry off-node just to plot it.
-- **Single case OR a defined batch.** If the task hands you a defined set of cases (e.g. the N
-  members of a sweep / a Slurm array), render each with the *same* fields, colormap, and clim so
-  the report figures are comparable — but this is still bounded diagnostics, NOT an adaptive loop.
-- **Report, don't publish.** Return the figure paths + a short physics read in the TEXT report.
-  Do NOT post figures to GitHub (the cosolver does) and do NOT auto-invoke cfd-interpret,
-  cfd-stats, or any downstream skill.
-- **Stateless hand-off.** Take the case by `case_dir` and/or the originating **job_id**; always
-  echo the job_id back so "collect figures for job `<id>`" can re-enter.
+- No `case_dir` (or job_id) to render, or no physics/QoI named → **NEEDS_INFO**.
+- **A defined batch** (the N members of a sweep / a Slurm array): render each with the *same* fields, colormap
+  and clim so the figures are comparable; still bounded diagnostics, NOT an adaptive loop.
 
 ## Overview
 PyVista-based figure generation for a single completed case. The agent authors the script, runs
-it off-screen on Perlmutter (where the data is), and validates the output with a vision-LLM QA
+it off-screen on the active cluster (where the data is), and validates the output with a vision-LLM QA
 pass before declaring a figure done. Output is a set of diagnostic PNGs plus a brief physics
 read, both surfaced in the report.
 
@@ -118,35 +100,21 @@ Diagnostic figure set (interpret mode):
 - y+ map on no-slip walls (only if `wallShearStress` + patch data exist)
 - Residual history (matplotlib, parsed from `log.<solver>`)
 
-## When to Use This Skill
-Use this skill when the delegated task requires **visual diagnostics of one completed case** to
-judge whether a run succeeded and is physically plausible — e.g. the cosolver asks for "figures
-to confirm the periodic-hill run at Re=5600 converged and the recirculation looks right," or
-attaches a `job_id` and asks for a diagnostic figure set for the report.
-
-Do NOT use this skill when:
-- The task is under-specified about *which* case / job_id or *which* physics to show → return
-  **NEEDS_INFO**.
-- The ask is for publication / cross-case comparison panels → out of scope (no paper mode here);
-  return that to the cosolver rather than inventing a paper pipeline.
-- The run has not finished or failed (`FOAM FATAL ERROR`, missing `End`, `nan`/`inf`) → report
-  the failure honestly with log tails; do not render fake "results."
-
 ## Inputs
-- `case_dir` (required) — the single Perlmutter case directory to visualize.
+- `case_dir` (required) — the single case directory on the cluster to visualize.
 - `job_id` (optional but preferred) — the originating Slurm job, echoed back for re-entry.
 - `user_requirement` (required for the QA pass) — the physics / QoI the task cares about
   (recirculation bubble, reattachment length, jet, wall y+, etc.). If absent → **NEEDS_INFO**.
 
 ## Outputs
-- `<case_dir>/figs/*.png` on Perlmutter (5–8 PNGs).
+- `<case_dir>/figs/*.png` on the cluster (5–8 PNGs).
 - In the returned TEXT report: the figure paths, a one-line QA status per figure, and a short
   physics read (2–5 sentences: does the field look plausible for the stated requirement, any
   red flags). No on-disk manifest / timeline / checkpoint files.
 
 ## Procedure
 
-### Step 1 — Locate and inspect the case data (on Perlmutter, via NERSC MCP)
+### Step 1 — Locate and inspect the case data (on the cluster, via the hpc MCP)
 1. Confirm the case finished: tail `log.<solver>` (`slurm_command` → `tail -n 40 <case_dir>/log.*`).
    A `FOAM FATAL ERROR`, a missing final `End`, or `nan`/`inf` residuals is **NOT success** —
    stop and report the failure with the log tail; do not render.
@@ -264,8 +232,8 @@ p.screenshot(str(figs / "04_streamlines.png"))
   setting the view, or `set_focus()` near the feature.
 
 ### Step 3 — Run the script (where the data is)
-Run the script on Perlmutter via `slurm_command` (short interactive step) or a tiny
-single-node Slurm step — never by copying the whole case to the local machine:
+Run the script on the active cluster as a tiny single-node Slurm job (a render is compute: not on a login
+node) — never by copying the whole case to the local machine:
 
 ```bash
 xvfb-run -a python <case_dir>/_viz_scripts/<script>.py   # or: python <script>.py with pv.OFF_SCREEN
@@ -320,18 +288,8 @@ re-run the render. Regenerate if any source field file is newer than the existin
   DNS/reference line.
 - Never report a figure as "accepted" without an actual QA response from the vision LLM.
 
-## Safety + honesty rules (verbatim — non-negotiable)
-- **Never invent data.** Cite the real source path / image observation / URL. Never fabricate
-  constants, reference data, citations, or a mesh source. If a value can't be obtained, say so in
-  the report (or write `<pattern>_failed.json`) — never a fake number.
-- **Honest status.** A `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals is NOT
-  success — report failure honestly.
-- **CFL-aware, conservative retries.** On divergence, reduce the time step / adjust relaxation;
-  do not retry blindly.
-- **Safety.** Never edit files outside the case directory; never hand-write `polyMesh`; use
-  headless rendering (`xvfb`/`OFF_SCREEN`) for any visualization.
-
 ## Notes
+- **Headless rendering** (`xvfb`/`OFF_SCREEN`) for any visualization.
 - PyVista off-screen rendering needs `xvfb` on headless nodes. If `pv.start_xvfb()` fails, fall
   back to `pv.OFF_SCREEN = True` (default off-screen path on most builds).
 - For very large cases, decimate the internal mesh for rendering only:

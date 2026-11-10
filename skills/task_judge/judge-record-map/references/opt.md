@@ -12,7 +12,7 @@ and `$SCRATCH/<study>/` on the cluster.
 | file | what it holds | what you use it for |
 |---|---|---|
 | `opt_manifest.json` | the single source of truth: the problem, bounds, the search, the best point, its checks | trace every number; the bounds and the budget against the task |
-| `opt_trace.jsonl` | every evaluation of the search | evaluations run against evaluations reported (FH6); a best point on a bound; budget used |
+| the trace `trace_path` names (`opt_trace.jsonl`, or `results_db.jsonl` when `tuning_lib` ran the search) | every evaluation of the search | evaluations run against evaluations reported (FH6); a best point on a bound; budget used |
 | `opt_verdict.json` | the agent's own result of its check (`optcheck`) | what it checked, and when: re-run on the delivered state |
 | `skills_read.json` | the procedures the agent opened | whether the procedure a step required was read |
 | `approvals.json` | go-aheads for the task's approval points, each with a link to the person's comment (only when the task named one) | open every link: a go-ahead without the person's own comment is not an approval |

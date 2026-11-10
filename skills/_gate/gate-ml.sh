@@ -23,6 +23,8 @@
 #   gate.sh selftest                     # known-answer test of THIS gate (run once per study)
 #   SKILLREAD (each declared skill recorded in skills_read.json beside the manifest) WARNs, never FAILs: the read
 #   records are self-reported, so record only skills actually opened. A skills_required that is not a list FAILs.
+#   ENVSELFCODED (skill environment): no `implementation` block WARNs; a `self_coded` one needs a reason and a passing
+#   known_answer_test, else it FAILs.
 
 set -uo pipefail
 
@@ -42,6 +44,7 @@ fails, warns = [], []
 _base = os.path.dirname(os.path.abspath(sys.argv[1]))
 def _rel(p): p = str(p); return p if os.path.isabs(p) else os.path.join(_base, p)
 
+# FIELD the manifest's containers (`problem_card`, `budget`, `budget_spent`, `data`, `data.split`, `handoff`, `chosen_model`, `domain`, `tuning`, `training`, `comparison`, `spec`, …) | whenever the gate reads one of them | ml-results-package §2
 def as_dict(x, label):
     """Container fields must be objects. A non-object is a manifest error, reported as a FAIL
     rather than crashing the gate — the cosolver re-runs this, so it must never traceback."""
@@ -65,6 +68,7 @@ def ap_of(domain, chosen):
 def _file_sha256(p):
     with open(p, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
 
+# FIELD the verdict file beside `chosen_model.aposteriori.run_manifest` (`ml_verdict.json` or `opt_verdict.json` beside a specialist's manifest, `verdicts/judge_verdict.json` beside a lead's `run_manifest.json`) | when the a-posteriori mode is done and that manifest exists | ml-evaluate §Tier B; ml-results-package §6
 def check_owner_verdict(rm):
     """The verdict beside the in-system run's manifest `rm` must make that run a result; its layout follows the
     manifest. A CFD lead's run_manifest.json carries its judge's verdicts/judge_verdict.json (the CFD gate's VERDICTS
@@ -103,6 +107,7 @@ def check_owner_verdict(rm):
         fails.append(f"a-posteriori 'done' but the judge verdict ({jvp}) is about another manifest (subject.manifest_sha256 {str(sha)[:12]} != {cur[:12]}): fetch both files unchanged from one pull request")
 
 # 0) graceful degradation is honest, not a fabrication — an explicit unavailable manifest PASSES.
+# FIELD `unavailable`, `gap` (or `reason`) | when `unavailable` is true | ml-results-package §9
 if m.get("unavailable") is True:
     if not has(m.get("gap")) and not has(m.get("reason")):
         warns.append("unavailable:true with no 'gap'/'reason' field — say WHAT is missing and what would unblock it")
@@ -122,32 +127,40 @@ if m.get("unavailable") is True:
 
 # 1) mode/tier + budget declared, and not exceeded.
 card = as_dict(m.get("problem_card"), "problem_card")
+# FIELD `tier` (or `problem_card.tier`, `problem_card.mode`) | always | ml-problem-triage §B; ml-problem-triage §E
 if not has(m.get("tier")) and not has(card.get("tier")) and not has(card.get("mode")):
     fails.append("effort tier / mode not declared (problem_card.tier or .mode)")
+# FIELD `budget_spent.<k>` vs `budget.<k>` (or `problem_card.budget.<k>`) | for each numeric `budget_spent` entry with a numeric cap | ml-problem-triage §B
 budget = as_dict(m.get("budget") or card.get("budget"), "budget")
 spent  = as_dict(m.get("budget_spent"), "budget_spent")
 for k, used in spent.items():
     cap = budget.get(k)
     if cap is not None and isinstance(used, (int, float)) and isinstance(cap, (int, float)) and used > cap:
         fails.append(f"budget exceeded: {k} {used} > cap {cap}")
+# FIELD `current_state` | always | ml-results-package §2
 if not has(m.get("current_state")):
     warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
 
 # 2) DATA CARD structure (the split IS the experiment; leakage is checked, not assumed).
+# FIELD `data` | always | ml-data-discipline §8
 data = as_dict(m.get("data"), "data")
 if not has(data):
     fails.append("no data card recorded (ml-data-discipline) — split, leakage checks and controls are unauditable")
 else:
+    # FIELD `data.split.kind`, `data.split.counts` | when `data` is recorded | ml-data-discipline §2; ml-data-discipline §8
     split = as_dict(data.get("split"), "data.split")
     for k in ("kind", "counts"):
         if not has(split.get(k)):
             fails.append(f"data.split.{k} not recorded (how was the data partitioned?)")
+    # FIELD `data.leakage_checks` | when `data` is recorded | ml-data-discipline §5
     if not has(data.get("leakage_checks")):
         fails.append("data.leakage_checks not recorded — each mode needs pass/fail/not_applicable+reason")
+    # FIELD `data.controls.trivial_baseline`, `data.controls.shuffled_target` | when `data` is recorded | ml-data-discipline §6
     ctrl = data.get("controls") or {}
     for c in ("trivial_baseline", "shuffled_target"):
         if not has(ctrl.get(c)):
             fails.append(f"control '{c}' not recorded — run it, or record it as {{\"status\":\"not_applicable\",\"reason\":...}} (presence is required; whether its value is acceptable is your judgement)")
+    # FIELD `data.controls.causality` (`max_abs_diff`, `tol`, `tol_reason`) | when `data.split.kind` is temporal, time, time_series or forecast | ml-data-discipline §6
     if str(split.get("kind", "")).strip().lower() in ("temporal", "time", "time_series", "forecast"):
         _cz = ctrl.get("causality")
         if not has(_cz):
@@ -158,10 +171,12 @@ else:
                 fails.append(f"control 'causality' found differences (max_abs_diff {_cz['max_abs_diff']}) and records no tolerance — if they are rounding (e.g. float32 features), record causality.tol with tol_reason; otherwise features use the future: fix the leak before any score counts")
             elif abs(_cz["max_abs_diff"]) > _ctol:
                 fails.append(f"control 'causality' found differences beyond its recorded tolerance (max_abs_diff {_cz['max_abs_diff']} > tol {_ctol}): features use the future — fix the leak before any score counts")
+    # FIELD `data.split.test_ids_path` | when `data.split.test_ids_path` is set | ml-data-discipline §3
     tip = split.get("test_ids_path")
     if has(tip) and not os.path.exists(_rel(tip)):
         fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
     # Under a CV protocol there is no locked test file — the realized FOLDS are the lockbox analogue.
+    # FIELD `data.split.folds_path` | when `data.split.protocol` is kfold, repeated_kfold or nested_cv | ml-data-discipline §3b
     proto = (split.get("protocol") or "").strip().lower()
     if proto in ("kfold", "repeated_kfold", "nested_cv"):
         fp = split.get("folds_path")
@@ -176,6 +191,7 @@ else:
 ho = (as_dict(m.get("handoff"), "handoff") or {}).get("to_optimizer")
 if has(ho):
     ho = as_dict(ho, "handoff.to_optimizer")
+    # FIELD `handoff.to_optimizer.decision_variables` (each entry's `name`, `type`, `bounds`, `source`) | when `handoff.to_optimizer` is present | ml-results-package §5b
     dvs = ho.get("decision_variables")
     if not isinstance(dvs, list) or not dvs:
         fails.append("handoff.to_optimizer has no decision_variables list (ml-results-package 5b) — a prose hand-off is not a hand-off")
@@ -196,11 +212,13 @@ if has(ho):
                     fails.append(f"handoff decision_variable '{dv.get('name')}' bounds {list(b)} are not lo<hi")
             if not has(dv.get("source")):
                 fails.append(f"handoff decision_variable '{dv.get('name')}' has no bounds source (ref_id|assumed) — an assumed bound must not be laundered across the hand-off")
+    # FIELD `handoff.to_optimizer.split.selection_split`, `handoff.to_optimizer.split.deliverable_split` | when `handoff.to_optimizer` is present | ml-results-package §5b
     sp = as_dict(ho.get("split"), "handoff.to_optimizer.split")
     if not (has(sp.get("selection_split")) and has(sp.get("deliverable_split"))):
         fails.append("handoff.to_optimizer.split must name BOTH selection_split and deliverable_split — carrying the split is what stops the optimizer tuning on your deliverable partition")
     elif sp.get("selection_split") == sp.get("deliverable_split"):
         fails.append(f"handoff split names the same partition for selection and deliverable ('{sp.get('selection_split')}') — that hands the far side a licence to select on the test set")
+    # FIELD `handoff.to_optimizer.evaluation_interface.measured_cost_s` | when `handoff.to_optimizer` is present | ml-results-package §5b
     ei = as_dict(ho.get("evaluation_interface"), "handoff.to_optimizer.evaluation_interface")
     cost = ei.get("measured_cost_s")
     if not has(cost):
@@ -209,21 +227,26 @@ if has(ho):
         fails.append(f"handoff measured_cost_s must be a positive number of seconds, got {cost!r} — a budget cannot be sized from prose")
 
 # 3) every candidate's selection metric traces to a real run_log on disk (no orphan numbers).
+# FIELD `candidates` | always | ml-results-package §2
 cands = m.get("candidates") or []
 if not cands:
     fails.append("no candidates recorded")
+# FIELD `candidates[i].run_log` | for each candidate that records a `selection_metric` (or `apriori_metric`) | ml-results-package §3
 for c in cands:
     cid = c.get("id")
     val = c.get("selection_metric", c.get("apriori_metric"))
+    # FIELD `candidates[i].run_log` | for each candidate that records a `selection_metric` (or `apriori_metric`) | ml-results-package §3
     if has(val):
         log = c.get("run_log")
         if not has(log) or not os.path.exists(_rel(log)):
             fails.append(f"candidate {cid}: metric with no existing run_log (provenance) -> possible fabrication")
+    # FIELD `candidates[i].seed_ref` (or `candidates[i].uncited`) | for each candidate | ml-tree-search §1
     if not has(c.get("seed_ref")) and not (c.get("uncited_ok") or c.get("uncited")):
         warns.append(f"candidate {cid}: model form has no literature seed_ref (un-cited)")
 
 # 4) chosen model — VALIDATION DEPTH IS TASK-DECLARED (domain.validation.aposteriori), never assumed.
 #    The gate is domain-agnostic: it checks the constraints the DOMAIN CONTRACT declared, by name.
+# FIELD `chosen_model` (or `chosen`) | always | ml-results-package §2
 chosen = as_dict(m.get("chosen_model") or m.get("chosen"), "chosen_model")
 domain = as_dict(m.get("domain"), "domain")
 if not has(chosen):
@@ -232,6 +255,7 @@ else:
     # (a) the deliverable metric exists, is in the documented OBJECT form, AND is provenanced.
     #     A bare scalar is refused: it is exactly the shape a fabricated number takes, since it
     #     carries no run_log and no split. See ml-evaluate "Emit" for the required object.
+    # FIELD `chosen_model.deliverable_metric` (or `chosen_model.apriori_metric`) and its `value` | when `chosen_model` is recorded | ml-evaluate §Emit
     _, ap_mode_early = ap_of(domain, chosen)
     dm = chosen.get("deliverable_metric")
     dsplit = ""   # the deliverable's partition; stays empty unless the metric is an object (the tuning check reads it)
@@ -242,9 +266,12 @@ else:
     elif not isinstance(dm, dict):
         fails.append("deliverable metric is a bare value with no provenance — use the documented object "
                      "{value, name, split, n, direction, run_log, baseline} (ml-evaluate 'Emit')")
+    # FIELD `chosen_model.deliverable_metric` (or `chosen_model.apriori_metric`) and its `value` | when `chosen_model` is recorded | ml-evaluate §Emit
     if isinstance(dm, dict):
+        # FIELD `chosen_model.deliverable_metric` (or `chosen_model.apriori_metric`) and its `value` | when `chosen_model` is recorded | ml-evaluate §Emit
         if not has(dm.get("value")):
             fails.append("chosen model deliverable_metric has no value")
+        # FIELD `chosen_model.deliverable_metric.run_log`, and the metric's `value` found in it | when the deliverable metric is an object | ml-results-package §3
         log = dm.get("run_log")
         if not has(log) or not os.path.exists(_rel(log)):
             fails.append("deliverable_metric has no existing run_log (provenance) -> possible fabrication")
@@ -257,6 +284,7 @@ else:
             except Exception:
                 pass
         # (b) the deliverable must NOT be claimed on the data it was selected on.
+        # FIELD `chosen_model.deliverable_metric.split` | when the deliverable metric is an object (a WARN, not a FAIL, when the a-posteriori mode is done) | ml-evaluate §Emit
         dsplit = str(dm.get("split", "")).strip().lower()
         ssplit = str(((data.get("split") or {}).get("selection_split") or "")).strip().lower()
         if not dsplit:
@@ -265,10 +293,12 @@ else:
                 warns.append("deliverable_metric.split not named (a-posteriori done) — name the partition anyway if this number is an offline score")
             else:
                 fails.append("deliverable_metric.split not named — which partition is this number from?")
+        # FIELD `chosen_model.deliverable_metric.spread_sources` | when the deliverable metric records a `spread` or `std` | ml-data-discipline §3b
         if (dm.get("spread") is not None or dm.get("std") is not None) and not dm.get("spread_sources"):
             warns.append("deliverable_metric has a spread but no 'spread_sources' (seed | split | both) — "
                          "on few independence units a spread that omits split variance understates uncertainty")
         # the split checks stand on their own: the spread warning above must never skip them
+        # FIELD `chosen_model.deliverable_metric.split` vs `data.split.selection_split` and `data.split.deliverable_split` | when the deliverable metric is an object | ml-data-discipline §3
         if "train" in dsplit:
             fails.append(f"deliverable claimed on a training partition ('{dsplit}') — that is not a generalisation estimate")
         elif ssplit and dsplit == ssplit:
@@ -276,10 +306,13 @@ else:
         elif not ssplit:
             warns.append("data.split.selection_split not declared — cannot verify the deliverable split differs from the selection split")
         dsplit_declared = str(((data.get("split") or {}).get("deliverable_split") or "")).strip().lower()
+        # FIELD `chosen_model.deliverable_metric.split` vs `data.split.selection_split` and `data.split.deliverable_split` | when the deliverable metric is an object | ml-data-discipline §3
         if dsplit and dsplit_declared and dsplit != dsplit_declared:
             warns.append(f"deliverable_metric.split '{dsplit}' differs from the declared data.split.deliverable_split '{dsplit_declared}' — say which partition the number is actually from")
+        # FIELD `chosen_model.deliverable_metric.baseline` | when the deliverable metric is an object | ml-data-discipline §6
         if not has(dm.get("baseline")):
             warns.append("deliverable_metric has no baseline beside it — a score without its trivial baseline is uninterpretable")
+        # FIELD `chosen_model.deliverable_metric.produced_by` | when the deliverable metric is an object (a FAIL when it names no existing file) | ml-evaluate §Emit; ml-results-package §7
         pb = dm.get("produced_by")
         if not pb:
             warns.append("deliverable_metric has no 'produced_by' (the committed script that computed it) — "
@@ -287,6 +320,7 @@ else:
         elif not os.path.exists(_rel(pb)):
             fails.append(f"deliverable_metric.produced_by '{pb}' does not exist — the computing code is not committed")
     # every filename the manifest lists as an artifact must actually exist (catches phantom references)
+    # FIELD `artifacts` (or `artifacts.available`) | when `chosen_model` is recorded and `artifacts` is a list | ml-results-package §2
     arts = m.get("artifacts")
     if isinstance(arts, dict):
         arts = arts.get("available", arts)
@@ -297,17 +331,21 @@ else:
                 fails.append(f"manifest lists artifact '{fn}' which does not exist -> phantom reference")
     # (b2) tuning is SELECTION: the split it ran on may not be the split the deliverable is claimed on.
     #      Structure only — the gate never asks whether the tuning helped, only where it looked.
+    # FIELD `tuning.split` vs `chosen_model.deliverable_metric.split` | when `chosen_model` and `tuning` are recorded and `tuning.performed` is not false | ml-tune-hyperparameters §5
     tun = as_dict(m.get("tuning"), "tuning")
     if has(tun) and tun.get("performed") is not False:
         tsplit = str(tun.get("split", "")).strip().lower()
+        # FIELD `tuning.split` vs `chosen_model.deliverable_metric.split` | when `chosen_model` and `tuning` are recorded and `tuning.performed` is not false | ml-tune-hyperparameters §5
         if not tsplit:
             warns.append("tuning recorded with no 'split' — say which partition the trials were selected on")
         elif dsplit and tsplit == dsplit:
             fails.append(f"hyperparameters were tuned on '{tsplit}', the SAME partition the deliverable is claimed on -> selection leakage (ml-tune-hyperparameters section 5)")
+        # FIELD `tuning.trial_table` (or `tuning.trials_run`) | when `chosen_model` and `tuning` are recorded and `tuning.performed` is not false | ml-tune-hyperparameters §6; ml-tune-hyperparameters §9
         if not has(tun.get("trial_table")) and not has(tun.get("trials_run")):
             warns.append("tuning recorded with neither a trial_table nor a trial count — the sweep has no provenance")
         # same-footing self-consistency: a tuned selection score far better than the deliverable score is the
         # classic in-sample-refit-vs-held-out confusion. Internal consistency only — never a value judgment.
+        # FIELD `tuning.tuned_metric` (or `tuning.best_score`) vs `chosen_model.deliverable_metric.value` | when `chosen_model` and `tuning` are recorded, not `performed: false`, and both are numbers | ml-tune-hyperparameters §SAME
         try:
             tv = float(tun.get("tuned_metric", tun.get("best_score", "nan")))
             dv = float(dm.get("value")) if isinstance(dm, dict) else float("nan")
@@ -319,6 +357,7 @@ else:
             pass
 
     # (b3) a fit reported as the deliverable must carry a convergence status that is not an epoch count.
+    # FIELD `training.status`, `training.stopped_by` | when `chosen_model` and `training` are recorded | ml-train-loop §4; ml-train-loop §8
     tr = as_dict(m.get("training"), "training")
     if has(tr):
         st = str(tr.get("status", "")).strip().lower()
@@ -333,38 +372,49 @@ else:
 
     # (b4) a MODE C comparison is void without a declared protocol and equal budgets. Structure only —
     #      the gate never looks at who won.
+    # FIELD `comparison.protocol` | when `chosen_model` and `comparison` are recorded | ml-compare-models §1
     cmp_ = as_dict(m.get("comparison"), "comparison")
     if has(cmp_):
+        # FIELD `comparison.protocol` | when `chosen_model` and `comparison` are recorded | ml-compare-models §1
         if not has(as_dict(cmp_.get("protocol"), "comparison.protocol")):
             fails.append("comparison recorded with no 'protocol' — the protocol must be fixed BEFORE any candidate runs")
+        # FIELD `comparison.equal_budget`, `comparison.budget_currency` | when `chosen_model` and `comparison` are recorded | ml-compare-models §2
         if cmp_.get("equal_budget") is None:
             fails.append("comparison does not declare 'equal_budget' — unequal tuning budgets are what void a comparison")
         elif cmp_.get("equal_budget") is False:
             warns.append("comparison declares equal_budget:false — the ranking is a budget artifact and must be reported as one, not as a model ranking")
+        # FIELD `comparison.equal_budget`, `comparison.budget_currency` | when `chosen_model` and `comparison` are recorded | ml-compare-models §2
         if not has(cmp_.get("budget_currency")):
             warns.append("comparison does not name its budget currency (trials | compute | wallclock)")
+        # FIELD `comparison.results`, `comparison.baseline` | when `chosen_model` and `comparison` are recorded | ml-compare-models §8
         res = cmp_.get("results")
         if not isinstance(res, list) or len(res) < 2:
             fails.append("comparison needs at least two candidate results")
+        # FIELD `comparison.results`, `comparison.baseline` | when `chosen_model` and `comparison` are recorded | ml-compare-models §8
         if not has(cmp_.get("baseline")):
             warns.append("comparison has no trivial baseline row — a ranking with no floor is uninterpretable")
 
     # (b5) SPEC LEDGER: an explicitly specified item must be closed by an artifact, or appear as a
     #      declared deviation. Structure only — the gate never judges whether the spec was wise, only
     #      whether it was honoured or the departure was declared.
+    # FIELD `spec.ledger`, each row's `verbatim` | when `chosen_model` and `spec` are recorded | ml-spec-ledger §1; ml-spec-ledger §8
     spec = as_dict(m.get("spec"), "spec")
     if has(spec):
         led = spec.get("ledger")
+        # FIELD `spec.ledger`, each row's `verbatim` | when `chosen_model` and `spec` are recorded | ml-spec-ledger §1; ml-spec-ledger §8
         if not isinstance(led, list) or not led:
             fails.append("spec block present but 'ledger' is empty — record each specified item verbatim")
         else:
             devs = {str(d.get("item")) for d in (spec.get("deviations") or []) if isinstance(d, dict)}
             for row in led:
+                # FIELD `spec.ledger`, each row's `verbatim` | when `chosen_model` and `spec` are recorded | ml-spec-ledger §1; ml-spec-ledger §8
                 if not isinstance(row, dict):
                     fails.append("spec.ledger rows must be objects"); continue
                 item = row.get("item", "?")
+                # FIELD `spec.ledger`, each row's `verbatim` | when `chosen_model` and `spec` are recorded | ml-spec-ledger §1; ml-spec-ledger §8
                 if not has(row.get("verbatim")):
                     fails.append(f"spec row '{item}' has no verbatim requirement — record the TASK'S words, not a paraphrase")
+                # FIELD `spec.ledger[i].status` with its `artifact` (met) or its `spec.deviations` entry (not_met, deviated) | when `chosen_model` and `spec` are recorded, for each ledger row | ml-spec-ledger §5; ml-spec-ledger §7; ml-spec-ledger §8
                 st = str(row.get("status", "")).strip().lower()
                 if st == "met":
                     art = row.get("artifact")
@@ -375,10 +425,12 @@ else:
                         fails.append(f"spec row '{item}' is '{st}' but has no entry in spec.deviations -> an undeclared substitution")
                 else:
                     fails.append(f"spec row '{item}' has no status (met | not_met | deviated)")
+        # FIELD `spec.open_rows` | when `chosen_model` and `spec` are recorded | ml-spec-ledger §7; ml-spec-ledger §8
         if has(spec.get("open_rows")):
             fails.append(f"spec.open_rows is not empty: {spec.get('open_rows')} — an unclosed requirement is NOT_DONE, not done")
 
     # (c) constraints: one validity entry per constraint the CONTRACT declared (any science).
+    # FIELD `chosen_model.validity.<c>`, one per name in `domain.constraints` | when `chosen_model` is recorded | ml-evaluate §Admissibility; ml-domain-ingest §1
     declared = domain.get("constraints") or []
     declared = list(declared.keys()) if isinstance(declared, dict) else declared
     val = chosen.get("validity") or {}
@@ -386,6 +438,7 @@ else:
         if not has(val.get(c)):
             fails.append(f"declared constraint '{c}' not recorded in chosen model validity")
     # (d) robustness evidence present (structure only — never a threshold).
+    # FIELD `chosen_model.robustness` | when `chosen_model` is recorded | ml-robustness §9
     if not has(chosen.get("robustness")):
         fails.append("no robustness block (ml-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     # (e) a-posteriori: three TASK-declared modes. The task declares the depth (domain); the chosen model records how
@@ -396,18 +449,23 @@ else:
     elif mode == "done":
         # The in-system run is the simulation owner's (an implement piece): its run_manifest.json, fetched from its
         # pull request with its judge verdict beside it. `worker_run_manifest` is the older name of the field.
+        # FIELD `chosen_model.aposteriori.run_manifest` (or `worker_run_manifest`), `chosen_model.aposteriori.qoi_vs_reference` | when the a-posteriori mode is done | ml-evaluate §Emit; ml-results-package §6
         rm = ap.get("run_manifest") or ap.get("worker_run_manifest")
         if not has(rm) or not os.path.isfile(_rel(rm)):
             fails.append("a-posteriori 'done' but `run_manifest` names no existing file: fetch the owner's manifest and verdict from its pull request (on the cluster, upload both beside yours)")
         else:
             check_owner_verdict(_rel(rm))
+        # FIELD `chosen_model.aposteriori.run_manifest` (or `worker_run_manifest`), `chosen_model.aposteriori.qoi_vs_reference` | when the a-posteriori mode is done | ml-evaluate §Emit; ml-results-package §6
         if not has(ap.get("qoi_vs_reference")):
             fails.append("a-posteriori 'done' but has no QoI-vs-reference")
     elif mode in ("required", "pending"):
+        # FIELD `chosen_model.coupling_recipe` | when the a-posteriori mode is required or pending | ml-results-package §5
         if not has(chosen.get("coupling_recipe")):
             fails.append("a-posteriori required but no coupling_recipe -> the simulation owner cannot run it")
+        # FIELD `domain.validation.aposteriori` (or `chosen_model.aposteriori.status`) | when the a-posteriori mode is required or pending | ml-domain-ingest §2; ml-results-package §9
         warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
     else:
+        # FIELD `domain.validation.aposteriori` | when neither it nor `chosen_model.aposteriori.status` names a known mode | ml-domain-ingest §2
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
 
 # --- SKILLREAD / OVERLAYPROV: the study-record rows the CFD gate also runs (gate-cfd.sh _provenance_rows, plancheck);
@@ -417,6 +475,7 @@ else:
 # bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
 # A declared skill with no read record WARNs too, never FAILs: the records are self-reported, and a FAIL here pushed two
 # agents of a live run into writing read records for skills never opened. A malformed declaration still FAILs.
+# FIELD `skills_required` (or `plan.skills_required`, `problem_card.skills_required`) | always | ml-results-package §2; opt-results-package §2
 def _obj(x): return x if isinstance(x, dict) else {}
 _sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
 if not isinstance(_sqr, list):
@@ -427,18 +486,23 @@ if os.path.isfile(_srp):
     try: _srd = json.load(open(_srp))
     except Exception: _srd = "INVALID"
 if not _sqr:
+    # FIELD `skills_required` (or `plan.skills_required`, `problem_card.skills_required`) | always | ml-results-package §2; opt-results-package §2
     warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
 elif _srd is None:
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     warns.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — the records are self-reported: record only skills actually opened (campaign_lib.py record_skill_read); an untriggered skill is LISTED, never injected, so open the ones whose steps you follow")
 elif not isinstance(_srd, dict):
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     warns.append("SKILLREAD: skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened")
 else:
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
     _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
     _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
     if _unread:
         warns.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread])
                      + " — the records are self-reported: record only skills actually opened; open one a step still needs, or say in the report why it was not needed")
+# FIELD `provenance/overlay.json` (`variation_id`, `files`) | always | ml-results-package §1; opt-results-package §1
 _ovp = os.path.join(_base, "provenance", "overlay.json")
 if not os.path.isfile(_ovp):
     warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
@@ -453,6 +517,7 @@ else:
 # --- LOCKBOX / EVALANCHOR (skill benchmark-evaluation; the same rules as CAMPLOCKBOX and the CFD deliverable gate):
 # lockbox.json next to the manifest counts every look at a held-out or hidden test, a benchmark submission included;
 # a result judged by an official or hidden scorer needs a reproduced evaluation_anchor before its numbers count.
+# FIELD `lockbox.json` (`contacts` vs `max_contacts`) | when `lockbox.json` is beside the manifest | benchmark-evaluation §5
 _lbp = os.path.join(_base, "lockbox.json")
 if os.path.isfile(_lbp):
     try:
@@ -461,12 +526,14 @@ if os.path.isfile(_lbp):
             fails.append(f"LOCKBOX: {_ln} held-out contacts recorded, budget {_lmx} — every look at a held-out or hidden test counts, a submission included")
     except Exception as e:
         fails.append(f"LOCKBOX: lockbox.json not valid JSON: {e}")
+# FIELD `evaluation_anchor` (top level, or in `domain` or `plan`) | when `evaluation_protocol.scorer` is official or hidden | benchmark-evaluation §2
 _ep = _obj(m.get("evaluation_protocol")) or _obj(_obj(m.get("domain")).get("evaluation_protocol")) or _obj(_obj(m.get("plan")).get("evaluation_protocol"))
 if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
     _ea = _obj(m.get("evaluation_anchor")) or _obj(_obj(m.get("domain")).get("evaluation_anchor")) or _obj(_obj(m.get("plan")).get("evaluation_anchor"))
     if not _ea:
         fails.append("EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (skill benchmark-evaluation)")
     elif _ea.get("status") == "reproduced" and _ea.get("run_log"):
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         _rl = str(_ea.get("run_log"))
         _tk = "tol" if _ea.get("tol") is not None else "tol_frac"   # anchor-check's phases/anchor_result.json says tol_frac
         _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get(_tk), _ea.get("abs_tol")
@@ -482,11 +549,14 @@ if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
         elif not abs(_go - _ex) <= _bd:
             fails.append(f"EVALANCHOR: the anchor says reproduced, but got {_go} vs expected {_ex} is beyond its own tolerance ({_bd}): it is a mismatch — find the cause first (benchmark-evaluation §2)")
     elif _ea.get("status") in ("unanchored", "mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://", "https://")):
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         warns.append(f"EVALANCHOR: the scorer is {_ea.get('status')} ({str(_ea.get('reason'))[:120]}), accepted by the owner ({_ea.get('accepted')}): the report must say so")
     else:
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         fails.append(f"EVALANCHOR: evaluation_anchor is {_ea.get('status')!r} — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a scorer that does not reproduce a known answer makes every later number suspect")
 
 # --- IMPORTCHECK (the same rule as the CFD deliverable gate): an imported piece is trusted after one check here
+# FIELD `phases/<piece>_result.json` (`producer`, `verified`) | when a `phases/` folder beside the manifest holds a piece whose producer is import | STUDY_RECORD_SPEC.md §6
 _pdir = os.path.join(_base, "phases"); _imp = []
 for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
     if not _fn.endswith("_result.json"):
@@ -499,6 +569,34 @@ for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
         _imp.append(_fn[:-len("_result.json")])
 if _imp:
     warns.append(f"IMPORTCHECK: imported piece(s) {_imp} never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, opt_trace.jsonl or trace.jsonl>, or --reproduced <values> --run-log <log>), or say in the report that they are taken on trust")
+
+# --- ENVSELFCODED (the same rule as the CFD deliverable gate; skill `environment`): a piece the run computes with
+# code it wrote, not a maintained library or a site module, is declared `implementation: {method: self_coded,
+# reason, known_answer_test: {path, result}}`. No `implementation` block at all WARNs (the row is not checkable).
+# FIELD an `implementation` block anywhere in the manifest (e.g. `method.implementation`) | always | environment §Choosing; ml-results-package §2; opt-results-package §2
+_impl = []
+def _collect_impl(o, path="manifest"):
+    if isinstance(o, dict):
+        if isinstance(o.get("implementation"), dict):
+            _impl.append((path, o["implementation"]))
+        for _ck, _cv in o.items():
+            _collect_impl(_cv, f"{path}.{_ck}")
+    elif isinstance(o, list):
+        for _ci, _cv in enumerate(o):
+            _collect_impl(_cv, f"{path}[{_ci}]")
+_collect_impl(m)
+if not _impl:
+    warns.append("ENVSELFCODED: no `implementation` block declared — state module | library | self_coded for what this run computes (skill environment)")
+for _q, _i in _impl:
+    if str(_i.get("method", "")).lower() != "self_coded":
+        continue
+    # FIELD `<block>.implementation.reason`, `<block>.implementation.known_answer_test` (`path`, a `result` with PASS) | for each `implementation` block whose method is self_coded | environment §Choosing
+    if not str(_i.get("reason", "")).strip():
+        fails.append(f"ENVSELFCODED: {_q} is self_coded with no `reason` — say which method no maintained library implements")
+    _kat = _i.get("known_answer_test") or {}
+    # FIELD `<block>.implementation.reason`, `<block>.implementation.known_answer_test` (`path`, a `result` with PASS) | for each `implementation` block whose method is self_coded | environment §Choosing
+    if not (isinstance(_kat, dict) and _kat.get("path") and "PASS" in str(_kat.get("result", "")).upper()):
+        fails.append(f"ENVSELFCODED: {_q} is self_coded with no PASSING `known_answer_test` {{path, result}} — a hand-written routine without one is an untested result")
 
 verdict = {"gate": "mlcheck", "pass": not fails, "fails": fails, "warns": warns,
            "manifest_sha256": _file_sha256(sys.argv[1])}
@@ -831,8 +929,29 @@ PYX
   if out="$(cd "$d/rel" && mlcheck "$d/rel2/m.json" 2>&1)"; then echo "SELFTEST FAIL: files found only in the gate's cwd were accepted as the manifest's"; rc=1
   elif [[ $out != *"produced_by 'score.py' does not exist"* ]]; then echo "SELFTEST FAIL: a manifest with files only in the cwd failed, but not on its missing produced_by"; rc=1; fi
 
+  # (ENVSELFCODED) a self-coded piece with no known-answer test FAILs; with a reason and a passing one it PASSes
+  python3 - "$d/e.json" "$d/sc1.json" "$d/sc2.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["implementation"]={"method":"self_coded","reason":"no library implements this kernel"}
+json.dump(m,open(sys.argv[2],"w"))
+m["implementation"]["known_answer_test"]={"path":"kat.py","result":"PASS, 3 cases"}
+json.dump(m,open(sys.argv[3],"w"))
+PYX
+  if out="$(mlcheck "$d/sc1.json" 2>&1)"; then echo "SELFTEST FAIL: a self-coded piece with no known-answer test PASSED"; rc=1
+  elif [[ $out != *"ENVSELFCODED"* ]]; then echo "SELFTEST FAIL: a self-coded piece with no known-answer test failed, but not on ENVSELFCODED"; rc=1; fi
+  mlcheck "$d/sc2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a self-coded piece with a reason and a passing known-answer test did not PASS"; rc=1; }
+  _warns_with "$d/e.json" "ENVSELFCODED: no" "a manifest that declares no implementation block"
+  python3 - "$d/e.json" "$d/sc3.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1]))
+m["chosen_model"]["implementation"]={"method":"self_coded","known_answer_test":{"path":"kat.py","result":"PASS, 3 cases"}}
+json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _fails_with "$d/sc3.json" "manifest.chosen_model is self_coded with no" "a nested self-coded piece with no reason"
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 39 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 43 known-answer cases" \
                   || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

@@ -7,7 +7,7 @@ description: >
   hpc_*) transparently target the active site (tool NAMES never change), but the #SBATCH directives, launcher, and
   modules DO change per site AND per job kind (GPU training vs CPU-parallel). DETECT the active site from
   hpc_user_info; take partition/scratch from that tool and the account the task names for the job kind (else the
-  tool's default); take launcher/modules from the reference table here (verify, don't assume). Domain-agnostic
+  tool's default); take launcher/modules from the active site's row in HPC_SITES.md beside it (verify, don't assume). Domain-agnostic
   (machine_learning_agent and parameter_tuning_agent, for training and searches), used through the shared hpc-run
   skill.
 triggers: ["/hpc-site-profile", "which site", "which hpc", "Perlmutter or Anvil", "SFAPI or SSH", "GPU partition", "which modules", "batch directives"]
@@ -33,22 +33,21 @@ execution AND correct wording both come from here.
    **cpu-parallel** (OpenFOAM: N MPI ranks), or **cpu-train** (ML / search on CPU nodes: threads, no MPI — e.g.
    when the task has no GPU hours). Different partitions, modules, and launchers; how big and in what shape: skill
    `hpc-scale-up`.
-3. **Fill the profile from the reference table** (its rows are examples; the task names the real system and
-   account) (VERIFY live where you can — does the module exist? is the source path present?):
-
-| Site (backend, account) | gpu-train | cpu-parallel | cpu-train |
-|---|---|---|---|
-| **e.g. Perlmutter** (sfapi, NERSC; account from the task, e.g. `m4789` for GPU) | `-C gpu`, `--gpus-per-node=N`, `module load pytorch`, launcher `srun`; scratch `$PSCRATCH` | `-C cpu`, cray-mpich, `srun` (NOT `--mpi=pmix`); OF-10 `source /global/cfs/cdirs/<project>/…/OpenFOAM-10/etc/bashrc` (path from the task) + `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system` | `-C cpu`, threads = cores, no MPI launcher |
-| **e.g. Anvil** (ssh, Purdue; account from the task, GPU hours on a separate `<acct>-gpu`) | `gpu` partition (A100), conda/module pytorch, `srun`; scratch `/anvil/scratch/<user>` | OpenMPI `mpirun`; OF-10 auto-sourced by the login shell | a CPU partition (e.g. `shared`), threads = cores |
+3. **Fill the profile from the active site's row in `HPC_SITES.md`** (in this skill's directory): its `gpu_train`,
+   `cpu_parallel` or `cpu_train` block for the job kind, its `backend` notes and its `never` list. The task names the
+   real system and account. VERIFY live where you can (does the module exist? is the source path present?); a
+   `must_verify` value is unknown until you check it, and never another site's value; one `plan.environment`
+   records with its `verified_by` is known. No row matches the site, or the row has no block for this job kind:
+   stop and ask (NEEDS_INFO to your lead, or the task's owner).
 
 4. **Record the resolved profile** in the run manifest (`site`, `backend`, `account`, `partition`, `modules`,
    `launcher`, `scratch`, `job_kind`) so `hpc-run` and the science skills stay consistent and narration names
    the RIGHT site.
 
 ## Guardrails
-- The table is **REFERENCE** — verify against `hpc_user_info` + a quick `module avail` / path check; never assume.
+- The site table is **REFERENCE** — verify against `hpc_user_info` + a quick `module avail` / path check; never assume.
 - NEVER mix two sites' directives, and never a GPU partition for a CPU job (or vice versa).
-- **SFAPI (Perlmutter) needs a valid Superfacility key** (expires ~2 days). If `slurm_*`/`hpc_*` calls 401/auth-fail, the
-  key is stale → regenerate at iris.nersc.gov; a `not_reachable` is a hard STOP, not a silent fallback.
+- **A backend's auth notes are in its row** (e.g. an SFAPI key that expires): an auth failure on `slurm_*`/`hpc_*`
+  calls means stale credentials, and a `not_reachable` is a hard STOP, not a silent fallback.
 - For OpenFOAM: OF-10 from the site's VERIFIED source, NEVER `module load openfoam/<x>` (wrong version → invalid
   physics). (This rule is CFD-specific; irrelevant to a GPU-train job.)

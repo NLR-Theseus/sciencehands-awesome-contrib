@@ -1,4 +1,4 @@
-// Provenance: /anvil/scratch/x-rpathak/closure_challenge/feature_sanity/featureCalc.C, September 2026 (issue
+// Provenance: <anvil scratch>/closure_challenge/feature_sanity/featureCalc.C, September 2026 (issue
 // sciencehands_cfd_runs#120). Prints per-feature statistics of the eight bounded features x0..x7 for the latest time of a case.
 // Build: wmake in this directory with the Make/ files (EXE -> $FOAM_USER_APPBIN/featureCalc).
 #include "fvCFD.H"

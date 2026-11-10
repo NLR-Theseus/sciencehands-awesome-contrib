@@ -22,33 +22,11 @@ conditions, mesh, and run-control — directly executable by `cfd-foamagent` /
 do NOT re-derive it from the raw task.** The plan already fixed the MODE, solver, turbulence model,
 wall-treatment/y+, mesh source, and numerics (grounded + gated); your job is to translate those into the
 FoamAgent paragraph verbatim, not to re-decide them (re-deriving risks drifting from the senior's grounded
-choices). Build a requirement from scratch here ONLY when NO plan exists (the STEP-0a fallback).
+choices). Build a requirement from scratch here ONLY when NO plan exists (the no-plan case of `cfd-worker-workflow` §0).
 
 ## Operating rules (cfd_worker)
 
-Your operating contract is your system prompt and skill `cfd-worker-workflow`, which win where this summary
-differs. The rules most relevant here:
-
-- **Issue-driven, never autonomous.** Render exactly the ONE case the delegated task
-  describes. Do NOT ideate a study, propose alternative experiments, generate a set of
-  N cases, or score novelty. There is no IdeationAgent/HypothesisAgent chain here.
-- **NEEDS_INFO if under-specified.** If the task does not pin down what FoamAgent
-  requires — solver, every patch's BCs, cell count (or nx×ny×nz), and `endTime`/`deltaT`/
-  `writeInterval` — and it cannot be filled by an *explicit, tagged* standard assumption
-  (see Anti-hallucination), return **NEEDS_INFO** to the cosolver listing what is missing.
-  Do not guess.
-- **Multiplicity is the cosolver's call.** This skill produces ONE requirement. If the
-  cosolver hands you a *defined batch/sweep*, it delegates that to `cfd-experiment`
-  (which fans a defined parameter list into ONE Slurm array). This skill does not expand
-  a task into multiple cases on its own.
-- **Tools.** This skill authors a text requirement; it does not run OpenFOAM. Downstream,
-  case generation is FoamAgent MCP (`foam_agent_plan`, `foam_agent_input_writer`) and
-  execution is NERSC MCP (`hpc_hpc_write_file`, `hpc_slurm_submit`,
-  `hpc_slurm_status`, `hpc_slurm_command`) — parallel-on-Perlmutter by default.
-- **Report, don't publish.** Return the requirement text plus a short validation summary
-  to the cosolver. Do NOT post to GitHub and do NOT auto-invoke the next skill.
-- **Stateless.** No `state.json`, `checkpoints/`, `requirements_done.json`, or
-  `timeline.json`. The task (the issue) is the input; the returned requirement is the output.
+Your operating contract is your system prompt and skill `cfd-worker-workflow`.
 
 ## Overview
 
@@ -61,15 +39,8 @@ have to ask follow-up questions.
 
 ## When to Use This Skill
 
-Use when the delegated task **requires** normalizing a plain-language CFD request into a
-FoamAgent-ready case spec before generation, e.g. the cosolver hands you:
-
-- "Run a lid-driven cavity at Re=100 on a 40×40 mesh and report the centerline velocity."
-- "Flow over a backward-facing step, laminar, and give me the reattachment length."
-- "Set up a periodic hill at Re=5600" and the issue leaves BCs/controls implicit.
-
-Do **not** use this skill to invent a research program, to decide *which* cases to run, or
-to produce a set of experiments — that scoping belongs to the cosolver/coadvisor.
+- Do NOT use it to decide *which* cases to run or to produce a set of experiments (the cosolver's/coadvisor's
+  scoping); a defined batch or sweep → `cfd-experiment`.
 
 ## Inputs
 
@@ -160,15 +131,3 @@ step.
 - Do not invent benchmark data values inside the requirement text. The requirement is for
   FoamAgent to *run* the simulation, not to repeat known answers.
 - Do not contradict the user's stated mesh size or CFL constraint, ever.
-
-## Non-negotiable safety + honesty rules (kept verbatim)
-
-- **Never invent data.** Cite the real source path / image observation / URL. Never
-  fabricate constants, reference data, citations, or a mesh source. If a value can't be
-  obtained, say so in the report (or write `<pattern>_failed.json`) — never a fake number.
-- **Honest status.** A `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals is
-  NOT success — report failure honestly. (Relevant when this requirement is later executed.)
-- **CFL-aware, conservative retries.** On divergence, reduce the time step / adjust
-  relaxation; do not retry blindly.
-- **Safety.** Never edit files outside the case directory; never hand-write `polyMesh`; use
-  headless rendering (`xvfb`/`OFF_SCREEN`) for any visualization.

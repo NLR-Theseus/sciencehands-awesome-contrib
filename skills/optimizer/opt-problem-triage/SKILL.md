@@ -18,8 +18,13 @@ version: 1.2.0
 The method decision is dominated by a handful of measured properties. Establish them first (many come from
 `opt-domain-ingest` §3), write the PROBLEM CARD, then let `opt-method-select` read it.
 
-**The search itself is a library call** (skill `cfd-tuning-lib`, see `opt-search-loop`): triage decides WHAT to
-run; the library runs it.
+**Use `tuning_lib` (skill `cfd-tuning-lib`, see `opt-search-loop`) where its forms fit:** a Morris + LHS screen with
+its identifiability verdict, CMA-ES ask/tell over the results DB, its stop rules and the bound report. Otherwise
+(opt-method-select chose L-BFGS, Bayesian optimization, trust region, a mixed-variable or Pareto method, or a
+multi-fidelity schedule beyond the library's search at `screen_fidelity` with confirmation at `target_fidelity`) run
+it from a maintained package (`implementation: library`), or write only the missing piece as `self_coded` with a
+reason and a passing known-answer test (skill `environment`); the gate is the same either way, and the trace is
+opt-search-loop §1's. Triage decides WHAT to run either way.
 
 ## A — What KIND of optimization is this?
 **Is this even my job?** If the model FORM itself is unknown (not just its parameter values), that is
@@ -171,8 +176,8 @@ The shapes:
   State clearly that you ran nothing, and that the caller's FIRST obligation before any generation is the anchor
   check: on known parameters the evaluator must reproduce the known answer, or every number after it is
   unverified by construction.
-  **WHEN THE CFD LEAD WILL RUN A CAMPAIGN FROM YOUR ANSWER, THE DELIVERABLE IS A CONTRACT FILE, PRODUCED BY THE
-  LIBRARY (study record spec §5–§6; skill `cfd-study-record`).** A CFD lead consults you through
+  **WHEN THE CFD LEAD WILL RUN A CAMPAIGN FROM YOUR ANSWER AND THE DESIGN IS `tuning_lib`'s, THE DELIVERABLE IS A
+  CONTRACT FILE, PRODUCED BY THE LIBRARY (study record spec §5–§6; skill `cfd-study-record`).** A CFD lead consults you through
   `handoffs/h-NNN.request.json` on ITS study record. You work on your OWN tracking issue — the engine routes one
   cosolver per issue, so a consult posted on the CFD issue reaches nobody (3 hours were lost that way in one case)
   — and the coadvisor relays the request file's PATH to you, never its content: read the file (`STUDY_ROOT` and the
@@ -186,7 +191,8 @@ The shapes:
   `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json` `{"status": "NEEDS_INFO",
   "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field — never a design built on guessed
   costs or unconfirmed coefficient names (one design was built around a coefficient that did not exist). (ii)
-  **Produce `contracts/design.contract.json` by calling skill `cfd-tuning-lib`'s `tuning_lib.write_contract(...)`**
+  **When the design is `tuning_lib`'s (a Morris + LHS screen, then CMA-ES), produce `contracts/design.contract.json`
+  by calling skill `cfd-tuning-lib`'s `tuning_lib.write_contract(...)`**
   with the §6 fields — parameters with `nominal`, `bounds`, `source`, `grounding: cited|assumed`; `frozen`;
   `objective`; `screen` with the identifiability rungs; `optimizer` with `screen_fidelity`, `target_fidelity`, `x0:
   "db_best"`; `stop_rules` each carrying `fidelity` and `basis` (the gate recomputes `basis` from the request's
@@ -194,13 +200,18 @@ The shapes:
   `tuning_lib`. The library validates and writes the file; you do NOT hand-author scripts, optimizer loops, stop
   logic or a screening driver for the CFD side — the CFD lead's `cfd_worker` executes your contract through
   `tuning_lib` ask/tell and `campaign_lib`, and the incumbent it optimizes from is `campaign_lib.incumbent` over the
-  whole results DB. (iii) **Run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself**
+  whole results DB. Any other design: the library cannot express it in a contract (an answered design must name
+  one), so answer `handoff-response <study> h-NNN --by <you> --status NEEDS_INFO --missing "kind: implement or
+  advice" --note <link to your written design>`; the lead then re-requests it as `implement` (you run the search
+  yourself, in your own study, and deliver your manifest and outputs) or `advice` (your complete written answer).
+  (iii) **With a contract, run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself**
   (your own gate.sh has no contract mode; this is the check), record your skill reads in your checkout's copy of the
   study (`campaign_lib.py record_skill_read <study> <SKILL.md> [...] --role parameter_tuning_agent`), then write
   `handoffs/h-NNN.response.json` with `campaign_lib.py handoff-response <study> h-NNN --by <you> --contract <path>
   --pr <url>` (it stamps the time and carries those reads to the lead) `{"status": "answered", "contract": "<path>",
   "pr": "<your PR>"}` and commit both on your branch. The lead consumes only a contract that passes it; for its
-  campaign, prose in a comment is not a deliverable (any other advice is a complete written answer).
+  campaign, prose in a comment is not a deliverable (a design outside the library: NEEDS_INFO as in (ii); any other
+  advice is a complete written answer).
 Record the mode, the one-line rationale quoting the task, and the resolved hard-capped budget (evaluations per
 fidelity, a-posteriori evaluations, wall-clock) in `opt_manifest.json.problem_card`. **The budget is a cap, not a
 target**: when it is spent, STOP and report the best-so-far with the cap named.

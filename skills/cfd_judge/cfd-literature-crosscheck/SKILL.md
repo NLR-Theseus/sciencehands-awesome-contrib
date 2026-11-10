@@ -91,7 +91,7 @@ Absent a review, rely on provenance + the sensitivity caveat exactly as today.
 - **channel / backward-/curved-facing step / other** → the case's canonical DNS/LES/experiment (ERCOFTAC, JHTDB, …).
 - *(Add each new benchmark's authoritative source as a URL + how to match the case — NEVER as an expected value.)*
 
-## REPORTING (into your `<<<JUDGE>>>` verdict)
+## REPORTING (into your verdict file)
 - Reference not comparable / re-fetch disagrees materially ⇒ blocker
   `{"check":"REFVALUE","found":"<your re-fetched value + its provenance>","claimed":"<pipeline reference>",
   "fix_owner":"cfd_analyst","fix":"re-acquire the reference from the correct source, matched to the run's

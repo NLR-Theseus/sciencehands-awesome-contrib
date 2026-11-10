@@ -282,6 +282,11 @@ def build(name, defective):
     sys.path.insert(0, str(HERE.parent))
     import campaign_lib  # noqa: E402
     cdoc = campaign_lib.judge_checks(root, report="report.md")
+    # The runner records absolute paths; a committed fixture keeps them relative to its study (no machine's checkout).
+    _jc = root / "verdicts" / "judge_checks.json"
+    _jd = json.loads(_jc.read_text())
+    _jd.update(study_root=".", manifest="run_manifest.json")
+    _jc.write_text(json.dumps(_jd, indent=2) + "\n")
     if not defective:
         j["subject"]["inputs_sha256"] = cdoc["inputs_sha256"]
         j["claims"] = [

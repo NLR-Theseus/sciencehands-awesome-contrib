@@ -105,7 +105,7 @@ cosolver_subagents:
 `172.17.0.1` is the **Docker host gateway** — how the cosolver's agent-server container
 reaches the FoamAgent container on the host. At runtime the tools appear to the cfd_worker
 as `foam_agent_plan`, `foam_agent_input_writer`, … The exact call shapes the cfd_worker uses
-are documented in `sciencehands/agents/prompts/cosolver/cfd_worker_system_prompt.aa.j2` (§2).
+are in skill `cfd-foamagent` (Steps 1 and 3) and skill `cfd-error-triage` (§CONSULT).
 
 ---
 
@@ -115,7 +115,8 @@ are documented in `sciencehands/agents/prompts/cosolver/cfd_worker_system_prompt
 1. **litellm** proxy on `:4000` (→ Bedrock): `litellm --config litellm/config.yaml --port 4000`
 2. **FoamAgent** container on `:7860` (see §3)
 3. **NERSC SFAPI key** at `.superfacility/perlmutter_key/` (`clientid.txt` + `priv_key.pem`)
-4. **Agent-server image** built: `docker build -f docker/Dockerfile -t rabipathak9/agent-server:local .`
+4. **Agent-server image** built: `docker build -f docker/Dockerfile -t <your-name>/agent-server:local .` (lower case),
+   and used: `export SCIENCEHANDS_AGENT_SERVER_IMAGE=<your-name>/agent-server:local` (else the engine runs its default image)
 
 **Launch the daemon**
 ```bash

@@ -223,7 +223,7 @@
       "detail": "row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box \u2014 a limitation to disclose unless the bound is physical"
     }
   ],
-  "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected/run_manifest.json",
+  "manifest": "run_manifest.json",
   "produced_at": "2026-10-09T18:11:16Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
@@ -237,7 +237,7 @@
     "results_db": "45f2e9ed2dff2fddda33c83738d6e90e86d892b8a44b53677d2e680b13d5dee6"
   },
   "science_inputs_sha256": "11bc9b6c5ad09eefde0bf0e078389d9b3efa9201e8a533fdb0c287cbe613ed56",
-  "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected",
+  "study_root": ".",
   "summary": {
     "FAIL": 0,
     "PASS": 8,

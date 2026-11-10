@@ -167,6 +167,57 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                     }
                     self.assertEqual(installed_files, source_files, pack)
 
+    def test_the_site_table_sits_beside_every_site_skill(self) -> None:
+        """docs/HPC_SITES.md is the one site table; the installer copies it beside each skill that resolves the active
+        cluster, inside a pack (the worker's, the architect's) as well as a shared skill (ML and tuning)."""
+        table = (REPO_ROOT / "docs" / "HPC_SITES.md").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for skill in ("cfd_worker/cfd-hpc-site", "cfd_architect/cfd-site-recon", "ml_scientist/hpc-site-profile",
+                          "optimizer/hpc-site-profile"):
+                with self.subTest(skill=skill):
+                    self.assertEqual((target / "skills" / skill / "HPC_SITES.md").read_bytes(), table)
+
+    def test_split_skills_install_with_their_references(self) -> None:
+        """A skill split into a core and `references/` installs whole wherever it goes (the judge's copy of
+        cfd-reference-data included): the core points at files that must be beside it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for source, installed in (("cfd_worker/cfd-case-setup", "cfd_worker/cfd-case-setup"),
+                                      ("cfd_worker/cfd-experiment", "cfd_worker/cfd-experiment"),
+                                      ("cfd_worker/cfd-initial-mesh", "cfd_worker/cfd-initial-mesh"),
+                                      ("cfd_worker/cfd-convergence", "cfd_worker/cfd-convergence"),
+                                      ("cfd_analyst/cfd-reference-data", "cfd_analyst/cfd-reference-data"),
+                                      ("cfd_analyst/cfd-reference-data", "cfd_judge/cfd-reference-data")):
+                with self.subTest(installed=installed):
+                    src = sorted((REPO_ROOT / "skills" / source / "references").glob("*.md"))
+                    self.assertTrue(src)
+                    dst = target / "skills" / installed / "references"
+                    self.assertEqual({p.name: p.read_bytes() for p in dst.glob("*.md")},
+                                     {p.name: p.read_bytes() for p in src})
+
+    def test_every_role_with_the_shared_rules_has_the_board(self) -> None:
+        """The shared rules name `board.py` (in the task-board skill) for every role that carries them, the task
+        judge included (its push check before it pushes its review branch)."""
+        source = REPO_ROOT / "skills" / "_common" / "task-board"
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for pack in ("cosolver", "cfd_worker", "cfd_analyst", "cfd_architect", "cfd_judge", "ml_scientist",
+                         "optimizer", "task_judge"):
+                with self.subTest(pack=pack):
+                    for name in ("SKILL.md", "board.py"):
+                        self.assertEqual((target / "skills" / pack / "task-board" / name).read_bytes(),
+                                         (source / name).read_bytes(), name)
+
     def test_scheduler_references_reach_only_packs_that_name_them(self) -> None:
         # _common/hpc-skills/ holds slurm, pbs, aurora, frontier under plain names; the prefix rule alone gave them
         # to every cfd pack, beside (and contradicting) cfd-hpc-site.

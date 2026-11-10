@@ -138,25 +138,11 @@ Before accepting any validation as PASS, state:
 (iii) the evidence the tested thing was **ACTIVE** during the test.
 A validation that can pass while the thing validated is absent or inactive is void.
 
-## 8. DEBUG CADENCE — probe serially, queue only what's proven
-While DEBUGGING a model or case, a probe that finishes in **under a minute** (an a-priori check, a few hundred
-serial iterations of a small case, a `checkMesh`) may run **directly on the login node, serial, detached, capped
-at 60 s** (`<of_source>` is the plan's `environment.of_source`; when that is a bare path such as
-`~/OpenFOAM-10/etc/bashrc`, write `source <path>`: a bare path is executed, not sourced, and the probe runs
-without OpenFOAM):
-`hpc_slurm_command "<of_source>; cd <case> && rm -f done.flag && nohup sh -c 'timeout 60 <command> > log 2>&1; echo $? > done.flag' > /dev/null 2>&1 &"`
-Read it with ONE bounded wait, never a poll:
-`hpc_slurm_command "timeout 90 bash -c 'until [ -f <case>/done.flag ]; do sleep 10; done'; cat <case>/done.flag; tail -n 40 <case>/log"`
-The flag holds the exit code: `0` finished; `124` hit the cap, so the probe is too big for this route (shrink it,
-or send it through `sbatch`); anything else is a failure to read in the log. Everything longer, and every
-production run, goes through `sbatch`. Measured: the same information at ~1 min per cycle this way vs 15–40 min
-through the queue.
-Here, `grep` the log for the section-3 instrumentation lines too (applied ξ, λ_min/λ_max, max|correction|): they
-print every ~100 iterations, so the tail can miss them.
-- It never replaces the PARALLEL **dry-run gate** (`../cfd-experiment/SKILL.md`, Procedure Step 3):
-  a serial run never runs `decomposePar`, so it proves nothing about the parallel path.
-- It does not relax the never-synchronous-compute rule (`../cfd-hpc-site/SKILL.md`):
-  the detach keeps the agent free, and the 60-s cap keeps the shared login node free.
+## 8. DEBUG CADENCE
+A sub-minute debugging probe may run on the login node: the recipe is `../cfd-hpc-site/SKILL.md` DEBUG CADENCE. It never
+replaces the PARALLEL **dry-run gate** (`../cfd-experiment/SKILL.md`, Procedure Step 3). Here, `grep` the log for the
+section-3 instrumentation lines too (applied ξ, λ_min/λ_max, max|correction|): they print every ~100 iterations, so
+the tail can miss them.
 
 ## Worked examples (both from live deployments of SpaRTA M⁽¹⁾ on the periodic hill)
 - **Wall-shear collapse (Cf→1e-11..1e-30):** unrealizable b^Δ (component b_zz=−0.807 < −1/3 slipping

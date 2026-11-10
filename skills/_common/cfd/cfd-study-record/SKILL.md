@@ -6,8 +6,8 @@ description: >
   the protocol between every CFD identity and sub-agent (STUDY_RECORD_SPEC.md in this skill's directory, schema 1).
   One STUDY_ROOT per issue holds STATE.json, run_manifest.json, results_db.jsonl, tools/, verdicts/, handoffs/,
   contracts/ and phases/. Every handoff is a typed JSON file (fixed name, producer, timestamp); every turn starts by
-  reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, the lead's turn
-  rule, every file schema with its exact name, the artifacts-are-the-protocol rules, the gate rows that enforce them,
+  reading STATE.json and ends by writing it back; gates check files, not prose. Carries the layout, where each
+  file's schema is (the spec beside it), the artifacts-are-the-protocol rules, the gate rows that enforce them,
   and how to locate STUDY_ROOT and the staged tools WITHOUT searching the filesystem. Exists because in one run every
   wrong turn came from an agent not knowing something that already existed on disk.
 version: 1.0.0
@@ -40,8 +40,9 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
-├── tasks.md                       the lead's task board, written with board.py (skill work-breakdown): people's
-│                                  instructions, open questions, one row per worker task
+├── tasks.md                       the lead's task board, in the repo copy only (the lead writes it with board.py in its
+│                                  checkout and commits it; skill work-breakdown): people's instructions, open
+│                                  questions, one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
 ├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
 │                                  result, file or job id); append-only, by the workers and the library commands:
@@ -94,93 +95,27 @@ bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `h
 `hpc_download_file`, `hpc_user_info`; the cfd_worker and cfd_judge (two servers each) and the cosolver lead see them prefixed
 (`hpc_slurm_command`, `hpc_hpc_write_file`, ...). Either spelling in a shared skill means the one you have.
 
-## 3. The turn rule (lead identity, spec §2.2)
+## 3. The lead's turn and the states
 
-```
-1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
-   and board.py show tasks.md            (people's instructions, open questions, tasks not done)
-2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
-   point in plan.team that guards the next state: approvals.json)
-3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
-4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
-5. update tasks.md (board.py close), AGENTS.md and STATE.json (its state only when the step closes a phase; open,
-   next and the history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
-6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
-   of the turn, go back to 1 for it; otherwise end the turn
-```
+The lead's turn rule is in its identity prompt (§2) and spec §2.2; how it cuts worker work is skill `work-breakdown`.
+One task per delegation; an optimizer stretch, one driver job (`tuning_lib.py drive`), is one task. States: INTAKE,
+PLAN, PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, SWEEP, CONSULT_REQUESTED, CONTRACT_RECEIVED,
+CAMPAIGN_PLANNED, DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, FINAL_EVAL, MODEL_TRAIN, APOSTERIORI, ANALYZE, JUDGE,
+POST, REVISE, NEEDS_INFO, DONE (owner, preconditions and outputs per state: spec §2.1; paths per shape: spec §9).
+Sub-agents do not transition STATE; they write the files the lead's transition needs.
 
-Outside input is a human (NEEDS_INFO, a review), another session (CONSULT_REQUESTED until the response file exists),
-or DONE (spec §2.2). The lead never asks "did I already run the judge?" of its memory. It asks
-`verdicts/judge_verdict.json` and compares `subject.manifest_sha256` to the current manifest. One task per
-delegation (skill `work-breakdown`); an optimizer stretch, one driver job (`tuning_lib.py drive`), is one task.
-States: INTAKE, PLAN, PLAN_VERIFIED, BUILD, VALIDATE, MESH_SETTLED, BASELINE_DONE, SWEEP, CONSULT_REQUESTED, CONTRACT_RECEIVED, CAMPAIGN_PLANNED,
-DESIGN_REVIEWED, SCREEN, OPTIMIZE, CONFIRM, FINAL_EVAL, MODEL_TRAIN, APOSTERIORI,
-ANALYZE, JUDGE, POST, REVISE, NEEDS_INFO, DONE (owner, preconditions and outputs per state: spec §2.1; paths per
-shape: spec §9). Sub-agents do not transition STATE; they write the files the lead's transition needs.
+## 4. File schemas
 
-## 4. File schemas, in brief (exact names)
+Each file's schema is in the spec section that the record table of `USAGE.md` (this directory) names: STATE.json
+§2, verdicts §3, the design review and the judge's two layers §3.1, `skills_read.json` §3.2, the results DB §4,
+handoffs §5, contracts §6, phase files §7. Read that section (`grep -n '^##' STUDY_RECORD_SPEC.md`), not the whole
+spec. Where the table names a library call, that call writes the file and stamps its times (never type one); a
+verdict you write takes `produced_at` from `date -u`.
 
-**`STATE.json`** — `schema: 1, study_id, issue, shape, state, generation, entered_at, entered_by, open
-{handoffs, verdicts_pending, must_ask}, artifacts {manifest, results_db, tools, last_commit}, next, history
-[{state, entered_at, by}]`. Only the lead writes it: it creates it at INTAKE with `campaign_lib.py
-advance-state <study> INTAKE --by <you> --study-id <id>` and writes every transition with `advance-state <study>
-<STATE> --by <you>`, which stamps `entered_at` from the clock. Never type a timestamp. `advance-state` fills all
-but `issue`, `shape`, `artifacts` and the lists in `open`: those are optional notes for your next turn, read by no
-gate or tool.
-
-**`verdicts/<role>_verdict.json`**, `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`} —
-`schema: 1, role, producer (the sub-agent type), producer_kind ∈ {subagent, cosolver, human}, produced_at,
-subject {manifest_sha256, results_db_sha256, commit}, verdict ∈ {PASS, PASS_WITH_LIMITATIONS, FAIL, REVISE},
-blockers [{check, found, fix_owner}], caveats [], recomputed {}, checks_run []`. `FAIL` requires non-empty `blockers`,
-each with a `fix_owner`; `PASS_WITH_LIMITATIONS` requires `limitations [{id, limitation, evidence, effect_on_claim}]`
-with unique ids, each named in the posted report under a Limitations heading.
-The judge's final verdict also carries `axes {integrity, scientific_validity}` (integrity copied from the runner) and
-its design review is `verdicts/design_review.json` (spec §3.1). `subject.manifest_sha256` (from `sha256sum run_manifest.json`, never typed) must equal the current
-manifest or the verdict is STALE and the role is re-run. **A `producer_kind: cosolver` verdict for `analyst` or
-`judge` fails the deliverable gate** — the lead never writes those files. A campaign judge's `checks_run` must
-include `db_min` and `stop_rederived`.
-
-**`results_db.jsonl`** — one object per line, append-only, never rewritten, via `campaign_lib.db_append`:
-`eval_id, phase (anchor|screen|optimize|confirm|aposteriori|...), generation, fidelity, params {}, objective,
-feasible, status, job_id, wall_s, case_dir, ts`. `campaign_lib.incumbent(db, fidelity)` = the feasible row with
-the minimum `objective` at that fidelity, over the WHOLE DB including the screen — **there is no other definition of "best"** (with a contract `validation` block, the reported best is
-the point its role cases chose (`campaign_result.selection`; `campaign-result` writes it, CAMPDBMIN checks it)). A failed case is `objective: null, feasible: false, status: "failed"`. Fidelity names come from the
-contract; the final claim is at `contract.optimizer.target_fidelity`.
-
-**`handoffs/h-NNN.request.json`** (requester) — `schema: 1, id, status (requested|answered|consumed|NEEDS_INFO),
-from, from_issue, to_identity_class, tracking_issue, question, inputs {manifest, baseline {objective_<fidelity>,
-solve_s_<fidelity>, cores_per_case}, mesh {production, finer, change_pct {<tracked quantity>: %}, tolerance_pct;
-a suite: the per-case shape in cfd-mesh-independence},
-parameters [], frozen {}, target {}, constraints []},
-deliverable, requested_at`. Measured `inputs` are MANDATORY for a design consult; a request before
-`phases/baseline_result.json` exists is gate failure `HANDOFFSEQ`. **`handoffs/h-NNN.response.json`**
-(responder) — `status: answered, contract <path>, pr`, or `status: NEEDS_INFO, missing [fields]`, or `status:
-unavailable, manifest <the one declaring the gap>, note <the gap>` (never consumed). Write them with
-`campaign_lib.py handoff-request` / `handoff-response` (and `handoff-consumed` once the contract passes): the times
-come from the clock, and a design consult is refused before `phases/baseline_result.json` exists.
-
-**`contracts/design.contract.json`** (parameter_tuning_agent, written by `tuning_lib.write_contract`) —
-`schema: 1, producer, identity_class, for_handoff, produced_at, parameters {name: {nominal, bounds, source,
-grounding ∈ {cited, assumed}}}, frozen, objective {quantity, aggregate, normalization, reference}, screen
-{method, n_*, fidelity, seed, identifiability}, optimizer {method, popsize_rule, maxiter, x0: "db_best",
-screen_fidelity, target_fidelity, batch}, stop_rules [{id, type, fidelity, basis, threshold | max_generations |
-window ... }], anchor {quantity, fidelity, expected, tol_frac}, bounds_protocol {near_bound_frac, action},
-confirmation, failure_policy, library_calls []`. Every `target_met` stop rule carries `fidelity` and `basis`;
-the gate recomputes `basis` from the request's baseline (1 % tolerance). **`contracts/model.contract.json`**
-(machine_learning_agent, `ml_lib.write_model_contract`) — same envelope plus `features, targets,
-train_test_split` (held-out cases BY ID; the lib refuses a held-out case in any training row), `model_form,
-training, deployment, aposteriori, library_calls` into `ml_lib`.
-
-**`phases/<phase>[_<gen|case>]_result.json`** (the executor, at the end of each phase; `campaign_lib.py record-phase
-<study> <phase> --producer <you> [--generation N] [--contract <design contract>] [--extra <json>]` writes it from the
-DB rows, `bounds_decision` included) — `schema: 1, phase,
-producer, produced_at, job_ids [], n_cases, n_converged, n_failed, fidelity, db_range {min, min_eval_id, max},
-anchor {expected, got, rel_error, pass}, bound_report [{eval_id, objective, near []}], bounds_decision,
-next_inputs {x0, fixed, free}, cost {core_s, lead_turns}`. Names: `build_<case>`, `validate_<case>`, `baseline`,
-`sweep`, `anchor`, `screen`, `optimize_genNN`, `confirm_periodic`, `confirm`, `final_check`, `validation`, `final`,
-`model_train`, `aposteriori`. `campaign_lib.require_phase` refuses to start
-a phase whose predecessor's file is missing. The screen also writes `identifiability_verdict.json`, which the
-judge checks prose identifiability claims against.
+**`STATE.json`**: Only the lead writes it: it creates it at INTAKE with `campaign_lib.py advance-state <study>
+INTAKE --by <you> --study-id <id>` and writes every transition with `advance-state <study> <STATE> --by <you>`.
+`advance-state` fills all but `issue`, `shape`, `artifacts` and the lists in `open`: those are optional notes for
+your next turn, read by no gate or tool.
 
 ## 5. Artifacts-are-the-protocol rules
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 TEAM = REPO / "agent_teams" / "cfd"
-BOARD = REPO / "skills" / "_common" / "cfd-campaign-lib" / "board.py"
+BOARD = REPO / "skills" / "_common" / "task-board" / "board.py"
 
 PROMPTS = [
     TEAM / "identity_classes" / "cfd_scientist_agent.ba.j2",
@@ -83,6 +83,53 @@ class SharedRulesAreOneText(unittest.TestCase):
                 env.parse(p.read_text())
 
 
+
+class SubagentReturnIsOneText(unittest.TestCase):
+    """The worker, analyst and architect report to the lead in one format; the copies drift unless compared. The
+    `<<<STATE>>>` and `<<<JUDGE>>>` blocks they used to append were parsed by nothing and contradicted the files."""
+
+    RETURNERS = [p for p in PROMPTS if p.parent.name == "prompts" and "judge" not in p.name]
+
+    def test_the_block_is_once_in_each_and_identical(self):
+        def block(t):
+            return t[t.index("<SUBAGENT_RETURN>"):t.index("</SUBAGENT_RETURN>")]
+        first = block(self.RETURNERS[0].read_text())
+        for p in self.RETURNERS:
+            with self.subTest(prompt=p.name):
+                t = p.read_text()
+                self.assertEqual(t.count("<SUBAGENT_RETURN>"), 1)
+                self.assertEqual(block(t), first, f"{p.name}: the return block drifted; edit all copies")
+                self.assertIn("Your status words:", t)
+
+    def test_no_retired_hand_off_block(self):
+        for f in [*sorted((REPO / "agent_teams").rglob("*.j2")), *sorted((REPO / "skills").rglob("*.md")),
+                  *sorted((REPO / "docs").rglob("*.md"))]:
+            with self.subTest(file=str(f.relative_to(REPO))):
+                self.assertNotRegex(f.read_text(), r"<<<(?:END )?(?:STATE|JUDGE)>>>")
+
+
+class OneTextPerRule(unittest.TestCase):
+    """Rules every sub-agent (or both specialists) follow are one text, compared here so a copy cannot drift."""
+
+    SUBAGENTS = [p for p in PROMPTS if p.parent.name == "prompts"]
+
+    def _between(self, text, start, end):
+        return text[text.index(start):text.index(end, text.index(start))]
+
+    def test_the_read_obligation_core_is_identical(self):
+        first = self._between(self.SUBAGENTS[0].read_text(), "<READ_OBLIGATION>", "</READ_OBLIGATION>")
+        for p in self.SUBAGENTS:
+            with self.subTest(prompt=p.name):
+                t = p.read_text()
+                self.assertEqual(self._between(t, "<READ_OBLIGATION>", "</READ_OBLIGATION>"), first)
+                self.assertRegex(t, r"Your role id is `cfd_[a-z]+`, exactly\.")
+                self.assertIn("Steps that require an opened skill:", t)
+
+    def test_the_specialists_long_work_paragraph_is_identical(self):
+        ml, tu = (PROMPTS[1].read_text(), PROMPTS[2].read_text())
+        self.assertEqual(self._between(ml, "**Long work in steps.**", "\n\n"),
+                         self._between(tu, "**Long work in steps.**", "\n\n"))
+
 class BoardTool(unittest.TestCase):
     def test_selftest(self):
         p = subprocess.run([sys.executable, str(BOARD), "selftest"], capture_output=True, text=True, timeout=300)
@@ -93,7 +140,8 @@ class BoardTool(unittest.TestCase):
 
     def test_every_named_command_exists(self):
         """Every `board.py <command>` in a prompt, a skill or the spec is a command the tool has."""
-        files = PROMPTS + [REPO / "docs" / "STUDY_RECORD_SPEC.md"] + list((REPO / "skills").rglob("SKILL.md"))
+        files = (PROMPTS + [REPO / "docs" / "STUDY_RECORD_SPEC.md"] + list((REPO / "skills").rglob("SKILL.md"))
+                 + list((REPO / "skills").rglob("references/*.md")))
         for f in files:
             for cmd in re.findall(r"board\.py\s+([a-z][a-z-]*)", f.read_text()):
                 with self.subTest(file=str(f.relative_to(REPO)), command=cmd):

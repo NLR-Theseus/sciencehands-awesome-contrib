@@ -2,13 +2,12 @@
 name: cfd-run-manifest
 description: >
   Use this when a CFD agent records or looks up what a run has done (job ids, case dirs, CSV paths, verdicts, gate
-  results) or writes the STATE block of its hand-off: the shared, durable "remembrance" for a multi-agent CFD run.
+  results): the shared, durable "remembrance" for a multi-agent CFD run.
   Facts (job_ids, case dirs, Cf CSV paths, convergence verdicts, gate results, reference status, plot path) live in
   ONE JSON manifest on scratch — NEVER only in conversation memory (which gets summarized/lost). Every agent READS the
-  manifest to learn what is done and WRITES its own facts back; the cross-agent handoff carries the same facts
-  verbatim in a machine-readable STATE block. This is how cfd_worker (execution) and cfd_analyst (aggregation)
+  manifest to learn what is done and WRITES its own facts back. This is how cfd_worker (execution) and cfd_analyst (aggregation)
   coordinate through the cosolver without depending on each other's memory. Use it in EVERY CFD run.
-triggers: ["/cfd-run-manifest", "run manifest", "state block", "remembrance", "what is done so far"]
+triggers: ["/cfd-run-manifest", "run manifest", "remembrance", "what is done so far"]
 source: new (ScienceHands multi-agent memory convention)
 version: 1.0.0
 ---
@@ -24,7 +23,7 @@ facts are load-bearing — losing them is how a reference gets dropped or a metr
 demand.** Never trust conversation memory for a path, a number, a job_id, or a gate verdict.
 
 ## The manifest — one JSON, on scratch, the single source of truth
-Path: `<SCRATCH>/<study>/run_manifest.json` (e.g. `/anvil/scratch/<user>/pehill_study/run_manifest.json`).
+Path: `<SCRATCH>/<study>/run_manifest.json`.
 The cosolver seeds an empty one at the start; cfd_worker appends per-model facts; cfd_analyst
 appends reference + plot facts; the cosolver reads it to verify + commits it to the PR branch.
 
@@ -32,7 +31,7 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
 {
   "issue": 90,
   "study": "periodic_hill_Re5600",
-  "cluster": "anvil",
+  "hpc_site": "<the active site, as plan.environment.site>",
   "task_verbatim": "<the exact task text>",
   "plan": {
     "mode": "A|B|C",
@@ -198,23 +197,8 @@ The manifest is authoritative; the write-up is **rendered from it**, never hand-
    skipped check is caught downstream too. This is a PROVENANCE gate (does the report faithfully reflect the run) —
    it never judges whether a *value* is physically right; that stays with the reviewer.
 
-## Structured handoff — the STATE block (lossless cross-agent transfer)
-Every subagent ends its final message to the cosolver with a machine-readable STATE block, so the
-cross-agent transfer never depends on prose the cosolver might summarize away:
-
-```
-<<<STATE>>>
-{"role":"cfd_worker","model":"sa","job_id":19483680,
- "cf_csv":"/anvil/scratch/<user>/pehill_sa/cf_sa.csv","converged":"endTime","qoi_drift_pct":1.1,
- "gate_case":"PASS","gate_converged":"FAIL","gate_qoicheck":"PASS",
- "manifest":"/anvil/scratch/<user>/pehill_study/run_manifest.json"}
-<<<END STATE>>>
-```
-The cosolver parses this block (not the prose) to update its plan and to hand the next agent exact
-paths. The narrative above the block is for humans; the STATE block is the truth.
-
 ## Re-entry (crash / timeout)
-A fresh agent resumes by **reading the manifest + the GitHub issue + the job_ids** — never from
+A fresh agent resumes by **reading the study record (the manifest, the job_ids, `progress.log`)** — never from
 memory. If the manifest says `models.komega.job_id` is set but `cf_csv` is empty, you know exactly
 where to pick up. This is ScienceHands' stateless-continuity design made explicit.
 
@@ -222,32 +206,8 @@ where to pick up. This is ScienceHands' stateless-continuity design made explici
 If a fact matters (path, number, job_id, gate verdict), it lives in the **manifest**, and you
 **re-read it** when you need it. Conversation memory is for reasoning, not for facts.
 
-## `current_state` — the authoritative carry-over block (anti-stale-directive)
-The manifest carries a `current_state` block, updated at EVERY phase transition:
-```json
-"current_state": {
-  "phase": "<e.g. validation | production-run | analysis>",
-  "latest_verdict": "<one sentence: the newest finding/decision that governs what happens next>",
-  "plan_of_record": "<the CURRENT plan step>",
-  "supersedes": "<the older plan step this replaces, and why; a person's directive only with their agreement, cited>",
-  "updated": "<iso-time or commit>"
-}
-```
-RULES: (1) whoever completes a phase writes it IMMEDIATELY — the manifest, not the GitHub thread, is the
-authoritative current state; (2) a fresh agent instance reads `current_state` FIRST, before acting on any
-comment, and follows it, never an older comment it has already answered (observed failure: a fresh instance
-went back to an older instruction after the run had found a newer root cause, because the newest state lived
-only in comments); (3) **a newer in-run finding replaces an older plan step or agent decision; a person's
-directive changes only when that person changes it.** A directive is what a person asked for or fixed (the
-task text, a comment, an answer); a plan the person approved stays the team's plan, which a finding may change
-within the approved scope and budget. When the run's evidence contradicts a directive (it cannot work, or
-rests on a premise the run has refuted), neither override it nor follow it blindly: record the conflict in
-`latest_verdict`, ask (a sub-agent: NEEDS_INFO to its lead; a lead or owner: the person, on the issue,
-one-word-answerable, with the evidence and your recommendation), and work on what does not depend on it. Once
-the person agrees, `supersedes` names the directive and cites their comment.
-
 ## The written record must converge to the truth (supersession + storage rules)
-- **Verdict flips obligate supersession banners.** When `current_state.latest_verdict` overturns an
+- **Verdict flips obligate supersession banners.** When a newer finding overturns an
   earlier conclusion, every standing artifact asserting the old one (reports, HANDOFF, role memory, OPEN
   PR bodies) gets a `SUPERSEDED — see <evidence>` banner or is regenerated from the manifest. A repo
   carrying multiple frozen 90%-confidence root causes with no precedence marking regresses fresh readers
@@ -256,8 +216,8 @@ the person agrees, `supersedes` names the directive and cites their comment.
   until the model source dir, extracted QoI data, and the manifest are committed on the branch. HPC
   scratch is purge-eligible; a 7-hour deliverable existing only on scratch is not a deliverable.
   Commits carry WORK — do not use commit messages as a chat/status log.
-- **`hpc_site` is a manifest field** (e.g. "anvil" | "perlmutter"); posted text naming a site must match
-  it (wrong-site attribution in completion reports corrupts later staging decisions).
+- **`hpc_site` is a manifest field** (the active site, as `plan.environment.site`); posted text naming a site
+  must match it (wrong-site attribution in completion reports corrupts later staging decisions).
 - **Spec/reference docs carry a status header:** `STATUS: ACTIVE` or `STATUS: SUPERSEDED-by-<doc>` — a
   repo with sibling model specs (M1 vs M3) or multiple reference CSVs and no precedence marking hands a
   retrieval-driven run the wrong physics with full confidence.

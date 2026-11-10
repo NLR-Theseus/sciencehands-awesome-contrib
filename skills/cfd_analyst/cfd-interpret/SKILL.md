@@ -21,30 +21,13 @@ meet the delegated requirement? Produce a concise judgment plus a PROCEED / REVI
 
 See your cfd_analyst operating contract (system prompt). The rules most load-bearing for this skill:
 
-- **Issue-driven, never autonomous.** Interpret only the run you were handed (a `job_id`, or a case
-  dir for a job the cosolver names). Do NOT pick the next case, resubmit, rewrite the requirement,
-  or "continue automatically." If you were not told which requirement the run was supposed to
-  satisfy, or you cannot locate the run's outputs, return **NEEDS_INFO** to the cosolver.
-- **Recommendation, not control.** PROCEED / REVISE / RERUN are **recommendations reported to the
-  cosolver**, not actions. This skill does NOT resubmit a job, edit `controlDict`, rewrite the
-  requirement, archive the case, or invoke any downstream skill (viz / paper / experiment). The
-  cosolver decides what to do with the recommendation.
-- **Tools = NERSC MCP (read-only here).** Pull residual tails and postProcessing with
-  `slurm_command` (e.g. `tail`, `grep`, `cat`), list figures with `slurm_command`
-  (`ls`/`find`). Use `hpc_download_file` only if you must bring an image local to look at it.
-  Do NOT use local Read/Bash against NERSC paths, and do NOT resubmit via `slurm_submit`.
-  **Verify any binary at runtime** (`command -v`) before assuming it exists.
-- **Report, don't publish.** Return a TEXT report (status, solver, convergence read, key QoIs,
-  the recommendation + reasons, `job_id`). You do NOT post to GitHub — the cosolver does.
-- **Stateless / re-entry.** Support "interpret results for job `<id>`": re-locate the run from the
-  `job_id` and interpret. Always echo the `job_id` back in the report. No on-disk `decision.json`,
-  `timeline.json`, or checkpoints — the recommendation lives in the returned text.
-- **NEEDS_INFO when under-specified.** Missing requirement text, ambiguous case dir, or a job that
-  hasn't finished (`slurm_status` != COMPLETED/FAILED) → return NEEDS_INFO rather than guess.
+- Missing requirement text, an ambiguous case dir, outputs you cannot locate, or an unfinished job →
+  **NEEDS_INFO**.
+- **Verify any binary at runtime** (`command -v`) before assuming it exists.
 
 ## Overview
 
-After a case finishes on Perlmutter, "converged residuals" alone does not mean the result is good:
+After a case finishes on the cluster, "converged residuals" alone does not mean the result is good:
 the geometry rendered may not match the requested scenario, recirculation may be unphysical, the
 wrong patch may have been sampled, or `y+` may be out of the model's valid range. This skill fuses
 two reads — the **numerical convergence read** (residual history, log tail, extracted QoIs) and,
@@ -52,26 +35,13 @@ two reads — the **numerical convergence read** (residual history, log tail, ex
 honest judgment and a single recommendation. The physics read is the whole point; do not let a
 clean-residuals run auto-pass without the physics check when figures are available.
 
-## When to Use This Skill
-
-Use this skill when the **delegated task requires** a quality judgment on a finished run, e.g.:
-
-- The cosolver delegates: *"interpret the periodic-hill run (job 12345) — is the reattachment
-  physical and does it meet the requirement?"*
-- A run has completed (or failed) and the cosolver needs PROCEED / REVISE / RERUN guidance before
-  it decides the next step.
-- Re-entry: *"interpret results for job `<id>`"* after the worker that submitted it has exited.
-
-Do **not** use it to decide on your own that a run needs interpreting, to interpret a job that is
-still running, or to act on the recommendation (that is the cosolver's call).
-
 ## Inputs
 
-- **`job_id`** (required for re-entry) and/or the **case directory** on NERSC (`$SCRATCH/...`).
+- **`job_id`** (required for re-entry) and/or the **case directory** on the cluster (`$SCRATCH/...`).
 - **`user_requirement`** (required): the exact requirement text the run was meant to satisfy. If
   the cosolver did not pass it, return NEEDS_INFO — a physics/requirement verdict is meaningless
   without the requirement.
-- Implicit, on NERSC: `log.<solver>` (residual history), `postProcessing/**`, and — **if a prior
+- Implicit, on the cluster: `log.<solver>` (residual history), `postProcessing/**`, and — **if a prior
   `cfd-viz interpret` run produced them** — `figs/*.png`.
 
 ## Procedure
@@ -83,7 +53,7 @@ is still RUNNING/PENDING, return **NEEDS_INFO** ("job `<id>` not finished; inter
 reaches a terminal state"). Locate the case dir; confirm the solver log exists:
 
 ```bash
-# via slurm_command (runs ON Perlmutter, not locally)
+# via slurm_command (runs ON the cluster, not locally)
 ls -1 <case_dir>/log.* 2>/dev/null
 ls -1 <case_dir>/figs/*.png 2>/dev/null | wc -l   # figure count (0 = numerics-only read)
 ```
@@ -173,7 +143,7 @@ has ≥ 2 real entries; medium (0.7) when one metric or the scenario looks margi
 absent; low (0.4) when the interpreter wrote "ambiguous"/"unclear", or when residuals are
 oscillating without a clear plateau.
 
-### Step 5 — Return the report (do NOT write files, do NOT act)
+### Step 5 — Return the report (no `decision.json` or timeline files; do NOT act)
 
 Return a concise TEXT report to the cosolver. Do not write `decision.json`, do not append to a
 timeline, do not resubmit, do not call another skill. Suggested shape:
@@ -191,24 +161,12 @@ suggested_change: <for REVISE: proposed requirement edit; for RERUN: CFL-aware t
 
 ## Anti-hallucination + honesty rules (kept verbatim from the source)
 
-- **Never invent metric values** that aren't visible in the figures or computable from the case
-  dir. If you can't see reattachment in the figures, leave `reattachment_x` out of `key_metrics` —
-  don't guess. Cite the real source (figure name, log line, or `postProcessing/...` path) for
-  every reported number.
+- A metric not visible in the figures or computable from the case dir stays out of `key_metrics`.
+  Cite the figure name, log line or `postProcessing/...` path for every reported number.
 - The interpreter's `realistic_flow=false` (or `requirement_met=false`) is enough to recommend
   REVISE, but the `reason` **must cite a specific image/log observation** (e.g. *"U_contour shows
   recirculation extending well past the COMPUTED reference reattachment (cite the reference's value, not a recalled range)"*). If no
   concrete observation is available, say the verdict is low-confidence rather than fabricating one.
-- **Honest status:** a `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals is NOT
-  success — report failure honestly, even if some fields look fine.
-- **CFL-aware, conservative retries:** any RERUN recommendation reduces the time step / raises
-  courant control conservatively and keeps physics identical — never a blind resubmit.
-- **Never invent a mesh source, reference dataset, constant, or citation.** If a value can't be
-  obtained, say so in the report (or write `<pattern>_failed.json` as a marker) — never a fake
-  number.
-- **Never edit files outside the case directory**; do not resubmit or mutate NERSC state from this
-  skill (read-only interpretation); use headless rendering (`xvfb`/`OFF_SCREEN`) if you ever need
-  to (re)render — but rendering is `cfd-viz`'s job, not this skill's.
 
 ## Scope boundaries
 

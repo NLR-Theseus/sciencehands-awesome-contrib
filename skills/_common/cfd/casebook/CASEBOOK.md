@@ -110,7 +110,7 @@ CHECK     one definition, one source. Until they are generated together, check_f
 ```
 SYMPTOM   many resubmissions, the wall limit exhausted, no result
 CAUSE     blind retry churn — each attempt "fixed" something that was not the failing input.
-CHECK     a repair must change the INPUT that failed. At >=5 cumulative distinct attempts, stop and ask
+CHECK     a repair must change the INPUT that failed. At 3 cumulative distinct attempts without success, stop and ask
           rather than resubmit. Count attempts across takeovers, not per session.      (ref #56, #159)
 
 SYMPTOM   a FATAL went away after the QoI function object was removed

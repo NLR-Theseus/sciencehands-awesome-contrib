@@ -141,8 +141,8 @@ flows; `tuning_lib.py final-eval` calls it ONCE with `roles=("test",)`, `tuning_
 `roles=("validation",)` or `roles=("guardrail",)` for those cases (contract `validation`), and the score then
 aggregates those flows (`aggregate_suite(..., roles=roles)`; write them as `roles.json` in the evaluation directory
 — `final-eval` refuses a stager that does not, since it would score the training flows — and let `POST_CMD` read
-it). **MPI per evaluation:** `array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": 1}` for a case run
-with `mpirun -np N`. A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the
+it). **MPI per evaluation:** `array_kwargs(fidelity)` returns `{"ntasks": N, "cpus_per_task": <the active row's
+cpus_per_task>}` for a case run with the active site's launcher (`-n`/`-np` N). A campaign over MANY validated flows (the MIT-closure shape) uses the suite functions, not the
 single-case ones. With the driver, the suite lives inside each evaluation as above (one array task per parameter
 set; give the task the cores to run its flows side by side, or they run one after another): `load_suite` and
 `validate_suite` before staging, `aggregate_suite(..., roles=("train",))` in `POST_CMD`. Without the driver:

@@ -39,7 +39,7 @@ HERE = Path(__file__).resolve().parent
 TEMPLATE_NAME = "periodic_hill_re5600_sa"
 TEMPLATE_VERSION = "1.0.0"
 
-# Provenance of the validated case this template was lifted from.
+# Provenance of the validated case this template was lifted from: a record only, nothing is fetched from it.
 SOURCE = {
     "repo": "rabipathak9/sciencehands-cfd-demo",
     "branch": "sciencehands/issue-208-build-brand-periodic",

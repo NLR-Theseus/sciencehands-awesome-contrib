@@ -30,6 +30,9 @@ cases and the results DB; `tuning_lib` owns the search decisions that turn DB ro
 | **cfd_worker** (one driver stretch per delegation) | `screen` once; then `drive-script` + submit (the driver job loops `ask` → one array via `campaign_lib.run_generation` → `tell`, which runs `stop_check`) | results_db rows, `phases/optimize_genNN_result.json`, the CMA-ES state + sidecar |
 | **cfd_analyst / cfd_judge** | `stop` (re-derive the stop rule from the DB), `bounds`, read the verdict's `jointly_modelled_count` | verdict caveats (`IDENTCLAIM`, `CAMPBOUNDS`, `stop_rederived`) |
 
+**The trace is the results DB.** An `opt_manifest`'s `trace_path` names `results_db.jsonl` when this library ran the
+search (opt-search-loop §1 maps its fields to `opt_trace.jsonl`'s).
+
 **The incumbent rule.** "Best" is ALWAYS `campaign_lib.incumbent` over the WHOLE results_db at the stated
 fidelity — screen rows and the anchor included. The optimizer's internal best (`incumbent_obj` in the state
 sidecar) is bookkeeping for stall detection. `x0` for CMA-ES is the DB incumbent after the screen, never the
@@ -56,14 +59,7 @@ python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimiz
 #      `halted` = a FAIL row in `health` (campaign_lib.campaign_health) to fix before the next stretch
 #   a suite with validation/guardrail cases (contract `validation`, `top_k`): drive checks the nominal and the best
 #   points at the target fidelity on the roles it names
-# after a stop, in this order (USAGE.md "After a stop"):
-python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase confirm --fidelity <target>  # if searched cheaper
-python3 $T role-check . --contract $C --evaluator tools/evaluator.py                                   # with role cases
-python3 $T identify-local . --contract $C                 # the study's identifiability_verdict.json by default
-python3 $T campaign-result . --contract $C                # else --uncertainty-gap "<why>"; --accept-guardrail <link>
-#   only with the owner's acceptance (give it to identify-local too)
-python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>  # if one exists
-python3 $T campaign-result . --contract $C                # again: it records the mesh effect
+# after a stop: the order is USAGE.md "After a stop"; optimizer/drive_report.json `next` prints it for this study
 #   stages / imported results (spec §6): campaign_lib.py import-piece <study> <name> --kind stage|study|published|provided
 #   --source <path|doi|url> --by <you> --params '<json>' [--values '<json>'] [--files a,b]; re-evaluate the
 #   parameters once here, after the stage's design review: write <name>_check.json = [{"eval_id": "<name>_check",

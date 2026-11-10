@@ -24,6 +24,8 @@
 #   gate.sh selftest                       # known-answer test of THIS gate (run once per study)
 #   SKILLREAD (each declared skill recorded in skills_read.json beside the manifest) WARNs, never FAILs: the read
 #   records are self-reported, so record only skills actually opened. A skills_required that is not a list FAILs.
+#   ENVSELFCODED (skill environment): no `implementation` block WARNs; a `self_coded` one needs a reason and a passing
+#   known_answer_test, else it FAILs.
 
 set -uo pipefail
 
@@ -43,6 +45,7 @@ fails, warns = [], []
 _base = os.path.dirname(os.path.abspath(sys.argv[1]))
 def _rel(p): p = str(p); return p if os.path.isabs(p) else os.path.join(_base, p)
 
+# FIELD the manifest's containers (`problem_card`, `budget`, `budget_spent`, `objective`, `best`, `convergence`, `spec`, `chosen`, `chosen.constraints`, `chosen.multi_objective`, `domain`, …) | whenever the gate reads one of them | opt-results-package §2
 def as_dict(x, label):
     """Container fields must be objects. A non-object is a manifest error, reported as a FAIL
     rather than crashing the gate — the cosolver re-runs this, so it must never traceback."""
@@ -66,6 +69,7 @@ def ap_of(domain, chosen):
 def _file_sha256(p):
     with open(p, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
 
+# FIELD the verdict file beside `chosen.aposteriori.run_manifest` (`ml_verdict.json` or `opt_verdict.json` beside a specialist's manifest, `verdicts/judge_verdict.json` beside a lead's `run_manifest.json`) | when the a-posteriori mode is done and that manifest exists | opt-evaluate §Tier B; opt-results-package §6
 def check_owner_verdict(rm):
     """The verdict beside the in-system run's manifest `rm` must make that run a result; its layout follows the
     manifest. A CFD lead's run_manifest.json carries its judge's verdicts/judge_verdict.json (the CFD gate's VERDICTS
@@ -108,6 +112,7 @@ ITER_FAKE = {"iterations", "iteration", "iteration_count", "max_iterations", "ma
              "max_evals", "fixed_budget"}
 
 # 0) honest degradation PASSES.
+# FIELD `unavailable`, `gap` (or `reason`) | when `unavailable` is true | opt-results-package §9
 if m.get("unavailable") is True:
     if not has(m.get("gap")) and not has(m.get("reason")):
         warns.append("unavailable:true with no 'gap'/'reason' field — say WHAT is missing and what would unblock it")
@@ -126,9 +131,11 @@ if m.get("unavailable") is True:
     sys.exit(0)
 
 # 1) method + budget declared, not exceeded.
+# FIELD `method` | always | opt-results-package §2
 if not has(m.get("method")):
     fails.append("optimization method not declared (name + library + settings + rationale)")
 card = as_dict(m.get("problem_card"), "problem_card")
+# FIELD `budget_spent.<k>` vs `budget.<k>` (or `problem_card.budget.<k>`) | for each numeric `budget_spent` entry with a numeric cap | opt-search-loop §9; opt-problem-triage §E
 budget = as_dict(m.get("budget") or card.get("budget"), "budget")
 spent  = as_dict(m.get("budget_spent"), "budget_spent")
 for k, used in spent.items():
@@ -138,6 +145,7 @@ for k, used in spent.items():
 # A declared gradient must have been VERIFIED. Keyed on the card's own `gradients` field, so a
 # derivative-free run is asked for nothing. A wrong adjoint does not crash — it converges cleanly
 # to the wrong place, which is why this is presence-required rather than advisory.
+# FIELD `method.gradient_check` (or `gradient_check`) | when `problem_card.gradients` is not none | opt-method-select §3b
 grad = str(card.get("gradients") or "none").strip().lower()
 if grad not in ("none", "", "null"):
     meth = m.get("method")
@@ -145,24 +153,31 @@ if grad not in ("none", "", "null"):
     if not has(gc):
         fails.append(f"problem_card.gradients='{grad}' but no gradient_check recorded (opt-method-select 3b) — run the finite-difference/Taylor sweep, or record {{\"status\":\"not_applicable\",\"reason\":...}}")
 
+# FIELD `current_state` | always | opt-results-package §2; opt-search-loop §9
 if not has(m.get("current_state")):
     warns.append("no current_state — a fresh instance cannot resume without re-deriving context")
+# FIELD `stop_reason` | always | opt-search-loop §9
 if not has(m.get("stop_reason")):
     warns.append("no stop_reason recorded — which rule actually ended the search?")
 
 # 1b) OBJECTIVE construction, when the objective is built from more than one quantity. Structure only:
 # an unnormalized sum of quantities in different units optimizes whichever has the largest numbers, and
 # it does so with a clean trace and a convergent search. Single-quantity objectives are asked nothing.
+# FIELD `objective.quantities[i]`, `objective.quantities[i].name` | when `objective.quantities` lists more than one quantity | opt-objective-design §10
 obj = as_dict(m.get("objective"), "objective")
 qs = obj.get("quantities") if isinstance(obj.get("quantities"), list) else None
 if qs and len(qs) > 1:
+    # FIELD `objective.quantities[i]`, `objective.quantities[i].name` | when `objective.quantities` lists more than one quantity | opt-objective-design §10
     for q in qs:
+        # FIELD `objective.quantities[i]`, `objective.quantities[i].name` | when `objective.quantities` lists more than one quantity | opt-objective-design §10
         if not isinstance(q, dict):
             fails.append("objective.quantities entries must be named blocks, not bare values")
             continue
         nm = q.get("name") or "<unnamed>"
+        # FIELD `objective.quantities[i]`, `objective.quantities[i].name` | when `objective.quantities` lists more than one quantity | opt-objective-design §10
         if not has(q.get("name")):
             fails.append("an objective.quantities entry has no name")
+        # FIELD `objective.quantities[i].normalization` (`kind`, `value`, `source`) | when `objective.quantities` lists more than one quantity | opt-objective-design §3; opt-objective-design §10
         nz = q.get("normalization")
         if not has(nz):
             fails.append(f"objective quantity '{nm}' has no declared normalization (opt-objective-design 3) — summed raw, the largest-magnitude quantity is the only one being fitted")
@@ -170,10 +185,12 @@ if qs and len(qs) > 1:
             fails.append(f"objective quantity '{nm}' normalization must be a block with {{kind, value, source}} (opt-objective-design 10), not a bare value")
         elif not has(nz.get("source")):
             fails.append(f"objective quantity '{nm}' normalization has no source — a scale chosen silently is an undeclared weighting")
+    # FIELD `objective.failure_policy` | when `objective.quantities` lists more than one quantity | opt-objective-design §7; opt-objective-design §10
     if not has(obj.get("failure_policy")):
         fails.append("multi-quantity objective with no failure_policy (opt-objective-design 7) — what a failed unit contributes to the aggregate must be stated, or the aggregate is partly meaningless")
 
 # 2) the trace exists on disk (provenance for every objective value).
+# FIELD `trace_path` (the trace file and its rows) | always | opt-search-loop §1; opt-results-package §3
 tp = m.get("trace_path")
 rows = []
 if not has(tp) or not os.path.exists(_rel(tp)):
@@ -195,61 +212,77 @@ else:
 #    list: tuning_lib.py confirm --rerun, once a case that ignored the parameters is fixed) is not a result: never the
 #    best, and out of the range of evaluated values (campaign_lib.superseded_ids). No `supersedes` key: as before.
 _gone = {str(x) for r in rows if isinstance(r, dict) and isinstance(r.get("supersedes"), list) for x in r["supersedes"]}
+# FIELD `best.objective` (or `best.apriori_objective`) | always | opt-evaluate §Emit
 best = as_dict(m.get("best"), "best")
 if not has(best) or not has(best.get("objective", best.get("apriori_objective"))):
     fails.append("no best objective recorded")
 else:
     bval = best.get("objective", best.get("apriori_objective"))
+    # FIELD `best.eval_log` | when `best.eval_log` is set | opt-results-package §3
     el = best.get("eval_log")
     if has(el) and not os.path.exists(_rel(el)):
         fails.append(f"best objective references an eval_log that does not exist: {el}")
+    # FIELD `best.eval_id`, `best.objective` vs that row of the trace | when the trace has rows | opt-search-loop §1; opt-results-package §3
     bid = best.get("eval_id")
     if rows:
+        # FIELD `best.eval_id`, `best.objective` vs that row of the trace | when the trace has rows | opt-search-loop §1; opt-results-package §3
         if has(bid):
             match = [r for r in rows if str(r.get("eval_id")) == str(bid)]
             if not match:
                 fails.append(f"best.eval_id '{bid}' is not a row in the trace -> the reported optimum has no provenance")
             elif str(bid) in _gone:
+                # FIELD `best.eval_id` vs the trace rows' `supersedes` lists | when `best.eval_id` is a row in the trace | opt-search-loop §1
                 fails.append(f"best.eval_id '{bid}' is superseded by a later row (its `supersedes` names it) -> not a result; take the best from the rows that replaced it")
             elif num(bval) and num(match[0].get("objective")) and abs(match[0]["objective"] - bval) > 1e-9 * max(1.0, abs(bval)):
+                # FIELD `best.eval_id`, `best.objective` vs that row of the trace | when the trace has rows | opt-search-loop §1; opt-results-package §3
                 fails.append(f"best.objective {bval} does not match trace row {bid} ({match[0].get('objective')}) -> reported value is not the evaluated value")
         else:
             fails.append("best.eval_id not recorded -> the reported optimum cannot be located in the trace")
+        # FIELD `best.objective` vs the range of the trace's feasible, live `objective` values | when the trace has rows and `best.objective` is a number | opt-search-loop §1; opt-results-package §3
         if num(bval):
             objs = [r.get("objective") for r in rows if num(r.get("objective")) and r.get("feasible") is not False and str(r.get("eval_id")) not in _gone]
             if objs and (bval < min(objs) - 1e-9 * max(1.0, abs(bval)) or bval > max(objs) + 1e-9 * max(1.0, abs(bval))):
                 fails.append(f"best.objective {bval} lies outside the range of feasible evaluated values in the trace -> not an evaluated result")
+# FIELD `initial` | always | opt-results-package §8
 if not has(m.get("initial")):
     warns.append("no 'initial' entry — an optimum reported without the objective at the starting point is uninterpretable")
 
 # 4) convergence is a REAL criterion, not an iteration/budget count.
+# FIELD `convergence.criterion` | always | opt-evaluate §Convergence
 conv = as_dict(m.get("convergence"), "convergence")
 crit = str(conv.get("criterion", "")).strip().lower()
 if not has(crit):
     fails.append("no convergence criterion recorded")
 elif crit in ITER_FAKE:
     fails.append(f"convergence criterion '{crit}' is an iteration/budget count, not real convergence (\"ran N evals\" != converged)")
+# FIELD `convergence.value` | when `convergence.met` is true | opt-evaluate §Convergence
 if conv.get("met") is True and not has(conv.get("value")):
     fails.append("convergence claimed MET but no measured value recorded (what was the improvement/step/window?)")
+# FIELD `convergence.met` | when `convergence.met` is false | opt-evaluate §Convergence; opt-search-loop §9
 if conv.get("met") is False:
     warns.append("optimizer did not converge (budget-limited) — honest, but the optimum is provisional")
 
 # (4b) SPEC LEDGER: an explicitly specified item must be closed by an artifact, or appear as a
 #      declared deviation. Structure only — the gate never judges whether the spec was wise, only
 #      whether it was honoured or the departure was declared.
+# FIELD `spec.ledger`, each row's `verbatim` | when `spec` is recorded | opt-spec-ledger §1; opt-spec-ledger §8
 spec = as_dict(m.get("spec"), "spec")
 if has(spec):
     led = spec.get("ledger")
+    # FIELD `spec.ledger`, each row's `verbatim` | when `spec` is recorded | opt-spec-ledger §1; opt-spec-ledger §8
     if not isinstance(led, list) or not led:
         fails.append("spec block present but 'ledger' is empty — record each specified item verbatim")
     else:
         devs = {str(d.get("item")) for d in (spec.get("deviations") or []) if isinstance(d, dict)}
         for row in led:
+            # FIELD `spec.ledger`, each row's `verbatim` | when `spec` is recorded | opt-spec-ledger §1; opt-spec-ledger §8
             if not isinstance(row, dict):
                 fails.append("spec.ledger rows must be objects"); continue
             item = row.get("item", "?")
+            # FIELD `spec.ledger`, each row's `verbatim` | when `spec` is recorded | opt-spec-ledger §1; opt-spec-ledger §8
             if not has(row.get("verbatim")):
                 fails.append(f"spec row '{item}' has no verbatim requirement — record the TASK'S words, not a paraphrase")
+            # FIELD `spec.ledger[i].status` with its `artifact` (met) or its `spec.deviations` entry (not_met, deviated) | when `spec` is recorded, for each ledger row | opt-spec-ledger §5; opt-spec-ledger §7; opt-spec-ledger §8
             st = str(row.get("status", "")).strip().lower()
             if st == "met":
                 art = row.get("artifact")
@@ -260,18 +293,22 @@ if has(spec):
                     fails.append(f"spec row '{item}' is '{st}' but has no entry in spec.deviations -> an undeclared substitution")
             else:
                 fails.append(f"spec row '{item}' has no status (met | not_met | deviated)")
+    # FIELD `spec.open_rows` | when `spec` is recorded | opt-spec-ledger §7; opt-spec-ledger §8
     if has(spec.get("open_rows")):
         fails.append(f"spec.open_rows is not empty: {spec.get('open_rows')} — an unclosed requirement is NOT_DONE, not done")
 
 # 5) chosen set — constraints, bounds self-consistency, and TASK-DECLARED validation depth.
+# FIELD `chosen` (or `chosen_model`) | always | opt-results-package §2
 chosen = as_dict(m.get("chosen") or m.get("chosen_model"), "chosen")
 domain = as_dict(m.get("domain"), "domain")
 if not has(chosen):
     fails.append("no chosen parameter set")
 else:
+    # FIELD `chosen.constraints.bounds` | when `chosen` is recorded | opt-constraints §6
     con = as_dict(chosen.get("constraints"), "chosen.constraints")
     if not has(con.get("bounds")):
         fails.append("constraint 'bounds' not recorded for the chosen set")
+    # FIELD `chosen.constraints.<c>`, one per name in `domain.constraints` other than bounds | when `chosen` is recorded | opt-constraints §6
     declared = domain.get("constraints") or []
     declared = list(declared.keys()) if isinstance(declared, dict) else declared
     for c in declared:
@@ -279,6 +316,7 @@ else:
             fails.append(f"declared constraint '{c}' not recorded for the chosen set")
     # bounds self-consistency: the chosen values must lie inside the manifest's OWN declared bounds.
     # (The bounds come from the manifest — this gate hardcodes no domain value, ever.)
+    # FIELD `chosen.params.<name>` vs `domain.decision_variables[<name>].bounds` | when `chosen` is recorded, for each numeric value whose variable has a numeric [lo, hi] | opt-constraints §5; opt-domain-ingest §1
     params = chosen.get("params")
     dvs = domain.get("decision_variables") or {}
     if isinstance(dvs, list):
@@ -291,10 +329,13 @@ else:
                 if val < b[0] or val > b[1]:
                     fails.append(f"chosen param '{name}'={val} is OUTSIDE its own declared bounds {list(b)} (was a transform left un-inverted?)")
     elif has(params) and not isinstance(params, dict):
+        # FIELD `chosen.params` (a name-to-value mapping) | when `chosen.params` is recorded but is not a mapping | opt-results-package §2
         warns.append("chosen.params is not a name->value mapping — bounds self-consistency cannot be checked")
+    # FIELD `chosen.robustness` | when `chosen` is recorded | opt-robustness §8
     if not has(chosen.get("robustness")):
         fails.append("no robustness block (opt-robustness) — record it, or record {\"status\":\"not_applicable\",\"reason\":...} (presence is required; whether the spread is acceptable is your judgement)")
     else:
+        # FIELD `chosen.robustness.spread_sources` (or `chosen.robustness.repeats.spread_sources`) | when the robustness block records a repeat spread | opt-robustness §1; opt-robustness §8
         rb = chosen.get("robustness")
         if isinstance(rb, dict):
             reps = rb.get("repeats") if isinstance(rb.get("repeats"), dict) else {}
@@ -302,6 +343,7 @@ else:
             if has_spread and not (rb.get("spread_sources") or reps.get("spread_sources")):
                 warns.append("robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes")
             if str(rb.get("status", "")).strip().lower() != "not_applicable":
+                # FIELD `chosen.robustness.parameter_uncertainty` | when `chosen.robustness` is an object whose status is not not_applicable | opt-robustness §6
                 pu = rb.get("parameter_uncertainty")
                 pu_ok = isinstance(pu, dict) and (has(pu.get("intervals")) or has(pu.get("correlated_directions")) or (
                     str(pu.get("status", "")).strip().lower() in ("not_quantified", "not_determined", "skipped", "not_applicable")
@@ -312,22 +354,28 @@ else:
                     fails.append("UNCERTAINTY: robustness.parameter_uncertainty states neither ranges nor a reason — a reported optimum carries its uncertainty (opt-robustness §6: the ranges near the optimum, or {\"status\": \"not_quantified\", \"reason\": ...})")
     # multi-objective / multi-condition: structure only — the gate never judges the trade-off,
     # it only refuses a single aggregate number that hides the per-condition behaviour.
+    # FIELD `chosen.multi_objective.reading` | when `chosen.multi_objective` is recorded | opt-multi-objective §1; opt-multi-objective §6
     mo = as_dict(chosen.get("multi_objective"), "chosen.multi_objective")
     n_obj = card.get("objectives")
     if has(mo):
         reading = str(mo.get("reading", "")).strip().lower()
+        # FIELD `chosen.multi_objective.reading` | when `chosen.multi_objective` is recorded | opt-multi-objective §1; opt-multi-objective §6
         if reading not in ("constrained", "scalarized", "front"):
             fails.append("multi_objective.reading must be one of constrained | scalarized | front "
                          "(opt-multi-objective section 1)")
+        # FIELD `chosen.multi_objective.weights` | when `chosen.multi_objective.reading` is scalarized | opt-multi-objective §2
         if reading == "scalarized" and not has(mo.get("weights")):
             fails.append("scalarized objectives with no declared weights -> the preference is invented and invisible")
+        # FIELD `chosen.multi_objective.front` | when `chosen.multi_objective.reading` is front | opt-multi-objective §3
         if reading == "front" and not has(mo.get("front")):
             fails.append("multi_objective.reading is 'front' but no front is recorded")
+        # FIELD `chosen.multi_objective.per_condition`, `chosen.multi_objective.worst_condition` | when `chosen.multi_objective` is recorded | opt-multi-objective §4
         if not has(mo.get("per_condition")):
             warns.append("no per-condition values recorded — an aggregate can hide a failure at a single condition")
         elif not has(mo.get("worst_condition")):
             warns.append("per-condition values recorded but no worst_condition named")
     elif isinstance(n_obj, int) and n_obj > 1:
+        # FIELD `chosen.multi_objective` vs `problem_card.objectives` | when `problem_card.objectives` is above 1 and no `chosen.multi_objective` is recorded | opt-multi-objective §6; opt-results-package §2
         fails.append(f"problem_card declares {n_obj} objectives but no multi_objective block is recorded "
                      "(opt-multi-objective) -> the trade-off is undeclared")
 
@@ -335,23 +383,29 @@ else:
     # the in-system run is done when the set's status says so.
     ap, mode = ap_of(domain, chosen)
     if mode in ("not_applicable", "na", "none"):
+        # FIELD `chosen.held_out` | when the a-posteriori mode is not_applicable | opt-evaluate §Emit; opt-results-package §2
         if not has(chosen.get("held_out")):
             warns.append("offline-scored deliverable with no held_out result — tuning conditions alone cannot show generality")
     elif mode == "done":
         # The in-system run is the simulation owner's (an implement piece): its run_manifest.json, fetched from its
         # pull request with its judge verdict beside it. `worker_run_manifest` is the older name of the field.
+        # FIELD `chosen.aposteriori.run_manifest` (or `worker_run_manifest`), `chosen.aposteriori.qoi_vs_reference` | when the a-posteriori mode is done | opt-evaluate §Emit; opt-results-package §6
         rm = ap.get("run_manifest") or ap.get("worker_run_manifest")
         if not has(rm) or not os.path.isfile(_rel(rm)):
             fails.append("a-posteriori 'done' but `run_manifest` names no existing file: fetch the owner's manifest and verdict from its pull request (on the cluster, upload both beside yours)")
         else:
             check_owner_verdict(_rel(rm))
+        # FIELD `chosen.aposteriori.run_manifest` (or `worker_run_manifest`), `chosen.aposteriori.qoi_vs_reference` | when the a-posteriori mode is done | opt-evaluate §Emit; opt-results-package §6
         if not has(ap.get("qoi_vs_reference")):
             fails.append("a-posteriori 'done' but has no QoI-vs-reference")
     elif mode in ("required", "pending"):
+        # FIELD `chosen.coupling_recipe` | when the a-posteriori mode is required or pending | opt-results-package §5
         if not has(chosen.get("coupling_recipe")):
             fails.append("a-posteriori required but no coupling_recipe -> the simulation owner cannot run it")
+        # FIELD `domain.validation.aposteriori` (or `chosen.aposteriori.status`) | when the a-posteriori mode is required or pending | opt-domain-ingest §2; opt-results-package §9
         warns.append("a-posteriori pending — deliverable NOT final until it is run + validated downstream")
     else:
+        # FIELD `domain.validation.aposteriori` | when neither it nor `chosen.aposteriori.status` names a known mode | opt-domain-ingest §2
         warns.append("validation depth not declared (domain.validation.aposteriori) — the grounding should READ IT FROM THE TASK; defaulting to an offline-only deliverable")
 
 # --- SKILLREAD / OVERLAYPROV: the study-record rows the CFD gate also runs (gate-cfd.sh _provenance_rows, plancheck);
@@ -361,6 +415,7 @@ else:
 # bare `name` by anyone. Nothing declared -> WARN: the row is then not checkable, which is not the same as passing.
 # A declared skill with no read record WARNs too, never FAILs: the records are self-reported, and a FAIL here pushed two
 # agents of a live run into writing read records for skills never opened. A malformed declaration still FAILs.
+# FIELD `skills_required` (or `plan.skills_required`, `problem_card.skills_required`) | always | ml-results-package §2; opt-results-package §2
 def _obj(x): return x if isinstance(x, dict) else {}
 _sqr = m.get("skills_required") or _obj(m.get("plan")).get("skills_required") or _obj(m.get("problem_card")).get("skills_required") or []
 if not isinstance(_sqr, list):
@@ -371,18 +426,23 @@ if os.path.isfile(_srp):
     try: _srd = json.load(open(_srp))
     except Exception: _srd = "INVALID"
 if not _sqr:
+    # FIELD `skills_required` (or `plan.skills_required`, `problem_card.skills_required`) | always | ml-results-package §2; opt-results-package §2
     warns.append("SKILLREAD: no skills_required declared — list the step skills you follow as `<your role>:<skill>` so the gate can check each was opened")
 elif _srd is None:
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     warns.append(f"SKILLREAD: {len(_sqr)} skill(s) declared but no skills_read.json next to the manifest — the records are self-reported: record only skills actually opened (campaign_lib.py record_skill_read); an untriggered skill is LISTED, never injected, so open the ones whose steps you follow")
 elif not isinstance(_srd, dict):
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     warns.append("SKILLREAD: skills_read.json is not valid JSON, so it shows no read — the records are self-reported: repair it, keeping only skills actually opened")
 else:
+    # FIELD `skills_read.json` (a `read` record for each `skills_required` entry) | when `skills_required` is declared | ml-results-package §1; opt-results-package §1
     _reads = [(str(r.get("role", "")), str(r.get("name"))) for r in (_srd.get("read") or []) if isinstance(r, dict)]
     _unread = [q for q in _sqr if not any(n == q.rpartition(":")[2] and (not q.rpartition(":")[0] or rr == q.rpartition(":")[0]) for rr, n in _reads)]
     _seen = {q: sorted({rr for rr, n in _reads if n == q.rpartition(":")[2]}) for q in _unread}
     if _unread:
         warns.append("SKILLREAD: declared but never opened: " + str([q + (f" (opened only by: {', '.join(_seen[q])})" if _seen[q] else "") for q in _unread])
                      + " — the records are self-reported: record only skills actually opened; open one a step still needs, or say in the report why it was not needed")
+# FIELD `provenance/overlay.json` (`variation_id`, `files`) | always | ml-results-package §1; opt-results-package §1
 _ovp = os.path.join(_base, "provenance", "overlay.json")
 if not os.path.isfile(_ovp):
     warns.append("OVERLAYPROV: no provenance/overlay.json — copy the installed OVERLAY_MANIFEST.json there, or the record cannot show which prompt and skill versions ran")
@@ -397,6 +457,7 @@ else:
 # --- LOCKBOX / EVALANCHOR (skill benchmark-evaluation; the same rules as CAMPLOCKBOX and the CFD deliverable gate):
 # lockbox.json next to the manifest counts every look at a held-out or hidden test, a benchmark submission included;
 # a result judged by an official or hidden scorer needs a reproduced evaluation_anchor before its numbers count.
+# FIELD `lockbox.json` (`contacts` vs `max_contacts`) | when `lockbox.json` is beside the manifest | benchmark-evaluation §5
 _lbp = os.path.join(_base, "lockbox.json")
 if os.path.isfile(_lbp):
     try:
@@ -405,12 +466,14 @@ if os.path.isfile(_lbp):
             fails.append(f"LOCKBOX: {_ln} held-out contacts recorded, budget {_lmx} — every look at a held-out or hidden test counts, a submission included")
     except Exception as e:
         fails.append(f"LOCKBOX: lockbox.json not valid JSON: {e}")
+# FIELD `evaluation_anchor` (top level, or in `domain` or `plan`) | when `evaluation_protocol.scorer` is official or hidden | benchmark-evaluation §2
 _ep = _obj(m.get("evaluation_protocol")) or _obj(_obj(m.get("domain")).get("evaluation_protocol")) or _obj(_obj(m.get("plan")).get("evaluation_protocol"))
 if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
     _ea = _obj(m.get("evaluation_anchor")) or _obj(_obj(m.get("domain")).get("evaluation_anchor")) or _obj(_obj(m.get("plan")).get("evaluation_anchor"))
     if not _ea:
         fails.append("EVALANCHOR: the result is judged by an official or hidden scorer but no evaluation_anchor is recorded — reproduce a known score with that metric before any model work (skill benchmark-evaluation)")
     elif _ea.get("status") == "reproduced" and _ea.get("run_log"):
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         _rl = str(_ea.get("run_log"))
         _tk = "tol" if _ea.get("tol") is not None else "tol_frac"   # anchor-check's phases/anchor_result.json says tol_frac
         _ex, _go, _tl, _at = _ea.get("expected"), _ea.get("got"), _ea.get(_tk), _ea.get("abs_tol")
@@ -426,11 +489,14 @@ if str(_ep.get("scorer", "")).strip().lower() in ("official", "hidden"):
         elif not abs(_go - _ex) <= _bd:
             fails.append(f"EVALANCHOR: the anchor says reproduced, but got {_go} vs expected {_ex} is beyond its own tolerance ({_bd}): it is a mismatch — find the cause first (benchmark-evaluation §2)")
     elif _ea.get("status") in ("unanchored", "mismatch") and str(_ea.get("reason") or "").strip() and str(_ea.get("accepted") or "").startswith(("http://", "https://")):
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         warns.append(f"EVALANCHOR: the scorer is {_ea.get('status')} ({str(_ea.get('reason'))[:120]}), accepted by the owner ({_ea.get('accepted')}): the report must say so")
     else:
+        # FIELD `evaluation_anchor.status` with `run_log`, `expected`, `got`, `tol` (or `tol_frac`, `abs_tol`) when reproduced, or `reason` and `accepted` when unanchored or mismatch | when `evaluation_protocol.scorer` is official or hidden and an `evaluation_anchor` is recorded | benchmark-evaluation §2
         fails.append(f"EVALANCHOR: evaluation_anchor is {_ea.get('status')!r} — it needs status 'reproduced' with its run_log, or 'unanchored'/'mismatch' with a reason and the link to the owner's acceptance; a scorer that does not reproduce a known answer makes every later number suspect")
 
 # --- IMPORTCHECK (the same rule as the CFD deliverable gate): an imported piece is trusted after one check here
+# FIELD `phases/<piece>_result.json` (`producer`, `verified`) | when a `phases/` folder beside the manifest holds a piece whose producer is import | STUDY_RECORD_SPEC.md §6
 _pdir = os.path.join(_base, "phases"); _imp = []
 for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
     if not _fn.endswith("_result.json"):
@@ -443,6 +509,34 @@ for _fn in (sorted(os.listdir(_pdir)) if os.path.isdir(_pdir) else []):
         _imp.append(_fn[:-len("_result.json")])
 if _imp:
     warns.append(f"IMPORTCHECK: imported piece(s) {_imp} never checked in this study: re-evaluate them once and record it (campaign_lib.py verify-import --eval-id <its row in results_db.jsonl, opt_trace.jsonl or trace.jsonl>, or --reproduced <values> --run-log <log>), or say in the report that they are taken on trust")
+
+# --- ENVSELFCODED (the same rule as the CFD deliverable gate; skill `environment`): a piece the run computes with
+# code it wrote, not a maintained library or a site module, is declared `implementation: {method: self_coded,
+# reason, known_answer_test: {path, result}}`. No `implementation` block at all WARNs (the row is not checkable).
+# FIELD an `implementation` block anywhere in the manifest (e.g. `method.implementation`) | always | environment §Choosing; ml-results-package §2; opt-results-package §2
+_impl = []
+def _collect_impl(o, path="manifest"):
+    if isinstance(o, dict):
+        if isinstance(o.get("implementation"), dict):
+            _impl.append((path, o["implementation"]))
+        for _ck, _cv in o.items():
+            _collect_impl(_cv, f"{path}.{_ck}")
+    elif isinstance(o, list):
+        for _ci, _cv in enumerate(o):
+            _collect_impl(_cv, f"{path}[{_ci}]")
+_collect_impl(m)
+if not _impl:
+    warns.append("ENVSELFCODED: no `implementation` block declared — state module | library | self_coded for what this run computes (skill environment)")
+for _q, _i in _impl:
+    if str(_i.get("method", "")).lower() != "self_coded":
+        continue
+    # FIELD `<block>.implementation.reason`, `<block>.implementation.known_answer_test` (`path`, a `result` with PASS) | for each `implementation` block whose method is self_coded | environment §Choosing
+    if not str(_i.get("reason", "")).strip():
+        fails.append(f"ENVSELFCODED: {_q} is self_coded with no `reason` — say which method no maintained library implements")
+    _kat = _i.get("known_answer_test") or {}
+    # FIELD `<block>.implementation.reason`, `<block>.implementation.known_answer_test` (`path`, a `result` with PASS) | for each `implementation` block whose method is self_coded | environment §Choosing
+    if not (isinstance(_kat, dict) and _kat.get("path") and "PASS" in str(_kat.get("result", "")).upper()):
+        fails.append(f"ENVSELFCODED: {_q} is self_coded with no PASSING `known_answer_test` {{path, result}} — a hand-written routine without one is an untested result")
 
 verdict = {"gate": "optcheck", "pass": not fails, "fails": fails, "warns": warns,
            "manifest_sha256": _file_sha256(sys.argv[1])}
@@ -698,8 +792,28 @@ PYX
   _fails_with "$d/sup/stale.json" "best.eval_id 'e2' is superseded by a later row" "a best that a re-run superseded"
   optcheck "$d/sup/rerun.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: the re-run's row as the best did not PASS"; rc=1; }
 
+  # (ENVSELFCODED) a self-coded piece with no known-answer test FAILs; with a reason and a passing one it PASSes
+  python3 - "$d/b.json" "$d" <<'PYX'
+import json,os,sys
+m=json.load(open(sys.argv[1]))
+m["implementation"]={"method":"self_coded","reason":"no maintained package implements this search"}
+json.dump(m,open(os.path.join(sys.argv[2],"sc1.json"),"w"))
+m["implementation"]["known_answer_test"]={"path":"kat.py","result":"PASS, 3 cases"}
+json.dump(m,open(os.path.join(sys.argv[2],"sc2.json"),"w"))
+PYX
+  _fails_with "$d/sc1.json" "ENVSELFCODED" "a self-coded piece with no passing known-answer test"
+  optcheck "$d/sc2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a self-coded piece with a reason and a passing known-answer test did not PASS"; rc=1; }
+  _warns_with "$d/b.json" "ENVSELFCODED: no" "a manifest that declares no implementation block"
+  python3 - "$d/b.json" "$d" <<'PYX'
+import json,os,sys
+m=json.load(open(sys.argv[1]))
+m.setdefault("chosen", {})["implementation"]={"method":"self_coded","known_answer_test":{"path":"kat.py","result":"PASS, 3 cases"}}
+json.dump(m,open(os.path.join(sys.argv[2],"sc3.json"),"w"))
+PYX
+  _fails_with "$d/sc3.json" "manifest.chosen is self_coded with no" "a nested self-coded piece with no reason"
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 35 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 39 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

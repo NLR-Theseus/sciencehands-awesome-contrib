@@ -5,8 +5,8 @@ header (the "recompute, never recall" rule of `cfd-reference-data` / `cfd-case-k
 
 | item | value |
 |---|---|
-| fetch (the DOI opens an HTML landing page) | `https://dataserv.ub.tum.de/index.php/s/m1415670/download` → `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` (check its `.sha512`) → `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`; recipe: `cfd-reference-data`, Procedure step 3 |
-| repo path (raw reference) | `rabipathak9/sciencehands-cfd-demo` (branch `main`): `references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat` |
+| fetch (the DOI opens an HTML landing page) | `https://dataserv.ub.tum.de/index.php/s/m1415670/download` → `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` (check its `.sha512`) → `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`; recipe: `cfd-reference-data/references/periodic-hill.md`, "Fetch recipes" |
+| a mirror (one team's run repository; you may not be able to read it, and the data share above is the source) | `rabipathak9/sciencehands-cfd-demo` (branch `main`): `references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat` |
 | derived CSV used by the validated run | same repo, branch `sciencehands/issue-208-build-brand-periodic`: `cases/pehill_issue208_sa_calib/results/dns_cf_reference.csv` (578 rows, `x/H,Cf`, header declares `normalization=0.5*u_b^2; coordinate=x/H; sign=attached_positive`) |
 | paper | Krank, Kronbichler & Wall (2018), *Flow, Turbulence and Combustion* 101:521–551, **DOI 10.1007/s10494-018-9941-3** |
 | dataset DOI (as recorded in the validated run manifest) | 10.14459/2018mp1415670 (TUM mediaTUM) |

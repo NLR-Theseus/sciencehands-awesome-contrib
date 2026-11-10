@@ -18,13 +18,15 @@ Scope: making a **single** training run work. Which knobs to *search* is `ml-tun
 model FORM to try is `ml-tree-search`. This is the craft in between, and it is where most "the model doesn't
 work" reports actually originate.
 
-## The computation is a library call — skill `cfd-ml-lib`
+## Use the library where its forms fit — skill `cfd-ml-lib`
 Dataset building with an enforced held-out split, training, evaluation with paired bootstrap intervals, field
 reading and invariant features, deploy tables and the model contract are implemented and tested in
 `ml_lib.py` (skill `cfd-ml-lib`; the listing gives its directory). CALL it wherever it fits the task: its split
 REFUSES a test id in train, and a hand-rolled split does not. Open that skill before the first fit and record
-the read. If the task needs something the library lacks, say so, write only the missing piece, and record it as
-a `self_coded` implementation with a reason and a passing known-answer test.
+the read. If the task needs something the library lacks, say so: use a maintained package for it (`implementation:
+library`), or write only the missing piece and record it as a `self_coded` implementation with a reason and a
+passing known-answer test. A fit done through `ml_lib` is declared
+`"implementation": {"method": "library", "library": "ml_lib", "source": "skill cfd-ml-lib"}`.
 
 ## 1 — Choose the training optimizer by problem shape
 > **If the task SPECIFIED the optimizer, use it — this table does not apply** (`ml-spec-ledger` §3). If the

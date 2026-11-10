@@ -17,29 +17,14 @@ version: 1.0.0
 
 A reference book of small, well-tested numerical recipes. Each recipe is a self-contained
 snippet the worker composes into a single Python script and runs **locally on the parsed text**
-it has already pulled off NERSC. There is no framework code and no autonomy here: this skill is
+it has already pulled off the cluster. There is no framework code and no autonomy here: this skill is
 consulted only when the delegated task asks for a convergence verdict or a QoI number.
 
 ## Operating rules (cfd_analyst)
-See your cfd_analyst operating contract (system prompt). The rules most relevant here:
-- **Issue-driven, never autonomous.** Run these recipes only when the delegated task asks for a
-  convergence verdict or a QoI. Do NOT self-decide to score more quantities, sweep meshes, or
-  invoke a downstream skill. If the task doesn't say which QoI / reference / threshold to use and
-  it can't be read from the case, return **NEEDS_INFO** to the cosolver.
-- **Data comes from the NERSC-read log/postProcessing of the ONE run.** You do not read local
-  case files. Pull the text with the NERSC MCP —
-  `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
-  `slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
-  function-object table — then feed that text to the snippet. (Execution / case generation are
-  other skills' jobs; this one is pure post-hoc numerics.)
-- **Report, don't publish.** Emit the small JSON result **into your text report** to the cosolver
-  (numbers, units, `n_samples`, converged/not). You do NOT post to GitHub and NEVER auto-chain to
-  viz / interpret / paper.
-- **Single run or a defined array — same recipes.** For a Slurm array, run the same snippet per
-  array task's log/postProcessing and tabulate; you do not launch new runs from a result here.
-- **Honesty first.** A `FOAM FATAL ERROR`, a missing `End`, or `nan`/`inf` residuals is NOT a
-  converged run — say so. Below-threshold `n_samples` ⇒ the result is invalid; write
-  `<pattern>_failed.json` (or state the failure in the report), never a fake number.
+See your role's system prompt. The rules most relevant here:
+- **Data is the ONE run's log/postProcessing text**, pulled with `slurm_command`, never local case files; this
+  skill is pure post-hoc numerics.
+- **A defined array:** run the same snippet per array task and tabulate; never launch new runs from a result here.
 
 ## Overview
 The convergence check for a delegated run is two passive numerical tests on data the run already
@@ -48,23 +33,6 @@ long enough). Both keep their original math and thresholds. Around them are a fe
 scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
 when the task asks "how close is the measured QoI to the reference?". Every recipe returns a small
 JSON dict with explicit units and an `n_samples` count so the cosolver can trust or reject it.
-
-## When to Use This Skill
-Use it when the **delegated task requires** a numerical verdict on the run you just executed:
-- the task asks whether the run **converged / reached steady state** → Pattern 1 (residual plateau).
-- the task asks whether **`endTime` was sufficient / the QoI is still drifting** → Pattern 2 (QoI drift).
-- the task asks to **score a measured QoI against a task-supplied reference** (correlation, DNS
-  table, prior value) → Pattern 3 (two-sided ratio) and, if two independent read-paths exist,
-  Pattern 4 (agreement smell test).
-- the task asks for the **physical comparison metric of a specific quantity** (reattachment length,
-  pressure recovery, profile RMSE, peak Reynolds stress, force error) → **Pattern 5** — pick the
-  quantity's sub-recipe (5a Cf-crossing / 5b Cp / 5c profile-norm / 5d force). This is the metric the
-  cross-case validation deliverable reports.
-- an array/sweep task asks for the **same statistic across all tasks** → run the relevant pattern
-  per array task and tabulate.
-
-Do NOT use it to decide *what to run next* or to grade cases the worker was not handed — depth and
-next-experiment choice are the cosolver's call.
 
 ## Inputs (per pattern)
 Each pattern declares its own inputs. Most take one of:
@@ -81,7 +49,7 @@ and run it with Bash. Emit the resulting JSON in your report.
 ## Procedure
 1. Confirm the task actually asks for a convergence verdict or a QoI; if the QoI/reference/threshold
    is unspecified and unreadable, return **NEEDS_INFO** instead of guessing.
-2. Fetch the needed text off NERSC with `slurm_command` (solver log tail/`cat`, or the
+2. Fetch the needed text off the cluster with `slurm_command` (solver log tail/`cat`, or the
    `postProcessing` table `cat`) and save it to a scratch file.
 3. Pick the matching pattern(s) below, drop the snippet into one Python script pointed at the
    scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports.
@@ -107,7 +75,7 @@ Get it with `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save 
 import re, json
 from pathlib import Path
 
-log = Path("<LOG_TXT>").read_text(errors="replace")   # NERSC-fetched log.<solver> text
+log = Path("<LOG_TXT>").read_text(errors="replace")   # cluster-fetched log.<solver> text
 fields = ["Ux", "Uy", "p", "k", "epsilon", "omega"]
 hist = {f: [] for f in fields}
 for line in log.splitlines:
@@ -149,7 +117,7 @@ shouldn't drift more than tolerance.
 ```python
 import numpy as np, json
 
-t, q = np.loadtxt("<qoi_csv_or_table>", unpack=True)   # NERSC-fetched postProcessing text
+t, q = np.loadtxt("<qoi_csv_or_table>", unpack=True)   # cluster-fetched postProcessing text
 N = len(t)
 if N < 10:
     print(json.dumps({"converged": False, "reason": "too few samples", "n_samples": int(N)}))
@@ -305,6 +273,6 @@ result. The fix is always the same: don't read fields that are constant by desig
 - A `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals in the fetched log is **not**
   a converged run — report failure honestly regardless of what a plateau/drift number would say.
 - Reference values (`q_ref`, DNS/correlation numbers) must be **cited from their real source** in
-  the task. Never invent a reference, a constant, or a citation to make a ratio look good.
+  the task.
 - For Pattern 4, `agreement_ok=false` ⇒ reject the QoI regardless of either extractor's internal
   confidence.

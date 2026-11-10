@@ -14,11 +14,6 @@ version: 1.0.0
 
 # cfd-plan — the architect's ordered planning workflow → plan.json
 
-## When to use
-Always, first, on any delegated CFD task, before the worker touches compute. Produces the single artifact the
-worker executes from and the judge checks against. If you find yourself editing a solver dictionary or
-submitting a job, STOP — that is the worker's lane.
-
 ## The one rule
 Emit a plan whose every load-bearing entry is either **grounded** (a probe command in `verified_by`, a cited
 reference/library entry) or explicitly **flagged** (`must_verify` / `must_ask`). Never fabricate a site fact or
@@ -117,7 +112,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "approvals": [{"id": "A1", "point": "...", "owner": "@...", "before_step": "BUILD"}] },  // go-aheads: approvals.json
   "evaluation_protocol": {"scorer": "official", "metric": "...", "anchors": [], "test_axis": {}},  // benchmark only
   "environment": {                              // job 1 — READ, never reasoned (cfd-site-recon)
-     "site": "perlmutter|anvil|...", "backend": "sfapi|ssh", "launcher": "srun|mpirun",
+     "site": "<the row key>", "backend": "sfapi|ssh", "launcher": "<the row's template, e.g. srun -n {n} {solver} -parallel>",
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
      "study_root": "<absolute STUDY_ROOT>",                                    // TOOLS reads tools/ under it
      "tools": {"gate_sh": "<STUDY_ROOT>/tools/gate.sh", "postprocess_lib": "...", "campaign_lib": "...",

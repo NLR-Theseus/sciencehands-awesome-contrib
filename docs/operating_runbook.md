@@ -11,7 +11,7 @@ spawns a `cfd_docker` agent → the agent uses **FoamAgent** to generate the Ope
 stages it to **NERSC Perlmutter** and runs it **in parallel** → posts the results back to the issue.
 
 ```
- GitHub issue ──▶ DAEMON (host, polls repo) ──▶ CFD AGENT (Docker; brain = Sonnet 4.5 via litellm)
+ GitHub issue ──▶ DAEMON (host, polls repo) ──▶ CFD AGENT (Docker; brain = Sonnet 5 via litellm)
                                                    ├─▶ foam_agent MCP (:7860)  → generates the case (Bedrock + Qwen)
                                                    ├─▶ hpc MCP (SFAPI)       → stage + parallel run on Perlmutter
                                                    └─▶ github MCP              → posts the result back
@@ -20,7 +20,7 @@ stages it to **NERSC Perlmutter** and runs it **in parallel** → posts the resu
 ## The four moving parts
 | Part | What | Where |
 |---|---|---|
-| **litellm** | LLM proxy for the CFD agent → AWS Bedrock (Sonnet 4.5) | host `:4000` |
+| **litellm** | LLM proxy for the CFD agent → AWS Bedrock (Sonnet 5) | host `:4000` |
 | **FoamAgent MCP** | generates OpenFOAM cases (own Bedrock brain + Qwen RAG) | container `foamagent`, host `:7860` |
 | **daemon** | polls GitHub, spawns the `cfd_docker` agent session | host process (`run_app.sh` → `app.py`) |
 | **CFD agent** | Sonnet 4.5, orchestrates foam_agent + hpc + github | spawned per trigger, Docker `agent-server-*` |
@@ -28,7 +28,7 @@ stages it to **NERSC Perlmutter** and runs it **in parallel** → posts the resu
 ## Golden rules
 - **AWS creds expire every few hours.** Both **litellm** and **FoamAgent** talk to Bedrock, so both need live creds. If either has been running a while, **restart it with fresh creds** (each captures creds at startup and won't pick up new ones).
 - **Stop things with `Ctrl+C`, never `Ctrl+Z`** (Ctrl+Z only *suspends* → stale processes pile up).
-- Repo owner = `rabipathak9` (you post issues here); bot / `GH_TOKEN` owner = `rabi-pathak` (the daemon logs in as this).
+- Repo owner = `<you>` (you post issues here); bot / `GH_TOKEN` owner = `<bot account>` (the daemon logs in as this).
 - Only one daemon should run at a time (a second one double-polls).
 
 ---
@@ -101,22 +101,22 @@ If one is already running: kill its PIDs (`pgrep -af "app/app.py|run_app.sh"` �
 ```
 cd /path/to/your/sciencehands && source .venv/bin/activate
 export PYTHONPATH=/path/to/your/sciencehands:$PYTHONPATH
-export GH_TOKEN=<your rabi-pathak PAT>
-bash scripts/run_app.sh --repo rabipathak9/sciencehands-cfd-demo --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
+export GH_TOKEN=<the bot account's PAT>
+bash scripts/run_app.sh --repo <owner>/<run repo> --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
 ```
-Wait for `Self login: rabi-pathak` → `polling…` (no traceback).
+Wait for `Self login: <bot account>` → `polling…` (no traceback).
 
 ## Step 5 — run a simulation
-Open a GitHub issue on `rabipathak9/sciencehands-cfd-demo` (as `rabipathak9`) with `@sciencehands`
+Open a GitHub issue on `<owner>/<run repo>` (as `<you>`) with `@sciencehands`
 and the problem in plain English, e.g.:
 > `@sciencehands` Set up and run 2D incompressible laminar lid-driven cavity flow on Perlmutter, in parallel, and report the results.
 
 Watch it:
 ```
-tail -f /home/rabi/.sciencehands_runs/sh_cosolver_rabipathak9__sciencehands-cfd-demo_0/runner.log   # agent reasoning
+tail -f ~/.sciencehands_runs/sh_cosolver_<owner>__<run repo>_0/runner.log   # agent reasoning
 docker logs -f foamagent                                                                            # generation calls
 ```
-The bot (`rabi-pathak`) posts the results comment when done.
+The bot (`<bot account>`) posts the results comment when done.
 
 ## Shutdown
 ```
@@ -140,12 +140,12 @@ tmux kill-server 2>/dev/null
 | stray/duplicate daemons or `agent-server` containers | Ctrl+Z pile-up → kill by PID + `docker rm -f` + `tmux kill-server` (Step 0/4) |
 
 ## Prerequisites (assumed already set up on this machine)
-- `secrets.env` with `GH_TOKEN`/`GITHUB_TOKEN`, `NERSC_ACCOUNT=m4756`, `SFAPI_KEY_PATH`, etc. (gitignored)
+- `secrets.env` with `GH_TOKEN`/`GITHUB_TOKEN`, `NERSC_ACCOUNT=<your NERSC project>`, `SFAPI_KEY_PATH`, etc. (gitignored)
 - `.superfacility/perlmutter_key/` with a valid SFAPI key (regenerate every ~2 days)
 - `foamagent:local` Docker image (or `leoyue123/foamagent:latest` to bootstrap it)
 - `litellm/config.yaml` with the Bedrock models + master key `sk-1234`
 - `cfd_docker` profile + `cfd_worker` prompt (in the repo)
-- On NERSC m4756: the OpenFOAM-10 install + the user-space cray-mpich Pstream at `$FOAM_USER_LIBBIN/mpi-system` and `~/.OpenFOAM/10/prefs.sh` (see `docs/hpc_cfd_integration_findings.md` §4.1)
+- On the NERSC project: the OpenFOAM-10 install + the user-space cray-mpich Pstream at `$FOAM_USER_LIBBIN/mpi-system` and `~/.OpenFOAM/10/prefs.sh` (see `docs/hpc_cfd_integration_findings.md` §4.1)
 
 ## Issue-prompt template: the AUTONOMY CONTRACT block (paste into every task issue)
 To prevent permission-seeking pauses (observed: 11 human interventions on one task, ~80% zero-information),

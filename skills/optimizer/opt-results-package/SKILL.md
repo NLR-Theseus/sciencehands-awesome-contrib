@@ -25,7 +25,7 @@ $SCRATCH/<study>/
   skills_read.json          # every skill you opened (campaign_lib.py record_skill_read --role parameter_tuning_agent)
   provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
   tools/gate.sh             # the staged gate, on the cluster only (§6); never committed
-  opt_trace.jsonl           # every evaluation, append-only
+  opt_trace.jsonl           # every evaluation, append-only (results_db.jsonl instead when tuning_lib ran the search)
   checkpoints/              # optimizer state for resume/warm-start
   eval/                     # per-evaluation logs, incl. the initial point and the held-out runs
   params/                   # the chosen parameter set(s) in the exact format the consumer needs
@@ -40,12 +40,13 @@ $SCRATCH/<study>/
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },
   "method": {"name","library","version","settings","rationale","rejected_alternatives",
-             "gradient_check": {...} | {"status":"not_applicable","reason":...}},
+             "gradient_check": {...} | {"status":"not_applicable","reason":...},
+             "implementation": {"method": "library|module|self_coded", ...}},   # skill environment; optcheck ENVSELFCODED
   "budget": {...}, "budget_spent": {...}, "stop_reason": "<which rule fired>",
   "trace_path": "...", "initial": {...}, "best": {...},
   "proxy_agreement": {...} | null,
   "convergence": {"criterion","met","value","window"},
-  "chosen": { "params", "constraints", "robustness", "held_out",
+  "chosen": { "params": {"<name in domain.decision_variables>": <physical value>, ...}, "constraints", "robustness", "held_out",
               "multi_objective": {...},   # only when objectives > 1 (opt-multi-objective section 6)
               "coupling_recipe", "aposteriori": {"status": ...} },
   "artifacts":  [ "<path of each committed file the manifest refers to — every one must exist>" ],
@@ -95,9 +96,9 @@ Precise enough that the simulation owner never has to ask you a question:
 6. **A minimal self-check** the simulation owner can run before spending real compute.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
-**Run it; never read it.** Read its FAIL and WARN rows and the verdict it writes: they say what is missing and where.
-Never open, page through or grep the gate's source beyond its usage header (`head -40`; about 46 KB in all): what
-each manifest block needs is in §2 and the skills it names.
+**Run it; never read it** (shared rule 3): read its FAIL and WARN rows and the verdict it writes. What each row
+checks, field by field, with the gate's own message, is `FIELDS.md` in this skill's directory (generated from the
+gate): search it for a few words of the row; what each manifest block needs is in §2 and the skills it names.
 Your gate is `<skills root>/optimizer/gate.sh` (the skills root is two levels above this SKILL.md). A study in your
 sandbox runs it there: `bash <skills root>/optimizer/gate.sh optcheck <study>/opt_manifest.json`. When your study
 runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<study>/tools/gate.sh` with

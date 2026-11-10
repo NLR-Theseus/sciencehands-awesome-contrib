@@ -131,4 +131,4 @@ Never PASS over a FAILed check. Same `inputs_sha256`, same verdict, unless `chan
 ## Output
 `verdicts/judge_verdict.json` per spec §3 (claims, questions, caveats, recomputed, previous, inputs_sha256);
 `verdicts/run_card.json` (never the manifest: editing it would stale your own verdict); a three-sentence final message
-with the `<<<JUDGE>>>` pointer block. You judge; you do not produce, fix, post, or commit.
+naming the verdict file (your prompt's STEP 10). You judge; you do not produce, fix, post, or commit.

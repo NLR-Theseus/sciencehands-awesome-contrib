@@ -58,7 +58,10 @@ def _contrib_revision() -> dict:
 # Repo documents a skill cites as its authority, copied INTO that skill's directory at install time. Only skills/,
 # agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/STUDY_RECORD_SPEC.md` deferred to a file no
 # agent could open. The single source stays in docs/; the installed copy rides along with every copy of the skill.
-SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"]}
+SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"],
+                        # the one site table, beside every skill that resolves the active cluster
+                        **{name: [REPO_ROOT / "docs" / "HPC_SITES.md"]
+                           for name in ("cfd-hpc-site", "cfd-site-recon", "hpc-site-profile")}}
 
 
 def _copy_companion_docs(skill_name: str, destination: Path) -> None:
@@ -512,6 +515,8 @@ def _prepare_stage(
         target = Path("skills") / target_name
         staged_target = stage / target
         _copy_tree_contents(source, staged_target)
+        for child in sorted(p for p in source.iterdir() if (p / "SKILL.md").is_file()):
+            _copy_companion_docs(child.name, staged_target / child.name)
         allow = pack.get("common_skills")
         if allow is not None and (not isinstance(allow, list) or not all(isinstance(x, str) for x in allow)):
             raise UnpackError(f"skill_packs[{index}].common_skills must be a list of skill names")

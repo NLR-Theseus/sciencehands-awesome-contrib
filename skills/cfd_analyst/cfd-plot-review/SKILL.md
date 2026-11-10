@@ -119,7 +119,7 @@ PLOT-REVIEW: <PASS|FAIL>
   cross-check: reference_peak seen ≈ CSV? | per-model band seen ≈ CSV? | crossings seen ≈ computed?
   discrepancies: [<image-vs-number mismatch, if any — each is a blocker>]
 ```
-For the cfd_judge this feeds the `PLOT`/`PLOTVIS` blocker in the `<<<JUDGE>>>` block (with `found` = what you
+For the cfd_judge this feeds the `PLOT`/`PLOTVIS` blocker in the judge's verdict file (with `found` = what you
 saw, `claimed` = what the report/CSV said). For the cfd_analyst this is a self-gate: if your own plot fails
 R3/R4/R5 or the cross-check, FIX it (re-extract with the uniform primitive, redraw) before hand-off — do
 not ship a plot you would block.

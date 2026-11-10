@@ -15,20 +15,33 @@ version: 1.3.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point
 
-## The computation is a library call — skill `cfd-tuning-lib`
+## Use the library where its forms fit — skill `cfd-tuning-lib`
 Screening designs, identifiability, CMA-ES ask/tell with resumable state, stop rules and bound reports are
-implemented and tested in `tuning_lib.py` (skill `cfd-tuning-lib`; the listing gives its directory). CALL it:
-do not write a search loop, a Morris design or a stop rule yourself. Open that skill before the first search
-step and record the read. If the task needs something the library lacks, say so, write only the missing
-piece, and record it as a `self_coded` implementation with a reason and a passing known-answer test.
+implemented and tested in `tuning_lib.py` (skill `cfd-tuning-lib`; the listing gives its directory). When the
+method is one of these, CALL it: do not rewrite a Morris design, a CMA-ES loop or a stop rule. Otherwise run the
+method from a maintained package (`implementation: library`), or write only the missing piece as a `self_coded`
+implementation with a reason and a passing known-answer test (skill `environment`; the gate checks it). Open that
+skill before the first search step and record the read. A search run through `tuning_lib` is declared
+`"implementation": {"method": "library", "library": "tuning_lib", "source": "skill cfd-tuning-lib"}`.
 
 ## 1 — The TRACE (append-only, on disk, one row per evaluation)
 `$SCRATCH/<study>/opt_trace.jsonl`:
 ```
 { eval_id, iter, fidelity, space: "physical|transformed", params:{...}, objective, objectives:{...}|null,
   feasible: true|false, constraint_values:{...}, status: "ok|infeasible|failed|timeout",
-  n_repeats, objective_spread, seed, wall_s, eval_log, timestamp }
+  n_repeats, objective_spread, seed, wall_s, eval_log, timestamp, supersedes? }
 ```
+**One trace, never two.** A search run through `tuning_lib` / `campaign_lib` keeps every evaluation in
+`results_db.jsonl` (study-record spec §4) and writes no `opt_trace.jsonl`; the manifest's `trace_path` names
+`results_db.jsonl`. A search you run yourself writes `opt_trace.jsonl`. Field by field: `eval_id`, `fidelity`,
+`params`, `objective`, `objectives`, `feasible`, `wall_s` and `supersedes` are the same; `iter` is `generation` (null
+for screen and anchor rows, which carry `phase`); status `ok` is `ok` (`converged` in imported screen rows),
+`failed` is `failed`, a timed-out task has no row (the batch is refused until it is re-scored or abandoned),
+`infeasible` is `feasible: false`; `eval_log` is `case_dir` (+ `job_id`); `timestamp` is
+`ts`; `space`, `constraint_values`, `n_repeats`, `objective_spread` and `seed` exist only in `opt_trace.jsonl`. The
+gate reads either (`eval_id`, `objective`, `feasible`, `supersedes`). `supersedes` (optional) lists the earlier
+`eval_id`s a row replaces (e.g. a case run again after a fix): those rows stay in the trace but are not results, so
+the reported best is never one of them.
 **`space` says which coordinates `params` are in, and the trace records PHYSICAL values.** If the
 search runs in a transformed space (log, normalized, simplex), invert the transform before writing the row,
 or write both and mark which is which. A trace of transformed values is unreadable by anyone downstream,

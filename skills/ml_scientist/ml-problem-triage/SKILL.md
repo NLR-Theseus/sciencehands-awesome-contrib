@@ -18,8 +18,12 @@ version: 1.2.0
 Two orthogonal questions, answered BEFORE any code, both recorded in `ml_manifest.json.problem_card`.
 Getting either wrong is expensive in opposite directions.
 
-**The split, the fit and the metric are library calls** (skill `cfd-ml-lib`, see `ml-train-loop`): triage decides
-WHAT to build; the library builds it.
+**Use `ml_lib` (skill `cfd-ml-lib`, see `ml-train-loop`) where its forms fit:** per-case feature arrays (OpenFOAM
+fields and invariant features, or precomputed ones), a held-out split by case, a `linear`, `ridge`, `random_forest`
+or `mlp` fit, paired-bootstrap scores, the deploy table and the model contract. Otherwise (another model form, data
+it cannot take as per-case feature arrays, a split it cannot express) use a maintained library for that piece (`implementation: library`), or write only the missing
+piece as `self_coded` with a reason and a passing known-answer test (skill `environment`); keep the library's
+held-out split wherever the data allow. Triage decides WHAT to build either way.
 
 ## A — What KIND of problem is this? (sets the METHOD CLASS)
 Read the contract's `target`, `inputs`, `candidate_forms` and data shapes. Name exactly one primary class:
@@ -115,15 +119,21 @@ it can wake the requester there: an agent's own comments wake no agent.
    held-out case ids, `target`, the manifest path. Anything missing, or a request sent before
    `phases/baseline_result.json` exists: answer `{"status": "NEEDS_INFO", "missing": [...]}` naming EVERY missing
    field — never a contract built on guessed data.
-2. **Write `contracts/model.contract.json` with `ml_lib.write_model_contract(...)`** (skill `cfd-ml-lib`; §6 of
+2. **When the model is one of `ml_lib`'s forms (`linear`, `ridge`, `random_forest`, `mlp`), write
+   `contracts/model.contract.json` with `ml_lib.write_model_contract(...)`** (skill `cfd-ml-lib`; §6 of
    the study-record spec): `features` (each computable at the point of use IN THE SOLVER — a feature the solver
    cannot evaluate makes the model undeployable), `targets`, `train_test_split` naming the held-out cases BY ID
    (split by flow, never by cell), `model_form` with the strong simple baseline it must beat, `training`,
    `deployment` (inputs, outputs, units, any back-transform, realizability constraints), `aposteriori` (which
    held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
    scripts or a coupling driver: the CFD lead's `cfd_worker` runs MODEL_TRAIN and APOSTERIORI through `ml_lib`
-   against it.
-3. **Run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no contract mode).
+   against it. Any other model form: the library cannot express it in a contract (an answered design must name
+   one), so answer `handoff-response <study> h-NNN --by <you> --status NEEDS_INFO --missing "kind: implement or advice" --note
+   <link to your written design>`. The lead then
+   re-requests it as `implement` (you train the model yourself, in your own study, and deliver your manifest and
+   outputs) or `advice` (your complete written answer).
+3. **With a contract, run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no
+   contract mode).
 4. **Record your skill reads, then write the response** — `campaign_lib.py record_skill_read <study> <SKILL.md>
    [...] --role machine_learning_agent` in your checkout's copy of the study, then `campaign_lib.py
    handoff-response` (it stamps the time and carries those reads to the lead): `{"status": "answered", "contract":

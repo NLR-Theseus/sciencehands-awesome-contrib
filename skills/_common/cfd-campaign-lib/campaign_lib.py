@@ -1835,7 +1835,9 @@ def write_state(study_root, state):
 def advance_state(study_root, new_state, *, by, study_id=None, generation=None, next_step=None, note=None, cost_usd=None):
     """Move STATE.json to `new_state`: stamp entered_at from the clock, record who, append the history entry.
 
-    Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
+    The same state and generation again (a turn that only writes `next`) keeps entered_at, so the time per state
+    stays readable; it adds a history entry (`at`, not `entered_at`) only with a note or a cost figure. A new
+    generation is a transition. Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
     hand-'corrected' to pass a gate. Creates STATE.json when it is absent (then `study_id` is required)."""
     if new_state not in STATES:
         raise CampaignError(f"state {new_state!r} is not one of {STATES}")
@@ -1848,19 +1850,23 @@ def advance_state(study_root, new_state, *, by, study_id=None, generation=None, 
         cur = {"schema": SCHEMA_VERSION, "study_id": str(study_id), "state": new_state, "generation": None,
                "open": {}, "history": []}
     now = _utcnow()
-    cur["state"], cur["entered_at"], cur["entered_by"] = new_state, now, str(by)
+    moved = (cur.get("state") != new_state or not cur.get("entered_at")
+             or (generation is not None and int(generation) != cur.get("generation")))
+    if moved:
+        cur["state"], cur["entered_at"], cur["entered_by"] = new_state, now, str(by)
     if generation is not None:
         cur["generation"] = int(generation)
     if next_step is not None:
         cur["next"] = str(next_step)
-    h = {"state": new_state, "entered_at": now, "by": str(by)}
-    if generation is not None:
-        h["generation"] = int(generation)
-    if note:
-        h["note"] = str(note)
-    if cost_usd is not None:
-        h["cost_usd"] = float(cost_usd)
-    cur.setdefault("history", []).append(h)
+    if moved or note or cost_usd is not None:
+        h = {"state": new_state, ("entered_at" if moved else "at"): now, "by": str(by)}
+        if generation is not None:
+            h["generation"] = int(generation)
+        if note:
+            h["note"] = str(note)
+        if cost_usd is not None:
+            h["cost_usd"] = float(cost_usd)
+        cur.setdefault("history", []).append(h)
     write_state(study_root, cur)
     return cur
 
@@ -2145,7 +2151,7 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
     """Does verdicts/<role>_verdict.json COUNT? -> {"valid", "problems", "verdict"}.
 
     §3 rules: role matches; producer_kind in {subagent, cosolver, human} and NOT cosolver for
-    analyst/judge (self-certification); verdict in {PASS, FAIL, REVISE}; FAIL carries blockers
+    analyst/judge (self-certification); verdict in VERDICT_VALUES; FAIL carries blockers
     each with a fix_owner; subject.manifest_sha256 equals the CURRENT manifest's sha256 (a stale
     verdict is not a verdict); `require_checks` (e.g. JUDGE_CAMPAIGN_CHECKS) all in checks_run.
     """
@@ -2990,6 +2996,9 @@ def site_env_lines(site):
     env = site.get("env_lines")
     if env is None:
         return []
+    if "must_verify" in str(env):
+        raise CampaignError("site_env_lines: the site's env_lines are `must_verify` -- verify them (HPC_SITES.md rule 4) "
+                            "before writing a script; never write a guess into one")
     if isinstance(env, str):
         return [l for l in env.splitlines() if l.strip()]
     if isinstance(env, (list, tuple)):
@@ -3004,6 +3013,9 @@ def launcher_cmd(site, *, ntasks, solver, parallel=True):
         raise CampaignError(
             "launcher_cmd: the site facts carry no `launcher` -- ask the site tool rather than assuming "
             "`srun` or `mpirun`; they are not interchangeable and the wrong one fails at run time")
+    if "must_verify" in tmpl:
+        raise CampaignError("launcher_cmd: the site's launcher is `must_verify` -- verify it with one tiny dry-run "
+                            "(HPC_SITES.md rule 4) before writing a script")
     cmd = tmpl.replace("{n}", str(ntasks)).replace("{solver}", solver)
     if parallel and "-parallel" not in cmd:
         cmd += " -parallel"
@@ -3011,7 +3023,7 @@ def launcher_cmd(site, *, ntasks, solver, parallel=True):
 
 
 def write_run_script(path, case_dir, *, site, job_name, ntasks, time_limit, solver="simpleFoam",
-                     decompose=True, nodes=1, post_cmd=None, extra_directives=()):
+                     decompose=True, nodes=1, post_cmd=None, extra_directives=(), cpus_per_task=None):
     """ONE case, ONE script, assembled from the site facts. Returns the script path.
 
     Keeps the rank count consistent in the three places it must agree -- the directive, the launcher, and
@@ -3027,9 +3039,17 @@ def write_run_script(path, case_dir, *, site, job_name, ntasks, time_limit, solv
                 f"decomposeParDict says numberOfSubdomains {m.group(1)} but the script would request "
                 f"{ntasks} task(s). One number, three places (directive, launcher, dict) -- fix the dict or "
                 f"the request before submitting; a mismatch aborts MPI at run time.")
+    # Cores per rank: the active site's `cpus_per_task` (one physical core per rank where a core has two hardware
+    # threads), unless the caller gives one; none at all writes no -c line, as before.
+    if not isinstance(site, dict):
+        raise CampaignError("write_run_script: `site` must be the mapping of site facts (plan.environment)")
+    cpt = cpus_per_task if cpus_per_task is not None else site.get("cpus_per_task")
+    if cpt is not None and (isinstance(cpt, bool) or not isinstance(cpt, int) or cpt < 1):
+        raise CampaignError(f"write_run_script: cpus_per_task {cpt!r} is not a positive int -- take it from the active "
+                            "site's row once it is verified (HPC_SITES.md rule 4)")
     lines = ["#!/usr/bin/env bash"]
     lines += sbatch_directives(site, job_name=job_name, ntasks=ntasks, time_limit=time_limit, nodes=nodes,
-                               extra=extra_directives)
+                               cpus_per_task=cpt, extra=extra_directives)
     lines += ["set -uo pipefail", *site_env_lines(site), f'cd "{cdir.resolve()}" || exit 2']
     if decompose:
         lines += ["if [ ! -d processor0 ]; then decomposePar > log.decomposePar 2>&1 || exit 3; fi"]
@@ -5055,6 +5075,9 @@ def _selftest():
               launcher_cmd(site_full, ntasks=8, solver="simpleFoam") == "srun -n 8 simpleFoam -parallel")
         check("launcher_cmd refuses to GUESS a launcher when the site did not report one",
               raises(lambda: launcher_cmd({"account": "A"}, ntasks=2, solver="simpleFoam")))
+        check("a site fact still marked must_verify is refused, never written into a script",
+              raises(lambda: site_env_lines({"env_lines": "must_verify"}))
+              and raises(lambda: launcher_cmd({"launcher": "must_verify"}, ntasks=2, solver="simpleFoam")))
         rs = root / "rstudy" / "case"; (rs / "system").mkdir(parents=True)
         (rs / "system" / "decomposeParDict").write_text("numberOfSubdomains 8;\n")
         sp = write_run_script(root / "rstudy" / "run.sh", rs, site=site_full, job_name="r",
@@ -5066,6 +5089,12 @@ def _selftest():
         check("write_run_script REFUSES a rank count that disagrees with decomposeParDict",
               raises(lambda: write_run_script(root / "rstudy" / "bad.sh", rs, site=site_full, job_name="r",
                                               ntasks=4, time_limit="02:00:00")))
+        sp2 = write_run_script(root / "rstudy" / "run2.sh", rs, site=dict(site_full, cpus_per_task=2), job_name="r",
+                               ntasks=8, time_limit="02:00:00")
+        check("write_run_script: the site's cpus_per_task gives each rank its cores (-c); none writes no -c line",
+              "#SBATCH --cpus-per-task=2" in Path(sp2).read_text() and "--cpus-per-task" not in txt
+              and raises(lambda: write_run_script(root / "rstudy" / "bad2.sh", rs, site=dict(site_full,
+                         cpus_per_task="must_verify"), job_name="r", ntasks=8, time_limit="02:00:00")))
         # --- skills_read: a read is a fact; a trigger is a hope
         kr = root / "kstudy"; kr.mkdir()
         sk = kr / "SKILL.md"; sk.write_text("# a skill\nprocedure\n")
@@ -5354,6 +5383,20 @@ def _selftest():
               and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None
               and st["history"][-1]["cost_usd"] == 1.2, st)
         check("advance_state refuses an unknown state", raises(lambda: advance_state(root, "NOPE", by="lead")))
+        _st = json.loads((Path(root) / "STATE.json").read_text())
+        _st["entered_at"] = "2026-01-01T00:00:00Z"
+        write_state(root, _st)
+        st2 = advance_state(root, "PLAN", by="lead", next_step="delegate the plan check")
+        st3 = advance_state(root, "PLAN", by="lead", note="plan check delegated")
+        check("the same state again keeps entered_at; it adds a history entry only with a note (the lead writes next "
+              "every turn)", st2["entered_at"] == "2026-01-01T00:00:00Z" and len(st2["history"]) == 2
+              and st2["next"] == "delegate the plan check" and st3["entered_at"] == "2026-01-01T00:00:00Z"
+              and len(st3["history"]) == 3 and "at" in st3["history"][-1] and "entered_at" not in st3["history"][-1],
+              st3)
+        st4 = advance_state(root, "PLAN", by="lead", generation=1)
+        check("a new generation in the same state is a transition: re-stamped, with its own entered_at row",
+              st4["entered_at"] != "2026-01-01T00:00:00Z" and len(st4["history"]) == 4
+              and st4["history"][-1].get("entered_at") == st4["entered_at"] and st4["history"][-1]["generation"] == 1, st4)
         _sw = Path(tempfile.mkdtemp())
         advance_state(_sw, "SWEEP", by="lead", study_id="sweep_selftest")
         check("a fixed-point sweep has its own state (SWEEP)", json.loads((_sw / "STATE.json").read_text())["state"] == "SWEEP")
@@ -6389,10 +6432,13 @@ if __name__ == "__main__":
         try:
             cmd, root, arg = sys.argv[1], sys.argv[2], sys.argv[3]
             if cmd == "advance-state":
+                before = read_state(root)
                 d = advance_state(root, arg, by=_o("--by"), study_id=_o("--study-id"), generation=_int("--generation"),
                                   next_step=_o("--next"), note=_o("--note"),
                                   cost_usd=float(_o("--cost-usd")) if _o("--cost-usd") else None)
-                print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}")
+                kept = isinstance(before, dict) and before.get("entered_at") == d["entered_at"]
+                print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}"
+                      + (" (same state: its time is kept)" if kept else ""))
             elif cmd == "handoff-request":
                 if not _o("--inputs"):
                     raise CampaignError("--inputs <inputs.json> is required (the measured facts)")

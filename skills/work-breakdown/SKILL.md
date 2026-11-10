@@ -56,7 +56,8 @@ Produce:     <files under STUDY_ROOT, exactly>; as it goes: notes/<id>.md and pr
 Done-check:  <the gate row or command you will run on those files>
 Instructions: <each instruction from a person that bears on the task, verbatim, as `board.py open` lists them>
 Time box:    <the line `board.py open` printed>; budget ~150 tool calls
-Report:      first line `TASK <id>: <status>`; status done|partial|failed|handed-off (or NEEDS_INFO: the question you relay);
+Report:      first line `TASK <id>: <status>`, in the status words its prompt lists (a worker: done|partial|failed|
+             handed-off; any role: NEEDS_INFO, the question you relay);
              then outputs, job ids (with the expected end when handed off), suggested next tasks — about 15 lines
 ```
 The `Skills:` line is for worker tasks only: the CFD team's architect, analyst and judge get none (their prompts open
@@ -67,7 +68,7 @@ opens them itself). A skill already injected for this member is not injected aga
 `open skill <name>` in that brief instead. A path or a bare word in the brief that contains a skill's trigger
 injects that skill too.
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
-files are the authority. Take the TASK and time-box lines from `board.py open` (in the `cfd-campaign-lib` skill
+files are the authority. Take the TASK and time-box lines from `board.py open` (in the `task-board` skill
 directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --turn-start <your turn's start>
 [--phase P --goal G --depends D --done-check C] [--continues <old id>]` refuses a box over 60 minutes, cuts it to your
 turn's ceiling minus 20 minutes, marks the row `running (return by <UTC>)` and prints the instructions to quote.
@@ -101,7 +102,8 @@ them again under the same ids and continue from tasks.md and the files.
 
 ## 5. The task board
 
-`STUDY_ROOT/tasks.md`, written only by you and only through `board.py`, holds three things:
+`tasks.md` in your study's repo checkout (you commit it; it is not on the cluster), written only by you and only
+through `board.py`, holds three things:
 
 ```
 ## Instructions from people   - I<n> <UTC> <who> (<link>): "<verbatim>" — supersedes: "<clause>"

@@ -26,7 +26,9 @@ the identical repeats — that is also evidence.
 **DEFINE THE SPREAD, do not leave it to the reader.** "Spread" here means the **sample standard deviation
 across the repeats**, and you report it **with the min and max beside it** — `mean ± sd [min, max]` — because
 an sd over 3–5 runs is itself a noisy estimate and the range is what stops a single outlier hiding inside it.
-State n every time.
+State n every time, and what the repeats vary (`repeats.spread_sources`, §8): `noise` when the same point is run
+again on the same conditions, `condition_split` when the repeats are scored on different conditions or splits,
+`both` when they vary both.
 
 **A difference is real only when a PAIRED interval excludes zero.** Repeats and folds are *paired*: the same
 seeds, the same folds, the same conditions, evaluated by both candidates. Compare the per-pair differences,
@@ -97,7 +99,7 @@ optimum sits near it.
 
 ## 8 — Emit (into `opt_manifest.json.chosen.robustness`)
 ```
-robustness: { repeats: {n, objective_mean, objective_spread},
+robustness: { repeats: {n, objective_mean, objective_spread, spread_sources: "noise | condition_split | both"},
               restarts: {n, objective_spread, parameter_spread, multimodal: bool},
               local_sensitivity: [{var, perturbation, objective_delta, verdict: "sharp|flat"}],
               leave_one_condition_out: [{condition, optimum_shift, objective_delta}],

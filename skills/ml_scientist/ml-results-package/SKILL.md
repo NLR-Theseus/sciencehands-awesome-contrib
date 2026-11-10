@@ -40,7 +40,8 @@ $SCRATCH/<study>/
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from ml-domain-ingest... },
   "problem_card": { ...from ml-problem-triage... },
-  "method":       { ...decision + rejected rungs from ml-method-select... },
+  "method":       { ...decision + rejected rungs from ml-method-select...,
+                    "implementation": {"method": "library|module|self_coded", ...} },   # skill environment; mlcheck ENVSELFCODED
   "data":         { ...data card from ml-data-discipline... },
   "tuning":       { ...from ml-tune-hyperparameters; performed:false + reason if none... },
   "training":     { ...from ml-train-loop; optimizer, dual-gate convergence, status... },
@@ -162,9 +163,9 @@ If you cannot fill `decision_variables` in that shape, the hand-off is not ready
 rather than handing over prose and letting the other agent guess.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
-**Run it; never read it.** Read its FAIL and WARN rows and the verdict it writes: they say what is missing and where.
-Never open, page through or grep the gate's source beyond its usage header (`head -40`; about 60 KB in all): what
-each manifest block needs is in §2 and the skills it names.
+**Run it; never read it** (shared rule 3): read its FAIL and WARN rows and the verdict it writes. What each row
+checks, field by field, with the gate's own message, is `FIELDS.md` in this skill's directory (generated from the
+gate): search it for a few words of the row; what each manifest block needs is in §2 and the skills it names.
 Your gate is `<skills root>/ml_scientist/gate.sh` (the skills root is two levels above this SKILL.md). A study in
 your sandbox runs it there: `bash <skills root>/ml_scientist/gate.sh mlcheck <study>/ml_manifest.json`. When your
 study runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<study>/tools/gate.sh` with

@@ -134,12 +134,12 @@ CLAIM  what is being said?   embedded -> the a-posteriori coupled result
 The model modification comes **first** and is easy to leave out of a plan:
 
 ```
-0. AUTHOR the beta-augmented closure   MODE D, ONCE. A stock kOmegaSST has no beta multiplier on
+0. AUTHOR the beta-augmented closure   worker A3, ONCE. A stock kOmegaSST has no beta multiplier on
                                        production. The modified model must read its beta parameterisation
                                        at RUNTIME (cfd-code-modify / cfd-custom-turbulence-model).
 1. INVERT                              MODE E over the suite. Parameters = the beta parameterisation.
 2. LEARN beta ~ f(eta)                 ML consult shapes it; needs an (eta, beta) DATASET -- see below.
-3. EMBED f + A-POSTERIORI              MODE D again, then run on flows held out from phases 1 AND 2.
+3. EMBED f + A-POSTERIORI              worker A3 again, then run on flows held out from phases 1 AND 2.
 ```
 
 **Without an adjoint, beta must be PARAMETERISED, and that changes the problem — not just the method.**

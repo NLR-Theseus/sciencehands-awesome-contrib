@@ -31,8 +31,9 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── results_db.jsonl               EVERY evaluation of EVERY phase, append-only (§4)
 ├── approvals.json                 go-aheads for the task's approval points (record-approval; not in the manifest)
 ├── lockbox.json                   the held-out cases and every contact with them (lockbox-init, lockbox-record)
-├── tasks.md                       the lead's task board, written with board.py (skill work-breakdown): people's
-│                                  instructions, open questions, one row per worker task
+├── tasks.md                       the lead's task board, in the repo copy only (the lead writes it with board.py in its
+│                                  checkout and commits it; skill work-breakdown): people's instructions, open
+│                                  questions, one row per worker task
 ├── manifest_parts/<task>.json     the keys a task merged into run_manifest.json (`campaign_lib.py manifest-merge`)
 ├── progress.log                   one line per finished piece of a long step (UTC time, who, task id, piece,
 │                                  result, file or job id); append-only, by the workers and the library commands:
@@ -78,7 +79,9 @@ ever searches the filesystem for a tool or a file that this layout names.**
 ## 2. STATE.json
 
 Transitions are written with `campaign_lib.py advance-state <study> <STATE> --by <you>`, which stamps `entered_at`
-from the clock and appends the history entry; the example times below are illustrative, never type one. It writes
+from the clock and appends the history entry; the same state and generation again (a turn that only writes
+`--next`) keeps `entered_at` and adds an entry (`at` instead of `entered_at`) only with a `--note` or a person's
+`--cost-usd`; a new `--generation` is a transition. The example times below are illustrative, never type one. It writes
 `schema`, `study_id`, `state`, `generation`, `entered_at`, `entered_by`, `next`, `history` and an empty `open`;
 `issue`, `shape`, `artifacts` and the lists in `open` are optional notes for the lead's next turn, which no gate or
 library reads. `shape` is the task's shape: 1 build N cases from flow descriptions, validate each, then a campaign
@@ -137,7 +140,7 @@ deliverable a model.
 | `FINAL_EVAL` | lead → cfd_worker task(s) (`tuning_lib.py final-eval`) | the parameters frozen (`campaign_result`), held-out cases declared in `lockbox.json` | the lockbox contact (recorded FIRST, by the command), results_db rows phase `final` on the held-out cases, `phases/final_result.json` |
 | `MODEL_TRAIN` | lead → cfd_worker task(s) running the ML module (shape 5) | model.contract received, dataset ready | `phases/model_train_result.json` |
 | `APOSTERIORI` | lead → cfd_worker task(s) (shape 5) | model trained | held-out solver-in-the-loop test rows, `phases/aposteriori_result.json` |
-| `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's text report + `gate.sh render` tables), which the judge reviews |
+| `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's `analysis/analyst_report.md` + `gate.sh render` tables), which the judge reviews |
 | `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
 | `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
 | `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
@@ -147,56 +150,28 @@ deliverable a model.
 ### 2.2 The turn rule (lead identity)
 
 ```
-1. cat STUDY_ROOT/STATE.json             (if absent: state is INTAKE)
-   and board.py show tasks.md            (people's instructions, open questions, tasks not done)
-2. verify preconditions of the current state FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
+1. cat STUDY_ROOT/STATE.json              (absent: the state is INTAKE)
+   and `board.py show <repo copy>/tasks.md`: people's instructions, open questions, tasks not done
+2. verify the current state's preconditions FROM FILES (verdicts/, phases/, handoffs/, results_db; an approval
    point in plan.team that guards the next state: approvals.json)
-3. perform exactly ONE step (one wave of worker tasks, skill `work-breakdown`; one consult request; one post; ...)
-4. check the step's outputs from the files (each task's done-check); write the phase/verdict/handoff files it produces
-5. update tasks.md (board.py close), AGENTS.md and STATE.json (its state only when the step closes a phase; open,
-   next and the history every turn; no cost, which agents cannot see); commit the repo copy (only the lead commits)
+3. do exactly ONE step (one wave of worker tasks — skill `work-breakdown` — one consult, or one post)
+4. check the step's outputs from the files (each task's done-check) and write the files the step produces
+5. update tasks.md (`board.py close`), AGENTS.md and STATE.json (`campaign_lib.py advance-state`, which stamps
+   the time: its state only when the step closes a phase; `next` every turn; no `--cost-usd`: you cannot see your
+   cost); commit the repo copy
 6. chain or end: answer a person's message first; if the next step needs no outside input and fits in what is left
-   of the turn, go back to 1 for it; otherwise end the turn
+   of the turn, go back to 1 for it (the state and the board are read again); otherwise end the turn
 ```
 
-**Chaining (step 6).** A transition needs outside input when it waits for a human (NEEDS_INFO, a review), for another
-session (CONSULT_REQUESTED, or a piece another session implements, until the response file exists; the one literature
-ask at INTAKE), or when the study is DONE. Everything else chains: the lead's own checks and its delegations to its
-own sub-agents. The turn ceiling is ~9000 s (150 min). Note the time at step 1 (`date -u`) and start a wave of worker
-tasks only if the elapsed time + its time box + 20 minutes stays under it (a task's box is at most 60 minutes; a
-batch that will not end inside it is handed off with its job id). A person's question is answered before the next wave
-starts: a message that started the turn, or one that arrived while a wave ran (the engine queues it and the lead sees
-it once `delegate` returns), gets its comment first, and the lead chains on only if it leaves the plan unchanged.
-Before each `delegate` call the lead opens each of the wave's tasks with `board.py open` (it prints the return-by and
-the people's instructions to quote, and marks the row `running (return by <UTC>)`) and commits and pushes tasks.md.
-Every instruction a person gives (a go-ahead and an answer included) is recorded with `board.py instruction` the
-moment the lead reads it; a later instruction overrides the issue text and the plan where they differ, and is
-quoted verbatim in every brief it bears on, the judge's included. At
-most one chained REVISE cycle per turn (a fix, re-analysis and re-judge; a second cycle waits for the next turn). Each
+Chaining and the turn's time ceiling, how worker work is cut into tasks and waves, and waiting for a handed-off job
+are the lead's own rules: its identity prompt §2 and skill `work-breakdown`. The record's rules: each
 transition writes its files and advances STATE before the next one starts, so a cut turn loses at most the transition
-in progress.
-
-**Long work and waiting.** Worker work goes out as tasks (skill `work-breakdown`): a bounded piece of a phase of about
-20–60 minutes, its time box (waits included) at most 60 minutes, cut at long waits, dependencies, decision points,
-changes of skill set and independent items; the task text's steps and approval points come first, kept in order, and
-inside them and where the task gives none, `plan.steps`, else the lead's own split. Independent tasks of similar size
-run as one wave over a small worker pool spawned once (lanes; at most 8); a campaign's batches stay in one lane, in
-sequence. Each brief is a work order with the success criteria, a step budget and the return-by time `board.py open`
-prints (the earlier of now + the box, at most 60 minutes, and the lead's ceiling minus 20 minutes). Tasks in a wave write disjoint paths; the manifest is written
-only through `campaign_lib.py`'s locked writers (`manifest-merge`, and `promote-contract`, which copies the
-design contract into `plan.campaign`) and `results_db.jsonl` by one task at a time; only the lead
-writes STATE.json, AGENTS.md and tasks.md and commits. A worker that finds a task bigger than it looked returns early
-with the rest split into next tasks, and appends one line per finished piece to `progress.log` (tagged with its task
-id, and a `submitted` line with the job id the moment it submits; the library commands add their own lines,
-tagged `-`) and keeps `notes/<task id>.md` current as it goes;
-every report's first line is `TASK <id>: <status>`. A task whose turn is cut off (the lead gets "No response from
-sub-agent", an ERROR, or a report whose first line names another task) is a partial, not a failure: the lead checks
-its files and briefs a continuation from the last finished piece, never a redo. A batch that will not
-end inside the time box is handed off with its job id and expected end: the lead records `next: collect job <id>`.
-If that end plus the collect task's box plus 20 minutes fits in the lead's turn, the lead waits for the job itself
-with a bounded wait on the queue (it stays reachable: a person's message arrives between its checks) and stops
-waiting while the job is pending or when its end slips past that; otherwise it ends the turn and the study continues
-on the person's next message (nothing wakes a session when a job ends).
+in progress; the manifest is written only through `campaign_lib.py`'s locked writers (`manifest-merge`, and
+`promote-contract`, which copies the design contract into `plan.campaign`) and `results_db.jsonl` by one task at a
+time; only the lead writes STATE.json, AGENTS.md and tasks.md and commits; every instruction a person gives (a
+go-ahead and an answer included) is recorded with `board.py instruction` the moment the lead reads it; a sub-agent
+appends one line per finished piece to `progress.log` (tagged with its task id; the library commands tag theirs `-`)
+and keeps `notes/<task id>.md` current; a batch handed off past a task's box is recorded as `next: collect job <id>`.
 
 The lead never asks "did I already run the judge?" of its memory. It asks `verdicts/judge_verdict.json` and
 compares `subject.manifest_sha256` to the current manifest.
@@ -217,9 +192,11 @@ compares `subject.manifest_sha256` to the current manifest.
     "results_db_sha256": "9a0c...11",
     "commit": "0b552fd"
   },
-  "verdict": "PASS",
+  "verdict": "FAIL",
   "blockers": [
-    {"check": "CAMPDBMIN", "found": "incumbent 2.4179e-3 but results_db min 2.1303e-3 (morris_06)", "fix_owner": "cfd_worker"}
+    {"check": "CAMPDBMIN", "claimed": "incumbent 2.4179e-3 is the best point evaluated",
+     "found": "results_db min 2.1303e-3 (morris_06)", "fix_owner": "cfd_worker",
+     "fix": "re-select the incumbent from results_db"}
   ],
   "caveats": ["calibration leaves reattachment at 7.72H vs DNS 5.04H; the gain is curve-shape, not topology"],
   "recomputed": {"cf_rmse_stock": 0.0027692246, "cf_rmse_calibrated": 0.0024314083},
@@ -232,10 +209,11 @@ Rules:
 - `producer` is the sub-agent type that wrote it; `producer_kind` ∈ {`subagent`, `cosolver`, `human`}. **A verdict
   with `producer_kind: cosolver` for roles `analyst` or `judge` fails the deliverable gate.** The tag is a
   convention the engine does not enforce; it exists to stop amnesia and accidental self-certification.
-- `verdict` ∈ {`PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with a
-  `fix_owner`. `PASS_WITH_LIMITATIONS` requires `limitations[]`, each `{id, limitation, evidence, effect_on_claim}`
-  with a unique id of the form `L1`, `L2`, ...; the posted report names every id after a Limitations heading (a
-  markdown or bold heading containing the word, an HTML heading, or a `Limitations:` label; gate row `VERDICTS`).
+- `verdict` ∈ {`PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `REVISE`}. `FAIL` requires non-empty `blockers`, each with
+  a `fix_owner` (the judge also writes what was `claimed` and the `fix`). `PASS_WITH_LIMITATIONS` requires
+  `limitations[]`, each `{id, limitation, evidence, effect_on_claim}` with a unique id of the form `L1`, `L2`, ...;
+  the posted report names every id after a Limitations heading (a markdown or bold heading containing the word, an
+  HTML heading, or a `Limitations:` label; gate row `VERDICTS`).
 - The judge's final verdict carries `stage: "final"` and `axes: {integrity, scientific_validity}` (§3.1); the
   verdict is FAIL if either axis is FAIL, else the science value.
 - `subject.manifest_sha256` must equal the sha256 of the current `run_manifest.json` for the verdict to count.
@@ -278,18 +256,19 @@ and the manifest's CLAIMS (`task_verbatim`, `objective`, `acceptance`, `delivera
 fix changes `inputs_sha256` but not `science_inputs_sha256`; the judge then re-checks integrity only and carries the
 science axis, limitations and claims forward (`carried_from`). `prev_verdict.same_science_inputs` says when that holds.
 
-**The design review** (`verdicts/design_review.json`, state DESIGN_REVIEWED): the judge checks plan + contract + mesh
-plan against `issue.md` before the campaign spends (checklist D1-D8 in skill `cfd-adversarial-review`):
-`{"schema": 1, "role": "judge", "stage": "design", "producer_kind": "subagent", "subject": {"manifest_sha256",
-"contract_sha256", "issue_sha256"}, "verdict": "PASS|REVISE", "findings": [{"item", "issue", "evidence", "fix_owner",
-"fix"}], "questions": [], "checked": ["D1", ...]}`. It counts only as a PASS on the CURRENT contract (runner
-`design_review`, gate row `DESIGNREVIEW`).
+**The design review** (`verdicts/design_review.json`, state DESIGN_REVIEWED): the judge checks plan + contract +
+mesh plan against `issue.md` before the campaign spends (checklist D1-D8 in skill `cfd-adversarial-review`):
+`{"schema": 1, "role": "judge", "stage": "design", "producer": "cfd_judge", "producer_kind": "subagent",
+"produced_at", "subject": {"manifest_sha256", "contract_sha256", "issue_sha256"}, "verdict": "PASS|REVISE",
+"findings": [{"item", "issue", "evidence", "fix_owner", "fix"}], "questions": [], "checked": ["D1", ...]}`. It
+counts only as a PASS on the CURRENT contract (runner `design_review`, gate row `DESIGNREVIEW`).
 
 **Layer 2, the LLM as referee.** Its inputs are the checks file, the contract and verdict files, and the
 report. It writes a **claim table** and **questions** into the verdict:
 
 ```json
-  "subject": {"manifest_sha256": "3b1f...", "results_db_sha256": "9a0c...", "inputs_sha256": "7c1d...a0", "commit": "0b552fd"},
+  "subject": {"manifest_sha256": "3b1f...", "results_db_sha256": "9a0c...", "inputs_sha256": "7c1d...a0",
+              "science_inputs_sha256": "51ab...", "commit": "0b552fd"},
   "claims": [
     {"claim": "calibrated Cf-RMSE 2.4314e-3 (fine)", "evidence": "results_db.jsonl confirm_gen01_03 objective 2.4314e-3", "status": "verified"},
     {"claim": "reattachment moved to 5.1H", "evidence": "no reattachment field in results_db or phases/", "status": "unverifiable"}
@@ -422,7 +401,8 @@ One JSON object per line, append-only, never rewritten. Every evaluation of ever
 
 Rules, enforced by `campaign_lib`:
 - `incumbent(db, fidelity)` is the feasible row with the minimum `objective` at that fidelity. **There is no other
-  definition of "best".** The optimizer's `x0` is `incumbent(db, screen_fidelity).params`.
+  definition of "best"** (with a contract `validation` block, the reported best is the point its role cases
+  choose: `campaign_result.selection`, §6 "Case roles", gate row CAMPDBMIN). The optimizer's `x0` is `incumbent(db, screen_fidelity).params`.
 - A failed case is recorded with `objective: null`, `feasible: false`, `status: "failed"`; never a made-up value.
 - `fidelity` names come from the contract (`coarse`, `fine`, ...); the target fidelity for the final claim is
   `contract.optimizer.target_fidelity`.
@@ -483,7 +463,9 @@ design consults only; this path is prompt-level.) A specialist that asked the ot
 way: it takes only the response and the files it names from the helper's pull request — never the helper's
 `skills_read.json`, never a merge of its branch — and runs `handoff-consumed`. A `NEEDS_INFO` response is never
 consumed: the requester sends the missing facts in a new request (next id), because a request is a record and the
-helper checks its contract against it.
+helper checks its contract against it. A response's `status` is `answered`, `NEEDS_INFO` (with the `missing`
+fields), `declined`, `blocked` or `unavailable` (with `--manifest`, the manifest that declares the gap, and `--note`,
+the gap in one line). Only an `answered` response is ever consumed.
 
 Measured facts in `inputs` are mandatory for a design consult: baseline objective per fidelity, solve time, core
 count, confirmed parameter keys, and for a CFD study the mesh study's result (`inputs.mesh`: the production mesh,
@@ -583,8 +565,8 @@ reproduced with the run log. An unverified import warns (IMPORTCHECK).
 optimum (`tuning_lib.py identify-local`, step 3 of the identifiability ladder: are the screened parameters still
 told apart there?) or the reason they are not quantified (`--uncertainty-gap`); the repeat spread of the best; the
 reference's own floor (an objective normalized by the reference's uncertainty, `normalization: "uncertainty"`, or
-the contract objective's `reference_floor`); the mesh effect at the final check. Run `identify-local` before
-`campaign-result`, and `campaign-result` again after the final check. identify-local's other outcomes (too few
+the contract objective's `reference_floor`); the mesh effect at the final check. The order of these commands after a
+stop is the tuning library's USAGE.md "After a stop" (per study: `next` in `optimizer/drive_report.json`). identify-local's other outcomes (too few
 points near the optimum, a fitted minimum outside the points or beyond a bound, no usable delta) are carried as the
 reason; ranges computed around another point than the reported best, or from rows that have changed since, are not
 stated. A result with neither ranges nor a reason fails CAMPUNC.
@@ -601,9 +583,11 @@ Phase names, one meaning each: `screen` (the space-filling design, `run-points`)
 incumbent at the target fidelity after a stop decided at a cheaper one, `confirm`); `final_check` (the result ONCE
 on the mesh finer than production, `confirm`); `final` (the held-out cases, once, after θ* is frozen — a lockbox
 phase); `aposteriori` (a model's held-out test); `validation` (the role checks, `role-check`, fidelity
-`<target>@<role>`). The judge's "final review" (`stage: "final"`) is a verdict, not a phase. `campaign_lib.py
-record-phase` writes it from the phase's results-DB rows (counts, `db_range`, best and, given the design contract,
-the `bounds_decision`); add the fields only the executor knows through `--extra`.
+`<target>@<role>`); `anchor` (the campaign's nominal point, `anchor-check`). The judge's "final review" (`stage: "final"`) is a
+verdict, not a phase. `campaign_lib.py record-phase` writes it from the phase's results-DB rows (counts,
+`db_range`, best and, given the design contract, the `bounds_decision`); add the fields only the executor knows
+through `--extra`. A phase with no results-DB rows of its own (`build_<case>`, `validate_<case>`, `baseline`,
+`sweep`, `model_train`) is written with `campaign_lib.py phase-result`.
 
 ```json
 {
@@ -682,5 +666,5 @@ applies and the table above is the effective behaviour.
 | 1, 2 held-out | … → CONFIRM → FINAL_EVAL → ANALYZE: after θ* is frozen (`campaign-result`), `tuning_lib.py final-eval` records the lockbox contact and evaluates the held-out flows ONCE as phase `final` |
 | 5 | … → BASELINE_DONE → CONSULT_REQUESTED (model) → CONTRACT_RECEIVED → MODEL_TRAIN → APOSTERIORI → ANALYZE → JUDGE → POST; held-out cases never enter training rows |
 
-The lead's identity prompt carries only the turn rule (§2.2) and the lane boundaries. Everything else it needs
-is in this record.
+The lead's turn rule is §2.2; its chaining, time ceiling, task cutting and waiting are in its identity prompt §2
+and skill `work-breakdown`; the record's files are defined here.

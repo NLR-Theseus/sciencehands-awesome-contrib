@@ -15,6 +15,7 @@ and every function a recipe names exists.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import inspect
 import re
@@ -64,7 +65,8 @@ LIBS = [
              "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity, guardrail, "
              "evaluator response); exit 1 on a FAIL row"),
             ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
-             "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
+             "move STATE.json to a state; entered_at from the clock, kept when the state and generation are unchanged "
+             "(creates STATE.json with --study-id)"),
             ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
              "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists"),
             ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
@@ -221,9 +223,9 @@ LIBS = [
   whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
   the mesh effect). The batch commands take `--deadline-min 4` and are called again (a
   later task, once a batch outlasts yours) until `done`. Points evaluated at the
-  target fidelity after `role-check` (e.g. in a single-fidelity campaign, the small design `identify-local` asks for
-  around the optimum) can change
-  the best points: run `role-check` again before `campaign-result`.
+  target fidelity after `role-check` (e.g. the small design `identify-local` asks for around the optimum, run with
+  `run-points`) can change the best points: run `role-check` again, then `identify-local` again (it centres on the
+  point the role cases choose), before `campaign-result`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
   `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
@@ -432,17 +434,166 @@ def _gate_cfd_modes(src):
     return out
 
 
-def _gate_conditions(src):
-    def grab(kind):
-        seen, res = set(), []
-        for mm in re.finditer(kind + r'\.append\(\s*f?"((?:[^"\\]|\\.)*)"', src):
-            t = mm.group(1).replace("{{", "\x01").replace("}}", "\x02")
-            t = re.sub(r"\{[^}]*\}", "…", t).replace("\x01", "{").replace("\x02", "}").replace('\\"', '"').replace("\\n", " ")
-            t = _clean(t)[:170]
-            if t and t not in seen:
-                seen.add(t); res.append(t)
-        return res
-    return grab("fails"), grab("warns")
+# --- The specialist gates' field cards ------------------------------------------------------------------------------
+# Each check in gate-ml.sh / gate-opt.sh sits under a `# FIELD <field(s)> | <checked when> | <where the rule is written>`
+# comment at the column of the statement below it. The tag binds the first statement after it, in its own block, that
+# emits a row (fails.append / warns.append), with that statement's body; a row belongs to the innermost tagged statement
+# around it. In a block that has tags, every statement that emits a row of its own has its own tag, so a check added
+# later never borrows its neighbour's. The card lists the rows under their tags with the gate's own messages, so an
+# agent reads the card, never the gate's source (shared rule 3). `--check` fails on a row with no tag, a tag that binds
+# no row or does not parse, and a citation (`<skill> §<section>`, or `STUDY_RECORD_SPEC.md §<n>`) that does not name
+# exactly one heading: every rule a gate checks is written in a skill or the spec. A shared-block citation of the other
+# specialist pack's skill is left out of this pack's card (its agents do not have that skill).
+FIELD_CARDS = {"gate-ml.sh": ("mlcheck", SK / "ml_scientist/ml-results-package/FIELDS.md"),
+               "gate-opt.sh": ("optcheck", SK / "optimizer/opt-results-package/FIELDS.md")}
+_FIELD_TAG = re.compile(r"^\s*# FIELD (.+?) \| (.+?) \| (.+?)\s*$")
+
+
+def _gate_py(src):
+    """The gate's embedded Python (its first `<<'PY'` heredoc) and the number of .sh lines before it."""
+    a = src.index("<<'PY'\n") + len("<<'PY'\n")
+    return src[a:src.index("\nPY\n", a)], src[:a].count("\n")
+
+
+def _gate_msg(node):
+    """What an append writes, as the agent reads it: literal text, an f-string's fields as <…>."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "<…>" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _gate_msg(node.left) + _gate_msg(node.right)
+    return "<…>"
+
+
+def _rows_in(node):
+    """The fails/warns appends inside `node`."""
+    return [c for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+            and c.func.attr == "append" and isinstance(c.func.value, ast.Name)
+            and c.func.value.id in ("fails", "warns") and c.args]
+
+
+def _sub_blocks(node):
+    """The statement lists directly inside `node`: body, orelse, finalbody, except handlers."""
+    return [v for f in ("body", "orelse", "finalbody", "handlers") if isinstance(v := getattr(node, f, None), list)
+            and v and isinstance(v[0], (ast.stmt, ast.excepthandler))]
+
+
+def _gate_fields(src):
+    """The gate's rows, [(tag or None, 'FAIL'|'WARN', message, .sh line)] in source order, and the problems with its
+    tags as [(.sh line, text)] (the rules are in the note above FIELD_CARDS)."""
+    py, before = _gate_py(src)
+    lines, tree = py.splitlines(), ast.parse(py)
+    tags = {i: m.groups() for i, line in enumerate(lines, 1) if (m := _FIELD_TAG.match(line))}
+    col = {i: len(lines[i - 1]) - len(lines[i - 1].lstrip()) for i in tags}
+    problems = [(before + i, "a `# FIELD` line that does not parse as `<field> | <when> | <where>`")
+                for i, line in enumerate(lines, 1) if line.lstrip().startswith("# FIELD") and i not in tags]
+    blocks = [b for n in ast.walk(tree) for b in _sub_blocks(n)]
+    stmts = [s for b in blocks for s in b]
+    bound = {}                                                   # id(statement) -> the tag that binds it
+    for t, tag in tags.items():
+        first = min((s for s in stmts if s.lineno > t), key=lambda s: s.lineno, default=None)
+        block = next((b for b in blocks if any(s is first for s in b)), [])
+        target = None
+        if first is not None and first.col_offset == col[t]:
+            for s in block[next(i for i, s in enumerate(block) if s is first):]:
+                if any(t < u < s.lineno and col[u] == col[t] for u in tags):
+                    break
+                if _rows_in(s):
+                    target = s
+                    break
+        if target is None:
+            problems.append((before + t, "the tag binds no row: no statement after it at its column, in its block and "
+                                         "before the next tag, emits one"))
+        else:
+            bound[id(target)] = tag
+    owner = {}                                                   # id(statement) -> its tag, its own or inherited
+
+    def visit(block, inherited):
+        tagged = any(id(s) in bound for s in block)
+        for s in block:
+            owner[id(s)] = bound.get(id(s), inherited)
+            nested = {id(c) for x in ast.walk(s) if x is not s and id(x) in bound for c in _rows_in(x)}
+            if tagged and id(s) not in bound and any(id(c) not in nested for c in _rows_in(s)):
+                problems.append((before + s.lineno, "this statement emits a row but has no `# FIELD` tag of its own, "
+                                                    "in a block that has tags"))
+            for b in _sub_blocks(s):
+                visit(b, owner[id(s)])
+    visit(tree.body, None)
+    rows = []
+    for c in _rows_in(tree):
+        home = max((s for s in stmts if s.lineno <= c.lineno and c.end_lineno <= s.end_lineno),
+                   key=lambda s: (s.lineno, s.col_offset))
+        tag, msg = owner.get(id(home)), _clean(_gate_msg(c.args[0]))
+        if tag is None:
+            problems.append((before + c.lineno, f"a row with no tag ({msg[:60]})"))
+        rows.append((tag, "FAIL" if c.func.value.id == "fails" else "WARN", msg, before + c.lineno))
+    return sorted(rows, key=lambda r: r[3]), sorted(problems)
+
+
+def _skills():
+    """{skill name: [its SKILL.md files]}, read once."""
+    if not _SKILLS:
+        for p in sorted(SK.rglob("SKILL.md")):
+            _SKILLS.setdefault(p.parent.name, []).append(p)
+    return _SKILLS
+
+
+_SKILLS = {}
+
+
+def _section_hits(where):
+    """How many headings a citation names: `<skill> §<section>` in that skill's SKILL.md, `STUDY_RECORD_SPEC.md §<n>`
+    in the spec (code blocks left out; `§2` is not `2.1`), a bare `<skill>` the skill itself (1)."""
+    m = re.fullmatch(r"([a-z0-9-]+|STUDY_RECORD_SPEC\.md)(?: §(.+))?", where.strip())
+    if not m:
+        return 0
+    files = [REPO / "docs" / m.group(1)] if m.group(1).endswith(".md") else _skills().get(m.group(1), [])
+    if not m.group(2):
+        return min(len(files), 1)
+    head = re.compile(r"^#{2,4}\s+\**(?:§\s*)?" + re.escape(m.group(2)) + r"(?![A-Za-z0-9]|\.\d)", re.M)
+    return sum(len(head.findall(re.sub(r"^```.*?^```", "", p.read_text(), flags=re.M | re.S))) for p in files)
+
+
+def _cites(where, card):
+    """A tag's citations an agent of the card's pack can open: the other specialist pack's skills are left out."""
+    others = {c.parent.parent.name for _m, c in FIELD_CARDS.values()} - {card.parent.parent.name}
+    return [w for w in (x.strip() for x in where.split(";"))
+            if not any(p.relative_to(SK).parts[0] in others for p in _skills().get(w.split(" §")[0], []))]
+
+
+def field_card(gfile, src=None):
+    mode, card = FIELD_CARDS[gfile]
+    src = (SK / "_gate" / gfile).read_text() if src is None else src
+    out = [f"# `{mode}`: what the gate checks, field by field\n",
+           f"Generated by `scripts/cfd/gen_usage_cards.py` from `skills/_gate/{gfile}`; do not edit by hand. Run "
+           f"`bash <your pack>/gate.sh {mode} <manifest>`. For a FAIL or WARN row, search this card for a few words of "
+           "its message: the entry it is under names the field the row checks, when, and where the rule is written, so "
+           "you never read the gate's source (shared rule 3). A WARN never fails the gate. `<…>` is a value the gate "
+           "fills in; `STUDY_RECORD_SPEC.md` is in the `cfd-study-record` skill's directory.\n"]
+    own = sorted(set(re.findall(r'(?:echo |print\(f?)"(FAIL|WARN) ' + re.escape(mode) + r': ([^"{$]+)', src)))
+    if own:
+        out.append("About the manifest file itself: " + "; ".join(f"{k} `{m.strip(' :')}`" for k, m in own) + ".\n")
+    groups = {}
+    for tag, kind, msg, _line in _gate_fields(src)[0]:
+        groups.setdefault(tag, []).append(f"- {kind}: {msg}")
+    for tag, rows in groups.items():
+        field, when, where = tag or ("(untagged)", "", "")
+        out += [f"**{field}**: checked {when}; the rule: {'; '.join(_cites(where, card))}", *rows, ""]
+    return "\n".join(out)
+
+
+def field_card_problems(gfile, src=None):
+    _mode, card = FIELD_CARDS[gfile]
+    rows, problems = _gate_fields((SK / "_gate" / gfile).read_text() if src is None else src)
+    out = [f"skills/_gate/{gfile}:{line}: {text}" for line, text in problems]
+    for tag in dict.fromkeys(t for t, *_ in rows if t):
+        cites = _cites(tag[2], card)
+        if not cites:
+            out.append(f"skills/_gate/{gfile}: the tag for {tag[0][:50]!r} cites only the other pack's skills")
+        out += [f"skills/_gate/{gfile}: the tag for {tag[0][:50]!r} cites {w!r}, which names {n} headings (it must "
+                "name exactly one)" for w in cites if (n := _section_hits(w)) != 1]
+    return out
 
 
 def study_record_card():
@@ -462,15 +613,15 @@ def study_record_card():
                 a = a.replace("|", "\\|")
                 out.append(f"| `{mode}` | {a} | {', '.join(names) if names else '(see output)'} |")
         else:
-            mode = "mlcheck" if "ml" in gfile else "optcheck"
-            fails, warns = _gate_conditions(src)
-            out += ["", f"`bash gate.sh {mode} <manifest.json>` and `bash gate.sh selftest`. It FAILs when:", ""]
-            out += [f"- {t}" for t in fails]
-            out += ["", "It WARNs (does not fail) when:", ""] + [f"- {t}" for t in warns]
+            mode, card = FIELD_CARDS[gfile]
+            out += ["", f"`bash gate.sh {mode} <manifest.json>` and `bash gate.sh selftest`. Each row it can emit, field "
+                    f"by field, with the gate's own message: `{card.parent.name}/{card.name}` in the "
+                    f"`{card.parent.parent.name}` pack (generated from the gate)."]
     return "\n".join(out) + "\n"
 
 
-CARDS = [(cfg["path"].parent / "USAGE.md", cfg) for cfg in LIBS] + [(SK / "_common/cfd/cfd-study-record/USAGE.md", None)]
+CARDS = [(cfg["path"].parent / "USAGE.md", cfg) for cfg in LIBS] + [(SK / "_common/cfd/cfd-study-record/USAGE.md", None)] \
+    + [(card, {"field_gate": g}) for g, (_m, card) in FIELD_CARDS.items()]
 
 
 def build():
@@ -478,6 +629,8 @@ def build():
     for path, cfg in CARDS:
         if cfg is None:
             texts[path] = study_record_card(); continue
+        if "field_gate" in cfg:
+            texts[path] = field_card(cfg["field_gate"]); problems += field_card_problems(cfg["field_gate"]); continue
         text, m, fns = lib_card(cfg)
         texts[path] = text; modules[cfg["mod"]] = set(fns)
         src = cfg["path"].read_text()
@@ -486,6 +639,8 @@ def build():
             if not re.search(r"""["']""" + re.escape(word) + r"""["']""", src):
                 problems.append(f"{cfg['mod']}: listed command {word!r} is not in the dispatcher")
     for path, cfg in CARDS:
+        if cfg and "field_gate" in cfg:
+            continue
         body = cfg["recipes"] if cfg else "\n".join(h for _, _, h, _ in RECORD_FILES)
         own = cfg["mod"] if cfg else None
         for mod, fn in re.findall(r"`(?:(\w+)\.)?(\w+)\(", body):

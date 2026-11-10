@@ -116,6 +116,6 @@ or ask the user.**
 ## Examples (only examples — the task gives the real values)
 - A national-lab system (e.g. Kestrel): account and partition from the task; the site's PyTorch module.
 - A DOE centre (e.g. Perlmutter): GPU nodes selected by a constraint (e.g. `-C gpu`), several GPUs per node; a GPU
-  project id, e.g. `m4789` (`#SBATCH -A m4789`).
+  project id, e.g. `m4789`, given as `#SBATCH -A <project id>`.
 - A university / ACCESS system (e.g. Anvil): separate CPU and GPU accounts (e.g. `<acct>` and `<acct>-gpu`); the
   balance command shows both.

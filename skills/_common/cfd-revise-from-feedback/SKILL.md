@@ -13,12 +13,6 @@ version: 1.0.0
 
 # cfd-revise-from-feedback — improve from a comment, like a graduate student
 
-## When to use
-You have been delegated work on a case that **already has prior attempts/outputs**, and **something specific
-is flagged** — a human review comment on the Issue/PR (relayed to you in your task by the cosolver), or a
-`<<<JUDGE>>>` blocker. This is a **REVISION**, not a fresh run. Your job is to fix the flagged thing
-correctly and prove it — not to restart, and not to rebuild everything.
-
 ## The one rule
 **Diagnose the flagged item to its ROOT CAUSE, change ONLY what that requires, RE-VERIFY it with the tested
 gate/library, and REPORT the delta.** Never restart from scratch on a targeted comment. Never regenerate the
@@ -96,6 +90,7 @@ A mis-routed comment desyncs the run, so FIRST classify what the comment actuall
 |---|---|---|
 | "collect results for job X" / continue a submitted run | **worker** | re-entry: read the finished job → extract → gate → report |
 | a change to MODELING or SCOPE (different model, refine the mesh, different Re, add a case/quantity) | **architect FIRST**, then worker | architect updates `plan.json` + `acceptance` + re-runs `gate.sh plancheck`; worker then executes the delta against the CORRECTED plan |
+| a plan_verifier REVISE/BLOCK (the verifier's verdict, with its `required_fixes`) | **architect** | fix the plan's flagged item (the method's defining form and hard constraints from its canonical source), re-run `gate.sh plancheck`, hand the corrected plan down |
 | an EXECUTION fix (crash/FATAL, under-driven, wrong patch, non-converged, mis-sampled wall) | **worker** | root-cause → minimal fix → re-verify (the loop above) |
 | a DELIVERABLE fix (plot, reference, metric, normalization, sign in the comparison) | **analyst** | re-derive/re-plot the flagged item + re-gate |
 | a challenge to the VERDICT / result correctness | **judge** | re-run THAT check; confirm or change the verdict from recomputed evidence — you do not "fix" the deliverable |
@@ -122,12 +117,12 @@ cfd_analyst") so the cosolver re-delegates it to the right owner, instead of you
 - Invent a result or a fix when you are stuck — say so, with the diagnosis.
 
 ## Receiving guidance without churn (fresh instances + terse acks)
-- **Fresh instance?** Read your manifest's `current_state` FIRST and follow its plan of record, never an
-  older comment it has already answered. A newer finding replaces an older plan step; a person's directive
+- **Fresh instance?** Read your record first (shared rule 6) and follow it, never an older comment it has
+  already answered. A newer finding replaces an older plan step; a person's directive
   changes only when that person changes it. A directive is what a person asked for or fixed (the task text, a
   comment, an answer); a plan the person approved stays the team's plan, which a finding may change within the
   approved scope and budget. When the run's evidence contradicts a directive, record the conflict in your
-  manifest's `current_state` and ask (the directive, the evidence, your recommendation; a sub-agent asks its
+  notes and ask (the directive, the evidence, your recommendation; a sub-agent asks its
   lead) instead of overriding it or following it blindly. If the issue already carries your introduction, do
   NOT re-introduce yourself or re-ask for approval.
 - **Acknowledge tersely.** Fold guidance into the CURRENT step; do not re-plan, re-document, or commit

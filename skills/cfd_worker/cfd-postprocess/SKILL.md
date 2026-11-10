@@ -60,26 +60,9 @@ reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts i
 
 ## Operating rules (cfd_worker)
 
-- **Issue-driven, never autonomous.** Extract only the QoI the delegated task names. Under-specified
-  (no reference velocity, no patch, ambiguous QoI) → return **NEEDS_INFO**, never guess.
-- **Report, don't publish.** Return the CSV path(s) + a short text summary (QoI, sign convention
-  used, separation/reattachment if asked, self-check verdict) to the cosolver. Do NOT post to
-  GitHub, do NOT auto-chain into cfd-viz/cfd-stats — the cosolver orchestrates.
-- **Run where the data is.** All extraction runs on Perlmutter via the NERSC MCP
-  (`hpc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
-  Never hand-write NERSC files with local `file_editor`/`terminal`.
-- **Never invent data.** Cite the real field path. If a field/patch is missing or degenerate, say so
-  (status failed) — never a fabricated number. A wrong-but-well-formed number is the failure mode
-  this skill exists to prevent.
-
-## When to use this skill
-
-The cosolver delegates here when a task needs a **wall/surface QoI extracted or plotted** from a
-finished run: "plot Cf at the lower wall", "compare Cp vs x/c", "report y+", "get Cd/Cl",
-"find the reattachment length". It is the step **between the solve and** the cfd_analyst's
-cfd-reference-data (which acquires+normalizes the *reference*), cfd-stats (which *scores*
-CFD-vs-reference), and cfd-viz (diagnostic figures) — all owned by the cfd_analyst and delegated by
-the cosolver. This skill produces the **CFD-side** signed QoI curve/scalar.
+- Under-specified (no reference velocity, no patch, ambiguous QoI) → **NEEDS_INFO**, never guess.
+- Return the CSV path(s) with the QoI, the sign convention used, separation/reattachment if asked, and the
+  self-check verdict.
 
 ## Inputs (from the delegated task)
 
@@ -302,10 +285,6 @@ keywords/output were confirmed by a Perlmutter run before this skill was trusted
 
 ## Anti-hallucination + honesty rules (verbatim — non-negotiable)
 
-- **Never invent data.** Cite the real field path / FO output. If a field/patch is missing or the
-  self-check FAILs, report failure honestly — never a fabricated or "looks-right" number.
-- **Honest status.** A degenerate/all-zero series, a missing patch, or a sign that contradicts the
-  declared convention is NOT success — report it.
 - **Sign convention is DECLARED, not silent.** Every emitted QoI CSV states the OF convention, the
   analysis convention, and the exact reconciliation applied.
 

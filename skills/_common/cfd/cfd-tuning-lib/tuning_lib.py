@@ -1479,11 +1479,14 @@ def _next_step(contract, status, root=None, health=None):
     steps = []
     if sf and tf and sf != tf:
         steps.append(f"CONFIRM: tuning_lib.py confirm --phase confirm --fidelity {tf} (the stop was decided at {sf})")
-    if (contract.get("validation") or {}).get("roles"):
+    roles = (contract.get("validation") or {}).get("roles")
+    if roles:
         steps.append("role-check: tuning_lib.py role-check (the best points at the target fidelity on the role cases the "
                      "contract names)")
     steps.append("uncertainty: tuning_lib.py identify-local --verdict identifiability_verdict.json (are the parameters "
-                 "still told apart near the optimum, and over what range)")
+                 "still told apart near the optimum, and over what range; when it asks for more points, evaluate that "
+                 "small design with run-points, then " + ("role-check again and " if roles else "") + "identify-local "
+                 "again)")
     steps.append("campaign-result (the reported best, chosen on the role cases when the contract names them, with its "
                  "uncertainty)")
     if finer:
