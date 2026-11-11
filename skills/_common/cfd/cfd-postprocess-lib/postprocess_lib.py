@@ -15,9 +15,10 @@ CONVENTIONS (single source of truth — do not redefine elsewhere)
     * Sign: Cf > 0 where the near-wall flow is ATTACHED/forward; Cf < 0 in reversed (recirculation) flow.
     * For an OpenFOAM `wallShearStress` sample, the field uses the INTO-DOMAIN normal, so the wall-
       tangential projection is negated: Cf = -2*(wSS . t_hat)/Ubar^2. This library applies that flip.
-    * Reattachment x_r = the FIRST neg->pos Cf crossing DOWNSTREAM of the lee-side separation (the end of
-      the PRIMARY recirculation bubble) — NOT the widest bubble and NOT the windward-foot secondary
-      crossing. Anchored at a separation hint (crest ~ x/H = sep_hint), which is geometry-robust.
+    * Reattachment x_r = the end of the PRIMARY recirculation bubble, the one holding the most negative Cf:
+      from that global Cf minimum, the first neg->pos crossing downstream — NOT the widest bubble, NOT an early
+      crossing after a small blip on the lee slope, and NOT the windward-foot secondary crossing. No geometry
+      hint is used (`sep_hint` is accepted and ignored); all_crossings lists every crossing for an audit.
 
 ROBUSTNESS RULES BAKED IN
     * extract_cf() locates the wallShearStress columns BY HEADER, never by fixed position — because the
@@ -69,11 +70,13 @@ CLI (agents call this; they do not reimplement it)
     python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv [H]]
     python postprocess_lib.py derive_cf    <meanfield.dat>  <Re> <Ubar>  <out.csv>
     python postprocess_lib.py wall_table   <published.dat>  <Cf|Cp> <Re> <out.csv> [source]   # a shipped wall file
-    python postprocess_lib.py reattach     <cf.csv>         [sep_hint]
+    python postprocess_lib.py reattach     <cf.csv>         [sep_hint]   # sep_hint accepted, not used
     python postprocess_lib.py reattach-series <case_dir> <patch> [out.dat]   # `time x_r` per sampled time, for converged
     python postprocess_lib.py sensitivity  derive_cf <meanfield> <Re> <Ubar>   # recipe-sensitivity probe
     python postprocess_lib.py qoicheck     <cf.csv>         [quantity=Cf]
     python postprocess_lib.py seriescheck  <quantity> <csv1> <csv2> ...   # comparability of an overlay set
+    python postprocess_lib.py plot_comparison <manifest.json> [out.png] [Cf|Cp]   # the quantity: the curves' declared one
+    python postprocess_lib.py plot_campaign   <results_db.jsonl> [out.png]       # objective by generation + failure rate
 """
 import sys
 import numpy as np
@@ -778,13 +781,28 @@ def magnitude_advisory(csv_paths, sibling_ratio=8.0, ref_ratio=3.0):
 
 
 # ----------------------------------------------------------------------------- the canonical comparison plot
-def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
+def _declared_quantity(csv_paths):
+    """The quantity every readable curve declares in its header, or None when they declare none or disagree."""
+    qs = set()
+    for p in csv_paths:
+        try:
+            qs.add(read_convention(p).get("quantity"))
+        except OSError:
+            pass
+    qs.discard(None)
+    qs.discard("")
+    return qs.pop() if len(qs) == 1 else None
+
+
+def plot_comparison(manifest_path, out_path=None, quantity=None):
     """Render THE comparison figure from the run MANIFEST — the single source of truth for WHICH curves belong.
     Reads ONLY the manifest's model `cf_csv` paths (exactly the task's models) + the reference `cf_csv`; runs
-    seriescheck; overlays them with reattachment markers. **No directory glob, no hardcoded model list** — that
-    is precisely the #122 bug where a bespoke script swept in stale k-epsilon/k-omega and a wrong-scaled SA.
-    This is the ONLY sanctioned way to make the plot; never author a bespoke matplotlib script.
-    Returns (out_path, summary{label: {reattach, cfmax}}, (series_ok, series_reasons))."""
+    seriescheck; overlays them, with reattachment markers on a Cf series. **No directory glob, no hardcoded model
+    list** — that is precisely the #122 bug where a bespoke script swept in stale k-epsilon/k-omega and a wrong-scaled
+    SA. This is the ONLY sanctioned way to make the plot; never author a bespoke matplotlib script.
+    `quantity` (Cf or Cp) is what seriescheck requires of every curve; by default the quantity the manifest's curves
+    declare in their headers, else Cf. A reattachment is a Cf quantity: a Cp curve gets no marker.
+    Returns (out_path, summary{label: {reattach, cfmax}}, (series_ok, series_reasons)); cfmax is the curve's |value|max."""
     import json
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
     m = json.load(open(manifest_path))
@@ -799,6 +817,8 @@ def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
         curves.append((ref.get("source", "reference"), ref["cf_csv"], True))
     if not curves:
         raise ValueError("plot_comparison: manifest has no model/reference cf_csv paths to plot")
+    quantity = quantity or _declared_quantity([c[1] for c in curves]) or "Cf"
+    cf_like = str(quantity).lower().replace("_", "") == "cf"
     series_ok, series_reasons = seriescheck([c[1] for c in curves], quantity)
     from collections import defaultdict
     def _surfaces(x, y):
@@ -829,17 +849,22 @@ def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
                     ax.plot(bx, by, "o", mfc="white", mec="k", ms=5, mew=1.2, label=lbl, zorder=5)
                 else:
                     ln, = ax.plot(bx, by, label=lbl, lw=2.2, color=col); col = ln.get_color()
-        else:                                             # single wall quantity (Cf): sorted curve + reattachment
+        else:                                             # single-valued wall quantity: sorted curve (+ reattachment on Cf)
             (sx, sy), = branches
-            r = main_reattachment(sx, sy)
+            r = main_reattachment(sx, sy) if cf_like else None
             summary[label] = {"reattach": (None if r is None else round(float(r), 3)),
                               "cfmax": round(float(np.max(np.abs(sy))), 5)}
             st = dict(ls="--", color="k", lw=2.1) if is_ref else dict(lw=2.2)
-            ax.plot(sx, sy, label=(f"{label}  x_r={r:.2f}" if r else str(label)), **st)
+            ax.plot(sx, sy, label=(f"{label}  x_r={r:.2f}" if r is not None else str(label)), **st)
             if r is not None:
                 ax.axvline(r, ls=":", lw=1.3, color=("k" if is_ref else None))
-    _cp = str(quantity).lower() == "cp" or any_surface
-    ax.set_xlabel("x/c" if _cp else "x/h"); ax.set_ylabel(f"${quantity}$")
+    _cp = not cf_like or any_surface
+    coord = None
+    try:
+        coord = read_convention(curves[0][1]).get("coordinate")
+    except OSError:
+        pass
+    ax.set_xlabel(coord or ("x/c" if _cp else "x/h")); ax.set_ylabel(f"${quantity}$")
     if _cp:
         ax.invert_yaxis()                                 # Cp convention: suction (negative) plotted upward
     else:
@@ -915,6 +940,122 @@ def plot_profiles(manifest_path, out_path=None):
     if handles: fig.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, 0.99), ncol=min(len(labels), 5), frameon=False)
     out_path = out_path or "profiles_comparison.png"
     fig.tight_layout(rect=(0, 0, 1, 0.9)); fig.savefig(out_path, dpi=130, bbox_inches="tight"); plt.close(fig)
+    return out_path, summary, (len(reasons) == 0, reasons)
+
+
+# ----------------------------------------------------------------------------- the campaign progress plot
+def campaign_progress(rows):
+    """Per-generation numbers of a campaign from its results_db rows (STUDY_RECORD_SPEC §4), the ones plot_campaign
+    draws. A row with an integer `generation` is in that generation; the anchor and screen rows (no generation) form
+    the `start` column, because the optimizer starts from the screen's best; rows of other phases (confirm, final,
+    validation) are left out and counted. A row another row `supersedes` is not a result and is skipped. Per column:
+    n, n_failed (rows not `feasible: true`) and failure_rate. Per fidelity (objectives at two fidelities are not
+    comparable): each column's best feasible objective, the best so far (the lowest up to that column) and the best
+    row. Returns (columns, fidelities, left_out{phase: n}, n_superseded, reasons[]); reasons name rows the record
+    contradicts itself on (feasible without a finite objective, a generation that is not an integer)."""
+    import math
+    rows = [r for r in rows if isinstance(r, dict)]
+    gone = set()
+    for r in rows:
+        if isinstance(r.get("supersedes"), (list, tuple)):
+            gone.update(str(x) for x in r["supersedes"])
+    cols, fid_pts, left_out, reasons, n_sup = {}, {}, {}, [], 0
+    for r in rows:
+        if r.get("eval_id") is not None and str(r.get("eval_id")) in gone:
+            n_sup += 1
+            continue
+        g = r.get("generation")
+        if isinstance(g, int) and not isinstance(g, bool):
+            col = g
+        elif g is None and str(r.get("phase", "")).lower() in ("anchor", "screen"):
+            col = "start"
+        else:
+            if g is not None:
+                reasons.append(f"{r.get('eval_id')}: generation {g!r} is not an integer (left out)")
+            ph = str(r.get("phase") or "?")
+            left_out[ph] = left_out.get(ph, 0) + 1
+            continue
+        c = cols.setdefault(col, {"generation": col, "n": 0, "n_failed": 0})
+        c["n"] += 1
+        if r.get("feasible") is not True:
+            c["n_failed"] += 1
+            continue
+        obj = r.get("objective")
+        try:
+            v = float(obj)
+        except (TypeError, ValueError):
+            v = float("nan")
+        if isinstance(obj, bool) or not math.isfinite(v):
+            reasons.append(f"{r.get('eval_id')}: feasible with no finite objective ({obj!r}): not plotted")
+            continue
+        fid_pts.setdefault(str(r.get("fidelity")), []).append((col, v, r.get("eval_id")))
+    order = (["start"] if "start" in cols else []) + sorted(k for k in cols if k != "start")
+    columns = [dict(cols[k], failure_rate=cols[k]["n_failed"] / cols[k]["n"]) for k in order]
+    fidelities = {}
+    for fid, pts in fid_pts.items():
+        gen_best, so_far, run, best = [], [], None, None
+        for k in order:
+            here = [v for c, v, _ in pts if c == k]
+            gb = min(here) if here else None
+            gen_best.append(gb)
+            if gb is not None and (run is None or gb < run):
+                run = gb
+            so_far.append(run)
+        for c, v, eid in pts:                       # ties keep the first row recorded, as campaign_lib.incumbent does
+            if best is None or v < best["objective"]:
+                best = {"eval_id": eid, "objective": v}
+        fidelities[fid] = {"generation_best": gen_best, "best_so_far": so_far, "best": best,
+                           "points": [(c, v) for c, v, _ in pts]}
+    return columns, fidelities, left_out, n_sup, reasons
+
+
+def plot_campaign(db_path, out_path=None):
+    """Render a campaign's progress from its results_db.jsonl — the record, never the optimizer's own memory: the
+    objective against generation (each feasible row, and the best so far per fidelity) above the failure rate per
+    generation. The numbers are campaign_progress()'s; the plotting conventions are plot_comparison's. A line that is
+    not JSON is reported, never guessed at. Returns (out_path, summary{columns, fidelities, left_out, superseded},
+    (ok, reasons)); ok is False when the record contradicts itself (campaign_progress) or a line is not JSON."""
+    import json
+    import os
+    rows, reasons = [], []
+    with open(db_path) as f:
+        for i, ln in enumerate(f, 1):
+            if not ln.strip():
+                continue
+            try:
+                rows.append(json.loads(ln))
+            except ValueError as e:
+                reasons.append(f"line {i}: not JSON ({e}): left out")
+    columns, fids, left_out, n_sup, why = campaign_progress(rows)
+    reasons += why
+    if not columns:
+        raise ValueError(f"plot_campaign: {db_path} has no anchor, screen or generation row to plot")
+    import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+    xs = [-1 if c["generation"] == "start" else c["generation"] for c in columns]
+    xpos = dict(zip([c["generation"] for c in columns], xs))
+    fig, (ax, axf) = plt.subplots(2, 1, figsize=(11, 6.4), sharex=True, gridspec_kw={"height_ratios": [3, 1.2]})
+    for fid, d in fids.items():
+        px = [xpos[c] for c, _ in d["points"]]
+        sc = ax.plot(px, [v for _, v in d["points"]], "o", ms=4, alpha=0.45, label=f"each feasible row ({fid})")
+        bx = [x for x, v in zip(xs, d["best_so_far"]) if v is not None]
+        by = [v for v in d["best_so_far"] if v is not None]
+        b = d["best"]
+        ax.plot(bx, by, "-", drawstyle="steps-post", lw=2.2, color=sc[0].get_color(),
+                label=f"best so far ({fid}): {b['objective']:.4g} ({b['eval_id']})" if b else f"best so far ({fid})")
+    ax.set_ylabel("objective (lower is better)"); ax.legend(loc="best"); ax.grid(alpha=0.25)
+    axf.bar(xs, [c["failure_rate"] for c in columns], width=0.6, color="0.55")
+    for x, c in zip(xs, columns):
+        axf.text(x, min(c["failure_rate"], 0.85) + 0.05, f"{c['n_failed']}/{c['n']}", ha="center", fontsize=8)
+    axf.set_ylim(0, 1.05); axf.set_ylabel("failure rate"); axf.grid(alpha=0.25)
+    axf.set_xticks(xs); axf.set_xticklabels(["start" if x == -1 else str(x) for x in xs])
+    axf.set_xlabel("generation (start = the anchor and screen rows)")
+    ax.set_title(f"{os.path.basename(os.path.dirname(os.path.abspath(db_path)))} — objective by generation "
+                 f"(rendered from {os.path.basename(db_path)})")
+    out_path = out_path or "campaign_progress.png"
+    fig.tight_layout(); fig.savefig(out_path, dpi=130); plt.close(fig)
+    summary = {"columns": columns,
+               "fidelities": {k: {kk: vv for kk, vv in v.items() if kk != "points"} for k, v in fids.items()},
+               "left_out": left_out, "superseded": n_sup}
     return out_path, summary, (len(reasons) == 0, reasons)
 
 
@@ -1232,6 +1373,62 @@ def _selftest():
           and abs(float(xr_.group(1)) - main_reattachment(xc_, yc_)) < 1e-9 and float(xr_.group(1)) > 1, out_.getvalue())
     check("wall_table's CSV holds the shipped numbers", np.allclose(_read_csv(ref_csv)[1], cfk))
 
+    # ---------------------------------------------------------------- campaign_progress / plot_campaign (by hand)
+    # start = the anchor + 3 screen rows (one failed): 4 rows, 1 failed, best 0.7. Generation 0: 0.8, 0.6, a failure.
+    # Generation 1: 0.1 is superseded by its re-run (0.55), so 3 rows count (a failure, 0.65, 0.55). Generation 2: two
+    # failures, so the best so far stays 0.55. The confirm (fine) and validation rows are left out; a line that is not
+    # JSON is reported. Best so far: 0.7, 0.6, 0.55, 0.55; failure rates 1/4, 1/3, 1/3, 1.
+    def _r(eid, phase, gen, obj, fid="coarse", **kw):
+        return dict({"eval_id": eid, "phase": phase, "generation": gen, "fidelity": fid, "objective": obj,
+                     "feasible": obj is not None, "status": "converged" if obj is not None else "failed"}, **kw)
+    db_rows = [_r("anchor_nominal", "anchor", None, 1.0), _r("sc0", "screen", None, 0.9), _r("sc1", "screen", None, None),
+               _r("sc2", "screen", None, 0.7), _r("g0a", "optimize", 0, 0.8), _r("g0b", "optimize", 0, 0.6),
+               _r("g0c", "optimize", 0, None), _r("g1a", "optimize", 1, 0.1), _r("g1b", "optimize", 1, None),
+               _r("g1c", "optimize", 1, 0.65), _r("g1a_rerun", "optimize", 1, 0.55, supersedes=["g1a"]),
+               _r("g2a", "optimize", 2, None), _r("g2b", "optimize", 2, None), _r("conf", "confirm", None, 0.58, "fine"),
+               _r("val", "validation", None, 0.3, "coarse@validation")]
+    cols, fids, left, nsup, why = campaign_progress(db_rows)
+    check("campaign_progress: start + generations 0..2, rows counted after the superseded one is dropped",
+          [(c["generation"], c["n"], c["n_failed"]) for c in cols] == [("start", 4, 1), (0, 3, 1), (1, 3, 1), (2, 2, 2)], cols)
+    check("campaign_progress: failure rate per generation 1/4, 1/3, 1/3, 1",
+          np.allclose([c["failure_rate"] for c in cols], [0.25, 1 / 3, 1 / 3, 1.0]), cols)
+    check("campaign_progress: best so far 0.7, 0.6, 0.55, 0.55 (a superseded 0.1 is never the best)",
+          list(fids) == ["coarse"] and fids["coarse"]["best_so_far"] == [0.7, 0.6, 0.55, 0.55]
+          and fids["coarse"]["best"] == {"eval_id": "g1a_rerun", "objective": 0.55}, fids)
+    check("campaign_progress: confirm and validation rows left out and counted, one superseded, nothing contradicted",
+          left == {"confirm": 1, "validation": 1} and nsup == 1 and why == [], (left, nsup, why))
+    check("campaign_progress names a feasible row with no objective",
+          any("g9" in w for w in campaign_progress([_r("g9", "optimize", 0, None, feasible=True)])[4]))
+    import json
+    dbp = os.path.join(td, "results_db.jsonl")
+    with open(dbp, "w") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in db_rows) + "{not json\n")
+    try:
+        import matplotlib  # noqa: F401  (the plot needs it; the numbers above do not)
+        have_mpl = True
+    except ImportError:
+        have_mpl = False
+    if have_mpl:
+        png = os.path.join(td, "campaign.png")
+        rc = cli("plot_campaign", dbp, png)
+        _, summ, (okp, whyp) = plot_campaign(dbp, png)
+        check("plot_campaign writes the figure and fails its check on the line that is not JSON",
+              rc == 1 and os.path.getsize(png) > 0 and not okp and any("line 16" in w for w in whyp)
+              and summ["fidelities"]["coarse"]["best_so_far"] == [0.7, 0.6, 0.55, 0.55], (rc, whyp))
+        # a Cp overlay: the manifest's curves declare Cp, so seriescheck requires Cp (not the old default Cf) and no
+        # curve gets a reattachment marker, though this Cp crosses zero downstream of its minimum
+        cp_m, cp_r = os.path.join(td, "cp_model.csv"), os.path.join(td, "cp_ref.csv")
+        write_series_csv(cp_m, xg, good * 20, "Cp", "0.5*Ubar^2", "x/H", source="wall_p_sample")
+        write_series_csv(cp_r, xg, good * 21, "Cp", "0.5*Ubar^2", "x/H", source="reference/exp")
+        cpman = os.path.join(td, "cp_manifest.json")
+        with open(cpman, "w") as f:
+            json.dump({"study": "t", "models": {"sa": {"cf_csv": cp_m}}, "reference": {"cf_csv": cp_r, "source": "exp"}}, f)
+        _, csum, (cok, cwhy) = plot_comparison(cpman, os.path.join(td, "cp.png"))
+        check("plot_comparison defaults to the quantity the manifest's curves declare (Cp) and marks no reattachment",
+              cok and all(v["reattach"] is None for v in csum.values()), (cwhy, csum))
+        check("plot_comparison given Cf for a Cp series fails seriescheck",
+              not plot_comparison(cpman, os.path.join(td, "cp2.png"), "Cf")[2][0])
+
     if state["fail"]:
         print("\nFAIL selftest: %d of %d postprocess_lib known-answer cases failed"
               % (state["fail"], state["pass"] + state["fail"]))
@@ -1366,10 +1563,14 @@ def main(argv):
         print("%s  n_curves=%d  %s" % (verdict, len(argv[2:]), notes))
         # SIBLING_OUTLIER = bad data (hard fail, exit 1); REF_MAGNITUDE_DOMINATED = advisory (exit 0, surface it)
         return 1 if verdict == "SIBLING_OUTLIER" else 0
-    elif cmd == "plot_comparison":
-        out = argv[3] if len(argv) > 3 else None
-        outp, summary, (ok, why) = plot_comparison(argv[2], out)
+    elif cmd == "plot_comparison":              # plot_comparison <manifest.json> [out.png] [Cf|Cp]
+        out = argv[3] if len(argv) > 3 and argv[3] else None
+        outp, summary, (ok, why) = plot_comparison(argv[2], out, argv[4] if len(argv) > 4 else None)
         print("wrote %s\n  summary=%s\n  seriescheck=%s %s" % (outp, summary, "PASS" if ok else "FAIL", why))
+        return 0 if ok else 1
+    elif cmd == "plot_campaign":                # plot_campaign <results_db.jsonl> [out.png]
+        outp, summary, (ok, why) = plot_campaign(argv[2], argv[3] if len(argv) > 3 else None)
+        print("wrote %s\n  summary=%s\n  dbcheck=%s %s" % (outp, summary, "PASS" if ok else "FAIL", why))
         return 0 if ok else 1
     elif cmd == "plot_profiles":                # plot_profiles <manifest.json> [out.png]
         out = argv[3] if len(argv) > 3 else None

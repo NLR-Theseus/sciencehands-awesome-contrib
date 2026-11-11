@@ -60,7 +60,8 @@ import postprocess_lib as pl
 
 def extract_fn(case_dir):
     x, cf = pl.extract_cf(f"{case_dir}/postProcessing/.../wallShearStress...", Ubar=Ubar)
-    return {"xr": pl.main_reattachment(x, cf, sep_hint=...)}
+    # in x/H, the anchor's coordinate (H: the length the reference normalizes x by); the primary bubble's end
+    return {"xr": pl.main_reattachment(x / H, cf)}
 ```
 **Do not author extraction numerics here.** Every recurring correctness bug in this system came from an LLM writing
 Cf/gradient/crossing code fresh. `extract_fn` returns `None` (or raises) for a case that produced nothing usable —
@@ -84,7 +85,7 @@ Run the evaluator at parameters whose answer you already know and confirm it rep
 anchor block (quantity, expected, got, rel_error, tol_frac) in the run manifest.**
 
 If it fails, the fault is in your evaluator, not the physics — wrong sample file, wrong column, wrong
-normalization, wrong `sep_hint`, stale results harvested from the template. Fix it and re-check. **Do not proceed
+normalization, stale results harvested from the template. Fix it and re-check. **Do not proceed
 on a failed anchor and do not widen `tol_frac` to make it pass** — that is how a broken ruler gets blessed.
 
 ## Step 4 — package the evaluator; the driver runs the generations

@@ -60,7 +60,8 @@ Emit `match_level` + `use_scope` + `deltas_to_apply` into `plan.case_selection`.
 ## Filling the plan
 - `plan.expected_behavior`: the anchor(s) as `{quantity, expected, definition, source}` — or `exploratory: true`.
 - `plan.known_risks`: pull this family's row's risks as `[{risk, trigger, mitigation, source}]`.
-- Feed the expected anchor's magnitude into the matching `acceptance_criteria.sanity_bounds`, tagged with the
+- Feed the expected anchor's magnitude into the `sanity_bounds` of the matching entry of the top-level
+  `acceptance` array, tagged with the
   reference DEFINITION (so the judge compares like-with-like).
 
 ## Anti-patterns (Do NOT)

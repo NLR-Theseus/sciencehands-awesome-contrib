@@ -115,10 +115,11 @@ it can wake the requester there: an agent's own comments wake no agent.
 
 1. **Read the request file** whose PATH the coadvisor relays (`handoffs/h-NNN.request.json` on the requester's
    study; you work on your OWN tracking issue). **Measured inputs are mandatory:** `inputs.baseline` (QoI per
-   fidelity, solve time, `cores_per_case`), the dataset inventory (cases, fields, fidelity), the candidate
-   held-out case ids, `target`, the manifest path. Anything missing, or a request sent before
-   `phases/baseline_result.json` exists: answer `{"status": "NEEDS_INFO", "missing": [...]}` naming EVERY missing
-   field — never a contract built on guessed data.
+   fidelity, solve time, `cores_per_case`), `inputs.dataset` (the dataset inventory: `cases`, `fields`,
+   `fidelity`), `inputs.held_out` (the candidate held-out case ids), `inputs.target`, `inputs.manifest`. Anything
+   missing, or a request sent before `phases/baseline_result.json` exists: answer `handoff-response <study> h-NNN
+   --by <you> --status NEEDS_INFO --missing <field> [...]` naming EVERY missing field by those names (e.g.
+   `inputs.dataset.fields inputs.held_out`) — never a contract built on guessed data.
 2. **When the model is one of `ml_lib`'s forms (`linear`, `ridge`, `random_forest`, `mlp`), write
    `contracts/model.contract.json` with `ml_lib.write_model_contract(...)`** (skill `cfd-ml-lib`; §6 of
    the study-record spec): `features` (each computable at the point of use IN THE SOLVER — a feature the solver
@@ -127,11 +128,17 @@ it can wake the requester there: an agent's own comments wake no agent.
    `deployment` (inputs, outputs, units, any back-transform, realizability constraints), `aposteriori` (which
    held-out QoI, which tolerance, touched ONCE), `library_calls` into `ml_lib`. Never hand-author training
    scripts or a coupling driver: the CFD lead's `cfd_worker` runs MODEL_TRAIN and APOSTERIORI through `ml_lib`
-   against it. Any other model form: the library cannot express it in a contract (an answered design must name
-   one), so answer `handoff-response <study> h-NNN --by <you> --status NEEDS_INFO --missing "kind: implement or advice" --note
-   <link to your written design>`. The lead then
-   re-requests it as `implement` (you train the model yourself, in your own study, and deliver your manifest and
-   outputs) or `advice` (your complete written answer).
+   against it. **A model the lead will deploy in the solver is designed in one of these forms**, whatever
+   `ml-method-select` would pick: record a form you would prefer and why in the contract's `rejected_alternatives`
+   (`[{"form": ..., "why": ...}]`, a keyword of `write_model_contract`). When the task specifies, or the problem
+   needs, a model the library cannot express, the answer is NEEDS_INFO to the person, never `implement`: the lead
+   deploys a model only with a contract, and only `ml_lib` writes one. Post the question on your tracking issue (the
+   library model you can deliver, the model the task or problem asks for, what each costs), write `handoff-response
+   <study> h-NNN --by <you> --status NEEDS_INFO --missing "decision: a model ml_lib cannot express" --note <that
+   comment's link>`, and tell the coadvisor (your prompt's HOW TO ASK). A model outside the library that stays
+   outside the solver (a surrogate or analysis model the lead only analyses): `--status NEEDS_INFO --missing "kind:
+   implement" --note <link to your written design>`; the lead then re-requests it as `implement` (you train the
+   model yourself, in your own study, and deliver your manifest and outputs).
 3. **With a contract, run `python3 ml_lib.py contract-check contracts/model.contract.json`** (your own gate has no
    contract mode).
 4. **Record your skill reads, then write the response** — `campaign_lib.py record_skill_read <study> <SKILL.md>

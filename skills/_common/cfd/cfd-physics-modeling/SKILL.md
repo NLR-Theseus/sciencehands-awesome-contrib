@@ -50,12 +50,13 @@ Choose the BC family per patch role; `cfd-case-setup` supplies the exact OF-10 s
 | model | strengths | KNOWN LIMITATION (name it in the plan) | needs |
 |---|---|---|---|
 | **Spalart–Allmaras (SA)** | robust; attached/mildly-separated external aero (airfoils, wings) | weaker for free-shear & massive separation; 1-eqn | `nuTilda` |
-| **standard k-ε** | robust bulk; cheap | **under-predicts separation & adverse-pressure-gradient recovery; poor near-wall (needs wall functions); prone to FPE on wall-resolved separated flows** (our hump run) | `k`, `epsilon` |
+| **standard k-ε** | robust bulk; cheap | **under-predicts separation & adverse-pressure-gradient recovery; poor near-wall (needs wall functions)** | `k`, `epsilon` |
 | **k-ω-SST** | separation + APG; near-wall + freestream blend; the RANS validation workhorse | mild over-prediction of separation onset | `k`, `omega` |
 | **k-ω (Wilcox)** | near-wall | sensitive to freestream `omega` | `k`, `omega` |
 | **RSM / LRR** | anisotropy: secondary flow, square duct | stiff, expensive, convergence-fragile | 6 stresses + scale |
 Rule: run the model(s) the TASK names; but record the physics-appropriate expectation so "converged ≠ correct"
-is catchable (e.g. standard k-ε on a separated flow WILL mispredict the bubble — that is expected, not a bug).
+is catchable (e.g. standard k-ε on a separated flow is likely to mispredict the bubble). How far this run's model
+over- or under-predicts is a finding to report, not a bug and not a number to aim for.
 Set the inlet turbulence BCs the model needs (intensity + length-scale → k, and ε/ω) — flag `must_ask` if the
 task gives no inlet turbulence level and none can be grounded from the reference.
 
@@ -72,15 +73,16 @@ task gives no inlet turbulence level and none can be grounded from the reference
 - **Bound the turbulence fields** (limit k/ω/ε ≥ small positive) so a transient overshoot doesn't go negative → FPE.
 - **Convergence target:** residuals reach their reachable floor (field-dependent, ~1e-4…1e-6) **AND** the tracked
   QoI plateaus (< 2% peak-to-peak over ≥5 samples). `endTime` is a CAP discovered by running, never the criterion.
-- **Mesh-independence:** required if the mesh is self-built (≥3 resolutions); inherited/skippable if the mesh is
-  a trusted downloaded grid.
+- **Mesh plan:** skill `cfd-mesh-independence` (the source order, the refinement study for a mesh that is not
+  trusted, the spot-check on a trusted one, the production mesh and the final check).
 
 ## 5. Pre-warn the divergence risk (the plan's `divergence_warning`)
-If the case is **high-Re + separated** (hump, step, stalled airfoil), FPE divergence is likely — say so and
-pre-load the mitigation: `potentialFoam` init + bounded/limited schemes + low relaxation + bounded turbulence +
-first-order ramp. This is the exact gap our runs exposed (hump k-ε FPE); a senior warns the junior instead of
-letting it thrash. (The mechanical recovery, if it still diverges, is the worker's `cfd-error-triage` — but the
-strategy to AVOID it is planned here.)
+If the case is **high-Re + separated** (hump, step, stalled airfoil), a cold start risks FPE divergence whatever
+the model — say so and pre-load the mitigation: `potentialFoam` init + bounded/limited schemes + low relaxation +
+bounded turbulence + first-order ramp. A divergence is a run outcome to report, not a property of the model: a
+past k-ε hump run diverged, and this mitigation made it converge (the architect's `cfd-case-knowledge`). A senior
+warns the junior instead of letting it thrash. (The mechanical recovery, if it still diverges, is the worker's
+`cfd-error-triage` — but the strategy to AVOID it is planned here.)
 
 ## Exclusion criteria (Do NOT — each choice paired with its forbidden counterpart)
 - **Do NOT pick a model/scheme the task did not ask for** to "get convergence" — that changes the experiment;

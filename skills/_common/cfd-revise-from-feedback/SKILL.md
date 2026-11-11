@@ -42,22 +42,26 @@ whole case for a one-field fix. Never declare it fixed without re-proof. Never f
    prior attempt; it does not replace it.
 
 5. **RE-VERIFY the specific claim with the tested gate/library.** Re-run the check that the flag is about, and
-   only conclude "fixed" from its output:
+   only conclude "fixed" from its output. A specialist (the parameter_tuning_agent or machine_learning_agent)
+   re-verifies its own study with its pack's gate (`gate.sh optcheck <opt_manifest.json>` or `gate.sh mlcheck
+   <ml_manifest.json>`) and the library check the flag is about; the CFD checks below are the CFD roles':
    - sign / extraction / metric flagged → re-extract via `cfd-postprocess-lib` + `gate.sh qoicheck`.
    - reattachment / crossing flagged → recompute via the library; compare to the manifest (`gate.sh judge`).
    - Reynolds number / operating point flagged → `gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`
      (OPRE: the Re the case runs at) + reference re-match (`refcheck`).
-   - divergence / "not a real solve" flagged → `gate.sh freshcheck`; convergence flagged → `gate.sh converged` on the named QoI table (`cfd-convergence` Step 6).
+   - divergence / "not a real solve" flagged → `gate.sh freshcheck`; convergence flagged → `gate.sh converged` on
+     the named QoI table (the worker's `cfd-convergence` Step 6).
    - reference wrong/mislabelled → re-fetch + re-derive (`cfd-reference-data` / `cfd-postprocess-lib`), `refcheck`.
    - plot flagged → regenerate from the manifest + `cfd-plot-review` (view it), `gate.sh render`/`deliverable`.
 
-5b. **Apply it YOURSELF first; call FoamAgent only if your change fails (the routing).** A review comment is
-   already the diagnosis + a specific instruction — so APPLY IT YOURSELF with your skills (steps 4–5). Do NOT
+5b. **Apply it YOURSELF first; call FoamAgent only if your change fails (the routing).** FoamAgent is the
+   cfd_worker's tool: every other role applies its change and re-verifies it (step 5) with no FoamAgent step. A
+   review comment is already the diagnosis + a specific instruction — so APPLY IT YOURSELF with your skills (steps 4–5). Do NOT
    lead with FoamAgent `review`: it would re-diagnose from scratch and may drift from what the human explicitly
    asked (that violates step 3). Route to FoamAgent ONLY when your self-applied change then FAILS as a solve —
    a new FATAL, divergence, unphysical QoI, non-convergence, or you are genuinely unsure of the correct OF-10
    syntax/placement to realize the instruction. That is a solve failure, so it drops into the ENFORCED
-   FoamAgent-repair loop (`cfd-error-triage` §CONSULT + §LEAVE THE PROOF → `foamagent_repair.json` /
+   FoamAgent-repair loop (the worker's `cfd-error-triage` §CONSULT + §LEAVE THE PROOF → `foamagent_repair.json` /
    `gate.sh repaircheck`), and you MUST carry the reviewer's guidance INTO `review`'s context (the guidance +
    the initial prompt + the case + the new error) so FoamAgent's fix RESPECTS the human's ask, not overrides it.
    - **The human's explicit instruction OUTRANKS FoamAgent.** If a FoamAgent suggestion contradicts the
@@ -89,24 +93,26 @@ A mis-routed comment desyncs the run, so FIRST classify what the comment actuall
 | the comment is… | owner | what happens |
 |---|---|---|
 | "collect results for job X" / continue a submitted run | **worker** | re-entry: read the finished job → extract → gate → report |
-| a change to MODELING or SCOPE (different model, refine the mesh, different Re, add a case/quantity) | **architect FIRST**, then worker | architect updates `plan.json` + `acceptance` + re-runs `gate.sh plancheck`; worker then executes the delta against the CORRECTED plan |
-| a plan_verifier REVISE/BLOCK (the verifier's verdict, with its `required_fixes`) | **architect** | fix the plan's flagged item (the method's defining form and hard constraints from its canonical source), re-run `gate.sh plancheck`, hand the corrected plan down |
+| a change to MODELING or SCOPE (different model, refine the mesh, different Re, add a case/quantity) | **architect FIRST**, then worker | architect updates the manifest's `plan` + `acceptance` + re-runs `gate.sh plancheck`; worker then executes the delta against the CORRECTED plan |
 | an EXECUTION fix (crash/FATAL, under-driven, wrong patch, non-converged, mis-sampled wall) | **worker** | root-cause → minimal fix → re-verify (the loop above) |
 | a DELIVERABLE fix (plot, reference, metric, normalization, sign in the comparison) | **analyst** | re-derive/re-plot the flagged item + re-gate |
 | a challenge to the VERDICT / result correctness | **judge** | re-run THAT check; confirm or change the verdict from recomputed evidence — you do not "fix" the deliverable |
+| a comment on a specialist's own study (a search, a fit or a model the parameter_tuning_agent or machine_learning_agent produced) | **that specialist** | the loop above on its own record, re-verified with `gate.sh optcheck` / `gate.sh mlcheck`; a comment that changes the CFD plan goes to the simulation owner |
 | an ANSWER to a prior NEEDS_INFO (a decision/input you asked for) | whoever asked | resume from the paused point with the answer |
 | a NEW request beyond the current deliverable's scope | not a revision | say so; the cosolver opens a new issue |
 
 **The plan-changing rule (critical — it keeps the judge honest).** A comment that changes the MODEL, mesh
 resolution, Re, or the set of cases is a PLAN change, NOT an execution tweak. It MUST go through the
-**architect** (update `plan.json` + `acceptance`, re-run `plancheck`) BEFORE the worker re-executes —
-because `plan.json` + `acceptance` are the single source of truth the judge later recomputes against. A
+**architect** (update the manifest's `plan` + `acceptance`, re-run `plancheck`) BEFORE the worker re-executes —
+because `plan` + `acceptance` are the single source of truth the judge later recomputes against. A
 worker that silently patches the physics leaves the plan/acceptance stale, and the judge then recomputes
 against the wrong basis. So: modeling/scope comment → architect re-plans → worker executes the delta.
 
-**If a comment is NOT your lane, HAND IT BACK — do not do out-of-lane work.** Return a one-line routing
-note ("this is a plan change → route to the cfd_architect"; "this is a plot fix → route to the
-cfd_analyst") so the cosolver re-delegates it to the right owner, instead of you working outside your role.
+**If a comment is NOT your lane, HAND IT BACK — do not do out-of-lane work.** A CFD sub-agent returns a one-line
+routing note ("this is a plan change → route to the cfd_architect"; "this is a plot fix → route to the
+cfd_analyst") so the cosolver re-delegates it to the right owner, instead of you working outside your role. A
+specialist answers in one comment on its issue, naming the owner the comment belongs to (the simulation owner for
+a CFD change).
 
 ## Anti-patterns (Do NOT)
 - Restart the case from scratch because of a one-line comment.

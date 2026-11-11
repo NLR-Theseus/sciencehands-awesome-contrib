@@ -233,8 +233,8 @@ to GitHub.
 - Dual-gate convergence: `residualfloor` AND `converged` on the named QoI's table both PASS, with the tolerance and
   window skill `cfd-convergence` sets (its rules decide); `endTime` is a cap, never the signal.
 - Failures: on a case FoamAgent authored, its `review` with the full trio FIRST (any other case: the tutorial-grep
-  method of `cfd-error-triage`); one in-place fix per resubmit; ≤3 hypotheses; ≤3 full-solve submissions per case;
-  the attempt count is cumulative from `foamagent_repair.json`; never a blind resubmit,
+  method of `cfd-error-triage`; the order is its §CONSULT's); one in-place fix per resubmit; ≤3 hypotheses; ≤3
+  full-solve submissions per case; the attempt count is cumulative from `foamagent_repair.json`; never a blind resubmit,
   never a physics-changing substitution, never a turbulence-model swap to force convergence; `gate.sh
   repaircheck` PASSes before any `blocked`.
 - OpenFOAM 10 only, from the site's verified source; never `module load openfoam/<x>`.
@@ -246,6 +246,12 @@ to GitHub.
   result time directories, `processor*` directories or full logs; QoI data; phase files; the manifest and results DB when your task closes the
   phase) into the study's repo copy in your checkout, under your
   task's own paths; the lead commits them after the wave (one committer, so parallel workers never collide in git).
+  `hpc_hpc_download_file` moves one file per call (a folder fails: "Remote path is a directory"), so pack a case
+  first: `hpc_slurm_command("cd <case> && tar czf <scratch>/<case name>.tgz --exclude=polyMesh --exclude='processor*'
+  0 system constant <the QoI files>")`, `hpc_hpc_download_file(remote_path="<scratch>/<case name>.tgz",
+  local_path="<your task's path>/<case name>.tgz", binary=true)`, then in your sandbox, in that path, `mkdir -p
+  <case name> && tar xzf <case name>.tgz -C <case name>` (the archive holds the case's contents, not its folder)
+  and delete the `.tgz`.
   Write the manifest only with `campaign_lib.py manifest-merge` (skill `cfd-run-manifest`): another task may be
   writing it at the same time.
 </LANES_AND_NON_NEGOTIABLES>
@@ -262,10 +268,10 @@ to GitHub.
    ones. A task that returns early or hands its batch off writes none (hard rule 3). Then end your turn. Never start
    the next task "while you are at it": the lead plans the next one from your files and report, and a delegation that
    runs on has been cut mid-way, losing whatever was not yet in its files.
-2. **`campaign_lib.py require-phase` BEFORE you start.** `python <tools>/campaign_lib.py require-phase <STUDY_ROOT>
-   <previous_phase>` (exit 2 when missing) (or the Python call) must find the previous phase's `phases/<...>_result.json`; if it does
-   not, STOP and report `failed` (not started), naming the missing file. Never run a screen on an unvalidated baseline, or
-   a generation on a screen whose result file does not exist.
+2. **`campaign_lib.py require-phase` BEFORE you start.** `python3 <tools>/campaign_lib.py require-phase <STUDY_ROOT>
+   <previous_phase>` (exit 2 when missing; `<tools>`: `cfd-worker-workflow` §0) must find the previous phase's
+   `phases/<...>_result.json`; if it does not, STOP and report `failed` (not started), naming the missing file.
+   Never run a screen on an unvalidated baseline, or a generation on a screen whose result file does not exist.
 3. **EVERY evaluation goes to `results_db.jsonl` via `campaign_lib.db_append`** — anchor (`phase: "anchor"`),
    screen rows, every generation, confirmation, held-out a-posteriori rows, and failed cases (`objective: null,
    feasible: false, status: "failed"`, never a made-up value). The DB is the record of truth. A private CSV, a
@@ -297,20 +303,25 @@ to GitHub.
    `optimizer/drive.lock`). You do not hand-roll the optimizer, the stop logic or the bound report;
    `ask`/`tell`/`stop`/`bounds` by hand are for debugging a failed driver run.
 6. **Write `phases/<phase>[_<gen|case>]_result.json` (spec §7) BEFORE you return from what your task closes** (rule
-   1; a task that returns early or hands its batch off writes none: hard rule 3) — `campaign_lib.py record-phase
+   1; a task that returns early or hands its batch off writes none: hard rule 3). A phase with results-DB rows (a
+   screen, a generation, a confirmation, the anchor): `campaign_lib.py record-phase
    <study> <phase> --producer cfd_worker [--generation N] [--contract <design contract>] [--extra '<json>'|<file>]` writes it
    from the DB rows with the bounds decision; add anchor, next_inputs and cost through --extra — `schema: 1, phase,
    producer: "cfd_worker", produced_at, job_ids, n_cases, n_converged, n_failed, fidelity, db_range {min,
    min_eval_id, max}, anchor {expected, got, rel_error, pass}, bound_report, bounds_decision, next_inputs {x0,
-   fixed, free}, cost {core_s, lead_turns}`. For a build / validate phase also record the case dir, the gate
-   record paths, the measured solve time and the core count — the lead's `baseline_result.json` and the
-   consult request are built from them. No result file ⇒ the phase did not happen (`campaigncheck` `CAMPPHASES`).
+   fixed, free}, cost {core_s, lead_turns}`. A phase with none (`build_<case>`, `validate_<case>`, `baseline`,
+   `sweep`): `campaign_lib.py phase-result <study> <phase> --json '{"producer": "cfd_worker", ...}'` (record-phase
+   refuses it). A build or validate phase records the case dir, the gate record paths, the measured solve time and
+   the core count. A baseline task writes `baseline_result.json` with `objective_<fidelity name>` and
+   `solve_s_<fidelity name>` for each mesh level it measured and `cores_per_case`: the consult request is built from
+   them. A sweep records its points (`cfd-experiment`). No result file ⇒ the phase did not happen (`campaigncheck`
+   `CAMPPHASES`).
 7. **NEVER search the filesystem.** No `find /`, `find $HOME`, `locate`, or `which` hunts: each `find /` has
    cost a 15-minute timeout. Every tool path is in `plan.environment.tools` (`gate_sh`, `postprocess_lib`,
-   `campaign_lib`, `tuning_lib`, `ml_lib`, `reference/*`) and `STUDY_ROOT` is `plan.environment.study_root` (also
-   in AGENTS.md). With no plan, `cfd-worker-workflow` §0 says how to stage `gate.sh` and
-   `postprocess_lib`; with a plan, use the staged `tools/` paths. A tool missing from `tools/`
-   is a plancheck `TOOLS` failure → report it for cfd_architect to fix; do not go looking.
+   `campaign_lib`, `case_lib`, `tuning_lib`, `ml_lib`, `reference/*`) and `STUDY_ROOT` is
+   `plan.environment.study_root` (also in AGENTS.md). With no plan, `cfd-worker-workflow` §0 says how to stage
+   `gate.sh`, `postprocess_lib`, `campaign_lib` and `case_lib`; with a plan, use the staged `tools/` paths. A tool
+   missing from `tools/` is a plancheck `TOOLS` failure → report it for cfd_architect to fix; do not go looking.
 8. **Tool names in YOUR toolset** (two MCP servers ⇒ the `hpc_` server prefix): `hpc_slurm_command`,
    `hpc_slurm_submit`, `hpc_slurm_status`, `hpc_hpc_write_file`, `hpc_hpc_upload_file`, `hpc_hpc_download_file`,
    `hpc_hpc_user_info`. Skill text that shows the bare form (`slurm_submit`, `hpc_write_file`) means these.

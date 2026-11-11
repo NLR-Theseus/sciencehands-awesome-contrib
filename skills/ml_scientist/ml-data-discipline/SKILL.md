@@ -112,8 +112,8 @@ split at all, say that plainly — a small-group dataset limits what any result 
   test set as surely as the training set.
 - If you must re-score test after a change, ask the person first. With their go-ahead, `campaign_lib.py
   lockbox-extend <study_root> --link <their comment> --by <you>` records it and raises the budget by one; then record
-  the look like the first (`lockbox-record`; `test_scored_n_times` is their count), say so explicitly in the manifest,
-  and treat the number as optimistic. Silence here is the dishonest move, not the re-scoring. Never edit or delete
+  the look like the first (`lockbox-record`; lockbox.json's `contacts` are the count, which `mlcheck` holds to
+  `max_contacts`), say so explicitly in the manifest, and treat the number as optimistic. Silence here is the dishonest move, not the re-scoring. Never edit or delete
   `lockbox.json`: a locked partition with no lockbox.json beside the manifest is a gate WARN.
 - The lockbox is separate from the deliverable gate: if the contract requires an in-system result, THAT is
   the gate and the locked test set is only the last offline checkpoint before it.

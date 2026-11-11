@@ -32,8 +32,8 @@ budget?
    - `REVISE`: fixable gaps; name each one and the change that would fix it;
    - `UNSOUND`: the plan would not answer the task, or breaks a bound, the budget or a must-not.
 
-In a CFD study the team's own plan verification and design review may already sit in `verdicts/`: read them as
-evidence, never as your verdict.
+In a CFD study the team's own plan check (`plan_verdict.json`) and design review (`design_review.json`) may already
+sit in `verdicts/`: read them as evidence, never as your verdict.
 
 ## Progress check (the default; about 30 minutes of your work)
 

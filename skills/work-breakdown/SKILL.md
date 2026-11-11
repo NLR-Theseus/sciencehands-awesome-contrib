@@ -162,8 +162,9 @@ running.
   pending or when its end slips past that. Never brief a sub-agent to wait past its time box: nobody could reach you.
   Otherwise end the turn: the study waits for the person's next message (nothing wakes a session when a job ends).
 - Name in the brief the task that **closes the phase**: it writes the phase's result file and runs the phase's gate
-  (a phase with per-case files, such as BUILD, closes case by case: each case lane writes its own). Advance
-  STATE.json only after that task's done-check passes, and for a per-case phase only when every case's has.
+  (a phase with per-case files, such as BUILD, closes case by case: each case lane writes its own; a CFD baseline
+  task writes `phases/baseline_result.json`, references/cfd.md B2). Advance STATE.json only after that task's
+  done-check passes and you have read the result file, and for a per-case phase only when every case's has.
 
 ## Domain catalogues
 

@@ -21,7 +21,7 @@ rule applied to this case; the fetch recipes follow it. Run them on a login node
    standard hill). **Cite:** *Xiao, Wu, Laizet, Duan, "Flows over periodic hills of parameterized
    geometries: a dataset for data-driven turbulence modeling from direct simulations," Computers &
    Fluids 200:104431 (2020), DOI 10.1016/j.compfluid.2020.104431.* This is the SAME repo whose
-   `pehill-5-cases-OpenFOAM/case_1p0` mesh `cfd-initial-mesh` already acquires on the cluster — so the
+   `pehill-5-cases-OpenFOAM/case_1p0` mesh the worker already acquires on the cluster — so the
    DNS and the RANS mesh are consistent by construction (α=1.0, Re=5600).
    ⚠️ **Provenance caveat (VERIFIED against the repo):** this DNS ships **mean fields** (mean U, mean p,
    Reynolds stresses) as `.vtr`/`.dat`, **NOT a pre-tabulated Cf column.** Two admissible moves:
@@ -32,7 +32,7 @@ rule applied to this case; the fetch recipes follow it. Run them on a login node
      allowed; **eyeballing a printed Cf plot is NOT.** ⚠️ **The derive MUST use the wall-NORMAL gradient
      along the curved wall (`τ_w = ν · ∂U_t/∂n` on the true local normal `n̂`), NOT a vertical/global-axis
      `dU/dy` FD — that collapses to ~0 on the sloped hill faces (the DNS bug: 206/512 points exactly
-     0.0). Use the SAME declared normalization as the CFD QoI (kinematic; see `cfd-postprocess`'s one-rule),
+     0.0). Use the SAME declared normalization as the CFD QoI (kinematic; see `cfd-postprocess-lib`'s Cf rule),
      and run `gate.sh qoicheck` on the derived reference CSV — a degenerate/all-zero series FAILs.** A Cf
      derived this way came out ≈10% short of the published reattachment, and its magnitude is stencil-sensitive
      (`cfd-examples/references/periodic_hill.md`): run `postprocess_lib.py sensitivity derive_cf …` and label the
@@ -50,7 +50,7 @@ rule applied to this case; the fetch recipes follow it. Run them on a login node
    a Re=10595 curve as Re=5600.
 
 4. **MIT closure-challenge benchmark** — `https://github.com/rmcconke/closure-challenge-benchmark`.
-   ⚠️ **VERIFIED (do not over-trust the older `cfd-initial-mesh` note):** its periodic-hill entries
+   ⚠️ **VERIFIED (do not over-trust the worker's older mesh-skill note):** its periodic-hill entries
    (PHLL) point back to the **para-database** for the Re=5600 parametric DNS (rung 2), and its own
    *ready* wall-shear file (`data/CBFS/postProcessing/wallShearStress/.../wallShearStress.dat`) is the
    **curved backward-facing step, NOT the periodic hill.** Use this repo for the CBFS/duct/NASA-hump

@@ -37,12 +37,19 @@ quantities: `gate.sh judge <manifest> <csvs>` and `gate.sh refcheck <ref> <Re> <
 where the task has normalisation anchors (a WARN there you confirm or explain, in either direction). Per-case physics
 gates (converged, residualfloor, operatingpoint with the plan's `--re --uref --lref`, meshcheck with its
 `--domain-volume` (2D: `--domain-area`), yplus, meshdepth, repaircheck) on the anchor cases and
-the cases behind the incumbent only. A gate FAIL is evidence; a WARN is a caveat or a question.
+the cases behind the incumbent only. A gate FAIL is evidence, except the deliverable rows VERDICTS, JUDGECHECKS,
+DESIGNREVIEW and TEAMAPPROVAL (the verdicts you are writing and the lead's approvals at POST); a WARN is a caveat or
+a question. POSTED must PASS: its FAIL means the report was not found and nothing in it was checked, so stop and
+ask the lead for it (your prompt's STEP 2).
 
 ## Step 3 — independent recompute of the metric
 **A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | wall_table | reattach | profile |
-reynolds | seriescheck | sensitivity`): re-extract from the RAW output (the worker's, or the published reference
-file), not the analyst's CSV; compare with the report.
+reynolds | seriescheck | sensitivity`; calls in the `cfd-postprocess-lib` skill's `USAGE.md`): re-extract from the RAW
+output (the worker's, or the published reference file), not the analyst's CSV; compare with the report. Give H
+whenever the result meets an x/H series, so a recomputed reattachment is in the worker's coordinate:
+`python3 <tools>/postprocess_lib.py extract_cf <wall sample> <Ubar> cf.csv <H>` (Cp: `extract_cp <sample> <Ubar>
+<p_ref> cp.csv <H>`), the velocity being the `U_ref` the worker measured (the `--uref` in the args of
+`<case>/verdict_operatingpoint.json`); it prints `reatt=` and every crossing.
 For a DERIVED reference run `sensitivity`: a MAGNITUDE-SENSITIVE verdict makes the magnitude provisional and the
 location trustworthy; a ranking on that magnitude must be re-framed, and the caveat posted.
 **No primitive exists — the novel-quantity protocol.** The library will always lag the tasks (velocity error at
@@ -56,7 +63,7 @@ values; (6) nominate the script in the run card as a candidate library primitive
 prose and report the number.
 
 ## Step 4 — the plot (skill cfd-plot-review)
-`hpc_download_file` the PNG, `file_editor(command="view", ...)`. Rubric R1–R7: quantity/axis/wall; every model and the
+`hpc_hpc_download_file` the PNG, `file_editor(command="view", ...)`. Rubric R1–R7: quantity/axis/wall; every model and the
 valid reference as distinct series; sign and shape; one magnitude band (the SA-40x net); reference of the same family;
 markers at real crossings; legible and sourced. Then read peak, bands and crossings off the image and compare with
 your recomputed values: a plot showing what the CSV lacks was drawn from another array → contradicted claim.

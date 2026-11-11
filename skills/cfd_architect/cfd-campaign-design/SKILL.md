@@ -55,12 +55,14 @@ base case can execute them; you never re-decide one.
    validated case, the reference data with its source, the measured cost. The lead sends the request (a design
    consult is refused before the baseline phase exists) and decides who designs the search; you never fill the gap
    with a guessed design.
-2. **A contract on disk** (the lead consumed it after `gate.sh contractcheck`): promote it, never retype it:
-   `python3 <tools>/campaign_lib.py promote-contract <STUDY_ROOT>/run_manifest.json <STUDY_ROOT>/contracts/design.contract.json`
+2. **A contract on disk** (the lead consumed it after `gate.sh contractcheck`): promote it, never retype it, on
+   the cluster where the manifest lives, through `slurm_command`:
+   `cd <STUDY_ROOT> && python3 tools/campaign_lib.py promote-contract run_manifest.json contracts/design.contract.json`
    It copies every key of the contract whole except its envelope (`schema`, `producer`, `identity_class`,
    `for_handoff`, `produced_at`), optional blocks such as `validation` too, records `contract` and `for_handoff`,
-   keeps your own `suite` and `split`, and drops and names any other key an earlier draft left. Set the mode with
-   `campaign_lib.py manifest-merge <manifest> '{"plan": {"mode": "E"}}'` if the plan does not say it yet.
+   keeps your own `suite` and `split`, and drops and names any other key an earlier draft left. Set the mode the
+   same way (`python3 tools/campaign_lib.py manifest-merge run_manifest.json '{"plan": {"mode": "E"}}'`) if the
+   plan does not say it yet.
 3. **Check that the base case can execute it, and record what you checked.** You never change a contract value:
    - every parameter reaches the solver: a runtime-read entry (a model constant in `constant/momentumTransport`
      needs no code change), or a planned `cfd-code-modify` phase when it changes the model's equations;
@@ -87,7 +89,9 @@ This is the first question, before the campaign is planned.
 A suite campaign scores every parameter set on **every train flow**, each with **its own reference**, so one
 evaluation is M simulations. `campaign.suite` must be **inlined in the plan**, not given as a path: `plancheck`
 reads the plan, and a path it cannot read is a suite nobody checked. Every entry needs `id`, `role`, a
-`reference` for each objective quantity, and a **`validated_by`** naming the gate verdict that validated it.
+`reference` for each objective quantity, a **`base_case`** (the validated case directory the worker stages from)
+and a **`validated_by`** naming the gate verdict that validated it (plancheck `CAMPSUITE` FAILs an entry that
+lacks one of them).
 With held-out flows also record `split` (`train`, `test`, `test_peek: false`; plancheck `CAMPSPLIT`). `suite` and
 `split` are yours, built from PHASE 1's verdicts; `promote-contract` keeps them.
 
@@ -97,7 +101,7 @@ Do **not** plan a campaign against cases that have not been built. Emit the phas
 * **PHASE 1 - build the suite.** N ordinary case tasks (MODE A/B/C as each flow warrants), one per flow, each with
   its own plan, gates and anchor. Specify for each: the flow, the Re/operating point, the reference and its source,
   and the anchor it must reproduce. Each completed case contributes one `suite.cases` entry with its
-  `validated_by`. **This phase varies the PHYSICS; the campaign varies only NUMBERS** - they are different kinds of
+  `base_case` and `validated_by`. **This phase varies the PHYSICS; the campaign varies only NUMBERS** - they are different kinds of
   work, and conflating them is how a campaign ends up silently running over a broken case.
 * **PHASE 2 - the campaign**, planned once PHASE 1's entries exist and carry their verdicts.
 
@@ -177,10 +181,11 @@ which quantity, and that the features are ones the solver can evaluate at RUN TI
 5. **Held-out cases are held out from EVERY phase.** A flow used to generate training data is not a test flow,
    even if the model never saw its features directly. `test_peek:false` applies across the whole chain.
 
-Each specialist's deliverable is a file on disk, never chat: the tuning agent's `contracts/design.contract.json`,
-the ML agent's `contracts/model.contract.json` (it drives a `plan.model` phase), or a piece it ran itself and
-handed back with its manifest. The plan records each one's path, so the judge can tell a decision that was
-reasoned from one that was improvised.
+Each specialist's deliverable is a file on disk, never chat: the tuning agent's `contracts/design.contract.json`
+(promoted into `plan.campaign`, which records its path), the ML agent's `contracts/model.contract.json` (never
+promoted: the lead takes it through MODEL_TRAIN and APOSTERIORI, spec §9 shape 5), or a piece it ran itself and
+handed back with its manifest. The record keeps each file, so the judge can tell a decision that was reasoned
+from one that was improvised.
 
 ## Acceptance criteria for a campaign
 Pre-declare what success looks like, as always — but campaign-shaped:

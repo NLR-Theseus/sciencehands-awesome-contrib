@@ -173,11 +173,15 @@ confidence.
 ## Hand-over
 
 1. Commit your review folder on your own branch (as you go: after each check, skill `judge-review`), push it once
-   per review round, and open your pull request
-   titled `Review of <judged issue>: <verdict>`. Link the pull request only to your own review issue. Never write
-   "closes", "fixes" or "resolves" before the judged issue's number: merging your pull request would close it.
-2. Post ONE comment on your review issue, addressed to whoever asked (a person by @-name): the verdict, the
-   confidence, at most five lines of top findings, the links to your pull request and to `report.md`, and this last
-   line: "To ask a follow-up, comment on this issue and include @sciencehands."
-3. Stop. The owner takes `verdict.json` from your pull request and never merges your branch into theirs; the person
+   per review round, and open your pull request with `cosolver_open_or_update_pull_request`, titled `Review of
+   <judged issue>: <verdict>`. Link the pull request only to your own review issue: pass only your review issue's
+   number as `issue_number` (the tool adds "Closes #<n>" to the body for it). Never write "closes", "fixes" or
+   "resolves" before the judged issue's number: merging your pull request would close it.
+2. Post ONE comment on your review issue with `cosolver_post_issue_PR_comment`, addressed to whoever asked (a person
+   by @-name): the verdict, the confidence, at most five lines of top findings, the links to your pull request and
+   to `report.md`, and this last line: "To ask a follow-up, comment on this issue and include @sciencehands."
+3. When an agent asked for the review (the judged task's owner, through the coadvisor), your comment wakes nobody:
+   send `cosolver_message_coadvisor` with the verdict, your pull request's link and the judged issue, so it can
+   relay them to the owner.
+4. Stop. The owner takes `verdict.json` from your pull request and never merges your branch into theirs; the person
    decides what happens next.

@@ -4,7 +4,7 @@ Open this before you pick a rung (SKILL.md Section A). A portal is the entry poi
 files first. Portals move (NASA TMR did, about Feb 2026): re-verify a URL that fails.
 
 ## The catalog — curated trusted portals
-> **Discover-don't-guess** (same discipline as the OF-idiom lookup in `cfd-case-setup`): a portal/repo
+> **Discover-don't-guess** (the discipline the worker applies to its OpenFOAM look-ups): a portal/repo
 > is the ENTRY POINT, not a filename. `curl` the directory index / GitHub **contents API** to list the
 > REAL files, then fetch the exact one. A hallucinated filename/sub-path is a FAIL — list first.
 
@@ -33,7 +33,7 @@ files first. Portals move (NASA TMR did, about Feb 2026): re-verify a URL that f
 ### Other canonical cases (same ladder shape — pick the source that MATCHES Re + geometry)
 - **NASA-TMR cases** (flat plate, 2D bump, NASA hump, airfoils): `https://tmbwg.github.io/turbmodels/`
   (**moved from `turbmodels.larc.nasa.gov` ~Feb 2026; old URL redirects**) ships the reference Cf/Cp
-  tables alongside the grids — the *same* source `cfd-initial-mesh` uses. See the catalog above.
+  tables alongside the grids — the *same* source the worker's mesh acquisition uses. See the catalog above.
 - **Backward-facing step**: MIT closure-challenge (CBFS) `wallShearStress.dat`, or the cited experiment
   (e.g. Driver & Seegmiller) — match the step height + Re.
 - **Plane channel / TBL**: DNS databases (e.g. the Moser/Kim/Mansour or Lee & Moser channel data),

@@ -43,12 +43,12 @@ NEEDS_INFO. Never pick or build a mesh from a guess.
 **The mesh physics matches the run:** never a coarse RANS grid for LES/DNS, never a wall-function grid for a
 wall-resolved model.
 
-0. **A mesh the task provides is THE mesh** (a `constant/polyMesh` or a grid file at a named path): stage it (step
-   3; a grid file is converted, step 4), then `bash $SCRATCH/gate.sh meshcheck <case> --domain-volume <m3>` (the
-   plan's `physics_and_modeling.domain_volume_m3`; 2D: `--domain-area <m2>`; a mesh filling part of the domain
-   FAILs), and check its statistics (cells, first-cell height, stretching) against what the task or source states.
-   Never download another grid or build one: that swaps the geometry the task asked for. An adapted case reuses its
-   base case's mesh (`cfd-adapt-case`).
+0. **A mesh the task provides is THE mesh** (a `constant/polyMesh` or a grid file at a named path): stage it (step 3;
+   a grid file is converted, step 4), then `bash <gate> meshcheck <case> --domain-volume <m3>` (`<gate>`:
+   `cfd-worker-workflow` §0; the plan's `physics_and_modeling.domain_volume_m3`; 2D: `--domain-area <m2>`; a mesh
+   filling part of the domain FAILs), and check its statistics (cells, first-cell height, stretching) against what
+   the task or source states. Never download another grid or build one: that swaps the geometry the task asked for.
+   An adapted case reuses its base case's mesh (`cfd-adapt-case`).
 1. NASA TMR (Plot3D grids at several levels, with reference data); 2. the MIT closure-challenge benchmark (ready
    polyMesh); 3. ERCOFTAC and published DNS/LES databases, and the para-database (ready OpenFOAM periodic-hill cases);
    4. the grid a published study used (cited), or a reputable repository or the closest `$FOAM_TUTORIALS` case;

@@ -3,8 +3,9 @@ name: cfd-foamagent
 description: >
   Use this when the task needs a fresh case built from a physics description (the first case of a new physics group,
   or a case that needs RAG grounding in similar tutorials): generate ONE OpenFOAM case from a natural-language
-  requirement using the FoamAgent MCP (plan -> input_writer -> review), stage it to $SCRATCH, run it PARALLEL on the
-  active cluster via the hpc MCP tools, verify checkMesh + convergence, and return a TEXT report.
+  requirement using the FoamAgent MCP (plan -> input_writer -> review), write it to the active cluster's scratch, run
+  it through the worker router's dry-run and gates (B1, B2), repair a failed run with FoamAgent review, and return a
+  TEXT report.
 triggers: ["/cfd-foamagent", "generate a case", "build an OpenFOAM case", "new case from requirement"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-foamagent  (adapted for ScienceHands)
 version: 1.0.0
@@ -13,9 +14,9 @@ version: 1.0.0
 # cfd-foamagent — generate one case, run it parallel on the active cluster, report
 
 Build a single OpenFOAM case from a natural-language requirement using the **FoamAgent MCP**
-(planner -> writer -> reviewer loop), stage it to the active cluster's `$SCRATCH`, run it **in
-parallel** through the HPC MCP, validate the mesh and convergence, and hand a concise text report
-back to the cosolver.
+(planner -> writer -> reviewer loop), write it to the active cluster's scratch, run it through the router's B1 and
+B2 (`cfd-worker-workflow` §2: the dry-run gate, then `runcheck` and the convergence gates), and hand a concise text
+report back to the cosolver.
 
 **Boundary (what this owns vs the sibling skills).** This is the FoamAgent AUTHORING step
 (planner→writer→reviewer). Making the case physically COMPLETE + correct (pRefCell / meanVelocityForce /
@@ -48,9 +49,9 @@ What ScienceHands changes vs. the source:
   `job_id` + the study record.
 - **Return a report, not a published artifact.** The worker hands text back to the cosolver.
 
-The genuinely reusable CFD core is kept: the parse → RAG → decompose → write → run → review-loop
-recipe, the **case-solver mapping guidance**, the file-writing order and the convergence/`End`/FATAL
-success criteria.
+The genuinely reusable CFD core is kept: the parse → RAG → decompose → write → review-loop recipe, the
+**case-solver mapping guidance** and the file-writing order. Running and judging the case are the router's B1 and
+B2: a clean `End` with no FATAL is necessary, never sufficient.
 
 ## When to Use This Skill
 
@@ -69,7 +70,7 @@ Do NOT use it for:
   `custom_mesh` (polyMesh supplied), `gmsh` (`.geo`/`.msh` supplied → `gmshToFoam`), `copied_case` (mesh
   already on disk), or `standard_mesh` (`blockMesh`) only when the mesh plan says to build one.
 - `ntasks` (optional) — MPI rank count / `numberOfSubdomains`. If absent, choose from mesh size
-  (see Step 4) and state the choice in the report.
+  (`cfd-efficient-parallel`) and state the choice in the report.
 
 If `user_requirement` or `case_dir` is missing → **NEEDS_INFO**.
 
@@ -109,10 +110,13 @@ Call `foam_agent_input_writer` with all six fields under `request`:
 `{"request": {"case_name": <plan's case_name>, "subtasks": <plan's subtasks>, "user_requirement": "<the same text
 you sent to plan>", "case_solver": <plan's>, "case_domain": <plan's>, "case_category": <plan's>}}`. Keep `case_name`
 a short slug (`<geometry>_Re<value>`): it becomes a directory name, and a sentence fails with `[Errno 36] File name
-too long`. It returns `case_dir` (the case inside the FoamAgent container; keep it, Step 8 needs it), `foamfiles`
+too long`. It returns `case_dir` (the case inside the FoamAgent container; keep it, Step 5 needs it), `foamfiles`
 (its `list_foamfile`: each with `folder_name`, `file_name` and `content`) and `allrun_script`. Write each file to
 `<scratch>/<case>/<folder_name>/<file_name>` with `hpc_hpc_write_file`; the run is yours, on the cluster, never its
-Allrun script or `foam_agent_run`.
+Allrun script or `foam_agent_run`. `<scratch>` is the `scratch` field of `hpc_hpc_user_info`, taken verbatim (your
+prompt's rule; on an SSH site it is the configured scratch, which a login shell's `$SCRATCH` may not match; a file
+tool never expands `$SCRATCH`). Never local `file_editor`/`terminal`: they write to the local machine, not the
+cluster.
 
 The writer authors each subtask foamfile with cross-file consistency, in the order that gives each step the context
 it needs:
@@ -138,88 +142,15 @@ it needs:
 If a source mesh comes from a read-only starter/baseline, copy it into the case dir before editing
 — **never mutate a path under a starter/baseline directory**.
 
-### Step 4 — Stage to $SCRATCH and build the parallel run (hpc MCP)
+### Step 4 — Run it: the router's B1, then B2
+The case is on the cluster (Step 3). Running it is `cfd-worker-workflow` §2, never a script of this skill: B1 (the
+rank count from `cfd-efficient-parallel`, the batch script from `cfd-hpc-site`, the `libs` check, the 1-step dry-run
+at the real rank count and its hard gate), then B2 submit (one job, or ONE array for a defined batch) and B2 collect
+(`runcheck`, `freshcheck`, `converged` and `residualfloor` on the named QoI, `operatingpoint`, `yplus`). The gates
+decide success; a clean `End` with no FATAL only lets them run. A `gmsh` grid is converted before the dry-run
+(`cfd-initial-mesh` §4); an acquired or copied mesh is never regenerated.
 
-1. Resolve the run root: `<scratch>` is the `scratch` field of `hpc_hpc_user_info`, taken verbatim (your
-   prompt's rule; on an SSH site it is the configured scratch, which a login shell's `$SCRATCH` may not match).
-2. Stage every generated foamfile to `<scratch>/<case_dir>/…` with `hpc_hpc_write_file`, `<scratch>` being the
-   path step 1 returned (a file tool takes a path as written and never expands `$SCRATCH`). Do NOT
-   use local `file_editor`/`terminal` — those write to the local machine, not the cluster.
-3. **Verify binaries** on the target node before committing to them:
-   `command -v blockMesh decomposePar <solver> checkMesh` (and `gmshToFoam` if `mesh_type=gmsh`).
-   If a required binary is absent, report it and stop — do not fabricate a fallback.
-4. Choose `ntasks` = `numberOfSubdomains`. Size per `../cfd-efficient-parallel` (~10k cells/rank,
-   SERIAL below ~20k cells); keep it a product-friendly factorization for `decomposePar`
-   (`simpleCoeffs`/`hierarchicalCoeffs`). Enforce the invariant
-   `numberOfSubdomains == --ntasks ==` the launcher's `-n`/`-np` N. State the chosen count in the report.
-5. Write `system/decomposeParDict` (with the chosen `numberOfSubdomains`) and an **sbatch** script
-   to `<scratch>/<case_dir>/` via `hpc_hpc_write_file`. **⚠️ Site-specific glue** (the `#SBATCH`
-   account/partition/constraint/qos, the environment lines and the MPI launcher) comes from
-   `hpc_hpc_user_info` and the **ACTIVE** site's row (skill `cfd-hpc-site` → `HPC_SITES.md`); the sbatch
-   body below leaves each as a placeholder, and the queue is the one `../cfd-efficient-parallel` picks:
-
-   ```bash
-   #!/bin/bash
-   #SBATCH <the lines hpc_hpc_user_info returned>
-   #SBATCH <sub_node queue>   # the row's line, replacing the tool's; full_node above sub_node_max_ranks; omit
-                              # where the row gives none
-   #SBATCH -N <nodes>
-   #SBATCH --ntasks=<N>
-   #SBATCH -c <cpus_per_task of the active row>
-   #SBATCH -t <hh:mm:ss>
-   #SBATCH -J <case_name>
-   #SBATCH -o slurm-%j.out
-   cd "$SLURM_SUBMIT_DIR"
-   <env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
-   command -v blockMesh >/dev/null || { echo "MISSING blockMesh"; exit 3; }
-   # blockMesh ONLY if a blockMeshDict exists AND no acquired polyMesh (never regenerate an acquired mesh)
-   if [ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ]; then blockMesh 2>&1 | tee log.blockMesh
-   else echo "using the existing mesh"; fi
-   checkMesh  2>&1 | tee log.checkMesh
-   decomposePar 2>&1 | tee log.decomposePar
-   <the active site's launcher, {n}=<N>, {solver}=<solver>> 2>&1 | tee log.<solver>
-   reconstructPar 2>&1 | tee log.reconstructPar
-   ```
-
-   For `mesh_type=custom_mesh`/`copied_case`, drop `blockMesh`. For `gmsh`, run `gmshToFoam` before
-   `checkMesh`. Read the solver name from `controlDict.application` — never hard-code it.
-
-   **For a DEFINED batch/sweep** (task lists N cases explicitly): stage all N case dirs, then submit
-   ONE array with `#SBATCH --array=0-<N-1>` that `cd`s into the case selected by `$SLURM_ARRAY_TASK_ID`.
-   One submission, N tasks. No per-case resubmission loop.
-
-### Step 5 — Submit and monitor (hpc MCP)
-
-- Submit with `hpc_slurm_submit` (the sbatch's absolute path under `<scratch>`, never a literal `$SCRATCH`). **Capture the `job_id`** — it is
-  the stateless hand-off key; include it in every report and support "collect results for job `<id>`".
-- Then the one post-submit check (your prompt's hard rule 2): `hpc_slurm_status` and a `tail` of
-  `log.<solver>` to confirm the `Time =` / residual lines advance, never in a loop. A job that outlasts your
-  time box is handed off: its `progress.log` line (hard rule 3) and the job id in your final message.
-- Declare a stall only when the log mtime is old AND no new `Time =` line has appeared — do not kill
-  a slow-but-advancing run.
-
-### Step 6 — Validate mesh + convergence (hpc MCP)
-
-Via `hpc_slurm_command`:
-
-- **`checkMesh`**: read `log.checkMesh`. `Mesh OK.` and non-negative volumes are required. High
-  non-orthogonality (> ~70°) or skewness (> ~4) is a warning to surface, not silently pass.
-- **Convergence**: for steady solvers, residuals should drop several orders and plateau; confirm the
-  solver log ends with `End`. For transient, confirm the run reached `endTime` with bounded Courant
-  number. Extract requested QoIs from `postProcessing/` (forces, `yPlus`, probes) if the task named any.
-
-### Step 7 — Success criteria (kept verbatim from the source)
-
-`status: "success"` requires ALL of:
-- the run's exit was clean (sbatch completed, the launcher returned 0),
-- the solver log (`log.<solver>`) ends with the `End` line, AND
-- **no** `log.*` contains `FOAM FATAL ERROR` / `FOAM FATAL IO ERROR`.
-
-A FATAL — even one the run appeared to survive — forces `status: "failed"`: a FATAL is never an
-admissible documented success. A missing `End` line (segfault / FPE / divergence) or `nan`/`inf`
-residuals is likewise **not** success. Report failure honestly.
-
-### Step 8 — FoamAgent repair loop — repair-FIRST, bounded, diverse (the professor you ask early)
+### Step 5 — FoamAgent repair loop — repair-FIRST, bounded, diverse (the professor you ask early)
 
 If the run fails (non-zero exit, missing `End`, FATAL in any `log.*`, `nan`/`inf`, unphysical QoI, or silent
 stall): **do NOT blind-resubmit and do NOT jump to a human comment.** Because this case was FoamAgent-authored,
@@ -230,19 +161,20 @@ the exact error). The RIGHT tools are `foam_agent_review` → `foam_agent_apply_
 
 1. **Collect the real evidence** from the cluster (`hpc_slurm_command`): `tail -n ~60` of `log.<solver>`, the FATAL
    block, `log.blockMesh`/`log.checkMesh`, `slurm-<id>.out`, PLUS a one-line human symptom.
-2. **`foam_agent_review(case_dir=<the in-container path from input_writer>, errors=[those tails + symptom],
-   user_requirement=<the COMPLETE problem statement — geometry+physics+solver+BCs+operating point+QoI>)`.**
-   It reads every foamfile + RAG-retrieves OF-10 tutorials and returns an **`analysis` text**. Passing the full
-   problem statement (not just the error) is what makes the fix precise.
+2. **`foam_agent_review` with `{"request": {"case_dir": <the in-container path from input_writer>, "errors": [those
+   tails + symptom], "user_requirement": <the COMPLETE problem statement — geometry+physics+solver+BCs+operating
+   point+QoI>}}`.** It reads every foamfile + RAG-retrieves OF-10 tutorials and returns an **`analysis`
+   text**. Passing the full problem statement (not just the error) is what makes the fix precise.
 3. **Apply the ONE in-place element fix** `analysis` names to the **cluster** case (via `hpc_hpc_write_file`) —
    that is how FoamAgent's fix reaches the real run. Obey `../cfd-error-triage` THE ONE DISCIPLINE: fix the
    wrong element (placement/syntax/missing sibling), **never** a physics swap to "make it run".
-4. **`foam_agent_apply_fixes(case_dir, error_logs, review_analysis, user_requirement)`** to advance FoamAgent's
-   in-container copy so a *next* `review` sees the evolved state. (It returns changed **paths, not contents**;
+4. **`foam_agent_apply_fixes` with `{"request": {"case_dir": …, "error_logs": […], "review_analysis": <review's
+   analysis>, "user_requirement": …}}`** to advance FoamAgent's in-container copy so a *next* `review` sees the
+   evolved state. (It returns changed **paths, not contents**;
    there is no read-back, so it does not deliver bytes to the cluster — step 3 delivers the fix. Its job here is
    loop coherence, not transport.)
-5. **Re-stage + re-submit**, then re-verify the physics (`gate.sh operatingpoint`, `qoicheck`) — a clean exit
-   is necessary, not sufficient.
+5. **Re-run the dry-run, then submit** (Step 4), then re-verify the physics (`gate.sh operatingpoint`, `qoicheck`)
+   — a clean exit is necessary, not sufficient.
 
 Bounded, DIVERSE, trajectory-tracked (try like a grad student, THEN ask):
 - **≤3 FoamAgent-assisted attempts**, each a *different* hypothesis, counted across takeovers (the repair
@@ -265,12 +197,12 @@ Bounded, DIVERSE, trajectory-tracked (try like a grad student, THEN ask):
 
 Return a concise report containing:
 
-- `status`: `success` | `failed` | `timeout` | `NEEDS_INFO`
-- `case_name`, `case_solver`, `case_dir` (abs `$SCRATCH` path)
+- `status`: your prompt's status words (`done` | `partial` | `failed` | `handed-off` | `NEEDS_INFO`)
+- `case_name`, `case_solver`, `case_dir` (the absolute `<scratch>` path)
 - **`job_id`** (Slurm) — always, for stateless re-entry ("collect results for job `<id>`")
 - `ntasks` / cores and node count used
 - `checkMesh` summary (OK? worst non-orthogonality / skewness)
-- convergence summary (final residuals / reached `endTime` / max Courant)
+- the B2 gate rows (`runcheck`, `converged`, `residualfloor`; unsteady: `stationary`)
 - key QoIs the task asked for (with their source path)
 - `wall_time_s`
 - `loop_count` (how many review iterations were used)

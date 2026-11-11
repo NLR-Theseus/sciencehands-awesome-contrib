@@ -39,6 +39,7 @@ $SCRATCH/<study>/
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from opt-domain-ingest... },
   "problem_card": { ...from opt-problem-triage... },
+  "plan":         { "environment": {...} },   # site profile, packages, jobs (skill environment, DECLARE); no gate row checks it
   "method": {"name","library","version","settings","rationale","rejected_alternatives",
              "gradient_check": {...} | {"status":"not_applicable","reason":...},
              "implementation": {"method": "library|module|self_coded", ...}},   # skill environment; optcheck ENVSELFCODED

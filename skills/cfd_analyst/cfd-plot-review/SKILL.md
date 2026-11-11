@@ -130,7 +130,7 @@ not ship a plot you would block.
 - **Never rationalize away a flag your own tools raised.** If `qoicheck` (or any gate) flags a
   curve — a sawtooth, a magnitude outlier, a sign issue — that is a finding to INVESTIGATE and FIX, not to
   explain away as "expected." "The sawtooth is just interleaved upper/lower surfaces" is the DIAGNOSIS (surfaces
-  not split → re-plot with them split, e.g. `plot_comparison` / `cfd-examples/plots/cp_surface.py`), never an
+  not split → re-plot with `plot_comparison`, which splits a double-valued wall curve by surface), never an
   excuse to ship the broken plot. Only downgrade a raised flag to "acceptable" with a concrete, verified reason
   the physics makes it legitimate — and say what that reason is.
 - **The image never overrides a validated number silently.** When they disagree, that disagreement is the

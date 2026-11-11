@@ -35,13 +35,12 @@ change is under-specified), return NEEDS_INFO — do not guess a modification.
 
 ### 2. COPY it to a fresh working dir — do not edit the base in place
 ```bash
-cp -r "<BASE_CASE>" "$SCRATCH/<study>/<variant>"   # preserves mesh, 0/, system/, constant/, plotting
+cp -r "<BASE_CASE>" "<scratch>/<study>/<variant>"   # preserves mesh, 0/, system/, constant/, plotting
 ```
-The copied `constant/polyMesh` is your mesh — **REUSE it, do NOT re-download or re-mesh.** Prove it is
-intact once: `bash $SCRATCH/gate.sh meshcheck $SCRATCH/<study>/<variant> --domain-volume <m3>` (2D: `--domain-area
-<m2>`; a copied valid
-mesh must still PASS — same cells, patches, volume, no illegal). Grid-independence is INHERITED from the base (no
-refinement study).
+The copied `constant/polyMesh` is your mesh — **REUSE it, do NOT re-download or re-mesh.** Prove it is intact once:
+`bash <gate> meshcheck <scratch>/<study>/<variant> --domain-volume <m3>` (`<gate>`: `cfd-worker-workflow` §0;
+`<scratch>`: the path `hpc_hpc_user_info` returned; 2D: `--domain-area <m2>`; a copied valid mesh must still PASS —
+same cells, patches, volume, no illegal). Grid-independence is INHERITED from the base (no refinement study).
 
 ### 3. Classify the requested change → apply ONLY that
 - **(a) Settings / dictionary change** (a different turbulence model, a coefficient, a scheme, a BC value,
@@ -64,13 +63,15 @@ refinement study).
   `provenance: not-authored` in `foamagent_repair.json`. Never `foam_agent_input_writer` to regenerate the case.
 
 ### 5. Run + gate (same gates as any case)
-Submit via the active HPC site (`cfd-hpc-site`), then the same gates as any case (`cfd-worker-workflow` §2–3):
-`gate.sh case` (the change is present + model matches the request), `gate.sh converged` (on the named QoI table, `cfd-convergence` Step 6),
-`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (the Re the variant runs at; |U| vs Ubar if driven),
-`gate.sh qoicheck`, and update `cfd-run-manifest`. If the run
-crashes, repair it with `cfd-error-triage`'s tutorial-grep method, within its repair budget; if it won't
-converge, extend endTime — do NOT start silently changing base settings to force it (that breaks the
-apples-to-apples contract; if a base setting is genuinely wrong, report it, don't quietly alter it).
+Submit via the active HPC site (`cfd-hpc-site`) after B1's dry-run, then the same gates as any case
+(`cfd-worker-workflow` §2–3): `gate.sh case` (the change is present + model matches the request), `gate.sh converged`
+(on the named QoI table, `cfd-convergence` Step 6) and `gate.sh residualfloor` (both must PASS; an unsteady run:
+`gate.sh stationary`, `cfd-convergence` Step 6b),
+`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (the Re the variant runs at; |U| vs Ubar if
+driven), `gate.sh qoicheck`, and update `cfd-run-manifest`. If the run crashes, repair it with `cfd-error-triage`'s
+tutorial-grep method, within its repair budget; if it won't converge, extend endTime — do NOT start silently changing
+base settings to force it (that breaks the apples-to-apples contract; if a base setting is genuinely wrong, report
+it, don't quietly alter it).
 
 ### 6. Report the DELTA (the audit trail)
 Return a TEXT report to the cosolver with a **delta table**: for each artifact, `changed` (with the exact

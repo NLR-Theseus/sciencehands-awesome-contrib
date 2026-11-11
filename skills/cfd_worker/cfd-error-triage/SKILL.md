@@ -66,6 +66,12 @@ early; you do NOT burn 5–6 blind resubmits first (same `interpolationScheme`-u
 re-submitted ~7 min before anyone asked). **Give it the full context the user asked for: the problem statement,
 the complete case, and the exact error** — that is what makes its fix precise, not generic.
 
+**The order (the one rule; your prompt and the other skills point here):** on a case FoamAgent authored, call
+`review` with the full trio at the first failure, before your first fix, and check its `analysis` against the FATAL
+table below and the tutorial grep. On any other case (copied, adapted, mesh-first), `review` cannot see the files:
+the table, then the general recovery method. A human review comment is applied by you first (your prompt's REVISION
+block); `review` follows only if your change then fails.
+
 **How `review`/`apply_fixes` actually work here (the mechanics — get these right or the call silently no-ops):**
 - Both operate on a `case_dir` **inside the FoamAgent container** (`/home/openfoam/Foam-Agent/src/runs/<case>`),
   read via its own FS. There is **no bind mount and no file-push channel** — the ONLY case that is in-container
@@ -162,8 +168,8 @@ what fixed them" record.
 | `checkMesh` fails (non-orthogonality, negative volumes) | mesh quality | add `nNonOrthogonalCorrectors`; fix the mesh generation — never proceed on a broken mesh |
 | turbulence field missing (`nut`,`k`,`epsilon`,`omega`,`nuTilda`) for the chosen model | model needs those `0/` fields + BCs | add the required `0/` fields with correct wall BCs for THIS model (do not switch turbulence models to avoid it) |
 | function-object library not loaded (`wallShearStress`, `yPlus`) | lib not requested | add `libs ("libfieldFunctionObjects.so");` / quote the FO libs in `controlDict.functions` |
-| `keyword interpolationScheme is undefined` in a `surfaces`/`sampledSurface` FO | OF-10 requires `interpolationScheme` in the `surfaces` FO even when `interpolate false` | add `interpolationScheme cell;` to the FO block (see `../cfd-postprocess` §A2 template — copy it exactly, do not hand-write the FO) |
-| error NOT in this table, or tutorial-grep inconclusive after ~2 tries | needs the OpenFOAM knowledge base | CONSULT FoamAgent `review` (§CONSULT) with the FATAL block + offending-dict text; apply ONLY the in-place element fix it names, then re-verify `operatingpoint` — never auto-apply a physics change |
+| `keyword interpolationScheme is undefined` in a `surfaces`/`sampledSurface` FO | OF-10 requires `interpolationScheme` in the `surfaces` FO even when `interpolate false` | add `interpolationScheme cell;` to the FO block (the `cfd-case-setup` A6.1 block has it — copy it exactly, do not hand-write the FO) |
+| error NOT in this table | no known fix | the general recovery method; on a case FoamAgent authored, the `review` you called first (§CONSULT's order) with the FATAL block + offending-dict text; apply ONLY the in-place element fix it names, then re-verify `operatingpoint` — never auto-apply a physics change |
 
 ## Rules
 - **The repair budget: one count, across every session.** Each resubmit follows one named fix: name the root cause,

@@ -210,10 +210,10 @@ sizing below is site-agnostic.)
 #SBATCH --mem=<modest>         # size to the mesh, not the whole node (a billing dimension on some sites)
 #SBATCH -t <hh:mm:ss>
 #SBATCH -J <case>
-cd "$SLURM_SUBMIT_DIR"
+cd <absolute case dir> || exit 1   # sbatch starts in the submit dir (on an SSH site the login home), not the case
 command -v decomposePar >/dev/null || { echo "MISSING decomposePar"; exit 3; }
 app=$(sed -n 's/^ *application *\([A-Za-z]*\);.*/\1/p' system/controlDict)   # never hard-code solver
-decomposePar 2>&1 | tee log.decomposePar
+decomposePar -force 2>&1 | tee log.decomposePar   # -force: the dry-run left processor* dirs
 <the active site's launcher, {n}=<N>, {solver}="$app"> 2>&1 | tee log."$app"   # -n/-np == numberOfSubdomains
 reconstructPar 2>&1 | tee log.reconstructPar
 ```
@@ -235,7 +235,7 @@ or cores: here they coincide by construction.
 #SBATCH --mem=<modest>
 #SBATCH -t <hh:mm:ss>
 #SBATCH -J <case>
-cd "$SLURM_SUBMIT_DIR"
+cd <absolute case dir> || exit 1   # sbatch starts in the submit dir, not the case
 app=$(sed -n 's/^ *application *\([A-Za-z]*\);.*/\1/p' system/controlDict)
 "$app" 2>&1 | tee log."$app"        # no decomposePar, no -parallel, no reconstructPar
 ```

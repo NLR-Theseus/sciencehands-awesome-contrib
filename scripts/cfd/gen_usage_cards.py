@@ -307,7 +307,10 @@ LIBS = [
             ("qoicheck <series.csv> [quantity=Cf]", "integrity check of one extracted series"),
             ("seriescheck <quantity> <a.csv> <b.csv> [...]", "conventions agree across series (header, normalisation)"),
             ("magnitude <a.csv> <b.csv> [...]", "magnitude advisory across curves"),
-            ("plot_comparison <manifest.json> [out.png]", "comparison plot from the manifest"),
+            ("plot_comparison <manifest.json> [out.png] [Cf|Cp]",
+             "comparison plot of the manifest's wall curves; the quantity defaults to the one the curves declare"),
+            ("plot_campaign <results_db.jsonl> [out.png]",
+             "a campaign's objective by generation (each feasible row, best so far) and failure rate, from the record"),
             ("plot_profiles <manifest.json> [out.png]", "profile plot from the manifest"),
             ("profile <field> <x_station> [col]", "sample a profile at one station"),
             ("reynolds <rms_field> <x_station> [component]", "Reynolds-stress profile at one station"),
@@ -326,16 +329,20 @@ LIBS = [
             ("Derived quantities", ["all_crossings", "main_reattachment", "sample_profile", "extract_reynolds",
                                     "extract_forces", "forces_summary", "assess_stationarity"]),
             ("Checks", ["qoicheck", "seriescheck", "magnitude_advisory"]),
-            ("Output and plots", ["write_series_csv", "plot_comparison", "plot_profiles"]),
+            ("Output and plots", ["write_series_csv", "plot_comparison", "plot_profiles", "campaign_progress",
+                                  "plot_campaign"]),
         ],
         skip={"main"},
     ),
     dict(
         mod="case_lib", path=SK / "cfd_worker/cfd-case-setup/case_lib.py",
         purpose="what a case's mesh topology requires of its setup (read from constant/polyMesh/boundary).",
-        cli=[("selftest", "known-answer suite")],
-        recipes="- `topology_requirements(read_boundary(<case>/constant/polyMesh/boundary))` lists what the setup must provide "
-                "(e.g. a driving force for a streamwise-periodic domain).",
+        cli=[("topology <case_dir>", "what the mesh requires (pressure reference, driving force) and what the case lacks, "
+                                     "as JSON; exit 1 when something is missing"),
+             ("selftest", "known-answer suite")],
+        recipes="- `python3 case_lib.py topology <case_dir>` (Python: `topology_requirements(<case_dir>)`) lists what the "
+                "setup must provide (e.g. a driving force for a streamwise-periodic domain) and, in `problems`, what the "
+                "case does not have yet.",
         groups=[("Topology", ["read_boundary", "topology_requirements"])],
         skip={"main"},
     ),
@@ -351,16 +358,18 @@ RECORD_FILES = [
      "`campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`)", "§5"),
     ("contracts/design.contract.json", "parameter_tuning_agent", "`tuning_lib.write_contract`; check `tuning_lib.py contract-check`", "§6"),
     ("contracts/model.contract.json", "machine_learning_agent", "`ml_lib.write_model_contract`; check `ml_lib.py contract-check`", "§6"),
-    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.record_phase_from_db` (CLI `record-phase`); consumer: `require_phase`", "§7"),
+    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.record_phase_from_db` (CLI `record-phase`); a phase with no results-DB rows (the baseline, a "
+     "helper's piece): `write_phase_result` (CLI `phase-result`); consumer: `require_phase`", "§7"),
     ("lockbox.json", "lead", "`campaign_lib.lockbox_init` once, `lockbox-record` before each contact", "§3.1"),
     ("verdicts/judge_checks.json", "judge (runner)", "`campaign_lib.py judge-checks <study_root>`", "§3.1"),
-    ("verdicts/*_verdict.json", "analyst / judge / plan verifier", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
+    ("verdicts/*_verdict.json", "analyst / judge", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
     ("verdicts/design_review.json", "judge (design review)", "written per §3.1 before a campaign spends; checked by `design_review_problems`", "§3.1"),
     ("issue.md", "lead", "the issue text verbatim, saved at INTAKE; the judge judges against it", "§1"),
     ("provenance/overlay.json", "architect", "a copy of the installed skills/OVERLAY_MANIFEST.json (gate row OVERLAYPROV)", "architect prompt"),
 ]
 
-GATES = [("cfd/gate-cfd.sh", "CFD (lead, architect, worker, analyst, judge, plan verifier)"),
+GATES = [("cfd/gate-cfd.sh", "CFD: in the architect's, worker's, analyst's and judge's packs; the lead runs the study's "
+                            "copy on the cluster (`cd <STUDY_ROOT> && bash tools/gate.sh <mode> ...`)"),
          ("gate-ml.sh", "machine_learning_agent"), ("gate-opt.sh", "parameter_tuning_agent")]
 
 
@@ -624,8 +633,10 @@ def study_record_card():
            "## Record files: who writes each, and with which call\n", "| File | Written by | How | Spec |", "|---|---|---|---|"]
     out += [f"| `{f}` | {w} | {h} | {s} |" for f, w, h, s in RECORD_FILES]
     out += ["", "## Gates", "", "Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash gate.sh <mode> ...`. "
-            "The last line is the verdict: `GATE PASS`, `GATE N/A`, `GATE INCONCLUSIVE` (exit 3, nothing verified) or "
-            "`GATE FAIL` (exit 1). Only `GATE PASS` is a pass."]
+            "The CFD gate's last line is the verdict: `GATE PASS`, `GATE N/A`, `GATE INCONCLUSIVE` (exit 3, nothing "
+            "verified) or `GATE FAIL` (exit 1); only `GATE PASS` is a pass. The ML and tuning gates print a `WARN <mode>:` "
+            "or `FAIL <mode>:` line per finding, then `PASS <mode>: ...` when nothing failed, and end with "
+            "`(verdict written to <file>)`; exit 0 is a pass, 1 a FAIL, 2 a manifest missing or not valid JSON."]
     for gfile, who in GATES:
         src = (SK / "_gate" / gfile).read_text()
         out += ["", f"### `{Path(gfile).name}` — {who}"]

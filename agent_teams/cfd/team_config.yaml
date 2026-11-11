@@ -79,9 +79,7 @@ skill_packs:
     # cfd-campaign-lib: the identity prompt names tuning_lib and requires campaign_lib (read records); tuning_lib
     # imports its sibling cfd-campaign-lib.
     common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
-  - source: plan_verifier
-    target: plan_verifier
-    domain: cfd
+  # No plan_verifier pack: no CFD role reads it (the default team's plan_verifier_agent keeps skills/plan_verifier).
 
 # Individual skills to copy from the repo's shared skills/ tree (source) into
 # the installed ScienceHands skills/ tree (target). Always installed.

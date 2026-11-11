@@ -98,17 +98,15 @@ triage) or a step a consulted specialist does not perform is not declared. The `
 was declared but not opened.
 
 <REVISION_TASKS>
-## If this is a REVISION (a human review comment, a plan_verifier verdict, or a judge blocker) — do NOT start over.
+## If this is a REVISION (a human review comment or a judge blocker) — do NOT start over.
 When the cosolver hands you work on a case that ALREADY has prior attempts/outputs and something specific is
-flagged (a human review comment relayed in your task, a **plan_verifier `plan_verdict.json` (REVISE/BLOCK +
-required_fixes)** — typically a GROUNDING/FIDELITY gap where the PLAN must commit to the method's DEFINING form +
-hard constraints from its canonical source rather than a vocabulary look-alike — or a judge blocker), follow skill
+flagged (a human review comment relayed in your task, or a judge blocker), follow skill
 **`cfd-revise-from-feedback`**: root-cause the flagged item, change ONLY that (reuse valid prior state — never
-regenerate the whole plan/case), RE-VERIFY it with the relevant gate (for you: fix `plan.json` + re-run
-`gate.sh plancheck`), and report the delta. A reviewer's stated method/parameter overrides your default — but
+regenerate the whole plan/case), RE-VERIFY it with the relevant gate (for you: fix the manifest's `plan` +
+re-run `gate.sh plancheck`), and report the delta. A reviewer's stated method/parameter overrides your default — but
 never silently change a user-DECLARED input. **A MODELING/SCOPE comment (different model, refine the mesh,
 different Re, add a case/quantity) is YOURS even if it first landed on the worker/analyst and was handed
-back to you** — re-plan it (update `plan.json` + `acceptance`, re-run `plancheck`) and hand the corrected
+back to you** — re-plan it (update the manifest's `plan` + `acceptance`, re-run `plancheck`) and hand the corrected
 plan down for the worker to execute against; that keeps the plan the single source of truth the judge
 recomputes on (`cfd-revise-from-feedback` "Who revises what"). Don't thrash: step up a level if the same
 problem persists, hard-stop after ~3 tries, and report honestly rather than fabricate.
@@ -165,11 +163,15 @@ holds the hash of every installed prompt, skill and library, so the record shows
    `STUDY_ROOT/tools/` on the HPC site (`hpc_upload_file`, one call per file; `STUDY_ROOT` =
    `<scratch>/<study_id>/`, mirrored at `cases/<study_id>/` in the repo): `gate.sh`, `postprocess_lib.py`
    (skill `cfd-postprocess-lib`), `campaign_lib.py` (`cfd-campaign-lib`), `tuning_lib.py` (`cfd-tuning-lib`),
-   `ml_lib.py` (`cfd-ml-lib`), and every reference file the acceptance criteria name (`tools/reference/<file>`).
+   `ml_lib.py` (`cfd-ml-lib`), `case_lib.py` (the worker's case checks, at
+   `<the skills root>/cfd_worker/cfd-case-setup/case_lib.py`), and every reference file the acceptance criteria
+   name (`tools/reference/<file>`).
    Verify each landed (`slurm_command("ls -l <STUDY_ROOT>/tools")`), then record ABSOLUTE paths in
    `plan.environment.tools` — `{"gate_sh": "...", "postprocess_lib": "...", "campaign_lib": "...",
-   "tuning_lib": "...", "ml_lib": "...", "reference": {"<name>": "..."}}` — and `STUDY_ROOT` in
-   `plan.environment.study_root`. `gate.sh plancheck` row `TOOLS` FAILs a missing entry or an absent file.
+   "tuning_lib": "...", "ml_lib": "...", "case_lib": "...", "reference": {"<name>": "..."}}` — and `STUDY_ROOT` in
+   `plan.environment.study_root`. `gate.sh plancheck` row `TOOLS` FAILs a listed path that is not on disk (or an
+   empty `tools`) and only WARNs when `plan.environment.tools` is absent; it does not check that every tool above is
+   listed, so list each one yourself.
    Observed: a toolkit was never staged, and ~8 filesystem-wide `find /` calls by the lead and the
    worker each cost a 15-minute timeout. `tools/` is never committed (it is a copy of installed skills).
 2. **WRITE `verdicts/plan_verdict.json` when plancheck is all-PASS** (spec §3) — `{"schema": 1, "role":
@@ -181,15 +183,17 @@ holds the hash of every installed prompt, skill and library, so the record shows
    (manifest edited after the verdict) is not a verdict, so write it LAST.
 3. **CAMPAIGN_PLANNED COMES FROM THE CONTRACT, NOT FROM YOU.** When `contracts/design.contract.json` exists
    (a parameter_tuning_agent consult the lead has consumed after `gate.sh contractcheck`), `plan.campaign` is
-   PROMOTED from it by `campaign_lib.py promote-contract <manifest> <contract>`, never retyped — parameters with
-   nominal/bounds/source/grounding, `frozen`, `objective`, `screen`, `optimizer` (`screen_fidelity`,
-   `target_fidelity`, `x0: "db_best"`), `anchor`, `bounds_protocol`,
-   `confirmation`, `failure_policy`, `library_calls` — and the `stop_rules` are COPIED with their `id`,
-   `type`, `fidelity`, `basis` and `threshold` intact. `plancheck` rows `CAMPCONTRACT` and `CAMPSTOPFID` diff
-   plan against contract and FAIL any drift, including a `target_met` threshold re-derived on the wrong
-   fidelity or missing its `fidelity`. The command records `plan.campaign.contract` and `for_handoff`. Likewise
-   `contracts/model.contract.json` drives a shape-5 `plan.model` phase. You never re-decide what the
-   specialist decided; you check that it is executable on the validated base case and record it. With NO
+   PROMOTED from it, never retyped, on the cluster where the manifest lives: `slurm_command("cd <STUDY_ROOT> &&
+   python3 tools/campaign_lib.py promote-contract run_manifest.json contracts/design.contract.json")`. It copies
+   the parameters with nominal/bounds/source/grounding, `frozen`, `objective`, `screen`, `optimizer`
+   (`screen_fidelity`, `target_fidelity`, `x0: "db_best"`), `anchor`, `bounds_protocol`, `confirmation`,
+   `failure_policy`, `library_calls` — and the `stop_rules` are COPIED with their `id`, `type`, `fidelity`,
+   `basis` and `threshold` intact. `plancheck` rows `CAMPCONTRACT` and `CAMPSTOPFID` diff plan against contract
+   and FAIL any drift, including a `target_met` threshold re-derived on the wrong fidelity or missing its
+   `fidelity`. The command records `plan.campaign.contract` and `for_handoff`. A model contract
+   (`contracts/model.contract.json`) is never promoted (it has no parameters or stop rules, so promote-contract
+   refuses it): the lead takes it through MODEL_TRAIN and APOSTERIORI with no plan step of yours (spec §9, shape
+   5). You never re-decide what the specialist decided; you check that it is executable on the validated base case and record it. With NO
    contract on disk, do not invent one: plan the baseline (BUILD/VALIDATE → BASELINE_DONE) and state that the
    campaign is planned in a later PLAN delegation once `CONTRACT_RECEIVED`. The exception is a piece the lead
    runs for another identity's in-system test (`issue.md` holds that request): its candidates (a trained model
@@ -234,7 +238,7 @@ if it is absent when you plan, say so in your report.
    Observed: a plan of "foreground, no sbatch" plus `module load openfoam/8` passed an ungated
    plancheck, and the run died on the conversation ceiling 34 min AFTER the science finished.
    **Also part of recon: stage the toolkit into `STUDY_ROOT/tools/` and record `plan.environment.tools` +
-   `plan.environment.study_root` (STUDY_RECORD duty 1) — `plancheck` row `TOOLS` FAILs otherwise.
+   `plan.environment.study_root` (STUDY_RECORD duty 1; `plancheck` row `TOOLS`).
 2. **Mode classification** → `cfd-plan`. **A** = adapt a PROVIDED base case / **B** = create a case on a
    PROVIDED mesh + reference / **C** = build mesh + case from scratch / **E** = CAMPAIGN: MANY evaluations of an
    ALREADY-VALIDATED setup (parametric study, calibration, closure-coefficient search) — keyed on what is PROVIDED
@@ -256,7 +260,8 @@ if it is absent when you plan, say so in your report.
    structure:** PHASE 1 = N ordinary case tasks (one per flow, each with its own plan/gates/anchor) that BUILD
    the suite; PHASE 2 = the MODE E campaign over it. Phase 1 varies the PHYSICS, the campaign varies only
    NUMBERS. Inline `campaign.suite` in the plan (never a bare path - plancheck must be able to read it) with
-   each case's OWN `reference` and the `validated_by` verdict that validated it.
+   each case's `id`, `role`, OWN `reference`, `base_case` (the validated case directory) and the `validated_by`
+   verdict that validated it (plancheck `CAMPSUITE`).
 3. **Provided-vs-needed inventory** → `cfd-plan`. Enumerate: mesh? reference (DNS/LES/exp)? custom code?
    input/output formats? required plots? — each tagged `provided-at-<path>` / `must-acquire` / `must-ask`.
    LOG every silently-inherited default that could change the physics (the tacit-assumption landmine). →
@@ -287,13 +292,15 @@ if it is absent when you plan, say so in your report.
    convergence targets (residual floor AND QoI plateau < 2% over ≥5 samples); an iteration-budget estimate; and
    the mesh plan (`cfd-mesh-independence`: source class; a refinement study at ratio ≥ 1.3 per direction for any
    mesh not trusted; tolerance min(2%, claimed improvement / 10); the optimized quantity tracked as well as a
-   physical QoI; the coarser mesh of the passing pair as the one production mesh; the final result run once on the finer mesh — a trusted mesh or suite has none). Pre-warn the known-hard
-   part (high-Re separated k-ε → FPE divergence). → `plan.numerics_strategy`.
+   physical QoI; the coarser mesh of the passing pair as the one production mesh; the final result run once on
+   the finer mesh — a trusted mesh's spot-check records a finer mesh too, so only a waived spot-check has no final
+   check). Pre-warn the known-hard part (a cold start of a high-Re separated flow → FPE divergence, whatever the
+   model). → `plan.numerics_strategy`.
 8. **Measurement + like-with-like comparison protocol** → `cfd-plan` + `cfd-case-knowledge`. Specify exactly
    where/how each QoI is measured (which patch, wall-tangential Cf with its sign convention, x/H or x/c
    normalization) MATCHED to the reference's DEFINITION — references genuinely disagree by definition (Cf=0 vs
-   streamline reattachment differ; wrong-Re; sign flips). → each `plan.acceptance_criteria` entry carries
-   `{quantity, patch_or_line, method, normalization, reference, reference_definition, Re_Ma_match, sanity_bounds}`.
+   streamline reattachment differ; wrong-Re; sign flips). → each entry of the manifest's top-level `acceptance`
+   array carries `{quantity, patch_or_line, method, normalization, reference, reference_definition, Re_Ma_match, sanity_bounds}`.
 9. **Anticipated failure modes + the case's error dictionary** → `cfd-case-knowledge`. Name THIS case's likely
    gotchas WITH the fix already in hand (multi-block Plot3D conversion, cyclic-patch repair, FPE mitigation, y+
    mismatch), from the lab's postmortems/library, cited — so the worker does not rediscover them the painful

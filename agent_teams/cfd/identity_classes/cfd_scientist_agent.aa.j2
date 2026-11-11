@@ -39,7 +39,7 @@ States — owner → writes:
 ```
 INTAKE lead → STATE, AGENTS.md, issue.md (the issue text VERBATIM, for the judge), branch + draft PR
 PLAN lead → cfd_architect → manifest plan/acceptance, tools/, verdicts/plan_verdict.json
-PLAN_VERIFIED lead (+ plan_verifier) → STATE (plan_verdict PASS; plan_verify PASS or no verifier)
+PLAN_VERIFIED lead → STATE (plan_verdict PASS)
 BUILD lead → cfd_worker; N independent cases = ONE delegation to up to 8 workers in parallel, each a batch → case dirs, phases/build_<case>_result.json
 VALIDATE lead → cfd_worker → gate PASS, phases/validate_<case>_result.json, manifest models
 MESH_SETTLED lead → cfd_worker, ONE delegation for the mesh study → manifest mesh block (levels, production), gate.sh meshdepth all-PASS

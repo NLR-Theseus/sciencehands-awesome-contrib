@@ -24,8 +24,9 @@ demand.** Never trust conversation memory for a path, a number, a job_id, or a g
 
 ## The manifest — one JSON, on scratch, the single source of truth
 Path: `<SCRATCH>/<study>/run_manifest.json`.
-The cosolver seeds an empty one at the start; cfd_worker appends per-model facts; cfd_analyst
-appends reference + plot facts; the cosolver reads it to verify + commits it to the PR branch.
+Nobody seeds an empty one: the first write creates it (the architect's plan; `manifest-merge` creates the file
+when it is absent); cfd_worker appends per-model facts; cfd_analyst appends reference + plot facts; the cosolver
+reads it to verify + commits it to the PR branch.
 
 ```json
 {
@@ -41,7 +42,7 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
     "inventory": {"provided": [], "must_ask": []}
   },
   "acceptance": [
-    {"criterion": "", "reference": "", "reference_definition": "", "Re_Ma_match": "", "sanity_bounds": ""}
+    {"quantity": "", "reference": "", "reference_definition": "", "Re_Ma_match": "", "sanity_bounds": ""}
   ],
   "mesh": {"provenance": "built|trusted-acquired|provided", "source": "<citation if trusted/provided>",
            "wall_treatment": "wall-resolved|wall-function",
@@ -74,30 +75,24 @@ appends reference + plot facts; the cosolver reads it to verify + commits it to 
                   "cf_peak":      {"ref": null, "sa": null, "kepsilon": null, "komega": null},
                   "gate_complete": "PASS|FAIL"},
   "provenance": {"branch": "sciencehands/<run-branch>", "commit": "<sha or unset>",
-                 "deliverable_files": ["figs/<plot>.png", "results/<qoi>.csv", "results/final_manifest.json"]},
-  "run_card": {"family": "", "conditions": "<Re/Ma/regime>", "verdict": "PASS|PASS_WITH_LIMITATIONS|FAIL",
-               "what_worked": "<the converged recipe: solver/model/wall-treatment/numerics + the key fixes>",
-               "failures_to_fixes": [{"symptom": "", "root_cause": "", "fix": "", "source": ""}],
-               "confirmed_anchors": [{"quantity": "", "value": null, "definition": "", "reference": ""}],
-               "guidance_received": [{"comment": "", "agent_applied": "", "change": "", "outcome": ""}],
-               "caveats": [],
-               "curation_stub": "<ready-to-paste cfd-case-knowledge table row + a short cfd-examples note>"}
+                 "deliverable_files": ["figs/<plot>.png", "results/<qoi>.csv", "results/final_manifest.json"]}
 }
 ```
 
 **`models.<model>.ras_model` + `wall_functions` — the SETUP-AUDITABILITY fields.** Record the exact
 OpenFOAM RAS model name (e.g. `SpalartAllmaras`, `kEpsilon`, `kOmegaSST`) and the near-wall treatment
 (`wall-resolved: nutLowReWallFunction` vs `high-Re wall functions: nutkWallFunction/epsilonWallFunction/kqRWallFunction`
-vs `nutUSpaldingWallFunction`). `gate.sh deliverable` **FAILs** a populated model that is missing these — because
-without them a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh — the k-ε defect, which was
-*unverifiable* because the case dir wasn't committed) cannot be caught from the deliverable. `gate.sh render` prints
+vs `nutUSpaldingWallFunction`). `gate.sh deliverable` **WARNs** (row `SETUP:<model>`) on a populated model that is
+missing these — because without them a wall-treatment mismatch (high-Re k-ε wall functions on a y+<1 mesh — the k-ε
+defect, which was *unverifiable* because the case dir wasn't committed) cannot be caught from the deliverable. `gate.sh render` prints
 them in the "Turbulence setup" table so the reviewer can see the actual near-wall setup.
 
 **`deliverable.<qoi>` maps — carry EVERY key comparison QoI, not just one.** Each is `{ref, sa, kepsilon, komega}` →
 value. Populate the QoIs the study compares (reattachment, separation, `cf_peak`, `cl`, `cd`, …), machine-extracted
 from the QoI CSVs — never hand-typed. `gate.sh render` builds one comparison table PER QoI (with Δ-vs-reference and an
 honest "largest deviation" callout — the *physical* judgment of whether that deviation is expected is left to the human
-reviewer, never gated), and `gate.sh reportcheck` FAILs a write-up that states any of these numbers differently.
+reviewer, never gated), and `gate.sh reportcheck` FAILs a write-up that leaves one of these tables out or pastes it with a
+cell that differs from what render prints now. It reads no number outside the rendered tables.
 
 **PROFILE cases (multi-station velocity / Reynolds-stress profiles) — declare a `profile_plot` block so the plot is
 RENDERED FROM the manifest, never hand-authored.** A wall-curve deliverable uses `cf_csv` per model; a profile
@@ -118,14 +113,16 @@ exact 2-col `(coordinate, value)` output of `sample_profile`/`extract_reynolds`;
 cfd_judge flag a stale/mismatched PR link and lets `render` footer the true provenance — so the deliverable's own
 record contradicts a wrong link. `gate.sh deliverable` WARNs when `provenance.branch` is absent.
 
-**`run_card` is the JUDGE's block — the cross-run LEARNING capture, written at verdict time.** The judge distills the
-finished run into a case-family-keyed card: the recipe that actually converged (`what_worked`), every failure→fix
-(pulled from the workers' `fix_log`), the QoI values it confirmed against the reference WITH their definitions
-(`confirmed_anchors`), any human `guidance_received` this run and how it was applied, and the caveats. It ALSO emits
-`curation_stub` — a ready-to-paste `cfd-case-knowledge` table row + a short `cfd-examples` note — so a human can promote
-the run into the durable library (`cfd-case-knowledge` / `cfd-examples`) in seconds. **Capture is automatic; promotion
-stays a deliberate human step** — the system learns as knowledge-as-DATA that the architect retrieves on the next
-similar case (`cfd-case-knowledge`), NOT by self-editing skills.
+**The run card is the JUDGE's, and it is NOT in the manifest:** it is `verdicts/run_card.json` (spec §3.1), because an
+edit to the manifest after the judge hashed it would stale the judge's own verdict. It is the cross-run LEARNING
+capture, written at verdict time: the judge distills the finished run into a case-family-keyed card: the recipe that
+actually converged (`what_worked`), every failure→fix (pulled from the workers' `fix_log`), the QoI values it confirmed
+against the reference WITH their definitions (`confirmed_anchors`), any human `guidance_received` this run and how it
+was applied, and the caveats. It ALSO emits `curation_stub`: one ready-to-paste markdown table row in the columns of
+the architect's case library, `family | Re / conditions | models run (result) | mesh (source) | QoI + reference |
+expected anchor {value, definition, source} | known risks → fix`, so a human can promote the run into the durable
+library in seconds. **Capture is automatic; promotion stays a deliberate human step** — the system learns as
+knowledge-as-DATA that the architect retrieves on the next similar case, NOT by self-editing skills.
 
 **`plan` + `acceptance` are the ARCHITECT's blocks** (written first, validated by `gate.sh plancheck`): the worker reads `plan.*` (MODE, environment, physics) to execute, and BOTH the analyst and judge read `acceptance` (the pre-declared reference source + definition + Re/Ma match) — the reference is grounded ONCE by the architect, not re-decided per agent.
 **`mesh` is the WORKER's provenance block** — `provenance` drives `gate.sh meshdepth`: `built` ⇒ a PASSED `gate_meshindep` (independence study) is required; `trusted-acquired`/`provided` ⇒ `gate_meshcheck` + `gate_yplus` PASS + a non-empty `source` citation (the citation is the proof the study was already done). `wall_treatment` feeds `gate.sh yplus`.
@@ -182,7 +179,8 @@ no library *implements the method*, not that it is not installed here. See skill
   `models.<model>`** — incl. the SETUP-auditability `ras_model` + `wall_functions`, `fix_log`/`repair_summary`, and
   the `gate_residualfloor`/`gate_meshindep`/`gate_yplus` results; **cfd_analyst writes `reference` + `deliverable`** —
   the per-QoI `{ref,sa,kepsilon,komega}` maps (machine-extracted from the QoI CSVs, NEVER hand-typed) + the
-  `provenance` run-identity block. The judge writes nothing — it only reads + re-verifies. Keep it valid JSON.
+  `provenance` run-identity block. The judge never writes the manifest (its verdict carries the manifest's hash): its
+  verdicts and its run card go under `verdicts/`. Keep it valid JSON.
 - Put **absolute paths** (or repo-relative for committed artifacts) for every artifact so any other agent can find it.
 
 ## Before posting — the anti-confabulation workflow (single source of truth)
@@ -190,9 +188,11 @@ The manifest is authoritative; the write-up is **rendered from it**, never hand-
 1. `gate.sh render <manifest>` → the canonical results/setup/convergence/execution tables. Paste them in; write
    prose interpretation AROUND them (the *physical* judgment — is a deviation expected? — is yours/the reviewer's,
    and the reviewer will comment on anything odd; the render surfaces discrepancies honestly so they can).
-2. `gate.sh deliverable <manifest> <exact_post_text>` → auto-chains `reportcheck`: it FAILs if any number in the
-   text doesn't equal the manifest, if a QoI value doesn't trace to a source file (`cf_csv`), or if `ras_model`/
-   `wall_functions` are missing. **No result is posted while this FAILs** — that is the one un-bypassable rule.
+2. `gate.sh deliverable <manifest> <exact_post_text>` → auto-chains `reportcheck`: it FAILs a rendered table that is
+   missing from the text or pasted with a cell that differs from what render prints now, a wall time that matches no
+   `wall_time_s`, and a QoI value that does not trace to a source file (`cf_csv`); it WARNs a model with no
+   `ras_model`/`wall_functions`. Numbers in the prose outside the pasted tables are not read: the judge compares
+   them with the tables. **No result is posted while this FAILs** — that is the one un-bypassable rule.
 3. The **cfd_judge independently re-runs** `gate.sh deliverable <manifest> <posted_text>` on the hand-off, so a
    skipped check is caught downstream too. This is a PROVENANCE gate (does the report faithfully reflect the run) —
    it never judges whether a *value* is physically right; that stays with the reviewer.

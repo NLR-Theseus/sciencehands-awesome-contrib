@@ -155,23 +155,26 @@ The shapes:
   there: an agent's own comments wake no agent.) The answer's payload is DIRECTLY USABLE — prose a caller
   cannot transcribe into a plan is a consult that achieved nothing:
   * `method` — grid / CMA-ES / Bayesian-surrogate / trust-region — and WHY, given the measured cost per
-    evaluation and the failure rate they reported (`opt-method-select`).
+    evaluation and the failure rate they reported (`opt-method-select`). For a campaign that runs the solver it is
+    the library's (a Morris + LHS screen, then CMA-ES), with a method you would prefer as a rejected alternative
+    ((ii)).
   * `identifiability` — the rung to reach FIRST and whether it must precede the main campaign
     (`opt-problem-triage`). Say plainly if the parameter set looks non-identifiable from the cases on offer: a
     campaign that fits non-identifiable parameters spends the whole budget to return one of many equally good
     answers, and a screen that collapses 40 parameters to 10 is worth more than any engineering speedup.
   * `multi_fidelity` — single-fidelity on the production mesh when the requester's mesh study passed (screen and
-    target fidelity both its name, final result once on the finer mesh when one exists — a trusted mesh or suite
-    has none); a coarse-screen/full-target schedule only when the fidelities disagree beyond the tolerance. Any
-    search fidelity other than the production mesh needs `optimizer.fidelity_reason` in the contract (a coarser
-    mesh: its measured difference from production; a short run or an offline model: why it ranks candidates like
-    production); `contract-check` and plancheck MESHFID refuse it otherwise.
+    target fidelity both its name, final result once on the finer mesh when one exists — a trusted mesh has one only when its
+    spot-check ran, and a suite only for a case with its own refinement study or spot-check); a coarse-screen/full-target schedule only when the
+    fidelities disagree beyond the tolerance. Any search fidelity other than the production mesh needs
+    `optimizer.fidelity_reason` in the contract (a coarser mesh: its measured difference from production; a short
+    run or an offline model: why it ranks candidates like production); `contract-check` and plancheck MESHFID
+    refuse it otherwise.
   * `objective` — the six decisions from `opt-objective-design`, with a SOURCED normalization per quantity and
     an explicit `failure_policy`. Warn that a sentinel BETTER than plausible good values attracts the search
     into the failure region instead of repelling it.
-  * `generation_0` — the actual parameter sets to evaluate first, as an EXPLICIT list, so the caller runs them
-    without re-deriving your design. A screening design (Morris trajectories, LHS) is YOURS to emit; the
-    caller's campaign loop expands grids and explicit lists only.
+  * `screen` — the first points, as the contract's `screen` block (method, sizes, fidelity, `seed`): its seed fixes
+    the points `tuning_lib.py screen` draws, so the caller runs them without re-deriving your design. Only a written
+    advice answer lists the first parameter sets explicitly.
   * `budget` — evaluations per fidelity derived from THEIR measured cost per evaluation, as a cap.
   State clearly that you ran nothing, and that the caller's FIRST obligation before any generation is the anchor
   check: on known parameters the evaluator must reproduce the known answer, or every number after it is
@@ -185,9 +188,10 @@ The shapes:
   (i) **Measured inputs are mandatory.** `inputs.baseline` (objective per fidelity, solve time per fidelity,
   `cores_per_case`), confirmed `parameters` keys, `frozen`, `target`, the manifest path, and for a CFD study
   `inputs.mesh` (production mesh, finer mesh, change per tracked quantity, tolerance; a mesh or suite from a
-  trusted source has no finer mesh and no change numbers — a suite's shape is in `cfd-mesh-independence`). Name and
-  define `objective.quantity` exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct` when there is
-  one; `contract-check --baseline <request>` refuses another name). A request missing any of them, or sent before
+  trusted source has them only where its spot-check ran (waived: no finer mesh, no change numbers); a suite's block, one mesh per case, is in study record
+  spec §5, `STUDY_RECORD_SPEC.md` in the `cfd-study-record` skill directory). Name and define `objective.quantity`
+  exactly as the mesh study tracked it (a key of `inputs.mesh.change_pct` when there is one; `contract-check
+  --baseline <request>` refuses another name). A request missing any of them, or sent before
   `phases/baseline_result.json` exists, is answered with `handoffs/h-NNN.response.json` `{"status": "NEEDS_INFO",
   "missing": ["inputs.baseline.solve_s_coarse", ...]}` naming EVERY missing field — never a design built on guessed
   costs or unconfirmed coefficient names (one design was built around a coefficient that did not exist). (ii)
@@ -200,10 +204,18 @@ The shapes:
   `tuning_lib`. The library validates and writes the file; you do NOT hand-author scripts, optimizer loops, stop
   logic or a screening driver for the CFD side — the CFD lead's `cfd_worker` executes your contract through
   `tuning_lib` ask/tell and `campaign_lib`, and the incumbent it optimizes from is `campaign_lib.incumbent` over the
-  whole results DB. Any other design: the library cannot express it in a contract (an answered design must name
-  one), so answer `handoff-response <study> h-NNN --by <you> --status NEEDS_INFO --missing "kind: implement or
-  advice" --note <link to your written design>`; the lead then re-requests it as `implement` (you run the search
-  yourself, in your own study, and deliver your manifest and outputs) or `advice` (your complete written answer).
+  whole results DB. **A campaign whose evaluations run the solver is designed in this form**, whatever
+  `opt-method-select` would pick: record a method you would prefer (e.g. Bayesian optimization for a few expensive
+  runs) and why in the contract's `rejected_alternatives` (`[{"method": ..., "why": ...}]`, a keyword of
+  `write_contract`). When the task specifies, or the problem needs, a design the library cannot express (e.g.
+  categorical variables, several objectives), the answer is NEEDS_INFO to the person, never `implement`, which would
+  need a solver you do not run: post the question on your tracking issue (the library design you can deliver, the
+  design the task or problem asks for, what each costs), write `handoff-response <study> h-NNN --by <you> --status NEEDS_INFO --missing
+  "decision: a design tuning_lib cannot express" --note <that comment's link>`, and tell the coadvisor (your
+  prompt's HOW TO ASK). A design outside the library for a search that runs no solver (an offline fit, a trained
+  surrogate): `--status NEEDS_INFO --missing "kind: implement" --note <link to your written design>`; the lead then
+  re-requests it as `implement` (you run the search yourself, in your own study, and deliver your manifest and
+  outputs).
   (iii) **With a contract, run `python3 tuning_lib.py contract-check <contract> --baseline <request>` yourself**
   (your own gate.sh has no contract mode; this is the check), record your skill reads in your checkout's copy of the
   study (`campaign_lib.py record_skill_read <study> <SKILL.md> [...] --role parameter_tuning_agent`), then write

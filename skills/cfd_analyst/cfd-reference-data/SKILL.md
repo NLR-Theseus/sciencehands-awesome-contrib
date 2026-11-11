@@ -18,8 +18,8 @@ version: 2.0.0
 
 Own the question "where does the trusted comparison curve come from?" for ONE validation QoI: a real,
 machine-readable reference, fetched, cited and normalized to the same non-dimensional quantity the run produces,
-before `cfd-viz` draws a comparison or `cfd-stats` computes an error. Acquire it or fail honestly; never manufacture
-the curve. This skill does not plot, compute the error or run cases.
+before any comparison plot or error. Acquire it or fail honestly; never manufacture the curve. This skill does not
+plot, compute the error or run cases: the step that called it does, with the CSV it returns.
 
 The detail is in `references/` beside this file: `quantity-registry.md` (the full registry), `sources.md` (portals,
 and where to look first per case), `periodic-hill.md` (that case's ladder and fetch recipes) and
@@ -124,19 +124,21 @@ smooth, reshape or interpolate a reference beyond the cited normalization; repor
    URL). Verify the file landed (`ls -l`, non-empty) before anything else; a failed rung drops to the next. The
    periodic-hill recipes: `references/periodic-hill.md`.
 4. **Normalize** (Section B) to `<STUDY_ROOT>/reference/reference_<qoi>.csv`, the source and formula in its header.
-5. **Sanity-check** (B3), then report; never plot, compute the error or chain.
+5. **Sanity-check** (B3), then go back to the step that called this skill (the analyst's comparison, the judge's
+   re-fetch check) with the fields below, and carry on there.
 
-## Report (return TEXT to the cosolver)
+## What you carry back (into the manifest's `reference` block and your notes)
 `status` (`acquired`, `derived` with the formula, `failed`, `NEEDS_INFO`); the QoI, case and Re; the source verbatim
 (URL or DOI, authors, year; another Re labelled); provenance (the file, or the field file and formula, or the
 failure file); the normalization (`U_ref` and how measured, `rho`, `h`, the axis, any rescale); the CSV path and
-point count.
+point count. `failed` or `NEEDS_INFO`: the reason goes in `reference.note`, the only place the deliverable gate reads
+a gap from.
 
 ## Re-entry
 "Collect the reference for job `<id>`": `ls <STUDY_ROOT>/reference/`, re-read the CSV and report; the rest is in the
 study record (shared rule 6).
 
 ## Cross-links
-`../cfd-initial-mesh` (the same login-node fetch), `../cfd-viz` (overlays this CSV, never a line without it),
-`../cfd-stats` (the error metric), `../cfd-convergence` (a converged QoI far from the reference is a model or mesh
-finding, not an iteration problem).
+`../cfd-stats` (the error metric). The analyst's comparison plot (`plot_comparison`) overlays this CSV from the
+manifest, never a line without it. A converged QoI far from the reference is a model or mesh finding for the
+worker, not an iteration problem.

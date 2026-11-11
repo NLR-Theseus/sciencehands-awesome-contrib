@@ -7,7 +7,7 @@ description: >
   treat endTime/step-cap as a GENEROUS SAFETY CAP not the target. CONVERGED iff BOTH the governing-field initial
   residuals sit below a field-appropriate floor AND the QoI's relative change over a trailing moving window is below
   tol (a genuine plateau). Reads the log / postProcessing tables off the cluster (hpc_slurm_command), composes
-  cfd-stats' residual-plateau + QoI-drift math, and emits a stop / continue recommendation (never autonomous control)
+  the residual-plateau + QoI-drift math, and emits a stop / continue recommendation (never autonomous control)
   in the TEXT report. The cosolver delegates this when the task asks "is it converged?", "was endTime long enough?",
   "should we continue this run?", or "did the QoI plateau?".
 triggers: ["/cfd-convergence", "is it converged?", "did the qoi plateau", "was endTime long enough", "should we continue this run", "stop the run?", "convergence verdict", "qoi plateau and residual floor"]

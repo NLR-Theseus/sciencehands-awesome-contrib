@@ -2,82 +2,58 @@
 name: cfd-viz
 description: >
   Use this when the analyst needs figures for a CFD study: DIAGNOSTIC figures for one completed case, or the
-  COMPARISON plot of the models against the cited reference for the deliverable. Two rendering modes. (A) DIAGNOSTIC
-  mode: PyVista figures (mesh, |U|/p contours, streamlines, y+, residual history) for ONE completed case + a short
-  physics read. (B) COMPARISON mode: the cross-case VALIDATION overlay — a matplotlib plot of ANY comparison quantity
-  (Cf, Cp, Cd/Cl, mean-velocity or Reynolds-stress or TKE profiles) vs its coordinate, overlaying every model curve
-  PLUS the cited reference from cfd-reference-data, in ONE declared normalization, with physical markers (reattachment
-  at the MAIN Cf=0 crossing, suction peak, etc.). Comparison mode draws ONLY from real model CSVs + a real reference
-  CSV — never a fabricated reference line. Reads data from the cluster via the hpc MCP tools, renders headless,
-  returns figures + a short read in the TEXT report (no paper stage).
+  COMPARISON plot of the models against the cited reference for the deliverable. Two modes. (A) DIAGNOSTIC: PyVista
+  figures (mesh, |U|/p contours, streamlines, y+, residual history) for ONE completed case + a short physics read,
+  for cfd-interpret. (B) COMPARISON: the cross-case VALIDATION figure (Cf, Cp, mean-velocity or Reynolds-stress or
+  TKE profiles, a campaign's history) is ONE postprocess_lib call from the record (plot_comparison, plot_profiles,
+  plot_campaign), never a script of yours: every model curve PLUS the cited reference from cfd-reference-data, in ONE
+  declared normalization, with physical markers (reattachment at the MAIN Cf=0 crossing, suction peak). Never a
+  fabricated reference line. Reads data from the cluster via the hpc MCP tools, renders headless, returns figures +
+  a short read to the calling step (no paper stage).
 triggers: ["/cfd-viz", "cfd viz", "visualize case", "diagnostic figures", "plot the case", "render figures", "comparison plot", "overlay vs reference", "cf comparison plot", "cp plot", "profile overlay", "validation plot"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-viz  (adapted for ScienceHands)
 version: 1.0.0
 ---
 # cfd-viz — diagnostic figures + the cross-case comparison overlay
 
-**Two modes** — pick by the delegated task:
+**Two modes** — pick by the step that calls this skill:
 - **MODE A — DIAGNOSTIC (per-case, PyVista):** mesh, |U|/p contours, streamlines, y+, residuals for ONE
   case, to judge run success / plausibility. Author a self-contained PyVista script, run it off-screen,
-  vision-QA each PNG. This is the worker's diagnostic use. (Sections below from "## Overview" onward.)
-- **MODE B — COMPARISON OVERLAY (cross-case, matplotlib):** the VALIDATION deliverable — every model's
-  quantity curve + the cited reference on ONE figure, correct normalization + physical markers. This is
-  the analyst's use, drawn ONLY from real CSVs. See "## MODE B" immediately below.
+  vision-QA each PNG. This is the analyst's per-run physics read: `cfd-interpret` Step 3 reads these
+  figures. (Sections below from "## Overview" onward.)
+- **MODE B — COMPARISON OVERLAY (cross-case):** the VALIDATION deliverable — every model's quantity curve +
+  the cited reference on ONE figure. It is a library call, never a script of yours. See "## MODE B" below.
 
-Neither mode is a "paper stage" — no autonomous publication, no fabricated data. Return figures + a
-short physics read in the TEXT report; the cosolver commits/embeds them.
+Neither mode is a "paper stage" — no autonomous publication, no fabricated data. Return the figures and a
+short physics read to the step that called this skill; the lead commits and embeds them.
 
-## MODE B — the cross-case comparison overlay (matplotlib, any quantity + reference)
+## MODE B — the cross-case comparison overlay (one library call)
 
-The task "plot Cf at the lower wall for the three models vs the DNS/LES reference" (or Cp, or a
-Reynolds-stress profile, or Cd across models) produces ONE figure that overlays **N model curves + the
-cited reference**. Requirements — quantity-general, enforced:
-1. **Real CSVs only.** Model curves come from `cfd-postprocess` CSVs; the reference comes from a
-   `cfd-reference-data` CSV that PASSED `gate.sh qoicheck`. If no reference CSV exists, draw the models
-   and **annotate the missing reference on the figure** — NEVER draw an eyeballed/fake reference line.
-2. **One declared normalization + coordinate.** All series share the SAME non-dimensional axes (e.g.
-   `Cf` vs `x/H`, or `⟨u'v'⟩/Ubar²` vs `y/h`); reconcile the x-origin (crest-at-0 vs inlet-at-0) and
-   `Uref` BEFORE overlaying (the cfd-postprocess anti-pattern). State the normalization in a caption/title.
-3. **Physical markers per quantity:** Cf → vertical markers at each model's **MAIN reattachment crossing**
-   (from cfd-stats 5a) + the reference reattachment; Cp → suction-peak marker; profiles → station label.
-4. **Legibility:** reference as a distinct style (black dashed + markers), models as solid colored lines,
-   a legend that cites the reference source, readable fonts, headless render, PNG ≥ 20 KB.
+The task "plot Cf at the lower wall for the three models vs the DNS/LES reference" (or Cp, a profile, or a
+campaign's history) produces ONE figure, drawn by `postprocess_lib.py` from the run's records, run in
+`<STUDY_ROOT>/tools/` with `slurm_command`:
 
-```python
-import matplotlib
-matplotlib.use("Agg")                       # headless
-import matplotlib.pyplot as plt
-import numpy as np
+| Deliverable | Call |
+|---|---|
+| a wall curve (Cf, Cp) | `python3 tools/postprocess_lib.py plot_comparison <manifest.json> <out.png> <Cf\|Cp>` |
+| profiles at stations | `python3 tools/postprocess_lib.py plot_profiles <manifest.json> <out.png>` |
+| a campaign (objective and failure rate per generation) | `python3 tools/postprocess_lib.py plot_campaign <results_db.jsonl> <out.png>` |
 
-# --- inputs: list of (label, csv_path) model curves + one reference; all in the SAME normalization ---
-models = [("SA", "<cf_sa.csv>"), ("k-epsilon", "<cf_keps.csv>"), ("k-omega", "<cf_komega.csv>")]
-reference = ("DNS (Xiao et al. 2020)", "<reference_cf.csv>")   # or None if genuinely unavailable
-QTY, XLAB, YLAB = "Cf", "x/H", r"$C_f$"     # set per quantity from the registry
+The call reads ONLY what the record names (no glob, no model list of yours); `plot_comparison` also runs
+seriescheck, marks the reattachments and prints each curve's reattachment and peak. Then `hpc_download_file` the PNG to
+`./figs/` and review it (`cfd-plot-review`). What the figure must show, which that review checks:
+1. **Real CSVs only.** Model curves are the manifest's CSVs; the reference is a `cfd-reference-data` CSV that
+   PASSED `gate.sh qoicheck`. No reference CSV: the figure has the models alone and the report names the gap
+   (`reference.note`) — NEVER an eyeballed/fake reference line.
+2. **One declared normalization + coordinate.** All series share the SAME non-dimensional axes (e.g. `Cf` vs
+   `x/H`); a seriescheck FAIL from the call means the curves are not comparable: fix the CSVs, do not plot.
+3. **Physical markers per quantity:** Cf → each curve's MAIN reattachment (cfd-stats 5a); Cp → the suction
+   peak; profiles → the station label.
+4. **Legibility:** the reference in a distinct style, a legend that cites its source, readable fonts, a PNG
+   of at least 20 KB.
 
-fig, ax = plt.subplots(figsize=(8, 4.5))
-for lab, path in models:
-    x, y = np.loadtxt(path, delimiter=",", comments="#", unpack=True)
-    o = np.argsort(x); ax.plot(x[o], y[o], "-", lw=1.8, label=lab)
-if reference is not None:
-    rlab, rpath = reference
-    xr, yr = np.loadtxt(rpath, delimiter=",", comments="#", unpack=True)
-    o = np.argsort(xr); ax.plot(xr[o], yr[o], "k--o", ms=3, lw=1.5, label=rlab)   # reference = distinct
-else:
-    ax.text(0.02, 0.02, "REFERENCE UNAVAILABLE — see report", transform=ax.transAxes,
-            color="red", fontsize=9)        # honest gap, never a fake line
-ax.axhline(0, color="0.6", lw=0.8)          # Cf=0 line (separation/reattachment); harmless for others
-# reattachment markers (Cf only) — pass x_reatt per model from cfd-stats 5a:
-# for lab, xr_ in reattach.items(): ax.axvline(xr_, ls=":", lw=1, alpha=0.5)
-ax.set_xlabel(XLAB, fontsize=12); ax.set_ylabel(YLAB, fontsize=12)
-ax.set_title(f"{QTY} comparison vs reference (Re={RE})  [normalization: /0.5·Ubar²]", fontsize=11)
-ax.legend(fontsize=9, framealpha=0.9); ax.grid(alpha=0.3)
-fig.tight_layout(); fig.savefig("<case_dir>/figs/cf_comparison.png", dpi=150)
-```
-
-Adapt `QTY/XLAB/YLAB`, the reattachment markers, and the reference style per quantity — the structure
-(real model CSVs + one cited reference or an honest gap, shared normalization, physical markers) is the
-same for Cf, Cp, force bars, or a Reynolds-stress/mean-U profile overlay. Run it where the CSVs are (a
-short `slurm_command` step), then `hpc_download_file` the PNG to `./figs/`.
+A figure the library cannot draw as the task needs (a quantity it has no plot for, a missing marker) is a
+library gap: report it to the lead with what is missing, never a bespoke matplotlib script.
 
 ## Operating rules (cfd_analyst)
 See your cfd_analyst operating contract (system prompt). The rules most relevant here:
@@ -108,7 +84,7 @@ Diagnostic figure set (interpret mode):
 
 ## Outputs
 - `<case_dir>/figs/*.png` on the cluster (5–8 PNGs).
-- In the returned TEXT report: the figure paths, a one-line QA status per figure, and a short
+- For the calling step (Step 5): the figure paths, a one-line QA status per figure, and a short
   physics read (2–5 sentences: does the field look plausible for the stated requirement, any
   red flags). No on-disk manifest / timeline / checkpoint files.
 
@@ -259,16 +235,15 @@ Max **10** inner attempts per figure. After that, keep the latest version and no
 in the report. Never report a figure as "accepted" without an actual QA response from the
 vision LLM.
 
-### Step 5 — Return the report (do NOT publish, do NOT chain)
-Return a TEXT report to the cosolver containing:
+### Step 5 — Return to the calling step (do NOT publish)
+Go back to the step that called this skill (the analyst's physics read) with:
 - The `job_id` (echoed for re-entry) and `case_dir`.
 - The figure paths under `<case_dir>/figs/` and a one-line QA status per figure (accepted / kept-with-warning).
 - A short **physics read** (2–5 sentences): does the field look plausible for the stated
   requirement, and any red flags (e.g. flow not reattaching, unphysical pressure, y+ out of the
   wall-model range).
 
-Do NOT post the figures to GitHub and do NOT auto-invoke cfd-interpret / cfd-stats / any paper
-stage — the cosolver decides the next step.
+Do NOT post the figures to GitHub; the lead commits and embeds them.
 
 ## Re-entry: "collect figures for job `<id>`"
 If re-invoked with only a `job_id`, resolve its `case_dir` (via `slurm_status` / the run's

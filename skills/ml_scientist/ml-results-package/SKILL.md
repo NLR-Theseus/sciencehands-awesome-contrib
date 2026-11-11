@@ -40,6 +40,7 @@ $SCRATCH/<study>/
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from ml-domain-ingest... },
   "problem_card": { ...from ml-problem-triage... },
+  "plan":         { "environment": {...} },   # site profile, packages, jobs (skill environment, DECLARE); no gate row checks it
   "method":       { ...decision + rejected rungs from ml-method-select...,
                     "implementation": {"method": "library|module|self_coded", ...} },   # skill environment; mlcheck ENVSELFCODED
   "data":         { ...data card from ml-data-discipline... },

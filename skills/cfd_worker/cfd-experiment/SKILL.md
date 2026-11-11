@@ -41,7 +41,7 @@ QoI and say so. Missing or ambiguous: NEEDS_INFO.
 
 ## Output (the report)
 
-Text, never a GitHub post: per case and overall `status` (`success | failed | timeout | NEEDS_INFO`); the `job_id`
+Text, never a GitHub post: per case and overall status in your prompt's status words; the `job_id`
 (the array's for a sweep); the solver (`controlDict.application`); the residual summary and whether the log reached
 `End`; the QoI values (a sweep: the full ratio table with outliers, unfiltered); `wall_time_s` and cores per case; on
 failure, the FATAL block and log tails.
@@ -62,18 +62,17 @@ files. A compiled library is activated case-relatively, `libs ("customModels/<Cl
 ### Step 3 — Stage on the cluster + verify binaries
 1. Stage every case with `hpc_hpc_write_file` (never local tools).
 2. `command -v` the solver, `decomposePar`, the site's launcher and any converter, via `hpc_slurm_command`.
-3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count (`endTime =
-   startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL `numberOfSubdomains`
-   through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches setup FATALs
-   (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC mismatch) and the parallel-path ones (a malformed
-   `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees. One case: dry-run it. A sweep:
-   one representative case (and any variant that changes a dictionary the dry-run exercises), as a tiny sbatch on the
-   row's dry-run queue, never inside the array. It must end with `End` and no
-   `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. On a FATAL: the known gotcha, or
-   `foam_agent_review` on the log and the fix its `analysis` names, applied yourself (`cfd-error-triage` §CONSULT);
-   then re-dry-run (the fix counts as one of the 3 hypotheses; a re-dry-run is not a submission: `cfd-error-triage`
-   §Rules). Never resubmit an unchanged case; never go to Step 4 over a FATAL. This is `cfd-case-setup`'s
-   completeness gate (its §12). The script: `references/dry-run-and-array.md`.
+3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count
+   (`endTime = startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL
+   `numberOfSubdomains` through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches
+   setup FATALs (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC mismatch) and the parallel-path ones
+   (a malformed `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees. One case: dry-run
+   it. A sweep: one representative case (and any variant that changes a dictionary the dry-run exercises), as a tiny
+   sbatch on the row's dry-run queue, never inside the array. It must end with `End` and no `FOAM FATAL ERROR`,
+   `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. On a FATAL: the consult order of `cfd-error-triage` §CONSULT,
+   its fix applied yourself; then re-dry-run (the fix counts as one of the 3 hypotheses; a re-dry-run is not a
+   submission: `cfd-error-triage` §Rules). Never resubmit an unchanged case; never go to Step 4 over a FATAL. This is
+   `cfd-case-setup`'s completeness gate (its §12). The script: `references/dry-run-and-array.md`.
 
 ### Step 4 — Submit (single job or ONE Slurm array) — ONLY after the Step 3 dry-run PASSED
 Submitting over a failed or missing dry-run is a bug (a setup FATAL once hit a full array and churned 16

@@ -247,7 +247,7 @@ CHECK     report held-out quantities beside the objective; if one matters, put i
 ```
 SYMPTOM   ModuleNotFoundError for a package you believe is installed
 CAUSE     a different interpreter is running than the one the package was installed into
-CHECK     python3 -V and its path FIRST; cfd-environment probe step 1
+CHECK     python3 -V and its path FIRST; the environment skill, PROBE step 1
 
 SYMPTOM   the resolver cannot find any compatible version of a package
 CAUSE     the interpreter is too old for current wheels — a site's default python is often years behind its

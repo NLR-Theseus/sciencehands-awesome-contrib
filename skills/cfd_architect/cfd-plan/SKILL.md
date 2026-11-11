@@ -8,11 +8,11 @@ description: >
   answer, numerical game plan, like-with-like measurement protocol, anticipated failure modes, sizing +
   deliverable) — and pre-declares the acceptance criteria the judge later recomputes against. Every entry is
   grounded (probed / cited) or flagged must_verify/must_ask; the architect never authors a case or runs a solve.
-triggers: ["/cfd-plan", "plan the run", "architect the case", "produce plan.json", "pre-flight the task", "what's the plan", "before we run"]
+triggers: ["/cfd-plan", "plan the run", "architect the case", "produce the plan", "pre-flight the task", "what's the plan", "before we run"]
 version: 1.0.0
 ---
 
-# cfd-plan — the architect's ordered planning workflow → plan.json
+# cfd-plan — the architect's ordered planning workflow → the plan in run_manifest.json
 
 ## The one rule
 Emit a plan whose every load-bearing entry is either **grounded** (a probe command in `verified_by`, a cited
@@ -68,10 +68,12 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    the refinement study for anything not trusted (ratio ≥ 1.3 per direction, starting resolutions); the
    tolerance = min(2%, the improvement to be claimed / 10); the quantities tracked on every mesh (the optimized
    quantity, when there is one, AND a physical QoI); and the rule that the coarser mesh of the passing pair
-   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh (a trusted mesh or suite has no finer mesh, so no final check).
+   becomes the ONE production mesh every later run uses, with the final result run once on the finer mesh (a
+   trusted mesh's spot-check records a finer mesh too; only a waived spot-check leaves no finer mesh and no final
+   check).
    → `plan.numerics_strategy`.
 8. **Measurement + like-with-like protocol.** Per QoI: patch/line, method, normalization, matched to the
-   reference's DEFINITION and Re/Ma. → the per-entry fields of `plan.acceptance_criteria`.
+   reference's DEFINITION and Re/Ma. → the per-entry fields of the top-level `acceptance` array.
 9. **Anticipated failure modes** (skill `cfd-case-knowledge`). This case's likely gotchas + the fix, cited. →
    `plan.known_risks`.
 10. **Sizing + deliverable spec.** cells/ranks(~10k/rank)/wall-time/queue; the exact plots/format/comparison/
@@ -98,7 +100,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
     if `must_ask` is non-empty. A step budget or return-by time reached first → return `plan_partial` (what is
     done, what remains); the lead delegates the rest.
 
-## The plan.json schema (a `plan` block + an `acceptance` block in run_manifest.json)
+## The plan schema (a `plan` block + a top-level `acceptance` array in run_manifest.json)
 ```
 // The fills below use a periodic-hill Re=5600 case to show HOW each key is populated — REPLACE every
 // value for your actual case. The "answer" fields (expected_behavior / acceptance) must be grounded +
@@ -116,7 +118,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      "scratch": "...", "account": "...", "partition": "...", "of_source": "...",
      "study_root": "<absolute STUDY_ROOT>",                                    // TOOLS reads tools/ under it
      "tools": {"gate_sh": "<STUDY_ROOT>/tools/gate.sh", "postprocess_lib": "...", "campaign_lib": "...",
-               "tuning_lib": "...", "ml_lib": "...",
+               "tuning_lib": "...", "ml_lib": "...", "case_lib": "<STUDY_ROOT>/tools/case_lib.py",
                "reference": {"<name>": "<STUDY_ROOT>/tools/reference/<file>"}},
      // "foreground_justification": "<why>",  add ONLY for a login-node run that is not a solve (PLANEXEC's escape)
      "services_up": {"foamagent": true, "litellm": true},
@@ -154,8 +156,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
                    "refinement_study": true, "ratio_per_direction": 1.4, "tolerance_pct": 2.0,
                    "tracked_quantities": ["<optimized quantity, if any>", "<physical QoI>"],   // binding NAMES: the mesh
                    // levels' qoi keys and, for the optimized one, the contract's objective.quantity and its definition
-                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh (none for a trusted mesh)"},
-     "divergence_warning": "high-Re separated kEpsilon prone to FPE -> bounded schemes + low relax" },
+                   "production_rule": "coarser mesh of the passing pair; final result once on the finer mesh (none only when a trusted mesh's spot-check is waived)"},
+     "divergence_warning": "cold start of a high-Re separated flow: FPE risk -> potentialFoam init + bounded schemes + low relax" },
   "known_risks": [                              // job 9 (cfd-case-knowledge) — cited
      {"risk":"Cf normalized by a nominal velocity, not the measured U_ref","trigger":"inlet freestream != 1 (precursor inflow)",
       "mitigation":"normalize Cf and Cp by U_ref measured at x/H=-4","source":"casebook: Measurement"} ],

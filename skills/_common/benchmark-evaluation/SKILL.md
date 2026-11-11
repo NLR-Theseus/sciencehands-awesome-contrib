@@ -81,7 +81,7 @@ error found at the end costs a submission, or the deadline.
 
 ## 5 — Every look at anything held out is one contact in lockbox.json
 For every owner and every kind of look: scoring a locally locked test once, or a submission to someone else's test.
-`lockbox.json` is the one record; the gates count it (an ML manifest's `test_scored_n_times` is its count).
+`lockbox.json` is the one record; the gates count it (its `contacts` are the count; no manifest field carries it).
 - At intake, once (it cannot be redone): `campaign_lib.py lockbox-init <study_root> <the budget> --test-cases <the
   test cases and a distinctive name for a hidden partition, comma-separated> --allowed-phases <every phase that
   will look, comma-separated>`, e.g. `--test-cases case_a,case_b,hidden_test --allowed-phases submission,final`:

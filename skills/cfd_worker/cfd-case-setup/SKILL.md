@@ -26,12 +26,12 @@ object. A thin plan: choose solver, model, y+ target, schemes and boundary famil
 ## FIRST: ask the MESH what the setup requires — do not decide it by eye
 
 ```
-python3 <this skill>/case_lib.py topology <case_dir>
+hpc_slurm_command("python3 <tools>/case_lib.py topology <case>")
 ```
 
-It reads `constant/polyMesh/boundary` and exits non-zero when the case lacks a pressure reference the mesh needs (a
-closed domain FATALs) or a drive (a periodic one converges to an under-driven flow that passes every numerical
-check). Run it before authoring and before you submit.
+It reads `constant/polyMesh/boundary` (`<tools>`: `cfd-worker-workflow` §0) and exits non-zero when the case lacks a
+pressure reference the mesh needs (a closed domain FATALs) or a drive (a periodic one converges to an under-driven
+flow that passes every numerical check). Run it before authoring and before you submit.
 
 ## Operating rules (cfd_worker)
 
@@ -138,8 +138,8 @@ Override a FoamAgent variant when staging; say so.
    `hpc_hpc_user_info`), with Part A's edits and the routed fixes (§10) the writer did not make.
 3. **Prove it** with the dry-run (§12). Never `foam_agent_run`: it runs serially inside FoamAgent's container.
 4. **A failed run of a case FoamAgent authored:** `foam_agent_review` on the log tails; apply the fix it names
-   yourself (`hpc_hpc_write_file`, the only way a fix reaches the run); `foam_agent_apply_fixes` only advances
-   FoamAgent's copy; re-run within the repair budget (`cfd-error-triage` §CONSULT, §Rules).
+   yourself (`hpc_hpc_write_file`, the only way a fix reaches the run); re-run within the repair budget
+   (`cfd-error-triage` §CONSULT, §Rules).
 
 ### 10. Route what authoring CANNOT cover
 FoamAgent knows OpenFOAM, not the mesh, cluster, physics or QoI. A non-trivial geometry:

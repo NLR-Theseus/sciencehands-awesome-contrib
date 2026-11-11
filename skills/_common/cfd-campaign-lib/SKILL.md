@@ -61,10 +61,12 @@ array-script, harvest or objective code. Two campaigns that re-derived their own
    into it.
 
 ## Where it lives, and how to import it
-`_copy_common_skills` installs this into every CFD pack, so from an agent's working directory:
+`_copy_common_skills` installs this into every CFD pack; the available-skills listing gives this skill's directory.
+On the cluster the study's copy is `<STUDY_ROOT>/tools/campaign_lib.py`. Import it from one of those two paths, never
+from a filesystem search (a search finds another study's copy, and misses the installed one from a work directory):
 ```python
-import sys, glob
-sys.path.insert(0, glob.glob('**/cfd-campaign-lib', recursive=True)[0])   # or the path you were given
+import sys
+sys.path.insert(0, "<the cfd-campaign-lib skill directory>")   # on the cluster: "<STUDY_ROOT>/tools"
 import campaign_lib as cl
 ```
 Do not copy the file into the case — a copied library drifts, and two campaigns run with different copies

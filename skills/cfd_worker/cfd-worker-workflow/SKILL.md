@@ -22,17 +22,23 @@ opened. Those skills hold the detail; this file holds the order, what closes eac
   - `physics_and_modeling` and `numerics_strategy` (solver, wall treatment, `Re_definition`, domain size, schemes,
     relaxation, initialisation, convergence targets, `mesh_plan`): apply them; they also give the gates' arguments.
   - `known_risks`: apply each mitigation before the first run, not after the failure it predicts.
-  - `inventory` and `acceptance_criteria`: produce exactly the models and quantities they name, measured as they say
-    (the judge recomputes them that way). Pass each model to `gate.sh case` as the task wrote it (`'base k-omega'`),
-    never your mapping of it: the gate maps it to the OpenFOAM name and FAILs a different staged model.
+  - `inventory` and the manifest's top-level `acceptance`: produce exactly the models and quantities they name,
+    measured as they say (the judge recomputes them that way). Pass each model to `gate.sh case` as the task wrote it
+    (`'base k-omega'`), never your mapping of it: the gate maps it to the OpenFOAM name and FAILs a different staged
+    model.
   - `expected_behavior`: a converged result far from it is a flag, not a finding: rule out the set-up and the
     numerics, and report it as a Key conclusion.
-- **The tools.** With a plan, run `plan.environment.tools.gate_sh` and `plan.environment.tools.postprocess_lib` and
-  never upload another copy. With no plan, upload your pack's copies once, to the absolute scratch path
-  `hpc_hpc_user_info` returned (this file is `<skills root>/cfd_worker/cfd-worker-workflow/SKILL.md`):
+- **The tools.** `<gate>` is the gate script and `<tools>` its folder on the cluster. With a plan, `<gate>` is
+  `plan.environment.tools.gate_sh` and `<tools>` is `<STUDY_ROOT>/tools` (`plan.environment.tools.postprocess_lib`,
+  `campaign_lib` and `case_lib` sit there); never upload another copy. With no plan, `<tools>` is the absolute
+  scratch path `hpc_hpc_user_info` returned and `<gate>` is `<tools>/gate.sh`: upload your pack's copies there once
+  (this file is `<skills root>/cfd_worker/cfd-worker-workflow/SKILL.md`):
   `hpc_hpc_upload_file(local_path="<skills root>/cfd_worker/gate.sh", remote_path="<scratch>/gate.sh")`, and the
-  same for `<skills root>/cfd_worker/cfd-postprocess-lib/postprocess_lib.py`. Never upload from `/tmp/sciencehands`:
-  it is the container image's copy, as old as the image.
+  same for `<skills root>/cfd_worker/cfd-postprocess-lib/postprocess_lib.py`, `cfd-campaign-lib/campaign_lib.py`
+  and `cfd-case-setup/case_lib.py` (`manifest-merge`, `require-phase`, the phase files and `topology` run on the
+  cluster). Run them with `hpc_slurm_command`, e.g. `python3 <tools>/case_lib.py topology <case>`; only
+  `record_skill_read` runs in your sandbox (your prompt). Never upload from `/tmp/sciencehands`: it is the container
+  image's copy, as old as the image.
 - **No plan** (no architect ran): take the family from what was provided, a path you verified exists, never a case
   name, and say in your report that you did.
 - **Deciding.** A routine gap (a standard scheme, a conventional wall condition, a default relaxation) takes the
@@ -66,7 +72,7 @@ a base case that has not been validated stops there: report it.
 
 ## 2. The steps of each family
 
-Gates are `gate.sh <mode> …` (§0's path), run with `hpc_slurm_command`. Only `GATE PASS` is a pass (exit 3,
+Gates are `bash <gate> <mode> …` (§0), run with `hpc_slurm_command`. Only `GATE PASS` is a pass (exit 3,
 INCONCLUSIVE, verified nothing), and the FAIL rows are the fix list. A solve that fails at any step goes through F1
 in the same task.
 
@@ -99,7 +105,8 @@ in the same task.
   job each (`cfd-efficient-parallel`; `cfd-experiment` Step 4) → the post-submit check (your prompt's hard rule 2) →
   hand off, or the bounded wait that rule allows.
 - **B2 collect:** `cfd-experiment` Re-entry → `runcheck`, `freshcheck` (its Step 6) → `converged <case> <tol%>
-  <window> <qoi_table> [<col>]` on the named QoI's table, `residualfloor`, and on a through-flow case `conservation`
+  <window> <qoi_table> [<col>]` on the named QoI's table and `residualfloor` (an unsteady run: `stationary <case>
+  <coeff>` in place of both, `cfd-convergence` Step 6b), and on a through-flow case `conservation`
   (`cfd-convergence`) → `operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` → `yplus <case>
   <wall_treatment>` → `ofcheck` → E1 →
   `complete <n_cases> <case>…`: 2 of 3 converged is a failed set, not a partial success; a case whose
@@ -129,11 +136,12 @@ in the same task.
 
 - Every gate your family's steps name ran, and its record is on disk (your prompt lists the record files; quote the
   `>>> GATE` line of `complete` and its WARN rows; it writes none). A gate you did not run is a false done.
-- Every model and quantity in `inventory` and `acceptance_criteria` is closed by an artifact you cite; otherwise
+- Every model and quantity in `inventory` and `acceptance` is closed by an artifact you cite; otherwise
   report `partial` and name what is open.
 - A `partial` or `failed` that comes from a solve: `repaircheck` passed first.
 - The manifest is merged, the products are in the study's repo copy (your prompt's scratch rule), and a phase file
-  is written only for what your brief says the task closes.
+  is written only for what your brief says the task closes (`phase-result` or `record-phase`: your prompt's
+  study-record rule 6).
 - Write the strongest reason the result may be wrong and run the cheapest check against it; quote both.
 - Name the caveats: a margin close to a gate's limit, a y+ at the edge of its range, a warning you accepted, a value
   you chose.

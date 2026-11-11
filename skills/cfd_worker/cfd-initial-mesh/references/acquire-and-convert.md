@@ -46,7 +46,8 @@ for f in boundary faces owner neighbour points; do curl -fsSL -o "$f" "$BASE/con
 # -> real ~15k-cell hill; patches bottomWall/topWall=wall, inlet/outlet=cyclic, defaultFaces=empty
 ```
 (Container-fetch equivalent: download each file in the container, then `hpc_hpc_upload_file` it to
-`$SCRATCH/mesh/<case>/constant/polyMesh/`.)
+`<scratch>/mesh/<case>/constant/polyMesh/`, `<scratch>` being the absolute path `hpc_hpc_user_info` returned: the
+upload tool never expands a literal `$SCRATCH` (on an SSH site the file lands under `~/$SCRATCH/`).)
 
 **(a) A raw grid file to convert** (NASA TMR Plot3D, Gmsh, Fluent, …): fetch it (on-cluster curl OR
 in-container + `hpc_hpc_upload_file`), then convert in step 4. Always CITE the real URL.

@@ -39,7 +39,9 @@ One decision dominates everything else, and it is set by measured properties, no
 
 Combinations are normal: an expensive noisy objective with a cheap fidelity is "multi-fidelity screening +
 noise-aware surrogate on the finalists". Record `method`, the rationale in one line, and the rejected
-alternatives.
+alternatives. A campaign whose evaluations run the solver is run by the simulation owner through `tuning_lib`, so
+its method is that library's (a Morris + LHS screen, then CMA-ES) whatever this table picks: the table's choice is
+then a rejected alternative, with why (`opt-problem-triage`, CONSULT (ii)).
 
 ## 2 — Always start with a space-filling design
 Before any adaptive method, evaluate a small **space-filling** design over the bounds (Latin-hypercube or

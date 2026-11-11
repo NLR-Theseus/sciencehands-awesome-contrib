@@ -30,24 +30,25 @@ execution AND correct wording both come from here.
    account) overrides `hpc_user_info`'s default — write it as `#SBATCH -A <task account>` and record both; use the
    default only when the task names none. A different SYSTEM than the task names is stop-and-ask.
 2. **Pick the JOB KIND** — **gpu-train** (ML / optimization training: N GPUs, on one or more nodes) or
-   **cpu-parallel** (OpenFOAM: N MPI ranks), or **cpu-train** (ML / search on CPU nodes: threads, no MPI — e.g.
-   when the task has no GPU hours). Different partitions, modules, and launchers; how big and in what shape: skill
-   `hpc-scale-up`.
-3. **Fill the profile from the active site's row in `HPC_SITES.md`** (in this skill's directory): its `gpu_train`,
-   `cpu_parallel` or `cpu_train` block for the job kind, its `backend` notes and its `never` list. The task names the
-   real system and account. VERIFY live where you can (does the module exist? is the source path present?); a
-   `must_verify` value is unknown until you check it, and never another site's value; one `plan.environment`
-   records with its `verified_by` is known. No row matches the site, or the row has no block for this job kind:
-   stop and ask (NEEDS_INFO to your lead, or the task's owner).
+   **cpu-train** (ML / search on CPU nodes: threads, no MPI — e.g. when the task has no GPU hours). Different
+   partitions, modules, and launchers; how big and in what shape: skill `hpc-scale-up`. A row's **cpu-parallel**
+   block (OpenFOAM: N MPI ranks) is the simulation owner's, for its solver runs: never yours.
+3. **Fill the profile from the active site's row in `HPC_SITES.md`** (in this skill's directory): its `gpu_train`
+   or `cpu_train` block for the job kind, its `backend` notes and its `never` list. The task names the real system
+   and account. VERIFY live where you can (does the module exist? is the path present?); a `must_verify` value is
+   unknown until you check it, and never another site's value; one that a manifest's `plan.environment` on this
+   site records with its `verified_by` is known. No row matches the site, or the row has no block for this job
+   kind: stop and ask (consulted or implementing a piece, NEEDS_INFO to the requester; owning the task, the
+   person).
 
-4. **Record the resolved profile** in the run manifest (`site`, `backend`, `account`, `partition`, `modules`,
-   `launcher`, `scratch`, `job_kind`) so `hpc-run` and the science skills stay consistent and narration names
-   the RIGHT site.
+4. **Record the resolved profile** in your manifest's `plan.environment` (`site`, `backend`, `account`,
+   `partition`, `modules`, `launcher`, `scratch`, `job_kind`; skill `environment`, DECLARE: an ML or tuning study)
+   so `hpc-run` and the science skills stay consistent and narration names the RIGHT site.
 
 ## Guardrails
 - The site table is **REFERENCE** — verify against `hpc_user_info` + a quick `module avail` / path check; never assume.
 - NEVER mix two sites' directives, and never a GPU partition for a CPU job (or vice versa).
 - **A backend's auth notes are in its row** (e.g. an SFAPI key that expires): an auth failure on `slurm_*`/`hpc_*`
   calls means stale credentials, and a `not_reachable` is a hard STOP, not a silent fallback.
-- For OpenFOAM: OF-10 from the site's VERIFIED source, NEVER `module load openfoam/<x>` (wrong version → invalid
-  physics). (This rule is CFD-specific; irrelevant to a GPU-train job.)
+- A solver (e.g. OpenFOAM) is never yours to load or run: its runs, and the row's `cpu_parallel` block, are the
+  simulation owner's.

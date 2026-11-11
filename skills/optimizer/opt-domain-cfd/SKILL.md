@@ -42,7 +42,9 @@ the free-variable count is small, and **trust-region surrogate** methods when th
 the offline objective is made differentiable, a **gradient method** is by far the cheapest route for the
 offline stage. Seed at the baseline coefficients; screen sensitivity first — in practice a minority of the
 coefficients carry most of the objective, and fixing the rest at their cited values is the cheapest possible
-dimension reduction (`opt-problem-triage` §C).
+dimension reduction (`opt-problem-triage` §C). A search whose evaluations run the solver is the simulation owner's
+campaign, run through `tuning_lib`: design it in that library's form (a Morris + LHS screen, then CMA-ES) and record
+the method this note would pick as a rejected alternative, with why (`opt-problem-triage`, CONSULT (ii)).
 
 ## The a-priori → a-posteriori pitfall, spelled out for closures
 Coefficients that minimize the offline error routinely do not minimize the in-solver error:

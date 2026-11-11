@@ -16,8 +16,8 @@ version: 1.0.0
 # cfd-stats — convergence & QoI statistics for one run
 
 A reference book of small, well-tested numerical recipes. Each recipe is a self-contained
-snippet the worker composes into a single Python script and runs **locally on the parsed text**
-it has already pulled off the cluster. There is no framework code and no autonomy here: this skill is
+snippet you compose into a single Python script and run **locally on the parsed text**
+you have already pulled off the cluster. There is no framework code and no autonomy here: this skill is
 consulted only when the delegated task asks for a convergence verdict or a QoI number.
 
 ## Operating rules (cfd_analyst)
@@ -33,6 +33,11 @@ already produced around them: the **residual tail** (Pattern 1) and the **QoI dr
 few equally passive scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
 when the task asks "how close is the measured QoI to the reference?". Every recipe returns a small
 JSON dict with explicit units and an `n_samples` count so the cosolver can trust or reject it.
+Patterns 1, 2 and 4 describe or smell-test the data. A comparison number the report states (Pattern 3, 5b–5d)
+comes from the library or, where it has no primitive, from a script in `<STUDY_ROOT>/tools/` with a known-answer
+test. Only the task's own quantity goes in the manifest's `objective` (`definition`, `recipe`: the novel-quantity
+protocol, the analyst's NOVEL_QUANTITY, the judge's `cfd-adversarial-review` Step 3); any other number is reported
+with the script's path and command, so the judge can recompute it.
 
 ## Inputs (per pattern)
 Each pattern declares its own inputs. Most take one of:
@@ -52,11 +57,12 @@ and run it with Bash. Emit the resulting JSON in your report.
 2. Fetch the needed text off the cluster with `slurm_command` (solver log tail/`cat`, or the
    `postProcessing` table `cat`) and save it to a scratch file.
 3. Pick the matching pattern(s) below, drop the snippet into one Python script pointed at the
-   scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports.
+   scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports. A number the report states
+   (Pattern 3, 5b–5d) runs instead as that script in `<STUDY_ROOT>/tools/` (Overview).
 4. Read the JSON out; if `n_samples` is below the pattern's threshold or the snippet raised
    `SystemExit`/`NaN`, treat the result as **invalid** (write `<pattern>_failed.json` / say so).
-5. Fold the numbers (with units and `n_samples`) into your text report to the cosolver. Stop —
-   do not decide a next run or call another skill.
+5. Carry the numbers (with units and `n_samples`) back to the step that called this skill (the analyst's
+   comparison, the judge's recompute) and go on there; deciding a next run is the lead's.
 
 ---
 
@@ -191,13 +197,15 @@ print(json.dumps({"A": A, "B": B, "relative_disagreement": rel, "agreement_ok": 
 **Use when:** the task asks to compare a measured **wall/profile/integral quantity** against the
 reference — and the *right* metric depends on WHICH quantity. Patterns 1–4 are quantity-agnostic
 numerics; Pattern 5 is the physics. Match the quantity to its sub-recipe (mirror of the
-`cfd-reference-data` quantity registry). Inputs: the model CSV(s) from `cfd-postprocess` + the
-reference CSV from `cfd-reference-data`, both in the SAME declared normalization + coordinate.
+`cfd-reference-data` quantity registry). Inputs: the model CSV(s) the manifest records (the worker's
+`cf_csv`) + the reference CSV from `cfd-reference-data`, both in the SAME declared normalization + coordinate.
 
 ### 5a — Cf → separation / reattachment: CALL the tested library (do NOT re-author the crossing logic)
-Reattachment is the **separation-anchored** primary-bubble crossing: the FIRST neg→pos Cf crossing
-downstream of the lee-side separation (crest ≈ `sep_hint`) — the physically-correct definition, robust
-even when a later bubble happens to be wider, and NOT the windward-foot secondary crossing. There is ONE
+Reattachment is the downstream end of the **primary bubble, the one holding the deepest Cf**: the
+library's `main_reattachment` finds the global Cf minimum and walks downstream to the first neg→pos
+crossing. That is robust to a tiny early positive blip on the lee slope (which fools a "first crossing")
+and to a windward-foot secondary crossing (which fools a "widest bubble"). It accepts `sep_hint` (the `0.5`
+below) and ignores it; `all_crossings` lists every crossing so the pick is auditable. There is ONE
 canonical implementation — `cfd-postprocess-lib` — and every model AND the reference must use it, so the
 numbers are uniform and comparable:
 ```bash
@@ -213,7 +221,7 @@ print("reatt =", L.main_reattachment(x, cf, sep_hint=0.5), " crossings =", L.all
 ```
 Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
 EXTRACTION that misread the sampler columns — not from the crossing pick (on a correctly-extracted curve
-widest-bubble and separation-anchored agree). So extract Cf AND compute reattachment with the SAME tested
+the widest bubble and the deepest one agree). So extract Cf AND compute reattachment with the SAME tested
 library; do not hand-write either. (Our past per-model reattachments for this case are the regression
 fixture in `cfd-examples/references/periodic_hill.md` — re-verify against the reference you fetch THIS
 run; never grade a run against a recalled tuple.)
@@ -225,36 +233,36 @@ under-predicts the bubble is a FINDING to report, not a preconception (standard 
 this bubble; SA over-predicts).
 
 ### 5b — Cp → pressure recovery, stagnation, min-Cp (identity sign; no crossing subtlety)
-```python
-Cp_min   = float(np.min(cp)); x_Cpmin = float(x[np.argmin(cp)])   # suction peak + location
-Cp_stag  = float(np.max(cp))                                       # ~+1 at a true stagnation point
-recovery = float(cp[-1] - Cp_min)                                  # pressure recovery downstream
-```
-Compare each to the reference; report min-Cp, its location, and the recovery. RMSE vs the reference
-curve uses 5c.
+No library primitive: a `tools/` script under the protocol (Overview), from these definitions, run on the
+models and the reference alike:
+- min-Cp = min(Cp), and its x (the suction peak);
+- stagnation Cp = max(Cp) (≈ +1 at a true stagnation point);
+- recovery = Cp at the last station − min-Cp (the pressure recovery downstream).
+
+Report min-Cp, its location and the recovery for each. RMSE vs the reference curve uses 5c.
 
 ### 5c — profile quantities (mean-U, Reynolds stresses, TKE) → RMSE / normalized-L2 + peak
-The robust, direct quantities. Interpolate model + reference onto a common coordinate, then:
-```python
-from numpy import interp, trapz, sqrt
-yc = np.union1d(y_model, y_ref)                       # common y/h (or y+)
-qm = interp(yc, y_model, q_model); qr = interp(yc, y_ref, q_ref)
-rmse   = float(sqrt(np.mean((qm - qr)**2)))
-L2_rel = float(sqrt(trapz((qm-qr)**2, yc) / (trapz(qr**2, yc) + 1e-30)))  # normalized L2
-peak_m = float(np.max(np.abs(qm))); y_peak_m = float(yc[np.argmax(np.abs(qm))])
-peak_r = float(np.max(np.abs(qr))); y_peak_r = float(yc[np.argmax(np.abs(qr))])
-```
+The robust, direct quantities. No library primitive: a `tools/` script under the protocol (Overview), from
+these definitions. Interpolate model and reference linearly onto the union of their coordinates (y/h or y+)
+inside the range both cover, never extrapolated; then
+- RMSE = sqrt(mean((q_model − q_ref)²));
+- L2_rel = sqrt(∫(q_model − q_ref)² dy / ∫q_ref² dy) (trapezoid rule), the normalized L2;
+- the peak |q| and its location, for each curve.
+
 Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag` a signed stress like
 ⟨u'v'⟩** — its sign carries the physics (do the RMSE on the signed values). For multi-station profiles,
 tabulate per station.
 
 ### 5d — force / moment coefficients → percent error + sign
-Scalars, not curves: `err_pct = 100*(Cd_pred - Cd_ref)/|Cd_ref|`; report Cd, Cl (and Cm) with sign.
-A sign flip means a direction-vector/`CofR` mismatch upstream (cfd-postprocess B4), not a physics result.
+Scalars, not curves: the run's coefficients from `postprocess_lib.py forces`, then
+err_pct = 100·(Cd_pred − Cd_ref)/|Cd_ref| in the protocol's script; report Cd, Cl (and Cm) with sign.
+A sign flip means a direction-vector/`CofR` mismatch in the worker's `forceCoeffs` set-up (the worker's to
+fix), not a physics result.
 
 **Extensible:** for a quantity not listed (a spectrum, a two-point correlation, pressure-strain), pick
 the closest archetype — a *crossing/extent* metric (5a), an *extremum/recovery* metric (5b), a
-*profile-norm* metric (5c), or a *scalar %-error* (5d) — and state which you used and why.
+*profile-norm* metric (5c), or a *scalar %-error* (5d) — and state which you used and why; it is a
+novel quantity like 5b–5d (Overview).
 
 ---
 

@@ -60,11 +60,18 @@ sit beside yours, as `<skills root>/<pack>/…`, and the installed identity conf
 - A team check (`gate.sh <row> …`) shows cheaply whether the **delivered** state still passes what the team itself
   requires. It is not the strongest re-check: the agent ran the same check and worked to pass it. Recomputing a
   number from the raw outputs is stronger (skill `judge-recheck`).
-- **Run checks only on a copy you own**: in your own checkout of the judged branch (your clone; never push it), or
-  on files copied into your sandbox or your cluster scratch folder. Some check rows write a result file beside
-  their input (a `verdict.json` in a case directory); run in the judged study, they write to the judged work.
+- **Read the team's own results first.** Some check rows write a result file beside their input, replacing the
+  team's own there: the CFD gate's `deliverable_verdict.json`, `reportcheck_verdict.json` and
+  `meshdepth_verdict.json` beside the manifest, `ml_verdict.json` and `opt_verdict.json` beside the specialists'
+  manifests, a `verdict.json` in a case directory. Before you run a row, read and cite each such file as the team
+  left it, at the judged commit: `git show <commit>:<path>`.
+- **Run checks only on a copy you own, outside your working tree.** Your checkout is your review branch, and the
+  engine forbids `git checkout` or `git switch` after `task_intake`. Make the copy with `git worktree add <a folder
+  outside the repository> <judged commit>` (`git fetch origin <judged branch>` first when the commit is not in your
+  clone), or copy the files into your sandbox or your cluster scratch folder. Run rows only there, and never `git
+  add`, commit or push from that copy. Run in the judged study, a row writes to the judged work.
 - Run the script from its installed pack (`<skills root>/<pack>/gate.sh`). If the judged study staged its own copy
-  (a CFD study's `tools/`), compare the two and say which one you ran.
+  (a CFD study's `tools/`, on the cluster only), compare the two and say which one you ran.
 - Read the script's usage header first (`head -40 <skills root>/<pack>/gate.sh`): it lists the rows and arguments.
 - A row that needs the cluster (job ids checked against the scheduler) runs only when you have the cluster server;
   otherwise list it in your scope.

@@ -28,7 +28,7 @@ SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
      r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 517),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
-     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 52),
+     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 60),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
      r"PASS selftest: tuning_lib (\d+) known-answer cases", 301),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],

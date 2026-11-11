@@ -3,6 +3,8 @@
 #
 #   bash skills/_common/cfd-campaign-lib/tests/run_gate_fixtures.sh        # from anywhere
 #   GATE=/path/to/gate.sh bash .../run_gate_fixtures.sh                     # a different gate copy
+# Without GATE it drives the source tree's skills/_gate/cfd/gate-cfd.sh, or in an installed pack (where that path does
+# not exist) the pack's own gate.sh beside cfd-campaign-lib/, when that is the CFD gate.
 #
 # Asserts (exit 1 on any miss):
 #   study_defective : plancheck     CAMPSTOPFID FAIL (threshold 0.00249 labelled coarse; 0.9 x 0.002736 = 0.0024624)
@@ -25,8 +27,11 @@
 # twin's verdict shas are re-stamped from the copied manifest so a checkout's line-ending policy cannot fake a stale verdict.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GATE="${GATE:-$HERE/../../../_gate/cfd/gate-cfd.sh}"
-[ -f "$GATE" ] || { echo "gate not found: $GATE"; exit 2; }
+if [ -z "${GATE:-}" ]; then
+  GATE="$HERE/../../../_gate/cfd/gate-cfd.sh"
+  if [ ! -f "$GATE" ] && grep -q '^check_campaigncheck()' "$HERE/../../gate.sh" 2>/dev/null; then GATE="$HERE/../../gate.sh"; fi
+fi
+[ -f "$GATE" ] || { echo "gate not found: $GATE (in an installed pack the CFD gate is the pack's gate.sh; give GATE=<path to it>)"; exit 2; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 cp -r "$HERE/fixtures/study_defective" "$HERE/fixtures/study_corrected" "$TMP/"
 python3 - "$TMP/study_corrected" <<'PY'

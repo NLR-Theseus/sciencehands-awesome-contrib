@@ -34,8 +34,9 @@ models must match on EVERY one. A mismatch on any axis ⇒ not comparable ⇒ bl
 ### 2. VERIFY BY RE-FETCH, NOT RECALL (the decider)
 For a benchmark with public machine-readable data:
 1. RE-FETCH the SAME source the reference claims — `curl -fsSL <url> | …` on the login node via
-   `slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
-2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, so it lands comparably.
+   `hpc_slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
+2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, with H when it meets an
+   x/H series (`cfd-adversarial-review` Step 3), so it lands comparably.
 3. COMPARE your re-fetched + recomputed value to the reference the pipeline used. A material mismatch ⇒
    the pipeline's reference is wrong / mismatched ⇒ blocker `REFVALUE`.
 

@@ -31,8 +31,10 @@ absence in an older study is not a finding. `approvals.json` exists only when th
 
 ## Team check
 
-`<skills root>/ml_scientist/gate.sh mlcheck <ml_manifest.json>`: structure, provenance, split discipline,
-validation depth. Run it on a copy you own (skill `judge-record-map` §4).
+`<skills root>/ml_scientist/gate.sh mlcheck <ml_manifest.json>`: structure, provenance, split discipline, validation
+depth. It writes `ml_verdict.json` beside the manifest, over the agent's own: first read and cite the agent's copy at
+the judged commit (`git show <commit>:<path>`), then run it only in a copy outside your working tree (`git worktree
+add <a folder outside the repository> <commit>`; never `git add` from it; skill `judge-record-map` §4).
 
 ## A result scored by others
 

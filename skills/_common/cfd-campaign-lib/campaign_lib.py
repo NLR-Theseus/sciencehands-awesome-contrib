@@ -808,7 +808,7 @@ STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "MESH_SETTLED"
           "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "DESIGN_REVIEWED", "SCREEN", "OPTIMIZE",
           "CONFIRM", "FINAL_EVAL", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
           "NEEDS_INFO", "DONE")
-VERDICT_ROLES = ("plan", "plan_verify", "analyst", "judge")
+VERDICT_ROLES = ("plan", "analyst", "judge")  # STUDY_RECORD_SPEC §3
 VERDICT_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE")
 SCIENCE_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL")
 # judge_checks rows by verdict axis (spec §3.1): INTEGRITY = the record (files, provenance, process) — decided by the
@@ -1971,7 +1971,7 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
                                     f"of the manifest ({sorted(mesh_['cases'])}); a case with its own refinement study "
                                     f"({sorted(studied) or 'none here'}) also gives \"finer\": <mesh> and \"change_pct\": "
                                     "{<quantity>: <%>}, and then the block has \"finer\": \"finer\" and \"tolerance_pct\"; a "
-                                    f"suite on trusted meshes has no finer mesh — got {im or None}")
+                                    f"suite on trusted meshes whose spot-check is waived has no finer mesh — got {im or None}")
         elif prod and str(im.get("production")) != str(prod):
             raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
@@ -3104,7 +3104,7 @@ def resolve_environment(study_root, contract, *, probe_fn=None):
         raise CampaignError("resolve_environment: `contract` must be the plan.environment mapping")
     if contract.get("required") and not contract.get("packages"):
         raise CampaignError("resolve_environment: plan.environment lists `required`, which nothing reads: name the "
-                            "packages under `packages` (cfd-environment DECLARE), or none of them is probed or checked")
+                            "packages under `packages` (skill environment §DECLARE), or none of them is probed or checked")
     if contract.get("packages") is not None and not isinstance(contract.get("packages"), list):
         raise CampaignError("resolve_environment: plan.environment.packages must be a list of {package, version} "
                             f"(got {type(contract.get('packages')).__name__})")
@@ -3185,7 +3185,7 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
 
 
 KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "cfd_literature",
-                      "plan_verifier", "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
+                      "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
 
 
 def record_skill_reads(study_root, skill_paths, *, role, note=None):

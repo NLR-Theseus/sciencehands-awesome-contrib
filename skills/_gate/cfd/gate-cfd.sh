@@ -524,7 +524,7 @@ else:
 # the worker cannot realise it and the declared/resolved comparison is then void.
 _ip=env.get("interpreter"); _pk=env.get("packages")
 if _ip is None and _pk is None:
-    warn("ENVDECL","no environment.interpreter/packages declared - fine when the run needs only what the site ships; declare them when it needs a specific interpreter or package (cfd-environment)")
+    warn("ENVDECL","no environment.interpreter/packages declared - fine when the run needs only what the site ships; declare them when it needs a specific interpreter or package (skill environment)")
 else:
     _ed=[]
     if not isinstance(_ip,dict) or not (_ip.get("module") or _ip.get("version")):
@@ -642,10 +642,22 @@ elif isinstance(camp,dict):
          f"train={len(sp.get('train') or [])} test={len(sp.get('test') or [])} test_peek=false" if _spok
          else "split needs non-empty train AND test plus test_peek:false — coefficients chosen with any sight of the test cases are not a result")
     idn=camp.get("identifiability") or {}
-    _scr0=camp.get("screen") or (_ct0 or {}).get("screen") or {}
-    _cid=(_scr0.get("identifiability") or {}) if isinstance(_scr0,dict) else {}
-    if idn.get("rung") not in ("OAT","morris","sobol","jacobian_profile") and _cshape and ("morris" in str(_scr0.get("method","")).lower() or str(_cid.get("individual","")).startswith("morris")):
-        print(f"CAMPIDENT|PASS|identifiability from the contract's screen: {_scr0.get('method')} (individual {_cid.get('individual')}, joint {_cid.get('joint')})")
+    def _rung_named(t):  # a rung of the identifiability ladder that a contract's screen.method / identifiability.individual names
+        t=str(t or "").lower()
+        if "morris" in t: return "morris"
+        # Sobol INDICES (a sensitivity analysis), never a Sobol or QMC sampling sequence, which identifies nothing
+        if re.search(r"sobol[\s_-]*(?:first|total|indic|index|s1|st\b|sensitiv|order)|saltelli", t): return "sobol"
+        if "jacobian" in t or "profile_likelihood" in t or "profile likelihood" in t: return "jacobian_profile"
+        if re.search(r"(?<![a-z])(oat|one[-_ ]at[-_ ]a[-_ ]time)(?![a-z])",t): return "OAT"
+        return None
+    _crung,_scr0,_cid=None,{},{}
+    for _sx in (camp.get("screen"),(_ct0 or {}).get("screen")):      # plan.campaign's copy of the contract, then the contract
+        if isinstance(_sx,dict) and not _crung:
+            _ix=_sx.get("identifiability") if isinstance(_sx.get("identifiability"),dict) else {}
+            _crung=_rung_named(_sx.get("method")) or _rung_named(_ix.get("individual"))
+            if _crung: _scr0,_cid=_sx,_ix
+    if idn.get("rung") not in ("OAT","morris","sobol","jacobian_profile") and _cshape and _crung:
+        print(f"CAMPIDENT|PASS|identifiability from the contract's screen: {_scr0.get('method')} (individual {_cid.get('individual')}, joint {_cid.get('joint')}; rung {_crung})")
     else: emit("CAMPIDENT", idn.get("rung") in ("OAT","morris","sobol","jacobian_profile"),
          f"identifiability rung={idn.get('rung')} run_first={idn.get('run_first')}" if idn.get("rung") in ("OAT","morris","sobol","jacobian_profile")
          else "declare an identifiability rung (OAT|morris|sobol|jacobian_profile) — fitting non-identifiable coefficients spends a campaign to get one of many equally good answers")
@@ -722,7 +734,7 @@ def _same(a,b):
 # --- TOOLS: the toolkit is STAGED at plan time and its paths recorded; nobody searches for a tool (#208)
 _tools=env.get("tools")
 if _tools is None:
-    warn("TOOLS","plan.environment.tools absent — stage tools/ (gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py ml_lib.py reference/) at plan time and record the paths; an agent that has to SEARCH for a tool spends turns and finds the wrong copy (#208: a toolkit nobody had staged)")
+    warn("TOOLS","plan.environment.tools absent — stage tools/ (gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py ml_lib.py case_lib.py reference/) at plan time and record the paths; an agent that has to SEARCH for a tool spends turns and finds the wrong copy (#208: a toolkit nobody had staged)")
 else:
     # one nested level: cfd-plan has the architect write tools.reference = {name: path}, one entry per reference file
     def _tpaths(v):
@@ -1340,11 +1352,11 @@ PY
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
 }
 
-check_contractcheck() { # plan_verifier gate: the method_contract.json the verifier grounded is WELL-FORMED and
-  # COMPLETE before its verdict is trusted — the analog of litcheck for the plan-verification stage. Domain-AGNOSTIC:
+check_contractcheck() { # a contract before it is trusted. A METHOD contract (method_contract.json: the method a plan is
+  # held to, grounded in a source) must be WELL-FORMED and COMPLETE — the analog of litcheck. Domain-AGNOSTIC:
   # it checks STRUCTURE (a grounded canonical source + a declared form + declared hard_constraints), never any
   # domain value. `method_fidelity: not_applicable` PASSES (a discovery / built-in-method task needs no method
-  # contract). A hollow contract on an applicable task is a FAIL — the verifier cannot pass a plan against nothing.
+  # contract). A hollow contract on an applicable task is a FAIL — a plan cannot be checked against nothing.
   # args: <contract.json> [baseline_request.json]
   # ONE name for every contract: a search DESIGN contract (parameter_tuning_agent: screen/optimizer/stop_rules) is
   # validated by tuning_lib.py contract-check and a MODEL contract (machine_learning_agent: features/targets/model_form)
@@ -2179,9 +2191,8 @@ check_stationary() { # UNSTEADY convergence: is the QoI time-series STATISTICALL
   local D="$1" coeff="${2:-Cd}" tol="${3:-0.02}"
   echo "### gate.sh stationary: $D (coeff $coeff, flatness tol $(awk "BEGIN{printf \"%.1f\", ${tol}*100}")%)"
   [ -d "$D" ] || { echo "  STATIONARY FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
-  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
-  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
-  { [ -n "$libp" ] && [ -f "$libp" ]; } || { row STATIONARY WARN "postprocess_lib.py not found — cannot assess unsteady stationarity"; return 0; }
+  local libp; libp="$(_find_lib postprocess_lib.py)"      # beside this gate (tools/, flat), then in cfd-postprocess-lib/
+  { [ -n "$libp" ] && [ -f "$libp" ]; } || { row STATIONARY WARN "postprocess_lib.py not found beside this gate or in its cfd-postprocess-lib/ — cannot assess unsteady stationarity; stage it in tools/ next to gate.sh"; return 0; }
   local FC; FC=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
   if [ -z "$FC" ]; then row STATIONARY WARN "no forceCoeffs history under $D/postProcessing — unsteady stationarity needs a forceCoeffs (or probe) time-series. If this is a STEADY run, use 'converged' instead; if UNSTEADY, register a forceCoeffs FO and re-run."; return 0; fi
   local FCDIR; FCDIR=$(dirname "$(dirname "$FC")")           # postProcessing/<foName>
@@ -2510,14 +2521,14 @@ def _provenance_rows(d):
     _pk=_pe.get("packages")
     _badpk=(_pk is not None and not isinstance(_pk,list)) or any(not (isinstance(x,dict) and x.get("package")) for x in (_pk if isinstance(_pk,list) else []))
     if _pe.get("required") and not _pk:
-        emit("ENVRESOLVED", False, "plan.environment lists `required`, which nothing reads: name the packages under `packages` (cfd-environment DECLARE), or none of them is probed or checked")
+        emit("ENVRESOLVED", False, "plan.environment lists `required`, which nothing reads: name the packages under `packages` (skill environment §DECLARE), or none of them is probed or checked")
     elif _badpk:
-        emit("ENVRESOLVED", False, f"plan.environment.packages must be a list of {{\"package\": <the name you import>, \"version\": <pin>}} (cfd-environment DECLARE); an entry of another shape is checked by nothing - got {json.dumps(_pk)[:120]}")
+        emit("ENVRESOLVED", False, f"plan.environment.packages must be a list of {{\"package\": <the name you import>, \"version\": <pin>}} (skill environment §DECLARE); an entry of another shape is checked by nothing - got {json.dumps(_pk)[:120]}")
     elif _rv == "INVALID":
         emit("ENVRESOLVED", False, "environment_resolved.json beside the manifest is not a valid, non-empty JSON object")
     elif not _rv:
         if _pe.get("interpreter") or _pe.get("packages"):
-            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no environment_resolved.json beside the manifest records what the run got (campaign_lib.py resolve_env <the manifest's folder> <manifest>) - the declaration is unverifiable (cfd-environment RESOLVE)")
+            emit("ENVRESOLVED", False, "plan.environment declared an interpreter/packages but no environment_resolved.json beside the manifest records what the run got (campaign_lib.py resolve_env <the manifest's folder> <manifest>) - the declaration is unverifiable (skill environment §RESOLVE)")
         else:
             warn("ENVRESOLVED","no environment_resolved.json (nothing was declared either)")
     else:
@@ -2551,7 +2562,7 @@ def _provenance_rows(d):
     _collect(d)
     _sc=[(q,i) for q,i in _impl if str(i.get("method","")).lower()=="self_coded"]
     if not _impl:
-        warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (cfd-environment)")
+        warn("ENVSELFCODED","no `implementation` block declared - state module | library | self_coded for anything this run executes (skill environment)")
     elif not _sc:
         emit("ENVSELFCODED", True, f"{len(_impl)} implementation block(s), none self-coded")
     else:
@@ -2871,13 +2882,14 @@ for n, s, dd in rows:
 PY
 )
   while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<<"$out"
-  # AUTO-CHAIN the prose-vs-manifest check: with the posted text, a mismatch/self-contradiction FAILs the
-  # deliverable here — the un-bypassable "no result posts unless the write-up's numbers trace to the manifest".
+  # AUTO-CHAIN reportcheck: with the posted text, a rendered table missing from it or differing from the record FAILs
+  # the deliverable here. It reads only those pasted tables (and the campaign block, an identifiability claim, wall
+  # times), never numbers typed in the prose: the judge compares those with the tables.
   if [ -n "$T" ] && [ -f "$T" ]; then
     echo "  --- auto-chaining reportcheck (posted text vs manifest) ---"
     check_reportcheck "$T" "$M"
   else
-    row REPORTCHK WARN "no posted-text arg — run 'gate.sh deliverable <manifest> <posted_text>' before posting so every number in the write-up is verified against the manifest (else a number can be re-typed/confabulated in the prose). The cfd_judge re-runs this independently."
+    row REPORTCHK WARN "no posted-text arg — run 'gate.sh deliverable <manifest> <posted_text>' before posting: reportcheck then checks that every table 'gate.sh render' prints is pasted in the write-up unchanged. It reads only those tables (and the campaign block, an identifiability claim, wall times), not numbers typed in the prose, so quote results through the rendered tables. The cfd_judge re-runs this independently."
   fi
   # verdict.json next to the manifest so the cosolver can re-read the exact result
   local VD; VD="$(dirname "$M")/deliverable_verdict.json"
@@ -3387,9 +3399,8 @@ check_magnitude() { # RELATIVE magnitude sanity across a comparison series — N
   # Sibling-outlier (one MODEL >> its siblings) = mis-extraction FAIL (the SA-40x net, worker-facing);
   # reference-relative (reference peak far from the models' median) = WARN that any RMSE/whole-curve
   # ranking is magnitude-dominated -> rank by shape/reattachment (analyst/judge-facing, the #117 lesson).
-  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
-  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
-  if [ -z "$libp" ] || [ ! -f "$libp" ]; then row MAGNITUDE WARN "postprocess_lib.py not found — cannot run relative magnitude check"; return 0; fi
+  local libp; libp="$(_find_lib postprocess_lib.py)"      # beside this gate (tools/, flat), then in cfd-postprocess-lib/
+  if [ -z "$libp" ] || [ ! -f "$libp" ]; then row MAGNITUDE WARN "postprocess_lib.py not found beside this gate or in its cfd-postprocess-lib/ — cannot run relative magnitude check; stage it in tools/ next to gate.sh"; return 0; fi
   if [ "$#" -lt 2 ]; then row MAGNITUDE WARN "need >=2 series CSVs (models [+ reference]) to compare"; return 0; fi
   local out verdict; out="$(python3 "$libp" magnitude "$@" 2>&1)"; verdict="$(printf '%s\n' "$out" | head -1 | awk '{print $1}')"
   case "$verdict" in
@@ -3433,8 +3444,7 @@ check_judge() { # THE JUDGE'S MECHANICAL ARM: verify the COMMITTED artifacts vs 
   local M="$1"; shift || true
   [ -f "$M" ] || { echo "  JUDGE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row JUDGE WARN "no python3 — verify committed artifacts vs manifest by hand"; return 0; }
-  local libp; libp="$(dirname "$0")/cfd-postprocess-lib/postprocess_lib.py"
-  [ -f "$libp" ] || libp="$(find /workspace/skills /tmp/sciencehands -name postprocess_lib.py 2>/dev/null | head -1)"
+  local libp; libp="$(_find_lib postprocess_lib.py)"      # beside this gate (tools/, flat), then in cfd-postprocess-lib/
   local out
   out=$(py - "$M" "$libp" "$@" <<'PY'
 import sys, os, json, re, numpy as np
@@ -3446,13 +3456,13 @@ m = json.load(open(M))
 task_models = set(str(k).lower() for k in (m.get("models",{}) or {}).keys())
 reported = {str(k).lower(): v for k,v in ((m.get("deliverable",{}) or {}).get("reattachment",{}) or {}).items()}
 def fam(s):
-    s=re.sub(r'[\s\-_.]','',s.lower()); s=re.sub(r'^cf','',s); s=re.sub(r'csv$','',s)
+    s=re.sub(r'[\s\-_.]','',s.lower()); s=re.sub(r'^c[fp]','',s); s=re.sub(r'csv$','',s)
     if 'kepsilon' in s or 'keps' in s: return 'kepsilon'
     if 'komega' in s or 'komg' in s or 'komeg' in s: return 'komega'
     if 'dns' in s or 'les' in s or 'referen' in s: return 'reference'
     if s.startswith('sa') or 'spalart' in s: return 'sa'
     return s
-rows=[]; committed_models=set()
+rows=[]; committed_models=set(); cf_models=set()
 for p in committed:
     name=fam(os.path.basename(p))
     if name=='reference': continue
@@ -3466,18 +3476,27 @@ for p in committed:
         rows.append(("JUDGE:%s"%name,"FAIL","committed CSV unreadable: %s"%e)); continue
     if ('quantity=' not in hdr.lower()) or ('tau_x' in hdr.lower()):
         rows.append(("CONV:%s"%name,"FAIL","committed CSV header is OFF-CONTRACT — not an extract_cf/derive_cf output (raw-tau_x = the #122 model bug). header: %s"%(hdr.strip().replace(chr(10),' | ')[:90]))); continue
+    # the series' declared quantity decides the check: a Cp curve is checked as Cp, and a reattachment is a Cf quantity;
+    # only a Cp curve skips it (any other curve is checked as Cf, as before)
+    qty=str(L.read_convention(p).get("quantity") or "Cf"); cf_like=not qty.lower().startswith("cp")
+    if cf_like: cf_models.add(name)
     try:
         x,y=np.loadtxt(p,delimiter=",",comments="#",unpack=True); o=np.argsort(x); x,y=x[o],y[o]
-        r=L.main_reattachment(x,y); ok,why=L.qoicheck(x,y,"Cf")
+        r=L.main_reattachment(x,y) if cf_like else None; ok,why=L.qoicheck(x,y,"Cf" if cf_like else qty)
     except Exception as e:
         rows.append(("JUDGE:%s"%name,"FAIL","recompute failed: %s"%e)); continue
+    if not cf_like:
+        rows.append(("QOI:%s:%s"%(name,qty),"PASS" if ok else "FAIL",("committed %s curve passes qoicheck %s (no reattachment: that is read from a Cf curve)"%(qty,qty)) if ok else "committed %s curve degenerate: %s"%(qty,why)))
+        continue
     if not ok: rows.append(("QOI:%s"%name,"FAIL","committed curve degenerate: %s"%why))
     rep=reported.get(name)
     if rep is None: rows.append(("JUDGE:%s"%name,"WARN","no manifest reattachment to check %s against"%name))
     elif r is None: rows.append(("MATCH:%s"%name,"FAIL","committed CSV yields NO reattachment, but manifest reports %.3f — committed file is NOT the reported curve"%float(rep)))
     elif abs(r-float(rep))>0.1: rows.append(("MATCH:%s"%name,"FAIL","committed reattach %.3f != manifest %.3f"%(r,float(rep))))
     else: rows.append(("MATCH:%s"%name,"PASS","committed %.3f == manifest %.3f"%(r,float(rep))))
-extra=committed_models-task_models; missing=task_models-committed_models
+# with a reported reattachment, a model counts only through a Cf curve: a Cp curve never stands in for its missing one
+scope_models=cf_models if reported else committed_models
+extra=scope_models-task_models; missing=task_models-scope_models
 if extra: rows.append(("SCOPE","FAIL","committed models %s are NOT in the task %s — stale/unwanted (the #122 k-eps/k-omega). Tell the cosolver to have the analyst remove them."%(sorted(extra),sorted(task_models))))
 if missing: rows.append(("SCOPE","FAIL","task models %s missing from the committed deliverable"%sorted(missing)))
 if not extra and not missing: rows.append(("SCOPE","PASS","committed models == task models %s"%sorted(task_models)))

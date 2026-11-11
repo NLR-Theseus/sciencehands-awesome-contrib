@@ -95,7 +95,8 @@ verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline
 package is still missing it raises a `TuningError` naming it. Versions are recorded in the state sidecar and
 in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment.packages`
 (`[{"package": "SALib", "version": "<pin>"}, ...]`, the import name) and record what ran with `campaign_lib.py
-resolve_env` (skill `environment`).
+resolve_env` (skill `environment`): a `run_manifest.json`'s, which the CFD gate checks (row ENVRESOLVED), or an
+`opt_manifest.json`'s, which `optcheck` does not check.
 
 ## The underdetermination guard (why `identify` may refuse to give numbers)
 A quadratic-plus-pairwise-interaction model in m active variables has 1 + 2m + m(m-1)/2 coefficients, and a

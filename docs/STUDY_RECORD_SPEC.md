@@ -41,12 +41,11 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
 │                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
-│                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
+│                                  ml_lib.py case_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
 ├── literature/review.md           the literature_agent's report, saved at PLAN when there is one (§2.1)
 ├── verdicts/                      one file per review role (§3)
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
-│   ├── plan_verify_verdict.json   plan_verifier (when on the team)
 │   ├── analyst_verdict.json       cfd_analyst
 │   ├── design_review.json         cfd_judge, design review before a campaign spends (§3.1)
 │   ├── judge_checks.json          the judge's deterministic runner (§3.1)
@@ -124,14 +123,14 @@ deliverable a model.
 |---|---|---|---|
 | `INTAKE` | lead | issue received | STATE, AGENTS.md, `issue.md` (the issue text verbatim), branch + draft PR |
 | `PLAN` | lead → cfd_architect | intake done; the literature review read (`literature/review.md`, the `literature_agent`'s report the coadvisor linked; none after one ask: say so) | manifest `plan`/`acceptance`, `tools/`, `verdicts/plan_verdict.json`, `literature/review.md` when there is one; a `plan_partial` return (budget or return-by reached): the lead delegates the rest, STATE stays PLAN |
-| `PLAN_VERIFIED` | lead (+ plan_verifier if present) | plan_verdict PASS, plan_verify PASS or no verifier | STATE |
+| `PLAN_VERIFIED` | lead | `verdicts/plan_verdict.json` PASS | STATE |
 | `BUILD` | lead → cfd_worker tasks (skill `work-breakdown`): case lanes in parallel, a group of cases each | shape needs a case built (3, 4, 1 per case) | case dir, `phases/build_<case>_result.json` |
 | `VALIDATE` | lead → cfd_worker tasks: case lanes; a pre-flight over every case as one array | a case exists (built or provided; shapes 1, 2, 3, 4) | `gate.sh case/converged/...` PASS, `phases/validate_<case>_result.json`, manifest `models` |
 | `MESH_SETTLED` | lead → cfd_worker tasks: the levels as one array, then judge them and choose the production mesh (one task when it fits the time box; a collect task finishes it when the levels were handed off) | the base case is validated (or a trusted mesh acquired) | the manifest `mesh` block (`levels`, `production`, `tolerance_pct`, `dim`; for a suite, `mesh.cases.<case id>` with one such block per case) and `gate.sh meshdepth` all-PASS: ONE production mesh per case, or a trusted mesh with its spot-check or waiver (`cfd-mesh-independence`). The delegation waits for its levels' array when worker hard rule 2 allows (else a collect delegation finishes the study) and, when production is not the mesh VALIDATE used, re-points `models.<m>.case_dir` to the production case and re-runs `gate.sh case`/`qoicheck` there |
-| `BASELINE_DONE` | lead | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) — written with `campaign_lib.py phase-result <STUDY_ROOT> baseline --json '{"producer": ...}'` (it stamps the time) |
+| `BASELINE_DONE` | lead → cfd_worker baseline task (skill `work-breakdown`, B2); the lead checks the file, then advances STATE | every required case validated on the production mesh; the mesh is settled; baseline QoI and solve time measured | `phases/baseline_result.json` (keys `objective_<fidelity name>`, `solve_s_<fidelity name>`, `cores_per_case`) — written by the baseline task with `campaign_lib.py phase-result <STUDY_ROOT> baseline --json '{"producer": "cfd_worker", ...}'` (it stamps the time); a design consult's `inputs.baseline` copies its values (§5) |
 | `SWEEP` | lead → cfd_worker task(s) (skill `cfd-experiment`: the plan's FIXED point list as one Slurm array) | baseline done; the point list fixed in the plan (a list that depends on results is a campaign, MODE E) | `phases/sweep_result.json` (`campaign_lib.py phase-result . sweep --json ...`: `producer` plus each point's values, case dir, job id, QoI, gate status, e.g. `{"values": {"Cb1": 0.12}, "case_dir": ..., "job_id": ..., "qoi": {"x_reattach": 5.1}, "gate": "PASS"}`; with no models of its own, `gate.sh deliverable` judges the sweep from these points; `gate.sh render` prints their table, one row per point, which a report pastes as printed and `reportcheck` checks against the record) |
 | `CONSULT_REQUESTED` | lead | shape has a campaign or a model (1, 2, 4, 5) | `handoffs/h-NNN.request.json` |
-| `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck <contract> <request>` (with the request, so the basis and mesh are checked; the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly) | STATE |
+| `CONTRACT_RECEIVED` | lead | `handoffs/h-NNN.response.json` points at a contract that passes `gate.sh contractcheck <contract> <request>` (with the request, so the basis and mesh are checked; the CFD gate routes a design contract to `tuning_lib.py contract-check` and a model contract to `ml_lib.py contract-check`; a specialist runs those directly); or an `implement` request carries a design contract (a tuner-led campaign handed to the simulation owner whole, §5) and the lead's own baseline is measured (BASELINE_DONE): the lead copies the contract unchanged to `contracts/design.contract.json` and runs `campaign_lib.py promote-contract`; a contract written before that baseline (its `produced_at` earlier than `phases/baseline_result.json`'s) is answered `NEEDS_INFO` with the baseline block (`inputs.baseline`, `inputs.mesh`) | STATE; on the request-carried path also `contracts/design.contract.json` and `plan.campaign` |
 | `CAMPAIGN_PLANNED` | lead → cfd_architect | contract received | manifest `plan.campaign` (mode E), plancheck all-PASS incl. CAMPCONTRACT |
 | `DESIGN_REVIEWED` | lead → cfd_judge (design review) | campaign planned | `verdicts/design_review.json` PASS on the current contract; REVISE → each finding to its `fix_owner`, then re-review |
 | `SCREEN` | lead → campaign-lane cfd_worker tasks: first the evaluator (`tools/evaluator.py` and its anchor check, `cfd-evaluator-build`), then the screen | the design reviewed | the anchor row, results_db rows (phase=screen, `tuning_lib.py run-points`), `phases/screen_result.json`, identifiability verdict |
@@ -143,7 +142,7 @@ deliverable a model.
 | `ANALYZE` | lead → cfd_analyst | results complete (a campaign: `campaign_result` written by `tuning_lib.py campaign-result`) | `verdicts/analyst_verdict.json`, plot, reference checks; then the lead writes `report.md` (the analyst's `analysis/analyst_report.md` + `gate.sh render` tables), which the judge reviews |
 | `JUDGE` | lead → cfd_judge (final review) | analyst verdict exists | `verdicts/judge_verdict.json` (PASS, PASS_WITH_LIMITATIONS or FAIL), `verdicts/referee_report.md` |
 | `POST` | lead | judge PASS or PASS_WITH_LIMITATIONS, `gate.sh deliverable` + `reportcheck` PASS | final report (with a Limitations section naming each limitation id), the referee report, issue comment, PR ready |
-| `REVISE` | lead → fix_owner | judge FAIL, plan_verify REVISE, or human review comment | the fix, then back to the state that produced the artifact |
+| `REVISE` | lead → fix_owner | judge FAIL, a design review's REVISE, or a human review comment | the fix, then back to the state that produced the artifact |
 | `NEEDS_INFO` | lead | any `must_ask` non-empty, or the next step is one an approval point in `plan.team` guards | the question (or what is to be approved) posted, tagging its owner; wait; a go-ahead is recorded with `campaign_lib.py record-approval` (approvals.json) |
 | `DONE` | lead | posted and no open items | STATE |
 
@@ -205,7 +204,7 @@ compares `subject.manifest_sha256` to the current manifest.
 ```
 
 Rules:
-- `role` ∈ {`plan`, `plan_verify`, `analyst`, `judge`}; file name is `<role>_verdict.json`.
+- `role` ∈ {`plan`, `analyst`, `judge`}; file name is `<role>_verdict.json`.
 - `producer` is the sub-agent type that wrote it; `producer_kind` ∈ {`subagent`, `cosolver`, `human`}. **A verdict
   with `producer_kind: cosolver` for roles `analyst` or `judge` fails the deliverable gate.** The tag is a
   convention the engine does not enforce; it exists to stop amnesia and accidental self-certification.
@@ -303,7 +302,11 @@ report. It writes a **claim table** and **questions** into the verdict:
   `inputs_sha256` changed (`campaign_lib.judge_checks` reports `prev_verdict.same_inputs`).
 
 **Evidence classes (the only grounds for a judge FAIL):** (a) a FAILed check in `judge_checks.json`; (b) a FAILed
-`gate.sh` row; (c) a claim marked `contradicted` with its cited file and value (the judge's own recompute against the
+`gate.sh` row, except, in the analyst's and the cfd_judge's `deliverable` runs, VERDICTS, JUDGECHECKS, DESIGNREVIEW
+and TEAMAPPROVAL: they check the verdicts being written and the lead's approvals at POST, so they are the lead's rows
+and not evidence. A WARN row is read and answered (a caveat or a question), never grounds for a FAIL. POSTED must
+pass: its FAIL means the report was not found, so nothing in it was checked, and the review stops with that as its
+question; (c) a claim marked `contradicted` with its cited file and value (the judge's own recompute against the
 reported metric, a plot against its CSV); (d) a task-adherence contradiction citing the task sentence and the
 artefact; (e) a reference-comparability mismatch with cited provenance. A material limitation that does not
 contradict the claim as stated (an active bound, a missed target, a worse held-out quantity, a single run called the
@@ -472,12 +475,15 @@ count, confirmed parameter keys, and for a CFD study the mesh study's result (`i
 the finer mesh, the change per tracked quantity keyed by the names in `mesh_plan.tracked_quantities`, the
 tolerance). For a suite (`mesh.cases`), `inputs.mesh` is `{"production": "production", "cases": {<case id>:
 {"production": <mesh>}}}` with every case; a case with its own refinement study adds `"finer"` and `"change_pct"`,
-and then the block has `"finer": "finer"` and `"tolerance_pct"` (a suite on trusted meshes has no finer mesh). `campaign_lib.py handoff-request` refuses a design consult without that block when the manifest's mesh is
+and then the block has `"finer": "finer"` and `"tolerance_pct"` (a suite on trusted meshes whose spot-check is waived has no finer mesh; a spot-checked case has one, like a case
+with its own study). `campaign_lib.py handoff-request` refuses a design consult without that block when the manifest's mesh is
 settled (gate row HANDOFFSEQ checks the same). `tuning_lib.py contract-check --baseline <request>` refuses an
 `objective.quantity` the mesh study did not track (single mesh), a target fidelity other than the production mesh,
 a search on the finer mesh, and any other search fidelity without `optimizer.fidelity_reason`. Baseline keys are `objective_<fidelity name>`
 and `solve_s_<fidelity name>`, the fidelity names being the mesh level names. A consult requested before BASELINE_DONE is a gate
-failure (`HANDOFFSEQ`).
+failure (`HANDOFFSEQ`). A model consult (to `machine_learning_agent`) also carries the dataset inventory
+(`inputs.dataset`: the cases, the fields each carries, their fidelity) and the candidate held-out case ids
+(`inputs.held_out`), from which the contract's `train_test_split` names the held-out cases (§6).
 
 ---
 
@@ -516,8 +522,12 @@ CAMPCONTRACT` against `plan.campaign`.
 
 Fidelity rule (`cfd-mesh-independence`): the campaign searches and claims on the production mesh. When the mesh
 study passed, the contract is single-fidelity: `screen.fidelity`, `optimizer.screen_fidelity`,
-`optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names the finer mesh, where the final result is run once (`phase: "final_check"`); with no finer mesh (a mesh or suite from a trusted source) it names the production mesh and there is no final check. Any other search fidelity needs `optimizer.fidelity_reason` (a coarser mesh: its measured difference from production; a short run: why it ranks like production), never the finer mesh (`contract-check`, `plancheck MESHFID`). The example above is single-fidelity on
+`optimizer.target_fidelity` and `anchor.fidelity` all name the production mesh, and `confirmation.fidelity` names the finer mesh, where the final result is run once (`phase: "final_check"`); with no finer mesh (a trusted mesh or suite whose spot-check was waived) it names the production mesh and there is no final check. Any other search fidelity needs `optimizer.fidelity_reason` (a coarser mesh: its measured difference from production; a short run: why it ranks like production), never the finer mesh (`contract-check`, `plancheck MESHFID`). The example above is single-fidelity on
 `coarse`, the production mesh of a study whose two meshes agreed within 1.2%.
+
+An optional top-level `rejected_alternatives` (`[{"method": ..., "why": ...}]`; in a model contract `{"form": ...,
+"why": ...}`) records a method the designer preferred but the library cannot run; the libraries keep it and no gate
+reads it.
 
 Rules: every `stop_rules[].threshold` of type `target_met` carries `fidelity` and `basis`; the gate recomputes
 `basis` from `baseline` in the handoff request and fails a mismatch above 1 %. `grounding` ∈ {`cited`, `assumed`};

@@ -103,6 +103,12 @@ reads as unavailable even when installed. This is an **intent**, not a discovery
 `inventory.must_ask` rather than guess — a plan naming a module the site lacks sends the worker into a
 repair loop it cannot win.
 
+**An ML or tuning study** declares and resolves the block itself, under `plan.environment` in its own
+`ml_manifest.json` or `opt_manifest.json`, and runs `resolve_env` on that manifest. The same block holds the
+resolved site profile and the cluster jobs, as the ML and tuning agents' `hpc-site-profile` (step 4) and `hpc-run`
+say (`jobs` lists `{"id", "script", "retrieved"}`). `mlcheck` and `optcheck` check none of it, nor
+`environment_resolved.json`, so keep the record true yourself.
+
 ## RESOLVE — whoever executes, at run time
 
 Probe and record in one call — do not hand-author this JSON:
@@ -111,14 +117,18 @@ Probe and record in one call — do not hand-author this JSON:
 python3 <tools>/campaign_lib.py resolve_env <the manifest's folder> <manifest.json>
 ```
 
+`<tools>` is `<STUDY_ROOT>/tools` in a CFD study (`plan.environment.tools`). An ML or tuning study has no staged
+`tools/`: on a cluster, upload your pack's `campaign_lib.py` (its `cfd-campaign-lib` skill directory) once to your
+own scratch folder (`hpc_upload_file`) and run that copy; elsewhere, run your pack's copy.
+
 Run it with the interpreter the work will use, where the work runs: on a cluster, through `slurm_command`
 after the job script's own `module load` (`slurm_command "module load <module>; python3 <tools>/campaign_lib.py
 resolve_env ..."`); in a container, there. The record measures the Python that ran it, its version and its
-packages: a probe from another Python records the wrong environment, and the gate's version check FAILs it.
+packages: a probe from another Python records the wrong environment, and the CFD gate's version check FAILs it.
 
 `resolve_environment(study_root, plan.environment)` probes each package under `packages`, buckets it as
 `provided_by_site` or `unavailable`, records the interpreter **actually running** (not the one asked for), and
-writes `environment_resolved.json` beside the manifest, where the gate (row `ENVRESOLVED`) reads it. It
+writes `environment_resolved.json` beside the manifest, where the CFD gate (row `ENVRESOLVED`) reads it. It
 deliberately **does not install**: installing is a state change with a blast radius — a cluster venv is shared,
 and `--user` is shared by every job that account runs — so it stays an explicit act by whoever is accountable
 for the machine, who then appends to that file's `installed`.
@@ -135,7 +145,7 @@ The record's shape:
 
 **A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why, in
 `delta_reason`.
-The gate compares the two; an unexplained divergence FAILs.
+The CFD gate compares the two and FAILs an unexplained divergence; the ML and tuning gates do not (DECLARE).
 
 ### Choosing an implementation, declared structurally
 

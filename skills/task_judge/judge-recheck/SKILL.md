@@ -38,7 +38,8 @@ For claims that rest on a comparison, a spread or a resolution, use skill `judge
   Missing a package: install it in your sandbox only (skill `environment`), never on the cluster.
 - **On the cluster** only when the request's compute cap covers it: one small job, in your own scratch folder
   (for example `<the cluster's scratch space>/task_judge/review-<your review issue number>/`), never in the judged
-  study; record the job id.
+  study: write its script there (`hpc_hpc_upload_file`), submit it with `hpc_slurm_submit` and record the job id. A
+  team check on a case copy there: skill `judge-record-map`, references/cfd.md "Team checks".
 - **Never modify a judged file**, not even to make a check run. If the check cannot run without a change, that is a
   finding.
 

@@ -82,10 +82,11 @@ or ask the user.**
   cfd_worker: one that ends inside its task's time box),
   with the time-printing wait command in skill `hpc-run` step 5 — never the same status call in a loop.
 - For anything longer, make the job self-completing: it writes its results and a `DONE` (or `FAILED`) marker file
-  itself. Record the job id and the expected finish time in your study (and in your reply when a person's message started
-  the turn), then end the
-  turn: a comment you post does not re-invoke you; a person's next comment, or a coadvisor message
-  (`message_cosolver`), does. On that turn, check the marker and the scheduler's exit state before anything else.
+  itself. Record the job id and the expected finish time (UTC) in your study's `progress.log`, and in a comment on
+  your issue when a person's message started the turn or the job is a piece you implement for another session
+  (then with your `progress.log` path: your prompt's "Long work in steps"), then end the turn: a comment you post
+  does not re-invoke you; a person's next comment, or a coadvisor message (`message_cosolver`), does. On that turn,
+  check the marker and the scheduler's exit state before anything else.
 
 ## 7. Many units: arrays
 - One array per sweep. Each task reads its unit from an index file (unit id, configuration, seed) and writes its
@@ -104,8 +105,9 @@ or ask the user.**
 ## 9. Bring results back and verify
 - Download the result files (and the trained model if the deliverable needs it) and verify checksums. When the data
   is too big to move, upload the shipped gate unchanged, run it there, then download and commit its verdict file.
-- Record in the manifest: system, account, partition, resources, job ids, scripts, data source and checksums,
-  environment, and hours used.
+- Record in your manifest's `plan.environment` (skill `environment`, DECLARE: an ML or tuning study): system,
+  account, partition, resources, the packages, and the job ids and scripts (`jobs`). The data source and checksums
+  go with the data they describe (an ML manifest's `data` card), the hours used in `budget_spent`.
 
 ## When another identity owns the task
 - **Consulted for advice:** your HPC tools are **read-only** — read the owner's files if you need them; submit no

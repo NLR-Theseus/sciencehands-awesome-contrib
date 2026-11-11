@@ -4,8 +4,8 @@ description: >
   Use this when a CFD task is stated in plain physics language and must become an unambiguous case spec before
   generation or execution: turn the ONE delegated task into a single, validated, FoamAgent-ready case requirement — a
   self-contained English paragraph specifying geometry, solver, BCs, mesh, and run-control that FoamAgent can execute
-  as-is. If the task omits something FoamAgent needs (solver, BCs, mesh size, run controls), return NEEDS_INFO to the
-  cosolver rather than inventing it.
+  as-is. If the task omits something FoamAgent needs (solver, BCs, mesh size, run controls, fluid properties), return
+  NEEDS_INFO rather than inventing it.
 triggers: ["/cfd-requirements", "requirements", "make it foamagent-ready", "case spec", "normalize the case"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-requirements  (adapted for ScienceHands)
 version: 1.0.0
@@ -13,10 +13,10 @@ version: 1.0.0
 
 # cfd-requirements
 
-Convert the single delegated task into **one** concrete FoamAgent `user_requirement_text`
-string: a single self-contained English paragraph specifying geometry, solver, boundary
-conditions, mesh, and run-control — directly executable by `cfd-foamagent` /
-`cfd-experiment` without further user input.
+Convert the single delegated task into **one** concrete FoamAgent `user_requirement` (the
+field of `foam_agent_plan`'s request): a single self-contained English paragraph specifying
+geometry, solver, boundary conditions, mesh, and run-control — directly executable by
+`cfd-foamagent` / `cfd-experiment` without further user input.
 
 **If the architect wrote a plan (`plan.*` in `run_manifest.json`), DERIVE this requirement FROM the plan —
 do NOT re-derive it from the raw task.** The plan already fixed the MODE, solver, turbulence model,
@@ -30,7 +30,7 @@ Your operating contract is your system prompt and skill `cfd-worker-workflow`.
 
 ## Overview
 
-FoamAgent generates an OpenFOAM case from a single natural-language `user_requirement_text`.
+FoamAgent generates an OpenFOAM case from a single natural-language `user_requirement`.
 For that to succeed the paragraph must be **unambiguous and complete**: it must name a
 solver, give a BC for every patch implied by the geometry, give a mesh resolution, and give
 run controls. This skill takes the (often terse or physics-flavored) delegated task and
@@ -52,14 +52,16 @@ have to ask follow-up questions.
 
 ## Output
 
-Return to the cosolver (as TEXT in your report):
+To the step that called this skill (inside a build: `cfd-foamagent` Step 1, `cfd-case-setup` §9), and in your
+report:
 
-1. `user_requirement_text` — one self-contained English paragraph for FoamAgent.
-2. A one-line validation summary (which Step-6 checks passed).
-3. Any `#ASSUMPTION` tags you applied (see Anti-hallucination), so the cosolver can confirm.
+1. `user_requirement` — one self-contained English paragraph for FoamAgent.
+2. A one-line validation summary (which Step 3 checks passed).
+3. Any `#ASSUMPTION` tags you applied for a routine gap (a standard scheme, a conventional wall condition: your
+   workflow's documented defaults), so the lead can confirm.
 
-If the task is under-specified beyond what a tagged standard assumption can fill, return
-**NEEDS_INFO: <list of exactly what is missing>** instead of a requirement.
+If the task is under-specified beyond a routine gap (a fluid property, a boundary, a mesh size, a run control it
+never gives), return **NEEDS_INFO: <list of exactly what is missing>** instead of a requirement.
 
 ## Procedure
 
@@ -77,14 +79,14 @@ From the delegated task, pull out:
 - **Run controls** — `endTime`, `deltaT`, `writeInterval`.
 - **Constraints** — any stated cap (e.g. "≤10000 cells", "CFL ≤ 0.5", fixed ρ/ν).
 
-If a *required* item is missing and cannot be supplied by an explicit tagged standard
-assumption, stop and return **NEEDS_INFO** naming the missing item(s).
+If a *required* item is missing, stop and return **NEEDS_INFO** naming the missing item(s);
+only a routine gap (Output item 3) takes a tagged default.
 
 ### Step 2 — Draft the requirement paragraph
 
 Write ONE English paragraph that a reader could hand to FoamAgent with no further questions.
 State, explicitly and in order: the geometry and dimensions; the solver; the fluid properties
-(ρ, ν) — tagging any standard-fluid assumption; the BC for **every** patch; the mesh
+(ρ, ν) from the task, cited; the BC for **every** patch; the mesh
 (`nx×ny×nz` or total cell count); and the run controls (`endTime`, `deltaT`, `writeInterval`).
 Keep it to a single paragraph; do not include any visualization/post-processing instruction
 (that is a separate skill).
@@ -107,12 +109,11 @@ If any check fails, regenerate the paragraph with the failed constraint written 
 explicit "DO NOT VIOLATE: …" line, then re-validate. If a check fails because the task
 genuinely never supplied the value, that is a **NEEDS_INFO**, not a guess.
 
-### Step 4 — Return to the cosolver
+### Step 4 — Return the paragraph to the calling step
 
-Report the validated `user_requirement_text`, the validation summary, and any `#ASSUMPTION`
-tags. Stop here. Do **not** call `foam_agent_plan`, do **not** submit anything, do **not**
-auto-invoke `cfd-foamagent`/`cfd-experiment`/`cfd-mesh-independence` — the cosolver decides the next
-step.
+Hand the validated `user_requirement`, the validation summary and any `#ASSUMPTION` tags back to
+the step that opened this skill (a build continues with `foam_agent_plan`, `cfd-foamagent` Step 1)
+and carry them into your report. A NEEDS_INFO stops the build: report it.
 
 ## Constraints
 
@@ -125,9 +126,9 @@ step.
 
 ## Anti-hallucination rules (kept verbatim from the source skill)
 
-- Do not invent fluid properties beyond the task. If the task doesn't specify ρ or ν, use
-  water-at-20°C (`ρ=1000, ν=1e-6`) for incompressible / air-at-20°C (`ρ=1.225, ν=1.5e-5`)
-  for external flow, and **tag with `#ASSUMPTION`** so the cosolver can confirm.
+- Do not invent fluid properties beyond the task. If the task doesn't specify ν (or the ρ a
+  compressible case needs), that is **NEEDS_INFO** (`cfd-case-setup` A8), never a standard
+  fluid's value.
 - Do not invent benchmark data values inside the requirement text. The requirement is for
   FoamAgent to *run* the simulation, not to repeat known answers.
 - Do not contradict the user's stated mesh size or CFL constraint, ever.

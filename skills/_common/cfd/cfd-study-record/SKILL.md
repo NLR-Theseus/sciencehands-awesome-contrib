@@ -50,12 +50,11 @@ STUDY_ROOT/                        one per issue; repo path cases/<study_id>/, m
 ├── notes/<task id>.md             a sub-agent's notes for one task, kept current as it goes (findings, decisions,
 │                                  what remains): what a continuation starts from when the task's turn is cut off
 ├── tools/                         staged at plan time: gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py
-│                                  ml_lib.py reference/<files>; paths recorded in plan.environment.tools
+│                                  ml_lib.py case_lib.py reference/<files>; paths recorded in plan.environment.tools
 ├── analysis/<step>.md             a task step with no state of its own (e.g. a short analysis)
 ├── literature/review.md           the literature_agent's report, saved at PLAN when there is one (§2.1)
 ├── verdicts/                      one file per review role (§3)
 │   ├── plan_verdict.json          cfd_architect's self-gate result (plancheck all-PASS)
-│   ├── plan_verify_verdict.json   plan_verifier (when on the team)
 │   ├── analyst_verdict.json       cfd_analyst
 │   ├── design_review.json         cfd_judge, design review before a campaign spends (§3.1)
 │   ├── judge_checks.json          the judge's deterministic runner (§3.1)
@@ -84,7 +83,7 @@ commit-check` refuses them before a push).
 
 `STUDY_ROOT` is recorded in `plan.environment.study_root` in `run_manifest.json` and in the issue's AGENTS.md.
 Every tool path is in `plan.environment.tools` (`gate_sh`, `postprocess_lib`, `campaign_lib`, `tuning_lib`,
-`ml_lib`, `reference/<name>`), staged into `STUDY_ROOT/tools/` by cfd_architect at PLAN time. **No agent ever
+`ml_lib`, `case_lib`, `reference/<name>`), staged into `STUDY_ROOT/tools/` by cfd_architect at PLAN time. **No agent ever
 runs `find /`, `find $HOME`, `locate` or a `which` hunt for a tool or a file this layout names** — in one case each
 such call cost a 15-minute timeout. A tool that is not staged is a plancheck `TOOLS` failure: report it to the
 lead for cfd_architect to fix. If no manifest exists yet (INTAKE), STUDY_ROOT is `cases/<study_id>/` in the repo
@@ -94,6 +93,27 @@ Tool names differ by reader: a sub-agent with ONE MCP server (cfd_architect, cfd
 bare names `slurm_command`, `slurm_submit`, `slurm_status`, `hpc_write_file`, `hpc_upload_file`,
 `hpc_download_file`, `hpc_user_info`; the cfd_worker and cfd_judge (two servers each) and the cosolver lead see them prefixed
 (`hpc_slurm_command`, `hpc_hpc_write_file`, ...). Either spelling in a shared skill means the one you have.
+
+**Where the lead's commands run.** The lead's sandbox has no gate, and the records live in STUDY_ROOT on the
+cluster. So the lead runs its gates and record commands there, through `slurm_command`: `cd <STUDY_ROOT> && bash
+tools/gate.sh <mode> ...` (`deliverable`, `campaigncheck`, `reportcheck`, `render`, `contractcheck`) and `cd
+<STUDY_ROOT> && python3 tools/campaign_lib.py <command> ...` (`advance-state`, `phase-result`, `record-approval`,
+`lockbox-init`, `lockbox-record`, `lockbox-extend`, `judge-checks`, `promote-contract`, `manifest-merge`). Before PLAN
+there is no staged `tools/`: at INTAKE, before the first `advance-state`, it uploads its pack's `campaign_lib.py` (the
+`cfd-campaign-lib` skill directory) to `<STUDY_ROOT>/tools/` once; the architect's staging replaces it with the
+same file. The commands on its own checkout run in its
+sandbox: `campaign_lib.py record_skill_read` and `handoff-consumed`, a `handoff-response` into its checkout's copy of
+a requester's study, and `board.py`. `handoff-request` runs there too, because the request is committed and pushed
+for the helper: it reads the manifest and `phases/baseline_result.json` of the repo copy, so download them first when
+the repo copy lacks them. A cluster step reads only STUDY_ROOT, so a file the lead writes in its checkout is uploaded
+there (`hpc_upload_file`) before the step that reads it: `issue.md` and `literature/review.md` (the architect and the
+cfd_judge read them); a handoff request, again after `handoff-consumed` marks it, and a helper's contract and
+response (`gate.sh contractcheck <contract> <request>`, the cfd_judge's `contract-check --baseline <request>`);
+a contract a request carries (to `contracts/design.contract.json`, before `promote-contract`);
+`skills_read.json` (SKILLREAD); `report.md` and the final text (`judge-checks --report`, `gate.sh deliverable
+<manifest> <final text>`); and an `approvals.json` (TEAMAPPROVAL reads it beside the manifest) or `lockbox.json`
+(`final-eval` reads it) written there. The other way, a file a cluster command writes reaches the repo copy by
+`hpc_download_file` before the commit.
 
 ## 3. The lead's turn and the states
 
@@ -145,10 +165,10 @@ your next turn, read by no gate or tool.
 The rows and exactly when each FAILs are in `STUDY_RECORD_SPEC.md` §8 (the one place they are defined), and every
 gate mode with the rows it emits is in `USAGE.md` here. By gate: plancheck — TOOLS, CAMPCONTRACT, MESHFID,
 CAMPSTOPFID, HANDOFFSEQ; meshdepth — MESHDEPTH, MESHRATIO, MESHTOL, MESHQTY, MESHPROD, MESHSPOT; campaigncheck —
-CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPLOCKBOX; campaigncheck --running (while the campaign runs) —
-HEALTHRECORDS, HEALTHANCHOR, HEALTHLOCKBOX, HEALTHFAILURES, HEALTHBOUNDS, HEALTHFIDELITY, HEALTHGUARDRAIL,
-HEALTHRESPONSE; deliverable —
-TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, POSTED; reportcheck — IDENTCLAIM.
+CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, MESHFINAL, CAMPCONTRACTREAD, CAMPUNC, CAMPREFFLOOR, CAMPLOCKBOX; campaigncheck
+--running (while the campaign runs) — HEALTHRECORDS, HEALTHANCHOR, HEALTHLOCKBOX, HEALTHFAILURES, HEALTHBOUNDS,
+HEALTHFIDELITY, HEALTHGUARDRAIL, HEALTHRESPONSE; deliverable — TEAMAPPROVAL, VERDICTS, IMPORTCHECK, EVALANCHOR,
+JUDGECHECKS, DESIGNREVIEW, POSTED; reportcheck — TABLE:<title>, IDENTCLAIM, REPORTCAMP.
 
 A gate that cannot find `STATE.json` says so and continues; STATE is for agents, gates read the artifacts directly.
 

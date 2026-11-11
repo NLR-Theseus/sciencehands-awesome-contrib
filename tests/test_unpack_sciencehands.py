@@ -144,6 +144,15 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
                 self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
 
+    def test_the_cfd_install_has_no_plan_verifier_pack(self) -> None:
+        # No CFD role reads the plan_verifier pack; the default team's plan_verifier_agent keeps it (tested below).
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            done = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA", "--sciencehands-root", str(target))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue((target / "skills" / "cfd_architect" / "cfd-plan" / "SKILL.md").is_file())
+            self.assertFalse((target / "skills" / "plan_verifier").exists())
+
     def test_cfd_variations_install_shared_hpc_skill_in_specialist_packs(self) -> None:
         source = REPO_ROOT / "skills" / "_common" / "hpc-run"
         source_files = {

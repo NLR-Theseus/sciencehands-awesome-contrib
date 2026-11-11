@@ -1,11 +1,12 @@
 ---
 name: cfd-interpret
 description: >
-  Use this when the analyst must judge the quality of ONE finished CFD run, not just report its numbers (after a run
-  completes, or "interpret results for job <id>"): physics-plausibility + convergence interpretation. Reads the case's
-  residual log tails and (if present) diagnostic figures, judges whether the flow is physically sensible and whether
-  the delegated requirement was met, and surfaces a PROCEED / REVISE / RERUN *recommendation* in the text report.
-  Interpretation only: it never rewrites requirements, resubmits, or feeds a paper skill.
+  Use this when the analyst must judge the quality of ONE finished CFD run, not just report its numbers (each
+  model's run in the comparison's interpret step, or "interpret results for job <id>"): physics-plausibility +
+  convergence interpretation. Reads the case's residual log tails and (if present) diagnostic figures, judges
+  whether the flow is physically sensible and whether the delegated requirement was met, and gives a PROCEED /
+  REVISE / RERUN *recommendation* that becomes a blocker or a caveat in the analyst's verdict. Interpretation only:
+  it never ranks the models, rewrites requirements or resubmits.
 triggers: ["/cfd-interpret", "interpret this run", "is this result physical", "did it meet the requirement", "interpret results for job"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-interpret  (adapted for ScienceHands)
 version: 1.0.0
@@ -15,7 +16,16 @@ version: 1.0.0
 
 Interpret ONE completed CFD run: did it run cleanly, is the flow physically plausible, and did it
 meet the delegated requirement? Produce a concise judgment plus a PROCEED / REVISE / RERUN
-**recommendation** for the cosolver — as text, never as an executed control action.
+**recommendation** — as text, never as an executed control action.
+
+## In the analyst's workflow (step 5, INTERPRET)
+- Run Steps 1-4 once per model run the manifest records. Each recommendation goes into your verdict:
+  RERUN or REVISE is a blocker with `fix_owner: cfd_worker` (you never rerun or edit a case); PROCEED lets
+  the run into the ranking.
+- The ranking of the models against the reference is not this skill's: it is step 5's, from step 3's
+  metrics (whole-curve agreement first, then location metrics such as reattachment; a derived or
+  recipe-sensitive magnitude is provisional), never from this skill's `key_metrics`.
+- Then go back to step 5 and carry on (write-back, gate, verdict).
 
 ## Operating rules (cfd_analyst)
 
@@ -38,9 +48,9 @@ clean-residuals run auto-pass without the physics check when figures are availab
 ## Inputs
 
 - **`job_id`** (required for re-entry) and/or the **case directory** on the cluster (`$SCRATCH/...`).
-- **`user_requirement`** (required): the exact requirement text the run was meant to satisfy. If
-  the cosolver did not pass it, return NEEDS_INFO — a physics/requirement verdict is meaningless
-  without the requirement.
+- **`user_requirement`** (required): the exact requirement text the run was meant to satisfy (the
+  brief's, else the manifest's `task_verbatim`). With neither, return NEEDS_INFO — a
+  physics/requirement verdict is meaningless without the requirement.
 - Implicit, on the cluster: `log.<solver>` (residual history), `postProcessing/**`, and — **if a prior
   `cfd-viz interpret` run produced them** — `figs/*.png`.
 
@@ -88,12 +98,11 @@ U-magnitude contour, pressure contour, midplane streamlines, `y+` on no-slip wal
 history) — sufficient for the geometry/scenario, recirculation, patch-sampling, and `y+` checks
 that numerics alone cannot catch.
 
-**If no figures exist** (`figs/` empty or absent): do the numerics-only read and say so
-explicitly in the report — *"physics-plausibility (vision) read skipped: no figures on disk;
-recommend cfd-viz interpret before a confident PROCEED."* Do **not** silently present a
+**If no figures exist** (`figs/` empty or absent): render them with `cfd-viz` MODE A only when the
+brief asks for diagnostic figures; otherwise do the numerics-only read and say so explicitly in the report —
+*"physics-plausibility (vision) read skipped: no figures on disk."* Do **not** silently present a
 numerics-only pass as if the physics check had been done; a clean-residuals RANS run can still
-have the wrong geometry, an unphysical recirculation, or a `y+` violation. Surfacing the gap is
-the honest move — but this skill does **not** auto-invoke `cfd-viz` (that is the cosolver's call).
+have the wrong geometry, an unphysical recirculation, or a `y+` violation.
 
 #### Interpretation system prompt (verbatim — `ResultsInterpreterAgent.interpretation_system_prompt`)
 
@@ -114,7 +123,7 @@ User requirement:
 The following images are visualizations from the run (mesh, fields at different times/angles). Evaluate only this current experiment; do not use or assume other experiments unless they are explicitly shown in the provided images. Did the simulation satisfy the requirement? Any issues? Set rerun_required true only if results are not acceptable. Return JSON only.
 ```
 
-Render `{user_requirement}` = the exact requirement text the cosolver passed. Attach every
+Render `{user_requirement}` = the exact requirement text (Inputs). Attach every
 `<case_dir>/figs/*.png`. Keep the interpreter's output (the JSON with `simulation_success`,
 `requirement_met`, `issues`, `rerun_required`, `key_metrics`, `reasons`) for the mapping in Step 4.
 
@@ -126,27 +135,28 @@ interpreter JSON:
 - **`simulation_success == false`** (FOAM FATAL / nan-inf / no `End` / timeout / divergence) →
   **RERUN**. Recommended tweak (conservative, CFL-aware): *"apply CFL-aware retry: `adjustTimeStep
   yes`, `maxCo 0.7`, slight `deltaT` increase; keep physics identical."* Report it as a suggestion
-  for the cosolver / `cfd-experiment`, do not apply it.
+  for the worker, whose fix it is; do not apply it.
 - **`simulation_success == true && requirement_met == false`**:
   - Geometry/scenario mismatch, divergent-but-completed fields, or unphysical results **not**
     fixable by a numerical tweak → **REVISE**. Recommendation = a concrete requirement edit that
     addresses the mismatch (e.g. *"step lip is at the wrong x: requirement should place inlet at
-    x=0 and step at x=4h"*). Note: this skill only *proposes* the edit; it does not rewrite the
-    requirement or feed `cfd-requirements`.
+    x=0 and step at x=4h"*). Note: this skill only *proposes* the edit; rewriting a requirement is
+    the lead's and the architect's.
   - Otherwise (`rerun_required=true` with a numerical complaint only) → **RERUN** (as above).
 - **`simulation_success == true && requirement_met == true`** → **PROCEED**.
-- **No figures were available** → cap confidence and add *"recommend cfd-viz interpret to confirm
-  physics before PROCEED"*; do not emit a high-confidence PROCEED on numerics alone.
+- **No figures were available** → cap confidence and say the physics read was numbers-only; do not
+  emit a high-confidence PROCEED on numerics alone.
 
 **Confidence proxy:** high (0.9) when the run succeeded, the requirement was met, and `key_metrics`
 has ≥ 2 real entries; medium (0.7) when one metric or the scenario looks marginal, or figures were
 absent; low (0.4) when the interpreter wrote "ambiguous"/"unclear", or when residuals are
 oscillating without a clear plateau.
 
-### Step 5 — Return the report (no `decision.json` or timeline files; do NOT act)
+### Step 5 — Return the read to the calling step (no `decision.json` or timeline files; do NOT act)
 
-Return a concise TEXT report to the cosolver. Do not write `decision.json`, do not append to a
-timeline, do not resubmit, do not call another skill. Suggested shape:
+Write the read into your notes and go back to step 5 (above): it feeds the verdict's blockers and
+caveats and your report. Do not write `decision.json`, do not append to a timeline, do not resubmit.
+Suggested shape:
 
 ```
 job_id:        <id>   case: <case_dir>   status: COMPLETED|FAILED
@@ -170,13 +180,12 @@ suggested_change: <for REVISE: proposed requirement edit; for RERUN: CFL-aware t
 
 ## Scope boundaries
 
-- **Does not render figures.** If `figs/` is empty, it *recommends* `cfd-viz interpret`; it does
-  not invoke it. Numerics-only reads are honestly labeled as such.
+- **Does not render figures.** `cfd-viz` MODE A does (Step 3). Numerics-only reads are honestly
+  labeled as such.
 - **Does not compute the convergence statistic.** Rigorous residual-plateau / QoI-drift analysis
   is `cfd-stats`; this skill gives a qualitative convergence read and defers the statistic.
 - **Does not act on the recommendation.** REVISE does not rewrite the requirement; RERUN does not
   edit `controlDict` or resubmit; PROCEED does not advance to the next case or a paper. Those are
-  the cosolver's decisions. This skill produces the judgment; the cosolver owns the mechanics.
-- **Does not deep-analyze for a paper.** The source skill's optional deep per-figure vision pass
-  (`vision_*` prompts feeding `cfd-paper`) is intentionally dropped — there is no paper stage in
-  the cfd_worker.
+  the lead's decisions. This skill produces the judgment; the lead owns the mechanics.
+- **Does not deep-analyze for a paper.** The source skill's optional deep per-figure vision pass for a
+  paper is intentionally dropped — there is no paper stage.
