@@ -18,9 +18,11 @@ THE FILE (`STUDY_ROOT/tasks.md` for a lead; any agent may keep one in its own st
 
 COMMANDS
     open         <tasks.md> <id> --member M --box MIN [--phase P] [--goal G] [--depends D] [--done-check C]
-                 [--continues OLD_ID] [--turn-start UTC] [--turn-minutes 150]
+                 [--continues OLD_ID] [--time-left SECONDS | --turn-start UTC [--turn-minutes 150]]
                  marks the row `running (return by <UTC>)` and prints the brief's TASK and time-box lines and the
-                 standing instructions. A box over 60 minutes is refused: split the task.
+                 standing instructions. A box over 60 minutes is refused: split the task. The box is cut to the
+                 turn's end minus 20 minutes: --time-left is what the <runtime_status> note shows as "Estimated
+                 host wait timeout remaining" (seconds, or unlimited); without it, --turn-start + --turn-minutes.
     close        <tasks.md> <id> <status> [--outputs O]
     instruction  <tasks.md> --from WHO --link URL --text TEXT [--supersedes CLAUSE]
     ask          <tasks.md> --to WHO --link URL --text TEXT
@@ -81,8 +83,22 @@ def fmt_utc(dt):
     return dt.strftime("%Y-%m-%dT%H:%MZ")
 
 
-def return_by(now, box_min, turn_start=None, turn_minutes=150):
-    """(return-by time, minutes actually given, note). Refuses a box over 60 min or no room left in the turn."""
+def parse_time_left(text):
+    """Seconds left in the turn as the `<runtime_status>` note prints them ("Estimated host wait timeout remaining:
+    5234.0 seconds"): the number, with or without "seconds", or "unlimited" (no ceiling)."""
+    t = " ".join(str(text).strip().lower().split())
+    if t == "unlimited":
+        return float("inf")
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(?: ?(?:s|seconds?))?", t)
+    if not m:
+        raise Refused(f"--time-left takes the seconds the <runtime_status> note shows (e.g. 5234.0) or unlimited, "
+                      f"got {text!r}; when the note says unavailable, give --turn-start instead")
+    return float(m.group(1))
+
+
+def return_by(now, box_min, turn_start=None, turn_minutes=150, time_left_s=None):
+    """(return-by time, minutes actually given, note). Refuses a box over 60 min or no room left in the turn. The turn
+    ends `time_left_s` from now when the runtime status gives it (it wins), else `turn_minutes` after `turn_start`."""
     if box_min < 1:
         raise Refused("the time box must be at least 1 minute")
     if box_min > MAX_BOX_MIN:
@@ -90,8 +106,13 @@ def return_by(now, box_min, turn_start=None, turn_minutes=150):
                       f"job off with its job id and collect it in a later task (skill work-breakdown)")
     due = now + timedelta(minutes=box_min)
     note = ""
-    if turn_start is not None:
-        latest = turn_start + timedelta(minutes=turn_minutes - CEILING_MARGIN_MIN)
+    end = None
+    if time_left_s is not None:
+        end = None if time_left_s == float("inf") else now + timedelta(seconds=time_left_s)
+    elif turn_start is not None:
+        end = turn_start + timedelta(minutes=turn_minutes)
+    if end is not None:
+        latest = end - timedelta(minutes=CEILING_MARGIN_MIN)
         if latest < due:
             left = int((latest - now).total_seconds() // 60)
             if left < MIN_BOX_MIN:
@@ -262,9 +283,10 @@ def standing(lines, title):
 # ---------------------------------------------------------------- commands
 
 def cmd_open(path, tid, member, box, phase=None, goal=None, depends=None, done_check=None, continues=None,
-             turn_start=None, turn_minutes=150, now=None):
+             turn_start=None, turn_minutes=150, now=None, time_left=None):
     now = now or utc_now()
-    due, given, note = return_by(now, box, parse_utc(turn_start) if turn_start else None, turn_minutes)
+    due, given, note = return_by(now, box, parse_utc(turn_start) if turn_start else None, turn_minutes,
+                                 parse_time_left(time_left) if time_left is not None else None)
     lines = compact_table(ensure_sections(ensure_table(read_lines(path))))
     hdr, cols, rows = find_table(lines)
     warns = []
@@ -494,6 +516,15 @@ def selftest():
         due, given, note = return_by(t0, 60, parse_utc("2026-11-09T00:00Z"), 150)
         check("ceiling cuts the box", fmt_utc(due) == "2026-11-09T02:10Z" and given == 42 and "cut" in note, note)
         check("no room refused", "no room" in (refused(return_by, t0, 30, parse_utc("2026-11-08T23:05Z"), 150) or ""))
+        # the time left as the <runtime_status> note gives it (it wins over a turn start)
+        due, given, note = return_by(t0, 60, time_left_s=50 * 60)
+        check("time left cuts the box", fmt_utc(due) == "2026-11-09T01:58Z" and given == 30 and "cut" in note, note)
+        check("time left wins over the turn start",
+              return_by(t0, 60, parse_utc("2026-11-08T23:05Z"), 150, 7200)[1] == 60)
+        check("unlimited: no cut", return_by(t0, 60, time_left_s=parse_time_left("unlimited")) == (t0 + timedelta(minutes=60), 60, ""))
+        check("no room by time left refused", "no room" in (refused(return_by, t0, 30, None, 150, 25 * 60) or ""))
+        check("time left as the note prints it", parse_time_left("5234.0 seconds") == 5234.0 and parse_time_left(" 90 ") == 90.0)
+        check("unavailable refused", "--turn-start" in (refused(parse_time_left, "unavailable (no host wait deadline)") or ""))
 
         # a fresh board
         b = os.path.join(td, "s", "tasks.md")
@@ -682,6 +713,7 @@ def main(argv=None):
     for opt in ("--phase", "--goal", "--depends", "--done-check", "--continues", "--turn-start"):
         p.add_argument(opt)
     p.add_argument("--turn-minutes", type=int, default=150)
+    p.add_argument("--time-left")
     p = sub.add_parser("close")
     for arg in ("board", "id", "status"):
         p.add_argument(arg)
@@ -729,7 +761,7 @@ def main(argv=None):
                     a.text = fh.read()
         if a.cmd == "open":
             print(cmd_open(a.board, a.id, a.member, a.box, a.phase, a.goal, a.depends, a.done_check, a.continues,
-                           a.turn_start, a.turn_minutes))
+                           a.turn_start, a.turn_minutes, time_left=a.time_left))
         elif a.cmd == "close":
             print(cmd_close(a.board, a.id, a.status, a.outputs))
         elif a.cmd == "instruction":

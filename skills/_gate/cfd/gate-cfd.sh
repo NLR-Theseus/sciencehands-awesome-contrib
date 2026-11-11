@@ -18,7 +18,7 @@
 #   the worker sees them prefixed with hpc_, e.g. hpc_slurm_command.)
 #
 # Usage:
-#   All 27 modes (`bash gate.sh` with no arguments prints each with its arguments): case meshcheck converged residualfloor yplus meshdepth operatingpoint qoicheck refcheck complete plancheck campaigncheck deliverable reportcheck repaircheck render litcheck contractcheck freshcheck ofcheck runcheck stationary conservation magnitude meshindep judge reconcile
+#   All 26 modes (`bash gate.sh` with no arguments prints each with its arguments): case meshcheck converged residualfloor yplus meshdepth operatingpoint qoicheck refcheck complete plancheck campaigncheck deliverable reportcheck repaircheck render contractcheck freshcheck ofcheck runcheck stationary conservation magnitude meshindep judge reconcile
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker); CHURN FAILs a 9th gate run on the case within 60 minutes
 #   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5] [--domain-volume <m3>] [--domain-area <m2>]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches, MESHVOL total volume vs the plan's physics_and_modeling.domain_volume_m3 / MESHAREA a 2D mesh's area (volume over its empty-direction extent): PASS within 1%, WARN to 10%, FAIL beyond (WARN when not given); Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
 #   gate.sh converged   <case_dir> [tol%=2] [window=5] [<qoi_table> [<col>]]  # QoI-plateau dual-gate half on the named QoI's table (col: 1-based or a header name, default the last); without one, a series the gate picks (worker)
@@ -568,8 +568,18 @@ inv=p.get("inventory") or {}; ask=inv.get("must_ask") or []
 emit("PLANASK", not ask, "no open must_ask" if not ask else f"{len(ask)} open must_ask question(s) — return NEEDS_INFO, do NOT hand off an under-specified plan")
 pm=p.get("physics_and_modeling") or {}
 emit("PLANPHYS", bool(pm.get("turbulence") and pm.get("wall_treatment")), (f"model={pm.get('turbulence')} wall={pm.get('wall_treatment')}") if pm.get("turbulence") else "physics_and_modeling missing turbulence/wall_treatment")
-eb=p.get("expected_behavior") or {}; ok_eb = eb.get("exploratory") is True or bool(eb.get("anchors"))
-emit("PLANEXPECT", ok_eb, ("exploratory (no anchor)" if eb.get("exploratory") else f"{len(eb.get('anchors',[]))} grounded anchor(s)") if ok_eb else "expected_behavior: give a grounded/cited anchor OR mark exploratory:true (the converged!=correct tripwire)")
+eb=p.get("expected_behavior") or {}; _anc=eb.get("anchors") or []
+# the cite-strip: an anchor names the source of its expected value (literature/review.md, cfd-case-knowledge) or is
+# flagged "must_verify": true; a number with neither is a recalled number dressed as a grounded one
+_uns=[str(a.get("quantity","?")) if isinstance(a,dict) else repr(a) for a in _anc
+      if not isinstance(a,dict) or (not str(a.get("source") or "").strip() and a.get("must_verify") is not True)]
+_mv=sum(1 for a in _anc if isinstance(a,dict) and a.get("must_verify") is True)
+ok_eb = (eb.get("exploratory") is True or bool(_anc)) and not _uns
+emit("PLANEXPECT", ok_eb, ("exploratory (no anchor)" if not _anc else f"{len(_anc)} anchor(s), each with a source"
+     + (f" or flagged must_verify ({_mv})" if _mv else "")) if ok_eb
+     else (f"expected_behavior anchor(s) {_uns} carry no source: cite where each expected value comes from "
+           "(literature/review.md, cfd-case-knowledge) or flag it \"must_verify\": true" if _uns
+           else "expected_behavior: give a grounded/cited anchor OR mark exploratory:true (the converged!=correct tripwire)"))
 acc=d.get("acceptance") or p.get("acceptance_criteria") or []
 # WELL-FORMEDNESS, not just presence: an empty {} or a bare string is an ill-formed criterion, and a
 # wrong/absent gate is as deadly as none (the #150 drift). Each entry must name a quantity/criterion, and
@@ -1306,54 +1316,8 @@ PY
   while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
 }
 
-check_litcheck() { # cfd_literature gate: the literature.json dossier is WELL-FORMED and CITE-VERIFIED before the
-  # architect plans against it. Every grounded value (expected_values / methods) must resolve to a FETCHED
-  # reference AND carry a verbatim quote — the programmatic cite-strip (PaperQA pattern). A dossier that ships an
-  # un-verifiable citation is a FAIL. `unavailable:true` PASSES: honest graceful degradation is valid — the run
-  # proceeds on baked knowledge. args: <literature.json>
-  local L="$1"
-  echo "### gate.sh litcheck: $L"
-  [ -f "$L" ] || { row LIT FAIL "literature.json not found: $L"; return 9; }
-  local out; out=$(py - "$L" <<'PY'
-import sys,json
-try: d=json.load(open(sys.argv[1]))
-except Exception as e: print(f"LITJSON|FAIL|literature.json not valid JSON: {e}"); sys.exit(0)
-def emit(n,ok,m): print(f"{n}|{'PASS' if ok else 'FAIL'}|{m}")
-def warn(n,m): print(f"{n}|WARN|{m}")
-# graceful-degradation escape hatch: an honest 'unavailable' dossier is VALID (the run proceeds on baked knowledge)
-if d.get("unavailable") is True:
-    emit("LITAVAIL", True, "literature unavailable -> dossier marked unavailable:true; run proceeds on baked knowledge (this is fine)")
-    sys.exit(0)
-missing=[k for k in ("task","depth","references","provenance") if k not in d]
-emit("LITFORM", not missing, "well-formed" if not missing else f"missing top-level keys: {missing}")
-dep=d.get("depth") or {}
-emit("LITTIER", (dep.get("tier") is not None) and bool(dep.get("stop_reason")),
-     (f"tier={dep.get('tier')} stop_reason={dep.get('stop_reason')!r}") if dep.get("stop_reason") else "depth must record tier + stop_reason (the bounded-scan record)")
-refs=d.get("references") or []
-refids={r.get("ref_id") for r in refs if isinstance(r,dict)}
-# CITE-VERIFY: every grounded claim must resolve to a fetched reference AND carry a verbatim quote
-bad=[]
-for ev in (d.get("expected_values") or []):
-    rid=ev.get("ref_id"); q=(ev.get("quote") or "").strip()
-    if rid not in refids or not q: bad.append(f"expected_value {ev.get('quantity','?')!r} (ref_id={rid}, quote={'set' if q else 'MISSING'})")
-for m in (d.get("methods") or []):
-    ri=(m.get("reported_improvement") or {}).get("ref_id")
-    if ri and ri not in refids: bad.append(f"method {m.get('name','?')!r} reported_improvement.ref_id={ri} unresolved")
-emit("LITCITE", not bad, "every grounded value resolves to a fetched reference with a quote" if not bad else f"{len(bad)} un-verifiable citation(s) — the cite-strip (Step 6) did not run/complete: {bad[:3]}")
-emit("LITVERIFIED", (d.get("provenance") or {}).get("cite_verified") is True,
-     "provenance.cite_verified=true" if (d.get("provenance") or {}).get("cite_verified") is True else "provenance.cite_verified must be true after the Step-6 self-verify")
-for r in refs:
-    if r.get("is_retracted") is True: warn("LITREF", f"reference {r.get('ref_id')} is_retracted=true -> do NOT use as ground truth")
-    if r.get("source_quality") in (0, None): warn("LITREF", f"reference {r.get('ref_id')} source_quality low/unset -> scrutinize before trusting")
-if not refs and not (d.get("expected_values")):
-    warn("LITEMPTY", "dossier has no references and no expected_values -> architect grounds from baked knowledge / must_verify (not a failure, just thin)")
-PY
-)
-  while IFS='|' read -r name verdict msg; do [ -n "$name" ] && row "$name" "$verdict" "$msg"; done <<< "$out"
-}
-
 check_contractcheck() { # a contract before it is trusted. A METHOD contract (method_contract.json: the method a plan is
-  # held to, grounded in a source) must be WELL-FORMED and COMPLETE — the analog of litcheck. Domain-AGNOSTIC:
+  # held to, grounded in a source) must be WELL-FORMED and COMPLETE. Domain-AGNOSTIC:
   # it checks STRUCTURE (a grounded canonical source + a declared form + declared hard_constraints), never any
   # domain value. `method_fidelity: not_applicable` PASSES (a discovery / built-in-method task needs no method
   # contract). A hollow contract on an applicable task is a FAIL — a plan cannot be checked against nothing.
@@ -3857,7 +3821,6 @@ case "$mode" in
   case)          check_case "$@";;
   plancheck)     check_plancheck "$@";;
   campaigncheck) check_campaigncheck "$@";;
-  litcheck)      check_litcheck "$@";;
   contractcheck) check_contractcheck "$@";;
   meshcheck)     check_meshcheck "$@";;
   freshcheck)    check_freshcheck "$@";;
@@ -3881,7 +3844,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] [--qoi <qoi_file>] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] [qoi_table [col]] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (TABLE: the pasted render tables vs the record, + IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] [--qoi <qoi_file>] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] [qoi_table [col]] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (TABLE: the pasted render tables vs the record, + IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"

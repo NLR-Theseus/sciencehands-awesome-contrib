@@ -298,6 +298,66 @@ class VerdictRolesAreTheSpecs(unittest.TestCase):
             cl.verdict_valid("nowhere_verdict.json", "nowhere.json", "plan_verify")
 
 
+class PlanAnchorsNameTheirSource(_Tmp):
+    """The cite-strip of the retired `litcheck`, on the architect's own plan: plancheck PLANEXPECT FAILs an
+    expected_behavior anchor with no source unless it is flagged \"must_verify\": true. litcheck itself is gone (the
+    literature.json it checked has no writer since cfd_literature was deleted), and the gate's mode list matches its
+    dispatcher."""
+
+    def _plancheck(self, mutate):
+        d = self.td / "s"
+        shutil.copytree(FIXTURE, d)
+        m = json.loads((d / "run_manifest.json").read_text())
+        mutate(m["plan"]["expected_behavior"]["anchors"][0])
+        (d / "run_manifest.json").write_text(json.dumps(m, indent=2))
+        return _row(self.run_in(d, "bash", GATE, "plancheck", "run_manifest.json")[1], "PLANEXPECT")
+
+    def test_an_anchor_with_its_source_passes(self):
+        st, detail = self._plancheck(lambda a: None)
+        self.assertEqual(st, "PASS", detail)
+
+    def test_an_unsourced_anchor_fails(self):
+        st, detail = self._plancheck(lambda a: a.pop("source"))
+        self.assertEqual(st, "FAIL", detail)
+        self.assertIn("Cf_RMSE", detail)
+
+    def test_an_unsourced_anchor_flagged_must_verify_passes(self):
+        st, detail = self._plancheck(lambda a: (a.pop("source"), a.update(must_verify=True)))
+        self.assertEqual(st, "PASS", detail)
+        self.assertIn("must_verify", detail)
+
+    def test_litcheck_is_gone_and_the_mode_list_matches_the_dispatcher(self):
+        g = GATE.read_text()
+        self.assertNotIn("litcheck", g)
+        dispatch = re.findall(r"(?m)^  ([a-z]+)\)\s+check_\1 ", g)
+        m = re.search(r"All (\d+) modes \([^)]*\): ([a-z ]+)", g)
+        self.assertIsNotNone(m, "the gate's header lists its modes")
+        self.assertEqual(int(m.group(1)), len(dispatch))
+        self.assertEqual(set(m.group(2).split()), set(dispatch))
+
+
+class ReaderRolesAreTheInstalledOnes(_Tmp):
+    """The CFD team's literature reviewer is upstream's `literature_agent` (team_config.yaml); `cfd_literature` was a
+    skill pack, deleted, never a role. `record_skill_read` warns on a role outside KNOWN_READER_ROLES, so the real name
+    records without a warning and the retired one gets the warning."""
+
+    def _record(self, role):
+        sk = self.td / "sk" / "x" / "SKILL.md"
+        sk.parent.mkdir(parents=True, exist_ok=True)
+        sk.write_text("---\nname: x\ndescription: a test skill\n---\n# x\n")
+        (self.td / "study").mkdir(exist_ok=True)
+        p = subprocess.run([sys.executable, str(CAMPLIB_DIR / "campaign_lib.py"), "record_skill_read",
+                            str(self.td / "study"), str(sk), "--role", role], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p.stderr
+
+    def test_the_literature_agent_is_a_known_reader(self):
+        team = (REPO / "agent_teams" / "cfd" / "team_config.yaml").read_text()
+        self.assertRegex(team, r"(?m)^  literature_agent:$")
+        self.assertNotIn("WARNING", self._record("literature_agent"))
+        self.assertIn("is not one of", self._record("cfd_literature"))
+
+
 class TextsNameWhatExists(unittest.TestCase):
     """The environment skill is `environment` (no `cfd-environment` exists); the case_lib card lists `topology`; the
     study-record card says how each gate ends (the ML and tuning gates end with '(verdict written to ...)', not

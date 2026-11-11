@@ -60,7 +60,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    improvements and settings ARE your grounded anchors — carry them into `plan.expected_behavior` WITH their
    citation + convention (never strip the convention — that is the wrong-ruler trap). For anything the review
    leaves open, or if there is no review, ground from `cfd-case-knowledge` / your own knowledge or mark
-   `must_verify` / `must_ask` — never a recalled number. You do NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
+   `must_verify` / `must_ask` — never a recalled number: each anchor names its `source`, or carries
+   `"must_verify": true` (plancheck PLANEXPECT FAILs an anchor with neither). You do NOT run the literature search yourself; that is the `literature_agent`'s job. → `plan.expected_behavior`.
 7. **Numerical game plan** (skill `cfd-physics-modeling`). Relaxation, schemes, init, ramp, Courant;
    convergence targets (residual floor AND QoI plateau <2% over ≥5 samples); iteration-budget estimate;
    pre-warn the known-hard part. **Mesh plan** (skill `cfd-mesh-independence`, the workflow every CFD task
@@ -145,6 +146,7 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
      // 'expected' is a GROUNDED value from cfd-case-knowledge (cited + re-verified), NEVER a guessed number;
      // omit the anchor entirely if no groundable value exists (set exploratory:true).
      "anchors": [{"quantity":"<the run's QoI>","expected":"<grounded value from cfd-case-knowledge>","source":"<cited reference + [[...]]>"}],
+     // an anchor with no citable source: "must_verify": true in place of "source" (PLANEXPECT FAILs neither)
      "qualitative": "separation off the hill crest; recovery toward outlet",
      "exploratory": false },
   "numerics_strategy": {                        // job 7 (cfd-physics-modeling)

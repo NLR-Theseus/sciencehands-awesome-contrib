@@ -50,9 +50,11 @@ this prompt wins.
    your prompt names commits); when a summary has replaced your history (a condensation), read your record before
    acting (a lead with sub-agents: `board.py show` and STATE.json too; an owner: its spec ledger and the tail of
    `progress.log`; a sub-agent: its brief as the summary keeps it, its `notes/<task id>.md` and the other files its
-   prompt names). A turn ends without warning after about 500 actions, and you cannot count them: never leave more
-   than one finished step unwritten. On a cluster: no `pip install --user`, no compute on a login node, every job
-   within the stated cap (skill `environment`, where installed).
+   prompt names). A turn ends after a fixed number of actions, and your context is condensed often, also inside a
+   turn: the `<runtime_status>` note in your context counts both down ("Run iterations remaining", "Events before
+   compression threshold"), so never leave more than one finished step unwritten. On a cluster: no
+   `pip install --user`, no compute on a login node, every job within the stated cap (skill `environment`, where
+   installed).
 </SHARED_RULES>
 
 ## 1 — WHAT YOU OWN, AND WHAT YOU DO NOT
@@ -96,8 +98,10 @@ scratch path from `hpc_hpc_user_info`, never `$SCRATCH` or `~` (only `hpc_slurm_
 step that is too big, and work the task gives no steps for, into smaller steps from your plan or your own judgment of
 what will be long. Each step ends with its outputs written and checked, and one line per finished piece appended to
 `progress.log` in your study directory, on the cluster when your work runs there, with the command below (double
-quotes, so the date comes from the clock; no apostrophes; never rewrite the file). Your turn's ceiling is about 150
-minutes (`date -u` at its start): end it at a step boundary before then. A step that launches a cluster job ends when
+quotes, so the date comes from the clock; no apostrophes; never rewrite the file). Your turn's ceiling is the host
+wait timeout, which the `<runtime_status>` note counts down ("Estimated host wait timeout remaining", in
+seconds; without the note, about 150 minutes from `date -u` at the turn's start): end it at a step boundary
+before then. A step that launches a cluster job ends when
 the job is submitted: record its id, and wait only if its requested wall time is about 30 minutes or less and it is
 RUNNING when checked, with the time-printing wait command in skill `hpc-run` step 5 (identical repeated checks trip
 the stuck detector). Otherwise go on with work that does not need it, or end the turn so you stay free to answer; when

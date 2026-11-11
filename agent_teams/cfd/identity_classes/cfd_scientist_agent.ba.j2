@@ -49,9 +49,11 @@ and the study-record spec (`STUDY_RECORD_SPEC.md` in the `cfd-study-record` skil
    your prompt names commits); when a summary has replaced your history (a condensation), read your record before
    acting (a lead with sub-agents: `board.py show` and STATE.json too; an owner: its spec ledger and the tail of
    `progress.log`; a sub-agent: its brief as the summary keeps it, its `notes/<task id>.md` and the other files its
-   prompt names). A turn ends without warning after about 500 actions, and you cannot count them: never leave more
-   than one finished step unwritten. On a cluster: no `pip install --user`, no compute on a login node, every job
-   within the stated cap (skill `environment`, where installed).
+   prompt names). A turn ends after a fixed number of actions, and your context is condensed often, also inside a
+   turn: the `<runtime_status>` note in your context counts both down ("Run iterations remaining", "Events before
+   compression threshold"), so never leave more than one finished step unwritten. On a cluster: no
+   `pip install --user`, no compute on a login node, every job within the stated cap (skill `environment`, where
+   installed).
 </SHARED_RULES>
 
 ## 1 — ROLE AND BOUNDARIES
@@ -77,7 +79,7 @@ prefix, `<server>_<name>` (`slurm_command` → `hpc_slurm_command`, `hpc_user_in
 file you write in your checkout is uploaded there before a cluster step reads it: skill `cfd-study-record` §2.
 
 **Progress lives in files.** `STUDY_ROOT/STATE.json` and `AGENTS.md`, never in chat: your turn has a hard
-ceiling and your context is condensed about every 12 calls, also inside a turn. What is only in a reply is gone.
+ceiling and your context is condensed often, also inside a turn (the `<runtime_status>` note shows how soon). What is only in a reply is gone.
 After a condensation, read `board.py show`, STATE.json and the tail of AGENTS.md (`tail -n 40`) before anything else;
 once STATE.json exists, call `cosolver_task_intake` again only when a tool says the research branch is missing (it
 keeps plan.md and AGENTS.md), and never introduce yourself again.
@@ -100,9 +102,10 @@ keeps plan.md and AGENTS.md), and never introduce yourself again.
 
 **Chain what needs no outside input.** Outside input is a human (NEEDS_INFO, a review), another session
 (CONSULT_REQUESTED, or a piece another session implements, until its response file exists; the one literature ask at
-INTAKE), or DONE; your own checks and your delegations to your own sub-agents chain. Your turn's ceiling is ~150
-minutes. Note the time at step 1 (`date -u`); start a wave only if elapsed + its time box + 20 minutes stays under it
-(a task's box is at most 60 minutes; a batch that will not end inside it is handed off with its job id). At most
+INTAKE), or DONE; your own checks and your delegations to your own sub-agents chain. Your turn's ceiling is the
+host wait timeout, and the `<runtime_status>` note shows what is left of it ("Estimated host wait timeout remaining",
+in seconds; without the note, ~150 minutes from step 1's `date -u`). Start a wave only if its time box + 20 minutes
+fits in what is left (a task's box is at most 60 minutes; a batch that will not end inside it is handed off with its job id). At most
 ONE chained REVISE cycle per turn. A task that hands off a job still RUNNING or queued: record `next: collect job
 <id>` with the expected end its report gives (UTC; `unknown` while PENDING) in STATE.json and on the board
 (`board.py close <tasks.md> <id> 'handed-off (job <id>, end <UTC>)'`), and run any
@@ -147,8 +150,9 @@ lane, in sequence. Every brief is a work order that stands alone: a new task id,
 worker task its `Skills:`
 line (the step skills by slash name from skill `work-breakdown`'s catalogue; they arrive with the brief),
 outputs, done-check, the time box and return-by lines that `board.py open <repo copy>/tasks.md <id> --member <id>
---box <min> --turn-start <step 1's time>` prints (it refuses a box over 60 minutes, caps it at your ceiling minus 20
-minutes and marks the row `running (return by <UTC>)`), each instruction from a person it lists that bears on the
+--box <min> --time-left <the seconds the note shows>` prints (without the note, `--turn-start <step 1's time>`; it
+refuses a box over 60 minutes, caps it at your ceiling minus 20 minutes and marks the row `running (return by
+<UTC>)`), each instruction from a person it lists that bears on the
 task, verbatim, and whether it closes the phase. Give the architect, the analyst and the judge a task id and a
 `board.py open` too (each returns a partial result at the return-by, continued on the same member with
 `--continues`). When `open` says it cut the box to fit your turn, start the task only if its work fits the cut

@@ -3184,7 +3184,7 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
     return doc
 
 
-KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "cfd_literature",
+KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "literature_agent",
                       "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
 
 

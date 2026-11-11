@@ -69,9 +69,11 @@ opens them itself). A skill already injected for this member is not injected aga
 injects that skill too.
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
 files are the authority. Take the TASK and time-box lines from `board.py open` (in the `task-board` skill
-directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --turn-start <your turn's start>
+directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --time-left <seconds>
 [--phase P --goal G --depends D --done-check C] [--continues <old id>]` refuses a box over 60 minutes, cuts it to your
-turn's ceiling minus 20 minutes, marks the row `running (return by <UTC>)` and prints the instructions to quote.
+turn's ceiling minus 20 minutes (`--time-left`: the seconds the `<runtime_status>` note shows as "Estimated host
+wait timeout remaining"; without the note, `--turn-start <your turn's start>`), marks the row `running (return by
+<UTC>)` and prints the instructions to quote.
 
 ## 3. Waves: parallel and sequential
 

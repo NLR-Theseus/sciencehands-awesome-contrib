@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -57,7 +58,8 @@ class SharedRulesAreOneText(unittest.TestCase):
                      "Only what happened.", "What goes into the repository", "Files over memory."):
             self.assertIn(rule, b)
         self.assertIn("60 minutes", b)
-        self.assertIn("about 500 actions", b)
+        self.assertIn("<runtime_status>", b)         # the engine counts a turn's actions and the events before a condensation
+        self.assertNotIn("cannot count them", b)
         self.assertIn('not even as "no spend"', b)
         self.assertIn("a lead's brief is not a person", b)
         self.assertIn("never switches off a gate, the judge or a held-out lockbox", b)
@@ -152,6 +154,56 @@ class BoardTool(unittest.TestCase):
                             "--box", "61"], capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertIn("at most 60 minutes", p.stdout)
+
+    def test_time_left_from_the_runtime_status_cuts_the_box(self):
+        with tempfile.TemporaryDirectory() as td:
+            b = str(Path(td) / "tasks.md")
+            def run(*a):
+                return subprocess.run([sys.executable, str(BOARD), "open", b, *a], capture_output=True, text=True,
+                                      timeout=60)
+            p = run("T1", "--member", "w", "--box", "60", "--time-left", "2400.0 seconds")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("box cut from 60 to 20 min", p.stdout)
+            p = run("T2", "--member", "w", "--box", "60", "--time-left", "unlimited")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("(60 min from", p.stdout)
+            p = run("T3", "--member", "w", "--box", "30", "--time-left", "unavailable (no host wait deadline)")
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+            self.assertIn("--turn-start", p.stdout)
+
+
+class RuntimeStatus(unittest.TestCase):
+    """The engine (#243) adds a `<runtime_status>` note to every agent's context: the run iterations left, the events
+    and tokens before a condensation, the host wait timeout left. Our texts read those numbers instead of stating fixed
+    ones (in the image a sub-agent has 1500 iterations, a lead 500; the timeout is a setting), and the labels they
+    quote must be the engine's."""
+    TEXTS = PROMPTS + [REPO / "skills" / "work-breakdown" / "SKILL.md", REPO / "skills" / "_common" / "task-board" / "SKILL.md"]
+    LABELS = ("Run iterations remaining", "Events before compression threshold", "Estimated host wait timeout remaining")
+
+    def test_no_fixed_turn_numbers_left(self):
+        for p in self.TEXTS:
+            s = " ".join(p.read_text().split())
+            for stale in ("you cannot count them", "about 500 actions", "condensed about every 12 calls",
+                          "ceiling is about 150 minutes", "ceiling is ~150 minutes"):
+                with self.subTest(text=p.name, stale=stale):
+                    self.assertNotIn(stale, s)
+
+    def test_the_lead_and_the_specialists_read_the_time_left(self):
+        for p in PROMPTS[:3]:
+            with self.subTest(prompt=p.name):
+                self.assertIn("Estimated host wait timeout remaining", " ".join(p.read_text().split()))
+        self.assertIn("--time-left", PROMPTS[0].read_text())
+
+    def test_the_quoted_labels_are_the_engines(self):
+        quoted = {label for label in self.LABELS for p in self.TEXTS if label in " ".join(p.read_text().split())}
+        self.assertEqual(quoted, set(self.LABELS))
+        src = REPO.parents[1] / "sciencehands" / "runtime_status.py"
+        if not src.exists():
+            self.skipTest(f"no engine checkout with {src.name} (contrib checked out standalone, or an engine before #243)")
+        engine = src.read_text()
+        for label in self.LABELS:
+            with self.subTest(label=label):
+                self.assertIn(label, engine)
 
 
 if __name__ == "__main__":

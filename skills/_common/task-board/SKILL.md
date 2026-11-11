@@ -12,8 +12,9 @@ version: 1.0.0
 `board.py` in this directory keeps `tasks.md` (a lead's task board; any owner's record of what people said) and
 checks a push before it happens; it runs in your sandbox, never on the cluster. Run `python3 board.py --help`; its
 header lists every command. The ones agents use:
-- `open <tasks.md> <id> --member <id> --box <min> [--turn-start <UTC>] [--continues <old id>]` — the brief's TASK and
-  time-box lines from the clock (a box over 60 minutes is refused), the row marked running, and every standing
+- `open <tasks.md> <id> --member <id> --box <min> [--time-left <seconds> | --turn-start <UTC>] [--continues <old id>]`
+  — the brief's TASK and time-box lines from the clock (a box over 60 minutes is refused; `--time-left` is what the
+  `<runtime_status>` note shows as "Estimated host wait timeout remaining", and the box is cut to fit the turn), the row marked running, and every standing
   instruction from a person, to quote in the brief. `close <tasks.md> <id> <status>` records the result.
 - `instruction <tasks.md> --from <who> --link <comment> --text-file - [--supersedes '<clause>']`, the text verbatim on
   standard input from a quoted here-document (`<<'EOF'`: quotes and `$` stay as written); `ask` and `answer` for a
