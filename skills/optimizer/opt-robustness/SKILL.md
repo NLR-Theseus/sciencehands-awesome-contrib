@@ -79,8 +79,10 @@ posterior if the budget allows. Also report **correlated directions** — pairs 
 against each other, so only their combination is determined. A single point estimate with no uncertainty
 misrepresents what was learned. Check again NEAR THE OPTIMUM (step 3 of the identifiability ladder):
 parameters the screen kept can turn flat there. In a campaign, `tuning_lib.py identify-local` fits the
-curvature on the points around the optimum and gives each parameter's range, which `campaign-result` states. A
-reported optimum always carries its uncertainty: the ranges, or `{"status": "not_quantified", "reason": ...}`
+curvature on the points around the optimum and gives each parameter's range, which `campaign-result` states; a fit
+that is flat there, or misses its own points by more than its tolerance, gives `not_determined` with the reason,
+and no ranges. A reported optimum always carries its uncertainty: the ranges, or `{"status": "not_quantified" |
+"not_determined", "reason": ...}`
 (`not_applicable` with its reason when nothing was calibrated); the gates (UNCERTAINTY, CAMPUNC) fail one that
 states neither, and the optimizer gate warns when the field is missing.
 

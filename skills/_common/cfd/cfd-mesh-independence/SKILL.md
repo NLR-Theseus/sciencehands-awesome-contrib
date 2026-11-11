@@ -79,7 +79,7 @@ wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cf
    give it that level's converted grid. Then `gate.sh meshcheck <case> <min_cells> --domain-volume <m3>` (2D:
    `--domain-area <m2>`), with min_cells above the previous level's count, FAILs a level still on the old mesh (and one
    that misses part of the domain).
-2. Run each level to iteration convergence (`gate.sh converged`) at a valid operating point
+2. Run each level to iteration convergence (`gate.sh converged` on the named QoI table, `cfd-convergence` Step 6) at a valid operating point
    (`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`). An unconverged level makes the
    comparison meaningless.
 3. Extract every tracked quantity with the same library routine (`cfd-postprocess-lib`), never by hand per mesh.

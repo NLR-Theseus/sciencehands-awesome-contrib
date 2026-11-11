@@ -98,10 +98,13 @@ in the same task.
 - **B2 submit:** B1 passed → submit ALL N at once: ONE Slurm array when they share a footprint, else one right-sized
   job each (`cfd-efficient-parallel`; `cfd-experiment` Step 4) → the post-submit check (your prompt's hard rule 2) →
   hand off, or the bounded wait that rule allows.
-- **B2 collect:** `cfd-experiment` Re-entry → `runcheck`, `freshcheck` (its Step 6) → `converged`, `residualfloor`
+- **B2 collect:** `cfd-experiment` Re-entry → `runcheck`, `freshcheck` (its Step 6) → `converged <case> <tol%>
+  <window> <qoi_table> [<col>]` on the named QoI's table, `residualfloor`, and on a through-flow case `conservation`
   (`cfd-convergence`) → `operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` → `yplus <case>
   <wall_treatment>` → `ofcheck` → E1 →
-  `complete <n_cases> <case>…`: 2 of 3 converged is a failed set, not a partial success.
+  `complete <n_cases> <case>…`: 2 of 3 converged is a failed set, not a partial success; a case whose
+  `residualfloor` FAILed is not converged, except one its COMPLETEQUASI row counts: quote that row and report the
+  case QUASI_STEADY or QUASI_PERIODIC, or not converged if it is a stall (`cfd-convergence` Step 7).
 - **C1:** `cfd-mesh-independence` (the levels as one array, ratio ≥ 1.3, the tolerance fixed first; `meshcheck`
   and `yplus` on each level) → `meshindep` →
   the `mesh` block by `manifest-merge` → `meshdepth <manifest>`.
@@ -125,7 +128,7 @@ in the same task.
 ## 3. Before you report done
 
 - Every gate your family's steps name ran, and its record is on disk (your prompt lists the record files; quote the
-  `>>> GATE` line of `complete`, which writes none). A gate you did not run is a false done.
+  `>>> GATE` line of `complete` and its WARN rows; it writes none). A gate you did not run is a false done.
 - Every model and quantity in `inventory` and `acceptance_criteria` is closed by an artifact you cite; otherwise
   report `partial` and name what is open.
 - A `partial` or `failed` that comes from a solve: `repaircheck` passed first.

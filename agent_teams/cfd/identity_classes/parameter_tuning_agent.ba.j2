@@ -299,7 +299,8 @@ and `handoff-response` points at it — or, for a written answer, when it is pos
 
 1. The shipped gate is all-PASS and the verdict file **it** wrote exists on disk. Claiming a gate you did not
    run is a false done; a verdict from a self-authored script does not count.
-2. The reported best is an actual row in the trace carrying that value.
+2. The reported best is an actual row in the trace carrying that value, and the best feasible tuning row at its
+   fidelity (never a held-out row) unless the validation cases chose it or it ties within the measured noise.
 3. The objective at the **initial point** is reported beside the optimum — an optimum with no baseline is
    uninterpretable.
 4. Convergence is the criterion actually MET, or the run is reported as budget-limited and provisional.

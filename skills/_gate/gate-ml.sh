@@ -30,7 +30,7 @@ set -uo pipefail
 
 _mlcheck_py() {
   python3 - "$1" <<'PY'
-import json, sys, os, hashlib
+import json, sys, os, hashlib, re
 try:
     m = json.load(open(sys.argv[1]))
 except Exception as e:
@@ -43,6 +43,36 @@ fails, warns = [], []
 # from another folder, where a cwd-relative check fails a sound package or passes on a same-named file of its own.
 _base = os.path.dirname(os.path.abspath(sys.argv[1]))
 def _rel(p): p = str(p); return p if os.path.isabs(p) else os.path.join(_base, p)
+
+# The stop-reason pattern, the same in gate-ml.sh (training.stopped_by) and gate-opt.sh (convergence.criterion): a
+# COUNT or budget with no CRITERION is a budget statement, never convergence ("ran 200 epochs", "max_iter", "budget
+# exhausted", "300 evaluations"), and a NEGATION says it did not converge ("before convergence", "ConvergenceWarning";
+# "still decreasing" or "was improving" unless a threshold is named beside it). A measured quantity held to a threshold
+# or window is a criterion ("early stopping on val loss after 200 epochs", "relative improvement < 1e-3 over 50
+# evaluations", "unchanged for 10 epochs"); a negated criterion ("no convergence within 500 epochs") and a value
+# reached ("improved to 0.12") are none.
+def _stop_norm(t): return re.sub(r"[_-]", " ", str(t or ""))
+_STOP_COUNT = re.compile(r"(?i)\b\d+\s*(?:epochs?|iter(?:ation)?s?|steps?|f?evals?|evaluations?|generations?|gens?|trials?)\b"
+                         r"|\b(?:max|n|num|fixed)\s?(?:f?evals?|f?ev|epochs?|iter(?:ation)?s?|steps?|evaluations?|generations?|trials?)\b"
+                         r"|\bmaxiter\b|\bmaxfev(?:als)?\b|\bepochs?\b|\biter(?:ation)?s?\b|\bevaluations?\b|\bgenerations?\b"
+                         r"|\bbudget\b|\bcap\b|\btime\s?limit\b|\bwall\s?(?:clock|time)\b|\btimed?\s?out\b|\bdeadline\b")
+_STOP_CRIT = re.compile(r"(?i)plateau|converg|\bconv\b|toleran|\b[xfg]?a?tol\b|\btol[a-z]*\b|patience|\bpat\b|early\s?stop|\bes\b"
+                        r"|improv|stall|stagn|saturat|\bflat\b|unchanged|\bconstant\b|\bstable\b|level+(?:ed|ing)\b|levels?\s+off"
+                        r"|worsen|rising|\brose\b|increas\w*\s+(?:for|over)|stopped\s+(?:decreas|improv|falling|dropping|chang)"
+                        r"|no\s+longer|no\s+(?:better|new|gain)|without[^.;,]{0,20}gain|w/o|\bdelta\b|Δ|rel(?:ative)?\s?change"
+                        r"|grad(?:ient)?\s?norm|step\s?size|spread|sigma|trust\s?radius|[<≤>≥]|\bbelow\b|threshold|target")
+_STOP_NEG = re.compile(r"(?i)\bnot\b[^.;,:]{0,20}converg|n't[^.;,:]{0,20}converg|\bunconverged\b|\bwithout\s+converg"
+                       r"|(?<!no\s)\bnon\s?converg|\bfail\w*\s+to\s+converg|before\s+converg|converg\w*\s+(?:not|never|failed)"
+                       r"|\bno\s+converg(?!\w*\s+(?:warning|issue|problem|error))|convergencewarning")
+_STOP_STILL = re.compile(r"(?i)\b(?:still|was)\s+(?:falling|decreasing|descending|improving|dropping)")
+_STOP_THRESH = re.compile(r"(?i)[<≤]|\bbelow\b|toleran|\b[xfg]?a?tol\b|\btol[a-z]*\b|threshold|plateau|patience")
+_STOP_VALUE = re.compile(r"(?i)improv\w*\s+to\s+[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?")
+def _count_only(t):
+    t = _STOP_NEG.sub(" ", _STOP_VALUE.sub(" ", _stop_norm(t)))
+    return bool(_STOP_COUNT.search(t)) and not _STOP_CRIT.search(t)
+def _says_unconverged(t):
+    t = _stop_norm(t)
+    return bool(_STOP_NEG.search(t)) or (bool(_STOP_STILL.search(t)) and not _STOP_THRESH.search(t))
 
 # FIELD the manifest's containers (`problem_card`, `budget`, `budget_spent`, `data`, `data.split`, `handoff`, `chosen_model`, `domain`, `tuning`, `training`, `comparison`, `spec`, …) | whenever the gate reads one of them | ml-results-package §2
 def as_dict(x, label):
@@ -67,6 +97,34 @@ def ap_of(domain, chosen):
 
 def _file_sha256(p):
     with open(p, "rb") as f: return hashlib.sha256(f.read()).hexdigest()
+
+# A number in a log is a manifest value when the two agree at the coarser of their printed precisions (scientific
+# notation read; the manifest's precision is its shortest form, so 1235 and 12350.0 are rounded values, but at least 3
+# significant figures, since a float drops trailing zeros: 0.9 may be round(0.9003, 3)), and the coarser precision is
+# at most ~1 % of the value: "2.063e+00" and "2.06" are 2.0632452, "1234.5678" is 1235, "4.1" is never 1.0, and "r002"
+# holds no number. Also read: a percentage ("92.34%" is 0.9234), thousands separators ("12,345.6") and a Unicode minus
+# ("−0.51"); a decimal comma is not ("2,063" reads as 2063). An exact match always counts (0.25 printed "0.25").
+_LOG_NUM = re.compile(r"(?<![\w.])([-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?)(\s*%)?")
+_LOG_GROUPED = re.compile(r"(?<![\w.,])([-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?)(?![\d,])")
+def _quantum(s):
+    from decimal import Decimal
+    return 10.0 ** Decimal(s).as_tuple().exponent
+def _log_has_value(blob, v):
+    from decimal import Decimal
+    dv = Decimal(repr(float(v)))
+    qv = 10.0 ** dv.normalize().as_tuple().exponent
+    if v: qv = min(qv, 10.0 ** (dv.adjusted() - 2))    # a float drops trailing zeros: 0.9 may be round(0.9003, 3)
+    blob = blob.replace("−", "-")
+    cands = [(t.group(1), bool(t.group(2))) for t in _LOG_NUM.finditer(blob)]
+    cands += [(g.replace(",", ""), False) for g in _LOG_GROUPED.findall(blob)]
+    for tok, pct in cands:
+        try: x, qt = float(tok), _quantum(tok)
+        except Exception: continue
+        for xx, qq in ((x, qt), (x / 100.0, qt / 100.0)) if pct else ((x, qt),):
+            q = max(qq, qv)
+            if xx == v or (abs(xx - v) <= q / 2 * (1 + 1e-9) and q <= 0.01 * max(abs(xx), abs(v))):
+                return True
+    return False
 
 # FIELD the verdict file beside `chosen_model.aposteriori.run_manifest` (`ml_verdict.json` or `opt_verdict.json` beside a specialist's manifest, `verdicts/judge_verdict.json` beside a lead's `run_manifest.json`) | when the a-posteriori mode is done and that manifest exists | ml-evaluate §Tier B; ml-results-package §6
 def check_owner_verdict(rm):
@@ -275,12 +333,16 @@ else:
         log = dm.get("run_log")
         if not has(log) or not os.path.exists(_rel(log)):
             fails.append("deliverable_metric has no existing run_log (provenance) -> possible fabrication")
-        elif isinstance(dm.get("value"), (int, float)):
+        elif num(dm.get("value")) and dm["value"] == dm["value"] and abs(dm["value"]) != float("inf"):
             try:
                 blob = open(_rel(log), "r", errors="ignore").read()
                 v = dm["value"]
-                if not any(s in blob for s in (repr(v), str(v), f"{v:.6g}", f"{v:.4g}", f"{v:.3g}")):
-                    warns.append("deliverable_metric value not found textually in its run_log — confirm the log is the one that produced it")
+                if not _log_has_value(blob, v):
+                    fails.append(f"deliverable_metric value {v!r} is not in its run_log {log} at the log's printed precision "
+                                 "(at least 3 significant figures in both; scientific notation, a percentage and thousands "
+                                 "separators are read, a decimal comma is not) — a number traces to the "
+                                 "captured run that produced it: copy it from that log, or point run_log at the log that "
+                                 "prints it (ml-results-package §3)")
             except Exception:
                 pass
         # (b) the deliverable must NOT be claimed on the data it was selected on.
@@ -303,6 +365,12 @@ else:
             fails.append(f"deliverable claimed on a training partition ('{dsplit}') — that is not a generalisation estimate")
         elif ssplit and dsplit == ssplit:
             fails.append(f"deliverable split '{dsplit}' is the SAME partition the search selected on — select, freeze, then score a different partition")
+        elif not ssplit and dsplit:
+            # a deliverable claimed on a named partition with no selection partition beside it switched this guard off
+            fails.append(f"data.split.selection_split not declared, but the deliverable is claimed on '{dsplit}' — name the "
+                         "partition the model was selected on (for a model from an earlier turn or another maker, the one "
+                         "it was selected on there), or `none` only when nothing was ever selected, so the gate can check "
+                         "the two differ (ml-data-discipline §3)")
         elif not ssplit:
             warns.append("data.split.selection_split not declared — cannot verify the deliverable split differs from the selection split")
         dsplit_declared = str(((data.get("split") or {}).get("deliverable_split") or "")).strip().lower()
@@ -356,7 +424,8 @@ else:
         except Exception:
             pass
 
-    # (b3) a fit reported as the deliverable must carry a convergence status that is not an epoch count.
+    # (b3) a fit not recorded undertrained or did_not_converge must name the criterion that stopped it, not a count or
+    #      budget (the stop-reason pattern above): a count is the honest stop of an undertrained or unconverged fit only.
     # FIELD `training.status`, `training.stopped_by` | when `chosen_model` and `training` are recorded | ml-train-loop §4; ml-train-loop §8
     tr = as_dict(m.get("training"), "training")
     if has(tr):
@@ -366,9 +435,14 @@ else:
         elif st not in ("converged", "undertrained", "did_not_converge"):
             warns.append(f"training.status '{st}' is not one of converged/undertrained/did_not_converge")
         sb = str(tr.get("stopped_by", "")).strip().lower()
-        if sb in ("epochs", "epoch", "epoch_count", "n_epochs", "max_epochs", "num_epochs", "fixed_epochs"):
-            fails.append(f"training.stopped_by '{sb}' is an epoch count, not a convergence criterion "
-                         "(ml-train-loop section 4: loss plateau AND validation plateau)")
+        _as = f"with training.status {st!r}" if st else "with no training.status"
+        if st not in ("undertrained", "did_not_converge") and _count_only(sb):
+            fails.append(f"training.stopped_by '{sb}' is a count or budget, not a convergence criterion, on a fit {_as} "
+                         "(ml-train-loop §4: loss plateau AND validation plateau, each over a stated window) — name the "
+                         "criterion met and its value, or record status undertrained")
+        elif st not in ("undertrained", "did_not_converge") and _says_unconverged(sb):
+            fails.append(f"training.stopped_by '{sb}' says the fit did not converge, on a fit {_as} — record status "
+                         "undertrained or did_not_converge (ml-train-loop §4)")
 
     # (b4) a MODE C comparison is void without a declared protocol and equal budgets. Structure only —
     #      the gate never looks at who won.
@@ -950,8 +1024,111 @@ json.dump(m,open(sys.argv[2],"w"))
 PYX
   _fails_with "$d/sc3.json" "manifest.chosen_model is self_coded with no" "a nested self-coded piece with no reason"
 
+  # (12) the split guard does not switch off when selection_split is missing: a named deliverable split with no selection
+  #      split FAILs; `none` (MODE E, nothing selected) PASSes; a-posteriori done with no offline split still only WARNs
+  python3 - "$d/e.json" "$d/ap_nosplit.json" "$d" <<'PYX'
+import json,sys
+src, apn, d = sys.argv[1:4]
+m=json.load(open(src)); del m["data"]["split"]["selection_split"]; json.dump(m,open(f"{d}/ns1.json","w"))
+m["data"]["split"]["selection_split"]="none"; json.dump(m,open(f"{d}/ns2.json","w"))
+m=json.load(open(apn)); del m["data"]["split"]["selection_split"]; json.dump(m,open(f"{d}/ns3.json","w"))
+PYX
+  _fails_with "$d/ns1.json" "data.split.selection_split not declared, but the deliverable is claimed on 'test'" "a deliverable split with no selection split"
+  mlcheck "$d/ns2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: selection_split 'none' (MODE E, nothing selected) did not PASS"; rc=1; }
+  _warns_with "$d/ns3.json" "data.split.selection_split not declared — cannot verify" "a-posteriori done with neither an offline split nor a selection split"
+
+  # (13) a fit recorded converged names its criterion, not a count or budget (the stop-reason pattern): each count-only
+  #      text FAILs, each real criterion PASSes; a count is the honest stop of an undertrained or unconverged fit
+  mkdir -p "$d/stop"
+  python3 - "$d/e.json" "$d/stop" <<'PYX'
+import json,sys
+src, out = sys.argv[1:3]
+count_only = ["ran 200 epochs", "max_iter", "maxiter", "budget exhausted", "300 evaluations", "20 iterations",
+              "ran 20 generations", "max_generations reached", "STOP-B budget", "max_epochs", "epochs", "n_epochs",
+              "fixed_epochs", "iteration_count", "max_iterations", "n_evals", "max_evals", "fixed_budget", "budget",
+              "budget_spent", "Maximum number of function evaluations has been exceeded.",
+              "ran 200 epochs (final loss 0.01)", "{'maxfevals': 300}",
+              "Maximum iterations (200) reached and the optimization hasn't converged yet.",
+              "walltime", "lbfgs failed to converge (status=1): STOP: TOTAL NO. of ITERATIONS REACHED LIMIT", "max_trials",
+              "max_iter reached before convergence", "no convergence within 500 epochs",
+              "convergence not reached after 200 epochs", "max_iter=100 (ConvergenceWarning)",
+              "ran 200 epochs; loss was decreasing", "200 epochs, val loss improved to 0.12", "increased max_iter to 500"]
+criteria = ["early stopping on val loss after 200 epochs", "val loss plateau (patience 20 epochs)",
+            "val RMSE plateau over n_estimators 50-800 (within 0.06 mm)",
+            "Nelder-Mead fatol 1e-4 and xatol 1e-4 (simplex spread)",
+            "relative improvement < 1e-3 over a window of 50 evaluations",
+            "no improvement beyond the measured noise over K=30 evaluations",
+            "gradient norm < 1e-6 at iteration 312", "CMA-ES sigma below 1e-8 after 3000 evaluations",
+            "pycma termination {'tolfun': 1e-11}", "lbfgs CONVERGENCE: REL_REDUCTION_OF_F_<=_FACTR*EPSMCH",
+            "loss plateau AND validation plateau over the last 50 epochs",
+            "STOP-C: incumbent improved 0.00% (< 0.1%) over the last 3 generations",
+            "early_stopping", "converged after 200 epochs", "patience 20 epochs", "STOP-A target_met after 120 evaluations",
+            "val loss no better for 10 epochs", "unchanged for 10 epochs", "loss stable over the last 50 epochs",
+            "levelled off after 300 epochs", "target accuracy reached at epoch 40", "val acc >= 0.95 at epoch 30",
+            "val accuracy ≥ 0.95 after 30 epochs", "val loss rising for 10 epochs", "conv after 37 epochs",
+            "ES at epoch 37 (pat=10)", "10 epochs without val gain", "no new incumbent in 20 generations",
+            "incumbent unchanged over 30 evals", "target objective 0.01 reached after 120 evaluations",
+            "objective threshold met after 50 evals", "front stable over 10 generations",
+            "converged; loss still decreasing slowly (1e-7/epoch, below tol)",
+            "validation loss stopped decreasing for 10 epochs", "converged (no non-convergence warnings)"]
+def put(name, text, status="converged"):
+    m=json.load(open(src)); m["training"]={"optimizer":"adamw","stopped_by":text}
+    if status is not None: m["training"]["status"]=status
+    json.dump(m,open(f"{out}/{name}.json","w")); open(f"{out}/{name}.txt","w").write(text)
+for i, t in enumerate(count_only): put(f"f{i:02d}", t)
+for i, t in enumerate(criteria): put(f"p{i:02d}", t)
+put("u1", "max_epochs", "undertrained"); put("u2", "ran 200 epochs", "did_not_converge"); put("u3", "max_epochs", None)
+put("n1", "loss still decreasing when stopped")
+for st in ("trained", "done", "early_stopped"): put(f"s_{st}", "max_epochs", st)
+PYX
+  for f in "$d"/stop/f*.json; do _fails_with "$f" "FAIL mlcheck: training.stopped_by" "the count-only stop reason '$(cat "${f%.json}.txt")' on a converged fit"; done
+  for f in "$d"/stop/p*.json; do mlcheck "$f" >/dev/null 2>&1 || { echo "SELFTEST FAIL: the stop criterion '$(cat "${f%.json}.txt")' was refused"; rc=1; }; done
+  mlcheck "$d/stop/u1.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: an honest undertrained fit stopped by max_epochs was refused"; rc=1; }
+  mlcheck "$d/stop/u2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a did_not_converge fit stopped by its epoch count was refused"; rc=1; }
+  _fails_with "$d/stop/u3.json" "training.stopped_by 'max_epochs' is a count or budget" "an epoch count on a fit with no status"
+  _fails_with "$d/stop/n1.json" "says the fit did not converge" "a converged fit whose stop reason says it was still descending"
+  for st in trained done early_stopped; do
+    _fails_with "$d/stop/s_$st.json" "training.stopped_by 'max_epochs' is a count or budget" "an epoch count on a fit with status '$st'"
+  done
+
+  # (14) the deliverable value is a number in its run_log at the log's printed precision: a typo FAILs, a value found
+  #      only as a substring of another number ("1.0" in "4.1") FAILs, scientific notation and a value the manifest
+  #      rounds (2.063 for the log's 2.0632452...) PASS
+  mkdir -p "$d/v"
+  printf 'final test rmse 4.1 mm; 7.9 mm\n' > "$d/v/coin.log"; printf 'final test rmse = 2.063e+00\n' > "$d/v/sci.log"
+  printf '{"rmse": 2.0632452461635933}\n' > "$d/v/full.log"
+  printf 'test mse 1234.5678\nmse 12345.67\n' > "$d/v/big.log"; printf 'test accuracy: 92.34%%\n' > "$d/v/pct.log"
+  printf 'mse 12,345.6\nr2 \xe2\x88\x920.51\nRMSE: 2,063\n' > "$d/v/fmt.log"; printf 'rmse 0.2063\n' > "$d/v/r3.log"
+  printf 'test accuracy 0.9003\nval loss 12.03\n' > "$d/v/z.log"; printf 'test accuracy 0.9006\n' > "$d/v/z6.log"
+  python3 - "$d/e.json" "$d" <<'PYX'
+import json,sys
+src, d = sys.argv[1:3]
+for out, value, log in (("v1", 0.26, f"{d}/run.log"), ("v2", 1.0, f"{d}/v/coin.log"),
+                        ("v3", 2.0632452461635933, f"{d}/v/sci.log"), ("v4", 2.063, f"{d}/v/full.log"),
+                        ("v5", 1235, f"{d}/v/big.log"), ("v6", 12350.0, f"{d}/v/big.log"), ("v7", 0.9234, f"{d}/v/pct.log"),
+                        ("v8", 12345.6, f"{d}/v/fmt.log"), ("v9", -0.51, f"{d}/v/fmt.log"), ("v10", 2.063, f"{d}/v/fmt.log"),
+                        ("v11", 0.21, f"{d}/v/r3.log"), ("v12", 0.9, f"{d}/v/z.log"), ("v13", 12.0, f"{d}/v/z.log"),
+                        ("v14", 0.9, f"{d}/v/z6.log")):
+    m=json.load(open(src)); m["chosen_model"]["deliverable_metric"].update(value=value, run_log=log)
+    json.dump(m,open(f"{d}/v/{out}.json","w"))
+PYX
+  _fails_with "$d/v/v1.json" "deliverable_metric value 0.26 is not in its run_log" "a deliverable value its log does not hold (a typo)"
+  _fails_with "$d/v/v2.json" "deliverable_metric value 1.0 is not in its run_log" "a deliverable value found only inside another number (1.0 in 4.1)"
+  mlcheck "$d/v/v3.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value printed in scientific notation was not found"; rc=1; }
+  mlcheck "$d/v/v4.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value the manifest rounds to 4 figures was not found"; rc=1; }
+  mlcheck "$d/v/v5.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value the manifest rounds to whole units (1235 for 1234.5678) was not found"; rc=1; }
+  mlcheck "$d/v/v6.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value the manifest rounds to tens (12350.0 for 12345.67) was not found"; rc=1; }
+  mlcheck "$d/v/v7.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable fraction printed as a percentage (92.34%) was not found"; rc=1; }
+  mlcheck "$d/v/v8.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value printed with thousands separators (12,345.6) was not found"; rc=1; }
+  mlcheck "$d/v/v9.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a deliverable value printed with a Unicode minus was not found"; rc=1; }
+  _fails_with "$d/v/v10.json" "deliverable_metric value 2.063 is not in its run_log" "a value printed with a decimal comma (not read: 2,063 is 2063)"
+  _fails_with "$d/v/v11.json" "deliverable_metric value 0.21 is not in its run_log" "a manifest value with fewer than 3 significant figures"
+  mlcheck "$d/v/v12.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a value rounded to 3 figures whose last is 0 (0.9 for 0.9003) was not found"; rc=1; }
+  mlcheck "$d/v/v13.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a value rounded to 3 figures whose last is 0 (12.0 for 12.03) was not found"; rc=1; }
+  _fails_with "$d/v/v14.json" "deliverable_metric value 0.9 is not in its run_log" "0.9 for a logged 0.9006 (which rounds to 0.901)"
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 43 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 136 known-answer cases" \
                   || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

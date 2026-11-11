@@ -283,6 +283,8 @@ LIBS = [
             ("wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]",
              "a published wall table (e.g. a DNS c_f file) as a declared series, the numbers as shipped"),
             ("reattach <cf.csv> [sep=0.5]", "reattachment / zero crossings of a Cf series"),
+            ("reattach-series <case_dir> <patch> [out.dat]",
+             "`time x_r` per sampled time, the named QoI table for gate.sh converged"),
             ("sensitivity derive_cf <meanfield> <Re> <Ubar>", "how much the derived Cf depends on the near-wall stencil"),
             ("qoicheck <series.csv> [quantity=Cf]", "integrity check of one extracted series"),
             ("seriescheck <quantity> <a.csv> <b.csv> [...]", "conventions agree across series (header, normalisation)"),

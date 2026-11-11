@@ -47,7 +47,7 @@ whole case for a one-field fix. Never declare it fixed without re-proof. Never f
    - reattachment / crossing flagged → recompute via the library; compare to the manifest (`gate.sh judge`).
    - Reynolds number / operating point flagged → `gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`
      (OPRE: the Re the case runs at) + reference re-match (`refcheck`).
-   - divergence / "not a real solve" flagged → `gate.sh freshcheck`; convergence flagged → `gate.sh converged`.
+   - divergence / "not a real solve" flagged → `gate.sh freshcheck`; convergence flagged → `gate.sh converged` on the named QoI table (`cfd-convergence` Step 6).
    - reference wrong/mislabelled → re-fetch + re-derive (`cfd-reference-data` / `cfd-postprocess-lib`), `refcheck`.
    - plot flagged → regenerate from the manifest + `cfd-plot-review` (view it), `gate.sh render`/`deliverable`.
 

@@ -106,7 +106,7 @@
       "claimed": [
         7
       ],
-      "detail": "report claims [7] jointly identifiable but the verdict modelled 5",
+      "detail": "report claims [7] jointly identifiable but the verdict jointly modelled 5",
       "found": 5,
       "name": "ident_claims",
       "status": "FAIL"
@@ -185,7 +185,7 @@
     }
   ],
   "manifest": "run_manifest.json",
-  "produced_at": "2026-10-09T18:11:16Z",
+  "produced_at": "2026-11-10T20:33:02Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
   "science_inputs": {

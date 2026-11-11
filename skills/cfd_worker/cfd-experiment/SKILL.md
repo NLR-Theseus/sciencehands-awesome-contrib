@@ -97,10 +97,11 @@ One gate call per case: `hpc_slurm_command("bash <gate> runcheck <scratch>/<case
 `cfd-worker-workflow` §0). Its rows: `RUNLOG` (a log exists); `RUNPROCS` (decomposed across the planned ranks);
 `RUNFLOOR` (the residual floor; without "solution converged" it only WARNs: `residualfloor` and `converged` decide);
 `RUNFINAL` (a clean end, not a kill, OOM or wall time); `RUNPREP` (a FATAL in `blockMesh`, `decomposePar` or
-`checkMesh`); `RUNTIME` (a solve of seconds solved nothing); and `RUNCONS`: conservation over the final steps, the
-global continuity error near zero and the cumulative one not drifting; it catches an unconserved solve with low
-residuals and a flat quantity. It has no inlet/outlet flux leg (meaningless on a periodic domain). Read the log
-yourself only around a FAIL row.
+`checkMesh`); `RUNTIME` (a solve of seconds solved nothing); and `RUNCONS`: conservation over the final steps. On a
+periodic or closed domain, the global continuity error near zero and the cumulative one not drifting; it catches an
+unconserved solve with low residuals and a flat quantity. On an open domain (a `type patch;` boundary), where that
+error is not near zero, the inlet/outlet balance of the flux FOs `conservation` reads, within 1 %; without them it
+WARNs (`cfd-convergence` Step 2). Read the log yourself only around a FAIL row.
 
 A FATAL, `nan`/`inf` or no `End` is a failed case (the FATAL block with about 10 lines of context), whatever sbatch's
 exit code says. Then `gate.sh freshcheck <case> <min_iters> <wall_time_s>`, `wall_time_s` being the job's sacct

@@ -21,22 +21,22 @@
 #   All 27 modes (`bash gate.sh` with no arguments prints each with its arguments): case meshcheck converged residualfloor yplus meshdepth operatingpoint qoicheck refcheck complete plancheck campaigncheck deliverable reportcheck repaircheck render litcheck contractcheck freshcheck ofcheck runcheck stationary conservation magnitude meshindep judge reconcile
 #   gate.sh case        <case_dir> <requested_model>  # per-case static setup checks (worker); CHURN FAILs a 9th gate run on the case within 60 minutes
 #   gate.sh meshcheck   <case_dir> [min_cells] [expected,patches] [max_aspect=1e5] [--domain-volume <m3>] [--domain-area <m2>]  # MESH PREFLIGHT + TWO-TIER QUALITY GATE: cells≈expected, 0 illegal, named patches, MESHVOL total volume vs the plan's physics_and_modeling.domain_volume_m3 / MESHAREA a 2D mesh's area (volume over its empty-direction extent): PASS within 1%, WARN to 10%, FAIL beyond (WARN when not given); Tier-1 degenerate topology=FAIL; Tier-2 non-orth>85/skew>20=FAIL, non-orth>65 (needs nNonOrthogonalCorrectors)/skew>4=WARN; max aspect ratio is WARN only (checkMesh excludes the empty direction) — the #159 net (worker/judge)
-#   gate.sh converged   <case_dir> [tol%] [window]    # QoI-plateau dual-gate half (worker)
+#   gate.sh converged   <case_dir> [tol%=2] [window=5] [<qoi_table> [<col>]]  # QoI-plateau dual-gate half on the named QoI's table (col: 1-based or a header name, default the last); without one, a series the gate picks (worker)
 #   gate.sh residualfloor <case_dir> [floor] [window] # RESIDUAL dual-gate half: momentum/pressure Initial-residual decayed >=100x to < floor (plateau=WARN) (worker/judge)
 #   gate.sh yplus       <case_dir> <wall_treatment>   # y+ appropriateness: wall-resolved y+~1 / wall-function y+ in [30,300] (worker/judge)
 #   gate.sh meshdepth   <manifest.json>               # PROVENANCE-conditional mesh depth: self-built=>independence study; trusted/provided=>quality+y+ +cited source; the study in mesh.levels: MESHRATIO/MESHTOL/MESHQTY/MESHPROD (+MESHSPOT trusted) (worker/judge)
 #   gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>]  # PHYSICS: achieved |U| vs intended Ubar (the #87 under-driven-flow backstop); OPRE: |U_ref|·L_ref/ν (ν from the case) = the task's Re within 2%, inputs from the plan's physics_and_modeling.Re_definition (WARN when not given, or with no python3) (worker)
 #   gate.sh qoicheck    <csv> [quantity]              # extracted-QoI integrity; quantity=cf|cp|reynolds|profile|force (worker/analyst)
 #   gate.sh refcheck    <ref_csv> <run_Re> [fresher_than]  # REFERENCE authenticity: file's own header Re/source vs the run (#94 wrong-Re/mislabel/stale net) + multi-ZONE/named-column net (#15/#16 pass-the-raw-Tecplot trap) (analyst/judge)
-#   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard (cosolver)
+#   gate.sh complete    <n_cases>  <case_dir>...      # multi-sim completeness / dropped-case guard: each case converged on records newer than its run (+ its residualfloor record unless transient; COMPLETEQUASI WARNs a counted quasi-steady plateau: floor FAIL, residuals no longer falling, named QoI plateau; COMPLETEQOI WARNs a record that judged the gate's own pick) (cosolver)
 #   gate.sh plancheck   <manifest.json>               # PLAN completeness + MODE-E campaign rows + study-record rows TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ (architect)
 #   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl; a row another row `supersedes` is never the best, a confirmation or the final check (worker/judge)
 #   gate.sh campaigncheck <manifest.json> --running   # WHILE the campaign runs: campaign_lib.campaign_health rows HEALTH* (records, anchor, held-out, failures, bounds, fidelity) (lead/worker/judge)
 #   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ + SKILLREAD (a WARN: the read records are self-reported) (analyst self-runs; cosolver re-runs)
-#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json
-#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
+#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json + REPORTCAMP: a campaign's rendered result block vs the record
+#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM REPORTCAMP) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
-#   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
+#   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference; a campaign's result block) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
 #
 # Domain-agnostic discipline (ledger -> run-your-gate -> fix FAILs -> parent re-verifies)
 # lives in agents/prompts/shared/task_adherence.aa.j2; the CHECKS below are CFD-specific.
@@ -70,6 +70,7 @@ map_model() {
 pass=0; fail=0; warn=0
 ROWS=()   # assigned, not just declared: under set -u an unassigned array is "unbound" and the summary crashed
 GATE_CASE=""   # the case folder a mode that takes flags parsed (meshcheck, operatingpoint): THE RECORD goes there, not to $1
+GATE_REC_EXTRA=""   # a JSON object a mode adds to THE RECORD (converged: the file and column it judged)
 row() { # row NAME PASS|FAIL|WARN|N/A|INFO "detail"
   ROWS+=("$1|$2|$3")
   printf "  %-12s %-4s %s\n" "$1" "$2" "$3"
@@ -140,10 +141,19 @@ check_case() {
     else row VISCMODEL FAIL "incompressible solver ($app) missing 'viscosityModel' in physicalProperties/transportProperties -> 'keyword viscosityModel is undefined' FATAL"; fi
   fi
 
-  # 4) residualControl present + reachable (feeds the convergence dual gate)
+  # 4) residualControl present + reachable (feeds the convergence dual gate). A target looser than the floor
+  # `residualfloor` holds p and U to (1e-3) stops the run before it: the stock tutorial's `p 1e-2` stopped pitzDaily at
+  # 287 iterations with p at 1.3e-3, so residualfloor FAILed it and `complete` refused it after the full run.
   if grep -q 'residualControl' "$FV" 2>/dev/null; then
-    local pval; pval=$(sed -n '/residualControl/,/}/p' "$FV" 2>/dev/null | grep -oE '\bp\b[[:space:]]+[0-9.eE+-]+' | awk '{print $2}' | head -1)
-    if [ -n "$pval" ] && awk "BEGIN{exit !($pval+0 < 1e-5)}"; then
+    local rcb pval f v loose=""; rcb=$(sed -n '/residualControl/,/}/p' "$FV" 2>/dev/null)
+    pval=$(printf '%s\n' "$rcb" | grep -oE '\bp\b[[:space:]]+[0-9.eE+-]+' | awk '{print $2}' | head -1)
+    for f in p p_rgh U; do
+      v=$(printf '%s\n' "$rcb" | grep -oE "\\b$f\\b[[:space:]]+[0-9.eE+-]+" | awk '{print $2}' | head -1)
+      [ -n "$v" ] && awk "BEGIN{exit !($v+0 > 1e-3)}" && loose="$loose $f=$v"
+    done
+    if [ -n "$loose" ]; then
+      row RESIDCTRL FAIL "residualControl looser than the 1e-3 floor residualfloor holds p and U to:$loose — the run stops before that floor (the stock tutorial's p 1e-2 stopped at 1.3e-3), and residualfloor and complete then refuse it; set p about 1e-5 (cfd-case-setup A7) and U no looser than 1e-3"
+    elif [ -n "$pval" ] && awk "BEGIN{exit !($pval+0 < 1e-5)}"; then
       row RESIDCTRL WARN "p residualControl=$pval is strict (<1e-5) — may grind to endTime; ~1e-5 is the reachable floor"
     else row RESIDCTRL PASS "residualControl present (p=${pval:-?})"; fi
   else row RESIDCTRL FAIL "fvSolution has no residualControl — solver cannot early-stop / dual gate cannot use it"; fi
@@ -273,29 +283,136 @@ _steady_converged() { # the log whose "solution converged" line `complete` may c
     && printf '%s' "$(basename "$newest")"
 }
 
+_record() { # _record <verdict_<mode>.json>: "<status>|<judged file>|<named>|<first FAIL row's detail>" of a gate's record,
+  # or nothing. <named>: true or false from a `converged` record, empty in one written before the gate kept it.
+  python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); f = [r.get("detail", "") for r in d.get("rows", []) if r.get("status") == "FAIL"]
+j = d.get("judged") or {}
+print("%s|%s|%s|%s" % (d.get("status", ""), j.get("file", ""), str(j["named"]).lower() if "named" in j else "", (f[0] if f else "")[:200]))' "$1" 2>/dev/null
+}
+
+_resid_falling() { # _resid_falling <verdict_residualfloor.json> <solver log>: why the residuals that record FAILed are
+  # not a quasi-steady plateau, or nothing when they are. The fields judged are the ones its RESIDFLOOR FAIL row names
+  # (degenerate components already excluded), at its floor argument (else 1e-3). A plateau is every one of them above
+  # the floor and no longer falling: over the last 20 % of its solves (at least 40) the log of the residual is fitted by
+  # a line, and a trend that would reach the floor within another run as long is still falling. RESIDPLATEAU (a 10x
+  # fall within its last 20 solves) passes a slow steady descent. A FAIL that names no field (no residuals read) or a
+  # field under the floor (it FAILed on a drop under 100x, e.g. a restart from converged fields) is no plateau either.
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || echo "the residual record or the solver log could not be read"
+import json, math, re, sys
+rec = json.load(open(sys.argv[1])); a = rec.get("args", [])
+try: floor = float(a[1]) if len(a) > 1 else 1e-3
+except ValueError: floor = 1e-3
+det = next((r.get("detail", "") for r in rec.get("rows", []) if r.get("check") == "RESIDFLOOR" and r.get("status") == "FAIL"), "")
+failed = re.findall(r"(\w+)\(final=", det)
+s = {}
+for m in re.finditer(r"Solving for (\w+),\s*Initial residual\s*=\s*([0-9.eE+\-]+)", open(sys.argv[2], errors="replace").read()):
+    try: s.setdefault(m.group(1), []).append(float(m.group(2)))
+    except ValueError: pass
+if not failed: print("its FAIL names no residual field (none was read), so there is no plateau to judge"); sys.exit()
+for f in failed:
+    v = s.get(f, []); n = len(v); k = max(40, n // 5)
+    if not v: print("%s is not in the solver log" % f); break
+    if v[-1] < floor: print("%s is under the %.0e floor and FAILed on its drop, not a plateau above it" % (f, floor)); break
+    if n < k: print("%s has only %d residuals, too few to tell flat from falling" % (f, n)); break
+    t = [math.log(max(x, 1e-300)) for x in v[-k:]]; xm = (k - 1) / 2.0; ym = sum(t) / k
+    b = sum((i - xm) * (y - ym) for i, y in enumerate(t)) / sum((i - xm) ** 2 for i in range(k)); end = ym + b * xm
+    if b < 0 and (end - math.log(floor)) / -b <= n:
+        print("%s is still falling (%.2g, the %.0e floor about %d solves away at its trend over the last %d)" % (f, math.exp(end), floor, max(0, (end - math.log(floor)) / -b), k)); break
+PY
+}
+
+_newer() { # _newer <record> <file>...: the first of the files written after the record (empty names skipped), else exit 1
+  local r="$1" f; shift
+  for f in "$@"; do [ -n "$f" ] && [ "$f" -nt "$r" ] && { printf '%s' "$f"; return 0; }; done
+  return 1
+}
+
+_transient() { # true when the case is TIME-ACCURATE: system/fvSchemes ddtSchemes names a time scheme, not steadyState
+  # (nor localEuler, the local-time-step pseudo-transient a steady solve uses). Comments are stripped and a `bounded`
+  # prefix read through; with `default none`, transient when any per-term entry is. No fvSchemes: false.
+  [ -f "$1/system/fvSchemes" ] || return 1
+  local s; s=$(py - "$1/system/fvSchemes" <<'PY'
+import re, sys
+t = re.sub(r"/\*.*?\*/|//[^\n]*", "", open(sys.argv[1], errors="replace").read(), flags=re.S)
+m = re.search(r"\bddtSchemes\s*\{([^{}]*)\}", t)
+entries = dict(re.findall(r"(\S+)\s+([^;]+);", m.group(1))) if m else {}
+def scheme(v):
+    w = v.split(); return w[1] if w[0] == "bounded" and len(w) > 1 else w[0]
+d = scheme(entries["default"]) if "default" in entries else "none"
+used = [scheme(v) for k, v in entries.items() if k != "default"] if d == "none" else [d]
+print("transient" if any(x not in ("steadyState", "localEuler") for x in used) else "steady")
+PY
+)
+  [ "$s" = transient ]
+}
+
 check_complete() { # completeness / dropped-case guard
   local n="$1"; shift; local dirs=("$@")
   echo "### gate.sh complete: expected $n cases, given ${#dirs[@]}"
-  local conv=0
+  local conv=0 nq=0 noresid="" picked="" quasi=""
   for D in "${dirs[@]}"; do
-    # converged = EITHER the steady-solver residualControl line (simpleFoam-only) OR the record `gate.sh converged`
-    # writes (verdict_converged.json, status PASS — required for unsteady/LES and quasi-steady runs, which NEVER print
-    # "solution converged"). The record is the authoritative signal; the line, from the latest solve only
-    # (_steady_converged), is the steady fast-path. A record older than the QoI history it judged is stale: the run
-    # was extended or re-solved after the gate ran.
-    local rec="$D/verdict_converged.json" dat steady; dat="$(_qoi_history "$D")"; steady="$(_steady_converged "$D")"
-    if [ -n "$steady" ]; then conv=$((conv+1)); echo "  $(basename "$D"): converged (steady residualControl, $steady)"
-    elif python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("status") == "PASS" else 1)' "$rec" 2>/dev/null; then
-      if [ -z "$dat" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json says PASS, but the QoI history it judged is gone — re-run gate.sh converged <case>)"
-      elif [ "$dat" -nt "$rec" ]; then echo "  $(basename "$D"): NOT converged (verdict_converged.json is older than $(basename "$dat"): the run changed after the gate judged it — re-run gate.sh converged <case>)"
-      else conv=$((conv+1)); echo "  $(basename "$D"): converged (verdict_converged.json: the QoI plateau passed)"; fi
-    else echo "  $(basename "$D"): NOT converged (no residualControl line from the latest solve and no PASS verdict_converged.json — run gate.sh converged <case>, which writes it)"; fi
+    # converged = the steady-solver residualControl line from the latest solve (_steady_converged, the steady fast
+    # path; simpleFoam-only), OR the record `gate.sh converged` writes (verdict_converged.json, status PASS: the QoI
+    # plateau), OR for a TRANSIENT case (_transient) the record `gate.sh stationary` writes (verdict_stationary.json,
+    # status PASS: an unsteady QoI never plateaus, it settles to a stationary mean). A record is stale, and not counted,
+    # when a file it rests on was written after it: the history it judged (the file verdict_converged.json names; the
+    # forceCoeffs history), the newest QoI history (_qoi_history: a `startFrom latestTime` continuation writes a new
+    # postProcessing/<FO>/<time>/ folder, and a derived table nobody regenerates never changes) or the solver log.
+    # AND the residual half of the dual gate (cfd-convergence Step 7): a case whose verdict_residualfloor.json FAILs is
+    # NOT converged on either steady path. One exception, counted but listed in COMPLETEQUASI (a WARN row): a quasi-steady
+    # plateau (residuals flat above the floor by design), when no core residual is still falling (_resid_falling) and the
+    # case was counted from a `converged` record on the named QoI's table. The gate cannot tell it from a stall, so the reader of
+    # the row decides. The residualControl fast path never qualifies: a run that met its residualControl targets (1e-3
+    # or tighter, RESIDCTRL) did not stay at O(0.1-1). A residual record older than the solver log judged an earlier
+    # run: stale, not counted, PASS or FAIL. Exempt: every TRANSIENT case, whose per-step initial residuals measure each
+    # step's change, not convergence. No residual record is a WARN row (COMPLETERESID); a case counted from a `converged`
+    # record that judged a series the gate picked, not the named QoI's table, is listed in COMPLETEQOI (a WARN row).
+    local b rec="$D/verdict_converged.json" srec="$D/verdict_stationary.json" dat steady why st jf nm rst rdet log new
+    local unst="" pick="" named="" lv fall
+    b="$(basename "$D")"; steady="$(_steady_converged "$D")"; log="$(_solver_log "$D")"; _transient "$D" && unst=1
+    if [ -n "$steady" ]; then why="steady residualControl, $steady"
+    elif [ -n "$unst" ] && [ "$(_record "$srec" | cut -d'|' -f1)" = PASS ]; then
+      dat=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
+      if [ -z "$dat" ]; then echo "  $b: NOT converged (verdict_stationary.json says PASS, but the forceCoeffs history it judged is gone — re-run gate.sh stationary <case>)"; continue; fi
+      if new=$(_newer "$srec" "$dat" "$log"); then echo "  $b: NOT converged (verdict_stationary.json is older than $(basename "$new"): the run changed after the gate judged it — re-run gate.sh stationary <case>)"; continue; fi
+      why="verdict_stationary.json: the unsteady QoI is stationary"
+    else
+      IFS='|' read -r st jf nm _ <<<"$(_record "$rec")"
+      if [ "$st" != PASS ]; then echo "  $b: NOT converged (no residualControl line from the latest solve and no PASS verdict_converged.json$([ -n "$unst" ] && echo ' or verdict_stationary.json') — run gate.sh converged <case> <tol%> <window> <qoi_table> [<col>] on the named QoI (an unsteady run: gate.sh stationary <case>), which writes it)"; continue; fi
+      if [ -n "$jf" ]; then case "$jf" in /*) dat="$jf";; *) dat="$D/$jf";; esac; [ -f "$dat" ] || dat=""
+      else dat="$(_qoi_history "$D")"; fi
+      if [ -z "$dat" ]; then echo "  $b: NOT converged (verdict_converged.json says PASS, but the QoI history it judged is gone — re-run gate.sh converged <case>)"; continue; fi
+      if new=$(_newer "$rec" "$dat" "$(_qoi_history "$D")" "$log"); then echo "  $b: NOT converged (verdict_converged.json is older than $(basename "$new"): the run changed after the gate judged it — regenerate a derived QoI table, then re-run gate.sh converged <case>)"; continue; fi
+      why="verdict_converged.json: the QoI plateau passed"; if [ "$nm" = true ]; then named=1; else pick=1; fi
+    fi
+    if [ -n "$unst" ]; then why="$why; a transient run, so the residual floor does not apply"
+    else
+      IFS='|' read -r rst _ _ rdet <<<"$(_record "$D/verdict_residualfloor.json")"
+      fall=""
+      if [ "$rst" = FAIL ] && [ -n "$named" ]; then
+        if [ -n "$log" ]; then fall="$(_resid_falling "$D/verdict_residualfloor.json" "$log")"; else fall="no solver log"; fi
+      fi
+      if [ -n "$rst" ] && new=$(_newer "$D/verdict_residualfloor.json" "$log"); then
+        echo "  $b: NOT converged ($why, but verdict_residualfloor.json ($rst) is older than $(basename "$new"): stale, it judged an earlier state of the run — re-run gate.sh residualfloor <case>)"; continue
+      elif [ "$rst" = FAIL ] && [ -n "$named" ] && [ -z "$fall" ]; then
+        lv="${rdet#*floor: }"; quasi="$quasi $b [${lv%% — *}]"; nq=$((nq+1))
+        conv=$((conv+1)); echo "  $b: counted as QUASI-STEADY, not converged ($why; verdict_residualfloor.json FAILs, but no core residual is still falling: COMPLETEQUASI)"; continue
+      elif [ "$rst" = FAIL ]; then
+        echo "  $b: NOT converged ($why, but verdict_residualfloor.json FAILs: ${rdet:0:160}$([ -n "$fall" ] && echo "; $fall") — the residual half of the dual gate. A plateau whose residuals stay high by design counts as QUASI-STEADY only when no core residual is still falling and gate.sh converged passed on the named QoI's table (cfd-convergence Step 7). Re-run gate.sh residualfloor <case> if the run changed since)"; continue
+      elif [ -z "$rst" ]; then noresid="$noresid $b"; fi
+    fi
+    conv=$((conv+1)); [ -z "$pick" ] || picked="$picked $b"; echo "  $b: converged ($why)"
   done
+  [ -z "$quasi" ] || row COMPLETEQUASI WARN "counted as QUASI-STEADY, not CONVERGED:$quasi — the residuals stay above the floor but have stopped falling, and the named QoI plateaued. The gate cannot tell a valid quasi-steady solution (a strong closure correction at full strength) from a stall that needs a relaxation or scheme fix: decide which from the residual levels and the run, and report each as QUASI_STEADY or QUASI_PERIODIC with its plateau value and window, never as CONVERGED (cfd-convergence Step 7)"
+  [ -z "$noresid" ] || row COMPLETERESID WARN "no verdict_residualfloor.json for:$noresid — the residual half of the dual gate is not on record, so these count on their QoI alone; run gate.sh residualfloor <case> on each (cfd-convergence Step 5)"
+  [ -z "$picked" ] || row COMPLETEQOI WARN "counted from a verdict_converged.json that judged a series the gate picked itself, not the named QoI's table:$picked — it may not be the QoI (min τ_x settles while the reattachment point still moves); re-run gate.sh converged <case> <tol%> <window> <qoi_table> [<col>] on each (cfd-convergence Step 6)"
   if [ "${#dirs[@]}" -eq "$n" ] && [ "$conv" -eq "$n" ]; then
-    row COMPLETE PASS "$n/$n cases converged"; return 0
+    if [ "$nq" -eq 0 ]; then row COMPLETE PASS "$n/$n cases converged"
+    else row COMPLETE PASS "$n/$n cases counted: $((n-nq)) converged, $nq quasi-steady (COMPLETEQUASI)"; fi; return 0
   else
     # A row, not a bare echo: the summary counts rows, and an echoed FAIL once ended in ">>> GATE PASS" with exit 0.
-    row COMPLETE FAIL "requested $n, given ${#dirs[@]}, converged $conv — a multi-sim task needs ALL N converged (dropped-case guard)"; return 1
+    row COMPLETE FAIL "requested $n, given ${#dirs[@]}, converged $conv$([ "$nq" -eq 0 ] || echo " ($nq of them quasi-steady)") — a multi-sim task needs ALL N converged (dropped-case guard)"; return 1
   fi
 }
 
@@ -1568,6 +1685,75 @@ _solver_log() { # THE SOLVER'S LOG, not the newest log. A case dir also holds po
   return 0
 }
 
+_open_patches() { # the names of the case's `type patch;` boundaries with faces (inlets, outlets, open sides), or nothing
+  # on a closed or periodic domain (walls, symmetry, empty, cyclic, wedge only) or with no boundary file. The union
+  # over the reconstructed constant/polyMesh/boundary and every processor*'s (a patch can have faces on some
+  # subdomains only, and a case kept decomposed has no reconstructed file).
+  local bs=() f
+  for f in "$1/constant/polyMesh/boundary" "$1"/processor*/constant/polyMesh/boundary; do [ -f "$f" ] && bs+=("$f"); done
+  [ "${#bs[@]}" -gt 0 ] || return 0
+  py - "${bs[@]}" <<'PY'
+import re, sys
+names = []
+for path in sys.argv[1:]:
+    t = re.sub(r"/\*.*?\*/|//[^\n]*", "", open(path, errors="replace").read(), flags=re.S)
+    for name, body in re.findall(r"([^\s{}()]+)\s*\{([^{}]*)\}", t):
+        nf = re.search(r"\bnFaces\s+(\d+)", body)
+        if re.search(r"\btype\s+patch\s*;", body) and (nf is None or int(nf.group(1)) > 0) and name not in names:
+            names.append(name)
+print(" ".join(names))
+PY
+}
+
+_massbalance() { # _massbalance <case_dir> <tol%> [<open patches>]: the net mass flux over the open boundaries as a
+  # fraction of the throughput, from the flux FOs (patchFlowRate / surfaceFieldValue sum(phi); sign convention:
+  # outflow +, inflow -). Only an FO on a boundary patch counts, read from its `# Region type : patch <name>` header,
+  # and with the open patches given (_open_patches) only those: a faceZone or interior flow-rate monitor carries the
+  # throughput itself, and adding it made a conserved run read 100 % imbalanced. One FO per patch, its latest time
+  # folder (a continuation starts a second one). Prints "PASS|FAIL<TAB>net, its %, each flux"; "WARN<TAB>why" when
+  # an open patch has no flux FO or fewer than two patches carry one (no balance to judge); "NONE<TAB>" with none.
+  # Shared by `conservation` (MASSBALANCE) and runcheck's RUNCONS on an open domain.
+  local FLUX; FLUX=$(ls "$1"/postProcessing/*/*/surfaceFieldValue.dat 2>/dev/null)
+  py - "$2" "${3:-}" $FLUX <<'PY'
+import sys, re, os
+tol, opened = float(sys.argv[1]), sys.argv[2].split()
+latest, ignored = {}, []
+for f in sys.argv[3:]:
+    fo, t = os.path.basename(os.path.dirname(os.path.dirname(f))), os.path.basename(os.path.dirname(f))
+    try: tv = float(t)
+    except ValueError: tv = -1.0
+    try:
+        header, region, last = "", None, None
+        for line in open(f, errors="replace"):
+            s = line.strip()
+            if s.startswith('#'):
+                header = s
+                m = re.match(r"#\s*Region type\s*:\s*(\S+)\s+(\S+)", s)
+                if m: region = m.groups()
+                continue
+            p = s.split()
+            if p:
+                try: last = float(p[-1])
+                except ValueError: pass
+    except Exception: continue
+    if last is None or not re.search(r'phi|flowRate|flux', header, re.I): continue
+    if region is None or region[0] != "patch" or (opened and region[1] not in opened):
+        ignored.append(fo); continue
+    if region[1] not in latest or tv > latest[region[1]][0]: latest[region[1]] = (tv, last)
+if not latest: print("NONE\t"); sys.exit(0)
+vals = sorted((n, v) for n, (_t, v) in latest.items())
+detail = ", ".join("%s=%.3g" % nv for nv in vals) + ("; not an open patch, not counted: %s" % ", ".join(sorted(set(ignored))) if ignored else "")
+miss = [n for n in opened if n not in latest]
+if miss:
+    print("WARN\tno flux FO on the open patch(es) %s, so the balance cannot be closed [%s]" % (", ".join(miss), detail)); sys.exit(0)
+if len(vals) < 2:
+    print("WARN\tonly %s carries a flux FO: no inflow/outflow pair to balance [%s]" % (vals[0][0], detail)); sys.exit(0)
+net = sum(v for _, v in vals); through = max(abs(v) for _, v in vals) or 1e-30
+rel = 100 * abs(net) / through; ok = rel <= tol
+print("%s\tnet=%.2g = %.2f%% of throughput (%s %.1f%%) [%s]" % ("PASS" if ok else "FAIL", net, rel, "<=" if ok else ">", tol, detail))
+PY
+}
+
 check_runcheck() { # THE RUN'S MECHANICAL SIGNATURES, IN ONE CALL. The worker previously made five separate
   # tool calls (tail the log, grep nProcs, grep "solution converged", grep "Finalising parallel run", cat the
   # QoI history) and then applied a four-part rule by hand. Every part of that is mechanical, and the worker is
@@ -1622,16 +1808,26 @@ check_runcheck() { # THE RUN'S MECHANICAL SIGNATURES, IN ONE CALL. The worker pr
   # the continuity errors every step, so the cheap leg costs one log read:
   #   global      ~ machine-zero  -> the step balances
   #   cumulative  not growing     -> no slow leak over the run
-  # The STRONG leg (inlet/outlet mass-flux imbalance) is deliberately NOT here: on a periodic domain there is
-  # no net inlet or outlet, so a flux check is meaningless and would fire a false alarm on exactly the case
-  # class this project tests most. Add it per-case for through-flow geometries, never globally.
   # Judged over the FINAL window only. The cumulative error is a running sum from iteration 1, so first-vs-last
   # measures the start-up transient, not a leak: that rule failed the verified NASA hump (cumulative -0.0087 ->
   # -0.111) while its final-window drift was 1.0e-6. A leak is a ONE-SIGNED drift: the window's net change is a large
   # fraction of the local error summed over the same window. Thresholds from the 27 verified MITTCL cases: max
   # |global| in the window 7.7e-9 (limit 1e-6), max one-signed fraction 0.05 (limit 0.5), plus a 1e-8 noise floor.
-  local CONSOUT=""
-  if command -v python3 >/dev/null 2>&1; then
+  # Those limits hold on a periodic or closed domain only. On an OPEN one (a `type patch;` boundary: an inlet, an
+  # outlet) the global error is the net boundary flux over the domain volume, a dimensional number: every stock
+  # pitzDaily run sat at 1e-5 to 1e-3 and FAILed. There the STRONG leg decides instead, the relative inlet/outlet
+  # balance `conservation` computes (_massbalance, 1 %), and with no flux FO to compute it the row WARNs.
+  local CONSOUT="" OPEN=""
+  command -v python3 >/dev/null 2>&1 && OPEN=$(_open_patches "$D")
+  if [ -n "$OPEN" ]; then
+    local MB; MB=$(_massbalance "$D" 1.0 "$OPEN")
+    case "${MB%%$'\t'*}" in
+      PASS) CONSOUT="PASS"$'\t'"open domain (${OPEN:0:60}): the inlet/outlet flux balances, ${MB#*$'\t'}";;
+      FAIL) CONSOUT="FAIL"$'\t'"open domain (${OPEN:0:60}): mass flux IMBALANCE, ${MB#*$'\t'} — mass created or destroyed; check the BCs";;
+      WARN) CONSOUT="WARN"$'\t'"open domain (${OPEN:0:60}): ${MB#*$'\t'} — register a patchFlowRate FO on each open patch (cfd-convergence Step 2) and run \`gate.sh conservation <case>\`";;
+      *)    CONSOUT="WARN"$'\t'"open domain (${OPEN:0:60}): the log's continuity limits hold on periodic and closed domains only, and no inlet/outlet flux FO was found — register a patchFlowRate (or surfaceFieldValue sum(phi)) FO on each open patch (cfd-convergence Step 2) and run \`gate.sh conservation <case>\`";;
+    esac
+  elif command -v python3 >/dev/null 2>&1; then
     CONSOUT=$(py - "$LOG" <<'PY'
 import re, sys
 rows = re.findall(r"time step continuity errors : sum local = ([-0-9.eE+]+), global = ([-0-9.eE+]+), cumulative = ([-0-9.eE+]+)",
@@ -1697,20 +1893,74 @@ check_ofcheck() { # ENFORCE the PROJECT INVARIANT: every solve runs on OpenFOAM 
 }
 
 check_converged() { # GENERALIZABLE QoI-plateau (the mechanical half of the dual gate) — reads the run's own QoI history.
-  local D="$1" tol="${2:-2}" win="${3:-5}"
-  echo "### gate.sh converged: $D (tol ${tol}% over last $win QoI samples)"
+  # args: <case_dir> [tol%=2] [window=5] [<qoi_table> [<col>]]. With a table (absolute, or relative to the case) it
+  # judges THAT series: whitespace columns, `#` comment and header lines skipped, <col> a 1-based number or a header
+  # name, the last column by default. Without one it judges the series _qoi_history picks, which may not be the named
+  # QoI: the newest wallShearStress.dat's first vector component (min τ_x, which settles while the reattachment point
+  # still moves) or another .dat's last column. THE RECORD names the file and column judged and whether they were
+  # named; `complete` dates the record against that file.
+  local D="$1" tol="${2:-2}" win="${3:-5}" TABLE="${4:-}" COL="${5:-}"
+  echo "### gate.sh converged: $D (tol ${tol}% over last $win QoI samples${TABLE:+; named table $TABLE${COL:+, column $COL}})"
   [ -d "$D" ] || { echo "  CONVERGED FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
-  local DAT; DAT="$(_qoi_history "$D")"
-  if [ -z "$DAT" ]; then row CONVERGED FAIL "MISSING QoI history: no postProcessing .dat — the plateau CANNOT be verified, so convergence is UNSUBSTANTIATED (absent instrumentation is a FAIL, not a silent pass). Register a dense QoI FO (cfd-convergence Step 2) and re-run."; return 0; fi
-  # representative scalar per row: vector -> first component of first (…); scalar -> last column
-  local series; series=$(grep -vE '^[[:space:]]*#' "$DAT" 2>/dev/null | awk '{
-      if ($0 ~ /\(/){ s=$0; sub(/^[^(]*\(/,"",s); split(s,a,/[ )]/); print a[1] } else { print $NF } }' | grep -E '^[+-]?[0-9.]')
+  if ! [[ "$tol" =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$ && "$win" =~ ^[1-9][0-9]*$ ]]; then
+    row CONVERGED FAIL "tol% ($tol) and window ($win) must be numbers (the window a whole number), and they come before the table: converged <case> <tol%> <window> <qoi_table> [<col>]"; return 0; fi
+  local DAT series judged named=false
+  if [ -n "$TABLE" ]; then
+    case "$TABLE" in /*) DAT="$TABLE";; *) DAT="${D%/}/$TABLE";; esac
+    [ -f "$DAT" ] || { row CONVERGED FAIL "the named QoI table $TABLE is not a file (an absolute path, or one relative to the case) — write the QoI as a table first; a QoI that is not a column as a two-column 'time value' table, one scalar per time (a reattachment length: postprocess_lib.py reattach-series <case> <patch>; cfd-convergence Step 6)"; return 0; }
+    named=true
+    local out hd; out=$(py - "$DAT" "$COL" <<'PY'
+import re, sys
+path, want = sys.argv[1], sys.argv[2]
+num = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$")
+names, rows = None, []
+for line in open(path, errors="replace"):
+    s = line.strip()
+    if not s: continue
+    toks = s.lstrip("#").split()
+    if s.startswith("#") or not num.match(toks[0]):
+        if toks and not rows: names = toks      # the last comment or header line before the data names the columns
+        continue
+    rows.append(toks)
+if not rows: print("error: no data rows (a line whose first column is a number)"); sys.exit(0)
+if not want: ci = len(rows[-1]) - 1
+elif want.isdigit(): ci = int(want) - 1
+elif names and want in names: ci = names.index(want)
+else: print("error: no column %r in the header %s: pass a 1-based number or a header name" % (want, names)); sys.exit(0)
+if ci < 0: print("error: columns count from 1"); sys.exit(0)
+if ci == 0 and len(rows[-1]) > 1: print("error: column 1 is the table's first column, its time axis, not a QoI: name the QoI's column"); sys.exit(0)
+vals = [r[ci] for r in rows if ci < len(r) and num.match(r[ci])]
+if not vals: print("error: column %d holds no numbers" % (ci + 1)); sys.exit(0)
+head = names[ci] if names and len(names) == len(rows[-1]) and ci < len(names) else None
+print("column %d%s%s" % (ci + 1, " (%s)" % head if head else "", "" if want else ", the last"))   # first line: what is judged
+print("\n".join(vals))
+PY
+)
+    hd="${out%%$'\n'*}"
+    case "$hd" in
+      "column "*) judged="$hd"; series="$(printf '%s\n' "$out" | tail -n +2)";;
+      *) row CONVERGED FAIL "the named QoI table $TABLE could not be judged: ${hd#error: }"; return 0;;
+    esac
+  else
+    DAT="$(_qoi_history "$D")"
+    if [ -z "$DAT" ]; then row CONVERGED FAIL "MISSING QoI history: no postProcessing .dat — the plateau CANNOT be verified, so convergence is UNSUBSTANTIATED (absent instrumentation is a FAIL, not a silent pass). Register a dense QoI FO (cfd-convergence Step 2) and re-run."; return 0; fi
+    # representative scalar per row: vector -> first component of first (…); scalar -> last column
+    series=$(grep -vE '^[[:space:]]*#' "$DAT" 2>/dev/null | awk '{
+        if ($0 ~ /\(/){ s=$0; sub(/^[^(]*\(/,"",s); split(s,a,/[ )]/); print a[1] } else { print $NF } }' | grep -E '^[+-]?[0-9.]')
+    if grep -vE '^[[:space:]]*#' "$DAT" 2>/dev/null | grep -q '('; then judged="the first component of the first (…) vector"; else judged="the last column"; fi
+  fi
+  GATE_REC_EXTRA=$(python3 -c 'import json, os, sys
+f, d = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+print(json.dumps({"judged": {"file": os.path.relpath(f, d) if f.startswith(d + os.sep) else f, "column": sys.argv[3], "named": sys.argv[4] == "true"}}))' "$DAT" "$D" "$judged" "$named" 2>/dev/null)
+  # what was judged, in every row: the named table, or the gate's own pick with the way to name the QoI instead
+  local what="$(basename "$DAT"), $judged"
+  [ "$named" = true ] || what="$what: the gate's own pick, which may not be the named QoI — pass its table: converged <case> $tol $win <qoi_table> [<col>] (a reattachment length: postprocess_lib.py reattach-series <case> <patch> writes it)"
   local last5; last5=$(printf '%s\n' "$series" | tail -"$win"); local m; m=$(printf '%s\n' "$last5" | grep -c .)
-  if [ "$m" -lt "$win" ]; then row CONVERGED FAIL "only $m QoI samples (<$win) in $(basename "$DAT") — too sparse to verify a plateau, so convergence is UNSUBSTANTIATED. Widen the QoI write window (denser writeInterval + purgeWrite 0) and re-run."; return 0; fi
+  if [ "$m" -lt "$win" ]; then row CONVERGED FAIL "only $m QoI samples (<$win) in $what — too sparse to verify a plateau, so convergence is UNSUBSTANTIATED. Widen the QoI write window (denser writeInterval + purgeWrite 0) and re-run."; return 0; fi
   local drift; drift=$(printf '%s\n' "$last5" | awk '{v=$1+0; if(NR==1){mn=mx=v} if(v<mn)mn=v; if(v>mx)mx=v; s+=v} END{mean=s/NR; am=(mean<0?-mean:mean); printf "%.3f", (am>0?100*(mx-mn)/am:999)}')
   if awk "BEGIN{exit !($drift+0 >= $tol)}"; then
-    row CONVERGED FAIL "QoI last-$win drift ${drift}% >= ${tol}% ($(basename "$DAT")) — NOT plateaued (stopped on endTime, not physics). Extend endTime / tighten residualControl; do NOT report converged (the #71 kEpsilon bug)"
-  else row CONVERGED PASS "QoI last-$win drift ${drift}% < ${tol}% — plateaued ($(basename "$DAT"))"; fi
+    row CONVERGED FAIL "QoI last-$win drift ${drift}% >= ${tol}% ($what) — NOT plateaued (stopped on endTime, not physics). Extend endTime / tighten residualControl; do NOT report converged (the #71 kEpsilon bug)"
+  else row CONVERGED PASS "QoI last-$win drift ${drift}% < ${tol}% — plateaued ($what)"; fi
 }
 
 check_residualfloor() { # RESIDUAL half of the dual gate (the QoI-plateau half is `converged`). Parses the solver-log
@@ -1878,10 +2128,9 @@ check_conservation() { # GLOBAL CONSERVATION: (1) solver continuity errors bound
   [ -d "$D" ] || { echo "  CONSERV FAIL: dir not found: $D"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row CONSERV WARN "no python3 to parse conservation"; return 0; }
   local LOG; LOG=$(_solver_log "$D")
-  local FLUX; FLUX=$(ls "$D"/postProcessing/*/*/surfaceFieldValue.dat 2>/dev/null)
-  local out; out=$(py - "${LOG:-}" "$tol" $FLUX <<'PY'
+  local out; out=$(py - "${LOG:-}" <<'PY'
 import sys, re, os
-log = sys.argv[1]; tol = float(sys.argv[2]); flux_files = sys.argv[3:]
+log = sys.argv[1]
 def emit(n, s, m): print("%s\t%s\t%s" % (n, s, m))
 # (1) solver-level continuity 'sum local' — bounded & not growing
 if log and os.path.isfile(log):
@@ -1899,33 +2148,18 @@ if log and os.path.isfile(log):
         emit("CONTINUITY", "WARN", "no 'continuity errors : sum local' history in the solver log — is this the solver log?")
 else:
     emit("CONTINUITY", "WARN", "no solver log found — solver-level continuity not checked.")
-# (2) physical mass balance across OPEN boundaries (needs flux FOs; sign convention: outflow +, inflow -)
-vals = []
-for f in flux_files:
-    try:
-        header = ""; last = None
-        for line in open(f, errors="replace"):
-            s = line.strip()
-            if s.startswith('#'): header = s; continue
-            p = s.split()
-            if p:
-                try: last = float(p[-1])
-                except ValueError: pass
-        if last is not None and re.search(r'phi|flowRate|flux', header, re.I):
-            vals.append((os.path.basename(os.path.dirname(os.path.dirname(f))), last))
-    except Exception: pass
-if len(vals) >= 2:
-    net = sum(v for _, v in vals); through = max((abs(v) for _, v in vals), default=0.0) or 1e-30
-    rel = 100*abs(net)/through; detail = ", ".join("%s=%.3g" % (n, v) for n, v in vals)
-    if rel <= tol:
-        emit("MASSBALANCE", "PASS", "inlet/outlet mass flux balances: net=%.2g = %.2f%% of throughput (<= %.1f%%) [%s]" % (net, rel, tol, detail))
-    else:
-        emit("MASSBALANCE", "FAIL", "mass flux IMBALANCE: net=%.2g = %.1f%% of throughput (> %.1f%%) [%s] — mass created/destroyed; not physically converged. Check BCs / that inflow=outflow / that all open patches have a flux FO." % (net, rel, tol, detail))
-else:
-    emit("MASSBALANCE", "INFO", "no inlet/outlet flux FO (patchFlowRate / surfaceFieldValue sum(phi)) found — physical mass-balance not checked. N/A for periodic/closed domains; for THROUGH-FLOW register a patchFlowRate FO on inlet+outlet to enable it.")
 PY
 )
   while IFS=$'\t' read -r n s dd; do [ -n "$n" ] && row "$n" "$s" "$dd"; done <<< "$out"
+  # (2) physical mass balance across OPEN boundaries (the flux FOs; RUNCONS reads the same balance on an open domain)
+  local open mb; open="$(_open_patches "$D")"; mb=$(_massbalance "$D" "$tol" "$open")
+  case "${mb%%$'\t'*}" in
+    PASS) row MASSBALANCE PASS "inlet/outlet mass flux balances: ${mb#*$'\t'}";;
+    FAIL) row MASSBALANCE FAIL "mass flux IMBALANCE: ${mb#*$'\t'} — mass created/destroyed; not physically converged. Check BCs / that inflow=outflow.";;
+    WARN) row MASSBALANCE WARN "${mb#*$'\t'} — register a patchFlowRate FO on each open patch (cfd-convergence Step 2)";;
+    *)    if [ -n "$open" ]; then row MASSBALANCE WARN "open domain ($open) but no flux FO on its patches (patchFlowRate / surfaceFieldValue sum(phi)) — the physical mass balance is not checked; register a patchFlowRate FO on each open patch (cfd-convergence Step 2)"
+          else row MASSBALANCE INFO "no inlet/outlet flux FO (patchFlowRate / surfaceFieldValue sum(phi)) found — physical mass-balance not checked. N/A for periodic/closed domains; for THROUGH-FLOW register a patchFlowRate FO on inlet+outlet to enable it."; fi;;
+  esac
 }
 
 check_operatingpoint() { # PHYSICS-SANITY: did the flow reach its intended operating point? (the #87 backstop)
@@ -2519,6 +2753,54 @@ PY
     printf ']}\n'; } > "$VD" 2>/dev/null && echo "  (wrote $VD)"
 }
 
+_campaign_facts() { # _campaign_facts <manifest.json>: the campaign numbers `render` prints and `reportcheck` (REPORTCAMP)
+  # checks, as one JSON object, so the block and its check read the record the same way; nothing when the manifest has
+  # no campaign_result.best with a numeric objective. best: campaign_result.best (tuning_lib campaign-result). The
+  # baseline at the BEST's fidelity, never another: phases/baseline_result.json objective_<fidelity> (the BASELINE_DONE
+  # record, at its top level or under `baseline`), else a results_db baseline/anchor row there. held_out: the latest
+  # feasible results_db row of phase `final` (final-eval) run on the best's parameters. The DB: results_db.jsonl next to
+  # the manifest, else campaign_result.results_db (relative to the manifest); rows another row supersedes are left out.
+  py - "$1" <<'PY'
+import json, math, os, sys
+def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+def load(p):
+    try: return json.load(open(p))
+    except Exception: return None
+m = load(sys.argv[1]); base = os.path.dirname(os.path.abspath(sys.argv[1]))
+c = m.get("campaign_result") if isinstance(m, dict) else None
+b = c.get("best") if isinstance(c, dict) else None
+if not isinstance(b, dict) or not num(b.get("objective")): sys.exit(0)
+fid = b.get("fidelity"); params = b.get("parameters") or b.get("params"); params = params if isinstance(params, dict) else {}
+rows = []
+for p in [os.path.join(base, "results_db.jsonl")] + ([os.path.join(base, str(c["results_db"]))] if c.get("results_db") else []):
+    if os.path.isfile(p):
+        try: rows = [r for r in (json.loads(l) for l in open(p) if l.strip()) if isinstance(r, dict)]; break
+        except Exception: rows = []
+gone = {str(x) for r in rows if isinstance(r.get("supersedes"), list) for x in r["supersedes"]}
+rows = [r for r in rows if str(r.get("eval_id")) not in gone]
+def same(x, y):
+    return isinstance(x, dict) and isinstance(y, dict) and set(x) == set(y) and all(
+        abs(x[k] - y[k]) <= 1e-9 * max(1.0, abs(x[k]), abs(y[k])) if num(x[k]) and num(y[k]) else x[k] == y[k] for k in x)
+bl = None
+bp = load(os.path.join(base, "phases", "baseline_result.json"))
+key = "objective_%s" % fid
+for blk in ((bp, bp.get("baseline")) if isinstance(bp, dict) else ()):
+    if isinstance(blk, dict) and num(blk.get(key)):
+        bl = {"objective": float(blk[key]), "fidelity": fid, "source": "phases/baseline_result.json %s" % key}; break
+if bl is None:
+    r = next((r for r in reversed(rows) if r.get("phase") in ("baseline", "anchor") and r.get("fidelity") == fid
+              and r.get("feasible") is not False and num(r.get("objective"))), None)
+    if r: bl = {"objective": float(r["objective"]), "fidelity": fid, "source": "results_db %s (phase %s)" % (r.get("eval_id"), r.get("phase"))}
+ho = next((r for r in reversed(rows) if r.get("phase") == "final" and r.get("feasible") is True and num(r.get("objective"))
+           and same(r.get("params"), params)), None)
+best = float(b["objective"])
+print(json.dumps({"best": {"objective": best, "eval_id": b.get("eval_id"), "fidelity": fid, "parameters": params},
+                  "baseline": bl,
+                  "improvement_pct": 100.0 * (bl["objective"] - best) / abs(bl["objective"]) if bl and bl["objective"] else None,
+                  "held_out": {"objective": float(ho["objective"]), "eval_id": ho.get("eval_id"), "fidelity": ho.get("fidelity")} if ho else None}))
+PY
+}
+
 check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the durable manifest.
   # Enforces MECHANICALLY what the analyst/judge prompts only ASK for in prose (single-source-of-truth):
   # every reattachment number in the write-up MUST equal the manifest's deliverable.reattachment AND
@@ -2532,7 +2814,7 @@ check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the dur
   [ -f "$M" ] || { echo "  REPORTCHK FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row REPORTCHK WARN "no python3 — cannot scan the write-up; verify every number-vs-manifest by hand"; return 0; }
   local out
-  out=$(py - "$T" "$M" <<'PY'
+  out=$(py - "$T" "$M" "$(_campaign_facts "$M")" <<'PY'
 import json, sys, re, os
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
@@ -2678,32 +2960,97 @@ elif claim_secs and truth_secs:
 
 
 # --- IDENTCLAIM (STUDY_RECORD_SPEC §8): the prose may not claim MORE jointly-identifiable parameters than the
-#     identifiability verdict modelled. Reads identifiability_verdict.json NEXT TO THE MANIFEST; absent => not asked.
+#     identifiability verdict jointly modelled: its jointly_modelled_count (0 when the joint fit was underdetermined,
+#     while active_vars_modelled still lists the active set), else the length of active_vars_modelled (a verdict
+#     written without the count). Reads identifiability_verdict.json NEXT TO THE MANIFEST; absent => not asked.
 _ivp = os.path.join(os.path.dirname(os.path.abspath(sys.argv[2])), "identifiability_verdict.json")
 if os.path.isfile(_ivp):
     try: _iv = json.load(open(_ivp))
     except Exception as e: _iv = None; rows.append(("IDENTCLAIM", "FAIL", "identifiability_verdict.json not valid JSON: %s" % e))
     if _iv is not None:
-        _mod = (_iv.get("joint_identifiability") or {}).get("active_vars_modelled")
-        if not isinstance(_mod, list):
-            rows.append(("IDENTCLAIM", "WARN", "identifiability_verdict.json has no joint_identifiability.active_vars_modelled list — the prose claim cannot be checked"))
+        _ji = _iv.get("joint_identifiability") or {}
+        _mod = _ji.get("active_vars_modelled")
+        _jc = next((x for x in (_iv.get("jointly_modelled_count"), _ji.get("jointly_modelled_count"))
+                    if isinstance(x, int) and not isinstance(x, bool) and x >= 0), None)
+        if not isinstance(_mod, list) and _jc is None:
+            rows.append(("IDENTCLAIM", "WARN", "identifiability_verdict.json has neither jointly_modelled_count nor a joint_identifiability.active_vars_modelled list — the prose claim cannot be checked"))
         else:
-            _nm = len(_mod)
+            _nm = _jc if _jc is not None else len(_mod)
+            _what = ("jointly_modelled_count; active set " if _jc is not None else "") + (", ".join(map(str, _mod)) if isinstance(_mod, list) else "not listed")
+            # a flat direction (tuning_lib: joint_identifiability.flattest_direction_if_near_zero, {name: component}, set when
+            # the smallest Hessian eigenvalue is near zero) is one combination the data does not fix, whatever its member
+            # count (one member: that parameter is free), so at most jointly_modelled_count - 1 are identified
+            _flat = _ji.get("flattest_direction_if_near_zero")
+            if isinstance(_flat, dict) and _flat:
+                _nm = max(0, _nm - 1); _what = "one less for the flat direction %s; %s" % ("+".join(map(str, _flat)), _what)
             _W = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
             _NUM = r"(\d+|" + "|".join(_W) + ")"
             def _n(sx):
                 sx = sx.lower(); return int(sx) if sx.isdigit() else _W.get(sx)
             _claims = []
             # same-line only ([ \t]) and alphabetic filler words: a claim never spans a blank line, and a stray
-            # "Re_b=5600" two lines above a "5 of 7 ..." sentence must not become "5600 jointly identifiable"
+            # "Re_b=5600" two lines above a "5 of 7 ..." sentence must not become "5600 jointly identifiable".
+            # campaign_lib's judge check ident_claims uses these three patterns too (_IDENT_CLAIMS): keep them in step
             _SP = r"[ \t]+"; _WD = r"(?:[A-Za-z][\w\-]*[ \t]+)"
-            for mo in re.finditer(r"\ball" + _SP + _NUM + _SP + _WD + r"{0,6}?jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
+            for mo in re.finditer(r"\b(?:all|every)" + _SP + _NUM + _SP + _WD + r"{0,6}?jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
             for mo in re.finditer(r"(?<![\w.=])" + _NUM + _SP + r"(?:of|out of)" + _SP + _NUM + _SP + _WD + r"{0,4}?jointly", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))
             for mo in re.finditer(r"(?<![\w.=])(?<!of[ \t])" + _NUM + _SP + _WD + r"{0,4}?(?:are|were|remain|proved|found|is)" + _SP + r"jointly[ \t\-]+identifiable", txt, re.I): _claims.append((_n(mo.group(1)), mo.group(0)))   # not the M of "N of M"
             _over = [(n, sx) for n, sx in _claims if n is not None and n > _nm]
-            if _over: rows.append(("IDENTCLAIM", "FAIL", "write-up claims %d jointly identifiable parameter(s) (%r) but identifiability_verdict.json modelled %d (%s) — the claim exceeds what the joint analysis covered; quote the verdict, do not round it up" % (_over[0][0], _over[0][1].strip()[:60], _nm, ", ".join(map(str, _mod))[:60])))
-            elif _claims: rows.append(("IDENTCLAIM", "PASS", "joint-identifiability claim(s) %s within the %d modelled (%s)" % (sorted({n for n, _ in _claims if n is not None}), _nm, ", ".join(map(str, _mod))[:50])))
-            else: rows.append(("IDENTCLAIM", "PASS", "no 'all N ... jointly identifiable' / 'N of M jointly' claim in the write-up; verdict modelled %d" % _nm))
+            if _over: rows.append(("IDENTCLAIM", "FAIL", "write-up claims %d jointly identifiable parameter(s) (%r) but identifiability_verdict.json jointly modelled %d (%s) — the claim exceeds what the joint analysis covered; quote the verdict, do not round it up" % (_over[0][0], _over[0][1].strip()[:60], _nm, _what[:80])))
+            elif _claims: rows.append(("IDENTCLAIM", "PASS", "joint-identifiability claim(s) %s within the %d jointly modelled (%s)" % (sorted({n for n, _ in _claims if n is not None}), _nm, _what[:70])))
+            else: rows.append(("IDENTCLAIM", "PASS", "no 'all N ... jointly identifiable' / 'N of M jointly' claim in the write-up; verdict jointly modelled %d" % _nm))
+
+# --- REPORTCAMP (STUDY_RECORD_SPEC §8): a campaign's numbers reach the write-up as the block `gate.sh render` prints
+#     from the record (_campaign_facts), and each number in that block equals the record at the precision it is printed
+#     with (half a unit of its last digit), scientific notation included. The lead's rule (cfd_scientist_agent §6): "A
+#     number that reaches a report comes from the record, rendered — never hand-typed."
+_cf = json.loads(sys.argv[3]) if sys.argv[3:] and sys.argv[3] else None
+if _cf:
+    _SCI = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+    def _same(raw, truth):
+        mo = re.fullmatch(r"[-+]?\d*(?:\.(\d*))?(?:[eE]([-+]?\d+))?", raw)
+        return abs(float(raw) - truth) <= 0.5 * 10.0 ** (int(mo.group(2) or 0) - len(mo.group(1) or "")) * (1 + 1e-9)
+    _RULE = ("run `gate.sh render %s` and put its Campaign result block in the report as printed (the lead's rule: "
+             "'A number that reaches a report comes from the record, rendered — never hand-typed')" % sys.argv[2])
+    _ls = txt.splitlines()
+    _h = next((i for i, l in enumerate(_ls) if re.search(r"campaign result\W+rendered from the run manifest", l, re.I)), None)
+    if _h is None:
+        rows.append(("REPORTCAMP", "FAIL", "the manifest records a campaign result (campaign_result.best %.6g) but the write-up has no rendered "
+                     "'Campaign result — rendered from the run manifest' block, so its campaign numbers are hand-typed — %s" % (_cf["best"]["objective"], _RULE)))
+    else:
+        _cells = {}
+        for l in _ls[_h + 1:]:
+            l = l.strip()
+            if not l and not _cells: continue
+            if not l.startswith("|"): break
+            _p = [x.strip() for x in l.strip("|").split("|")]
+            if len(_p) >= 2: _cells.setdefault(_p[0], _p[1])
+        def _cell(lab): return next((v for k, v in _cells.items() if re.match(lab, k, re.I)), None)
+        _b, _bl, _ho = _cf["best"], _cf.get("baseline"), _cf.get("held_out")
+        _want = [("Best objective", r"best objective", _b["objective"])]
+        if _bl: _want.append(("Baseline at %s" % _bl["fidelity"], r"baseline at %s\b" % re.escape(str(_bl["fidelity"])), _bl["objective"]))
+        if _bl and isinstance(_cf.get("improvement_pct"), (int, float)): _want.append(("Improvement", r"improvement", _cf["improvement_pct"]))
+        if _ho: _want.append(("Held-out", r"held-out", _ho["objective"]))
+        _pv = _cell(r"best parameters") or ""
+        def _param(k):   # the record's name looked up literally: C-mu, kOmegaSST:betaStar and x[0] are names too
+            mo = re.search(r"(?:^|,\s*)" + re.escape(str(k)) + r"\s*=\s*(" + _SCI + ")", _pv)
+            return mo.group(1) if mo else None
+        _want += [("parameter %s" % k, None, float(v)) for k, v in _b["parameters"].items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        _prob = []
+        for lab, rx, truth in _want:
+            v = _param(lab[len("parameter "):]) if rx is None else (re.search(_SCI, _cell(rx) or "") or [None])[0]
+            if v is None: _prob.append("no %s in the block (the record: %.6g)" % (lab, truth))
+            elif not _same(v, truth): _prob.append("%s %s, the record %.6g" % (lab, v, truth))
+        for lab, rx, have in (("a held-out value", r"held-out", _ho), ("a baseline value", r"baseline", _bl)):
+            if not have and re.search(_SCI, _cell(rx) or ""): _prob.append("%s the record does not have" % lab)
+        if _prob:
+            rows.append(("REPORTCAMP", "FAIL", "the rendered campaign block disagrees with the record: %s — a number re-typed, or a block rendered "
+                         "before the record changed; %s" % ("; ".join(_prob[:4]), _RULE)))
+        else:
+            rows.append(("REPORTCAMP", "PASS", "the rendered campaign block matches the record: best %.6g (%s at %s), %d parameter(s)%s%s" % (
+                _b["objective"], _b.get("eval_id"), _b.get("fidelity"), sum(1 for lab, rx, _t in _want if rx is None),
+                ", baseline at %s %.6g, improvement %.2f%%" % (_bl["fidelity"], _bl["objective"], _cf.get("improvement_pct") or 0) if _bl else ", no baseline at the best's fidelity on record",
+                ", held-out %.6g" % _ho["objective"] if _ho else "")))
 for n, s, d in rows: print("%s\t%s\t%s" % (n, s, d))
 PY
 )
@@ -2724,9 +3071,10 @@ check_render() { # Phase 2: RENDER the canonical numeric deliverable sections FR
   local M="$1"
   [ -f "$M" ] || { echo "RENDER FAIL: manifest not found: $M" >&2; return 9; }
   command -v python3 >/dev/null 2>&1 || { echo "RENDER FAIL: no python3 to render" >&2; return 9; }
-  py - "$M" <<'PY'
+  py - "$M" "$(_campaign_facts "$M")" <<'PY'
 import json, sys, re
 m = json.load(open(sys.argv[1]))
+cf = json.loads(sys.argv[2]) if sys.argv[2:] and sys.argv[2] else None
 def isnum(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
 def fam(k):
     k = re.sub(r'[\s\-_]', '', str(k).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
@@ -2749,6 +3097,24 @@ for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, di
     if f != 'ref' and f not in _seen: _seen.append(f)
 MODORD = ['ref'] + _seen
 out = []
+
+# --- CAMPAIGN RESULT (_campaign_facts): the best, the baseline AT THE BEST'S FIDELITY, the improvement on it, the
+#     held-out result. reportcheck's REPORTCAMP finds this block by its heading and checks each number against the record.
+if cf:
+    cb, cbl, cho = cf["best"], cf.get("baseline"), cf.get("held_out")
+    def g(x): return "%.6g" % x if isnum(x) else str(x)
+    out += ["\n### Campaign result — rendered from the run manifest (single source of truth)\n",
+            "| Quantity | Value | From |", "|---|---|---|",
+            "| Best objective | %s | campaign_result.best: %s at fidelity %s |" % (g(cb["objective"]), cb.get("eval_id"), cb.get("fidelity")),
+            "| Best parameters | %s | campaign_result.best.parameters |" % (", ".join("%s=%s" % (k, g(v)) for k, v in cb["parameters"].items()) or "none recorded")]
+    if cbl:
+        out.append("| Baseline at %s (the best's fidelity) | %s | %s |" % (cbl["fidelity"], g(cbl["objective"]), cbl["source"]))
+        if isnum(cf.get("improvement_pct")):
+            out.append("| Improvement on that baseline | %.2f%% | (baseline - best) / baseline |" % cf["improvement_pct"])
+    else:
+        out.append("| Baseline at %s (the best's fidelity) | not recorded | no phases/baseline_result.json objective_%s, no results_db baseline or anchor row there |" % (cb.get("fidelity"), cb.get("fidelity")))
+    if cho:
+        out.append("| Held-out (final) | %s | results_db %s at fidelity %s (final-eval) |" % (g(cho["objective"]), cho.get("eval_id"), cho.get("fidelity")))
 
 # --- QoI COMPARISON: every deliverable key that maps model->number (reattachment, separation, cf_peak, cl, ...) ---
 for qk, v in deliv.items():
@@ -3314,7 +3680,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] [qoi_table [col]] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"
@@ -3326,7 +3692,8 @@ fi
 # THE RECORD: a gate claimed with no record on disk is the #83 "claimed but never run" pattern, so each mode the worker
 # must cite leaves one, with the status printed below. `case` writes <case>/verdict.json itself and deliverable/
 # reportcheck write <mode>_verdict.json beside their manifest; here a per-case mode writes <case>/verdict_<mode>.json,
-# qoicheck <csv>.verdict.json, meshdepth meshdepth_verdict.json beside its manifest. `complete` reads verdict_converged.json.
+# qoicheck <csv>.verdict.json, meshdepth meshdepth_verdict.json beside its manifest. `complete` reads verdict_converged.json (the file it names),
+# verdict_stationary.json and verdict_residualfloor.json.
 _rec=""
 case "$mode" in
   converged|residualfloor|operatingpoint|stationary|conservation|freshcheck|ofcheck|runcheck|meshcheck|yplus|repaircheck)
@@ -3340,13 +3707,14 @@ if [ -n "$_rec" ]; then
   elif [ "$pass" -eq 0 ] && [ "$warn" -gt 0 ]; then _st=INCONCLUSIVE
   elif [ "$pass" -eq 0 ]; then _st=N/A
   else _st=PASS; fi
-  if printf '%s\0' "${ROWS[@]}" | python3 -c '
+  if printf '%s\0' "${ROWS[@]}" | GATE_REC_EXTRA="$GATE_REC_EXTRA" python3 -c '
 import datetime, json, os, sys
 mode, st, npass, nfail, nwarn, rec, gate = sys.argv[1:8]
 rows = [r.split("|", 2) + [""] * 2 for r in sys.stdin.read().split("\0") if r]
 doc = {"mode": mode, "status": st, "pass": int(npass), "fail": int(nfail), "warn": int(nwarn), "args": sys.argv[8:],
        "rows": [{"check": r[0], "status": r[1], "detail": r[2]} for r in rows], "gate": gate,
        "written_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+doc.update(json.loads(os.environ.get("GATE_REC_EXTRA") or "{}"))
 with open(rec + ".tmp", "w") as fh: json.dump(doc, fh, indent=2)
 os.replace(rec + ".tmp", rec)' "$mode" "$_st" "$pass" "$fail" "$warn" "$_rec" "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$@" 2>/dev/null
   then echo "record: $_rec ($_st)"

@@ -31,7 +31,7 @@ set -uo pipefail
 
 _optcheck_py() {
   python3 - "$1" <<'PY'
-import json, sys, os, hashlib
+import json, sys, os, hashlib, re
 try:
     m = json.load(open(sys.argv[1]))
 except Exception as e:
@@ -44,6 +44,36 @@ fails, warns = [], []
 # from another folder, where a cwd-relative check fails a sound package or passes on a same-named file of its own.
 _base = os.path.dirname(os.path.abspath(sys.argv[1]))
 def _rel(p): p = str(p); return p if os.path.isabs(p) else os.path.join(_base, p)
+
+# The stop-reason pattern, the same in gate-ml.sh (training.stopped_by) and gate-opt.sh (convergence.criterion): a
+# COUNT or budget with no CRITERION is a budget statement, never convergence ("ran 200 epochs", "max_iter", "budget
+# exhausted", "300 evaluations"), and a NEGATION says it did not converge ("before convergence", "ConvergenceWarning";
+# "still decreasing" or "was improving" unless a threshold is named beside it). A measured quantity held to a threshold
+# or window is a criterion ("early stopping on val loss after 200 epochs", "relative improvement < 1e-3 over 50
+# evaluations", "unchanged for 10 epochs"); a negated criterion ("no convergence within 500 epochs") and a value
+# reached ("improved to 0.12") are none.
+def _stop_norm(t): return re.sub(r"[_-]", " ", str(t or ""))
+_STOP_COUNT = re.compile(r"(?i)\b\d+\s*(?:epochs?|iter(?:ation)?s?|steps?|f?evals?|evaluations?|generations?|gens?|trials?)\b"
+                         r"|\b(?:max|n|num|fixed)\s?(?:f?evals?|f?ev|epochs?|iter(?:ation)?s?|steps?|evaluations?|generations?|trials?)\b"
+                         r"|\bmaxiter\b|\bmaxfev(?:als)?\b|\bepochs?\b|\biter(?:ation)?s?\b|\bevaluations?\b|\bgenerations?\b"
+                         r"|\bbudget\b|\bcap\b|\btime\s?limit\b|\bwall\s?(?:clock|time)\b|\btimed?\s?out\b|\bdeadline\b")
+_STOP_CRIT = re.compile(r"(?i)plateau|converg|\bconv\b|toleran|\b[xfg]?a?tol\b|\btol[a-z]*\b|patience|\bpat\b|early\s?stop|\bes\b"
+                        r"|improv|stall|stagn|saturat|\bflat\b|unchanged|\bconstant\b|\bstable\b|level+(?:ed|ing)\b|levels?\s+off"
+                        r"|worsen|rising|\brose\b|increas\w*\s+(?:for|over)|stopped\s+(?:decreas|improv|falling|dropping|chang)"
+                        r"|no\s+longer|no\s+(?:better|new|gain)|without[^.;,]{0,20}gain|w/o|\bdelta\b|Δ|rel(?:ative)?\s?change"
+                        r"|grad(?:ient)?\s?norm|step\s?size|spread|sigma|trust\s?radius|[<≤>≥]|\bbelow\b|threshold|target")
+_STOP_NEG = re.compile(r"(?i)\bnot\b[^.;,:]{0,20}converg|n't[^.;,:]{0,20}converg|\bunconverged\b|\bwithout\s+converg"
+                       r"|(?<!no\s)\bnon\s?converg|\bfail\w*\s+to\s+converg|before\s+converg|converg\w*\s+(?:not|never|failed)"
+                       r"|\bno\s+converg(?!\w*\s+(?:warning|issue|problem|error))|convergencewarning")
+_STOP_STILL = re.compile(r"(?i)\b(?:still|was)\s+(?:falling|decreasing|descending|improving|dropping)")
+_STOP_THRESH = re.compile(r"(?i)[<≤]|\bbelow\b|toleran|\b[xfg]?a?tol\b|\btol[a-z]*\b|threshold|plateau|patience")
+_STOP_VALUE = re.compile(r"(?i)improv\w*\s+to\s+[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?")
+def _count_only(t):
+    t = _STOP_NEG.sub(" ", _STOP_VALUE.sub(" ", _stop_norm(t)))
+    return bool(_STOP_COUNT.search(t)) and not _STOP_CRIT.search(t)
+def _says_unconverged(t):
+    t = _stop_norm(t)
+    return bool(_STOP_NEG.search(t)) or (bool(_STOP_STILL.search(t)) and not _STOP_THRESH.search(t))
 
 # FIELD the manifest's containers (`problem_card`, `budget`, `budget_spent`, `objective`, `best`, `convergence`, `spec`, `chosen`, `chosen.constraints`, `chosen.multi_objective`, `domain`, …) | whenever the gate reads one of them | opt-results-package §2
 def as_dict(x, label):
@@ -110,6 +140,48 @@ def check_owner_verdict(rm):
 ITER_FAKE = {"iterations", "iteration", "iteration_count", "max_iterations", "max_iter",
              "n_iter", "num_iterations", "evaluations", "n_evals", "budget", "budget_spent",
              "max_evals", "fixed_budget"}
+# trace phases that hold held-out (lockbox) scores, taken once after the parameters are frozen: never the best; nor is a
+# role-check row (phase validation, fidelity `<f>@validation` or `<f>@guardrail`), which scores another objective
+HELD_OUT_PHASES = ("final", "aposteriori", "baseline_check", "test")
+FAILED_STATUSES = ("failed", "timeout", "timed_out", "infeasible", "abandoned", "diverged", "error", "crashed", "killed",
+                   "cancelled")    # a row with one of these is no evaluated result, whatever objective it carries
+def _is_role(r):
+    return (str(r.get("phase") or "").strip().lower() == "validation"
+            or str(r.get("fidelity") or "").strip().lower().endswith(("@validation", "@guardrail")))
+def _held_or_role(r):
+    return (_is_role(r) or str(r.get("phase") or "").strip().lower() in HELD_OUT_PHASES
+            or str(r.get("fidelity") or "").strip().lower().endswith("@test"))
+def _dig(o, *ks):
+    for k in ks:
+        o = o.get(k) if isinstance(o, dict) else None
+    return o
+def _params_key(p):
+    """One key per parameter set (values to 10 significant figures): a point evaluated again has the same key."""
+    try:
+        return json.dumps({k: (float(f"{v:.10g}") if num(v) else v) for k, v in p.items()} if isinstance(p, dict) else p,
+                          sort_keys=True, default=str)
+    except Exception:
+        return repr(p)
+def _sense_text(s, field=False):
+    """'max' or 'min' from a direction in words; None when unclear. A `direction`/`sense`/`goal` value may be a bare
+    word ("max", "higher"); a free text needs a verb or a comparison ("maximize the yield", "higher is better"), so
+    "the maximum error over the cases" says nothing."""
+    s = str(s or "").strip().lower()
+    if field and re.match(r"(?:max\w*|high\w*|larg\w*|great\w*|increas\w*|ascend\w*|up)\b", s):
+        return "max"
+    if field and re.match(r"(?:min\w*|low\w*|small\w*|less|decreas\w*|descend\w*|down)\b", s):
+        return "min"
+    mx = bool(re.search(r"\bmaximi[sz]\w*|\b(?:higher|larger|greater|bigger) (?:is|=) better", s))
+    mn = bool(re.search(r"\bminimi[sz]\w*|\b(?:lower|smaller|less) (?:is|=) better", s))
+    return "max" if mx and not mn else "min" if mn and not mx else None
+def _sense(o):
+    """The objective's direction from a block (`direction`, `sense` or `goal`, else its `description`) or a free text."""
+    if isinstance(o, dict):
+        for k in ("direction", "sense", "goal"):
+            if _sense_text(o.get(k), field=True):
+                return _sense_text(o.get(k), field=True)
+        return _sense_text(o.get("description"))
+    return _sense_text(o) if isinstance(o, str) else None
 
 # 0) honest degradation PASSES.
 # FIELD `unavailable`, `gap` (or `reason`) | when `unavailable` is true | opt-results-package §9
@@ -243,18 +315,81 @@ else:
             objs = [r.get("objective") for r in rows if num(r.get("objective")) and r.get("feasible") is not False and str(r.get("eval_id")) not in _gone]
             if objs and (bval < min(objs) - 1e-9 * max(1.0, abs(bval)) or bval > max(objs) + 1e-9 * max(1.0, abs(bval))):
                 fails.append(f"best.objective {bval} lies outside the range of feasible evaluated values in the trace -> not an evaluated result")
+        # The best is the best evaluated point. Never a held-out row (scored once, after the parameters are frozen) or a
+        # role-check row (another objective); and no other point evaluated at its fidelity (live, feasible tuning rows, a
+        # point's repeats averaged) is better beyond the noise measured there: the recorded spread, that point's own
+        # objective_spread and the spread of its repeats, the spread of the best's own repeats (never counted against it).
+        # Exempt: a best the validation cases chose (`best.selection`, or a role-check row with its parameters) and a
+        # front. With no direction recorded, only a best beaten both ways (neither the lowest nor the highest) FAILs.
+        _brow = next((r for r in rows if isinstance(r, dict) and has(bid) and str(r.get("eval_id")) == str(bid)), None)
+        _bheld = _brow is not None and _held_or_role(_brow)
+        # FIELD `best.eval_id` vs its trace row's `phase` and `fidelity` (held out: phase final, aposteriori, baseline_check or test, or a fidelity `<f>@test`; role check: phase validation, or a fidelity `<f>@validation` or `<f>@guardrail`) | when `best.eval_id` is a row in the trace | opt-evaluate §Tier B
+        if _bheld:
+            fails.append(f"best.eval_id '{bid}' is a held-out or role-check row (phase {_brow.get('phase')!r}, fidelity "
+                         f"{_brow.get('fidelity')!r}) — a held-out score is taken once, after the parameters are frozen, and a "
+                         "role-check score is another objective: neither is the best; report the tuning row of those "
+                         "parameters (opt-evaluate §Tier B)")
+        _dir = _sense(obj) or _sense(_dig(m, "domain", "objective"))
+        _noise = max([float(x) for x in (best.get("objective_spread"), _dig(m, "chosen", "robustness", "repeats", "objective_spread"),
+                                         _dig(m, "problem_card", "noise", "spread"), _dig(m, "domain", "noise", "spread"),
+                                         _dig(m, "problem_card", "noise"), _dig(m, "domain", "noise"))
+                      if num(x) and 0 <= x < float("inf")] or [0.0])
+        _bkey = _params_key(_brow.get("params")) if _brow is not None else None
+        _byrole = str(_dig(best, "selection", "by") or "").strip().lower() in ("validation", "guardrail") or any(
+            isinstance(r, dict) and _is_role(r) and _params_key(r.get("params")) == _bkey for r in rows)
+        _front = str(_dig(m, "chosen", "multi_objective", "reading") or "").strip().lower() == "front"
+        _bo = _brow.get("objective") if _brow is not None and num(_brow.get("objective")) else bval
+        _mean = lambda g: sum(x["objective"] for x in g) / len(g)  # noqa: E731
+        _spr = lambda g: max([max(x["objective"] for x in g) - min(x["objective"] for x in g)]  # noqa: E731
+                             + [float(x["objective_spread"]) for x in g if num(x.get("objective_spread")) and 0 <= x["objective_spread"] < float("inf")])
+        _beat, _bm, _bs = {"min": [], "max": []}, _bo, 0.0
+        if _brow is not None and not _bheld and str(bid) not in _gone and num(_bo) and not _byrole and not _front:
+            _grp = {}
+            for r in rows:
+                if (isinstance(r, dict) and r.get("feasible") is True and num(r.get("objective")) and abs(r["objective"]) < float("inf")
+                        and r.get("fidelity") == _brow.get("fidelity") and str(r.get("eval_id")) not in _gone and not _held_or_role(r)
+                        and str(r.get("status") or "ok").strip().lower() not in FAILED_STATUSES):
+                    _grp.setdefault(_params_key(r.get("params")), []).append(r)
+            _own = _grp.pop(_bkey, [])
+            _bm, _bs = (_mean(_own), _spr(_own)) if _own else (_bo, 0.0)
+            for g in _grp.values():
+                _tol = max(1e-9 * max(1.0, abs(_bm)), _noise, _bs, _spr(g))
+                if _bm - _mean(g) > _tol:
+                    _beat["min"].append(g)
+                if _mean(g) - _bm > _tol:
+                    _beat["max"].append(g)
+        _better = _beat[_dir] if _dir else (_beat["min"] if _beat["min"] and _beat["max"] else [])
+        # FIELD `best.objective` vs the other points evaluated at the best's fidelity (live, feasible tuning rows; with the direction in `objective` or `domain.objective` (`direction`, `sense`, `goal`, or "maximize …" in words), the measured noise (`best.objective_spread`, the repeat spread, `noise.spread`, each point's `objective_spread` and repeats), and `best.selection`) | when `best.eval_id` is a row in the trace that is neither held out nor a role check | opt-evaluate §Robust final selection
+        if _better:
+            _bg = (max if _dir == "max" else min)(_better, key=_mean)
+            _gt = max(1e-9 * max(1.0, abs(_bm)), _noise, _bs, _spr(_bg))
+            fails.append(f"best.objective {_bo:.7g} is not the best evaluated value at fidelity {_brow.get('fidelity')!r}: the point "
+                         f"of trace row {_bg[0].get('eval_id')} ({_bg[0].get('phase') or 'no phase'}) scores {_mean(_bg):.7g}"
+                         f"{f' (mean of {len(_bg)})' if len(_bg) > 1 else ''} against {_bm:.7g}"
+                         f"{' (the mean of its repeats)' if _bm != _bo else ''}, better by more than the noise measured there "
+                         f"({_gt:.3g}) for {'a maximized objective' if _dir == 'max' else 'a minimized objective' if _dir else 'an objective with no recorded direction, and the best is neither the lowest nor the highest'} "
+                         "— report the trace's best feasible tuning row, or record why another point was chosen: "
+                         "`best.selection` when the validation cases chose it, the measured noise it ties within "
+                         "(`best.objective_spread`), the objective's direction (`domain.objective.direction`) "
+                         "(opt-evaluate §Robust final selection)")
 # FIELD `initial` | always | opt-results-package §8
 if not has(m.get("initial")):
     warns.append("no 'initial' entry — an optimum reported without the objective at the starting point is uninterpretable")
 
-# 4) convergence is a REAL criterion, not an iteration/budget count.
-# FIELD `convergence.criterion` | always | opt-evaluate §Convergence
+# 4) convergence is a REAL criterion, not an iteration/budget count (ITER_FAKE, or the stop-reason pattern above), and
+#    a criterion recorded as met does not say the search did not converge.
+# FIELD `convergence.criterion` (with `convergence.met`) | always | opt-evaluate §Convergence
 conv = as_dict(m.get("convergence"), "convergence")
 crit = str(conv.get("criterion", "")).strip().lower()
 if not has(crit):
     fails.append("no convergence criterion recorded")
-elif crit in ITER_FAKE:
-    fails.append(f"convergence criterion '{crit}' is an iteration/budget count, not real convergence (\"ran N evals\" != converged)")
+elif crit in ITER_FAKE or _count_only(crit):
+    fails.append(f"convergence criterion '{crit}' is an iteration/budget count, not real convergence (\"ran N evals\" != "
+                 "converged) — name the criterion and its tolerance or window (opt-evaluate §Convergence); a cap reached "
+                 "first is met: false")
+elif conv.get("met") is True and _says_unconverged(crit):
+    fails.append(f"convergence.met is true but the criterion '{crit}' says the search did not converge — record met: "
+                 "false and report the result as budget-limited and provisional (opt-evaluate §Convergence)")
 # FIELD `convergence.value` | when `convergence.met` is true | opt-evaluate §Convergence
 if conv.get("met") is True and not has(conv.get("value")):
     fails.append("convergence claimed MET but no measured value recorded (what was the improvement/step/window?)")
@@ -343,8 +478,19 @@ else:
             if has_spread and not (rb.get("spread_sources") or reps.get("spread_sources")):
                 warns.append("robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes")
             if str(rb.get("status", "")).strip().lower() != "not_applicable":
-                # FIELD `chosen.robustness.parameter_uncertainty` | when `chosen.robustness` is an object whose status is not not_applicable | opt-robustness §6
+                # FIELD `chosen.robustness.parameter_uncertainty` (ranges against the status of `optimizer/local_identifiability.json` in the study, when that file is about the chosen point) | when `chosen.robustness` is an object whose status is not not_applicable | opt-robustness §6
                 pu = rb.get("parameter_uncertainty")
+                # tuning_lib identify-local's own verdict near the optimum: ranges stated where it computed none contradict it
+                _lip = os.path.join(_base, "optimizer", "local_identifiability.json")
+                try:
+                    _li = json.load(open(_lip)) if os.path.isfile(_lip) else None
+                except Exception:
+                    _li = None
+                _lic = _dig(_li, "centre", "params")
+                _list = str(_li.get("status") or "") if isinstance(_li, dict) else ""
+                _lino = (_list not in ("", "computed") and isinstance(pu, dict) and has(pu.get("intervals"))
+                         and (not isinstance(_lic, dict) or any(isinstance(p_, dict) and _params_key(p_) == _params_key(_lic)
+                                                                for p_ in (params, best.get("params")))))
                 pu_ok = isinstance(pu, dict) and (has(pu.get("intervals")) or has(pu.get("correlated_directions")) or (
                     str(pu.get("status", "")).strip().lower() in ("not_quantified", "not_determined", "skipped", "not_applicable")
                     and has(pu.get("reason"))))
@@ -352,6 +498,11 @@ else:
                     warns.append("UNCERTAINTY: robustness has no parameter_uncertainty (written before it was asked for?) — a reported optimum carries its uncertainty: the ranges near the optimum, or a status with its reason (opt-robustness §6)")
                 elif not pu_ok:
                     fails.append("UNCERTAINTY: robustness.parameter_uncertainty states neither ranges nor a reason — a reported optimum carries its uncertainty (opt-robustness §6: the ranges near the optimum, or {\"status\": \"not_quantified\", \"reason\": ...})")
+                elif _lino:
+                    fails.append(f"UNCERTAINTY: robustness.parameter_uncertainty states ranges, but optimizer/local_identifiability.json "
+                                 f"says {_list!r} for this point: {str(_li.get('recommendation') or '')[:200]} — state "
+                                 f"{{\"status\": \"{'not_determined' if _list == 'not_determined' else 'not_quantified'}\", "
+                                 "\"reason\": ...}} with its reason, or run identify-local again (opt-robustness §6)")
     # multi-objective / multi-condition: structure only — the gate never judges the trade-off,
     # it only refuses a single aggregate number that hides the per-condition behaviour.
     # FIELD `chosen.multi_objective.reading` | when `chosen.multi_objective` is recorded | opt-multi-objective §1; opt-multi-objective §6
@@ -812,8 +963,151 @@ json.dump(m,open(os.path.join(sys.argv[2],"sc3.json"),"w"))
 PYX
   _fails_with "$d/sc3.json" "manifest.chosen is self_coded with no" "a nested self-coded piece with no reason"
 
+  # (15) the best is the best evaluated point: a held-out or role-check row as the best FAILs; a better point FAILs
+  #      unless the validation cases chose the best (best.selection, or a role check of its parameters) or it ties within
+  #      the noise measured there (the repeat spread 0.004 here, a point's own objective_spread or repeats); the best's
+  #      own repeats never count; a lower held-out, infeasible or other-fidelity row does not count. The direction is read
+  #      from `direction`, `sense` or `goal`, or a verb in words ("the maximum error" says nothing); with none recorded,
+  #      only a best that is neither the lowest nor the highest FAILs. A study whose identify-local found no ranges for
+  #      the chosen point cannot state ranges.
+  mkdir -p "$d/bb"
+  python3 - "$d/b.json" "$d/trace.jsonl" "$d/bb" <<'PYX'
+import json,sys,os
+src, tr, out = sys.argv[1:4]
+base = [json.loads(l) for l in open(tr) if l.strip()]
+MIN = {"direction": "minimize"}
+def put(name, extra_rows, best=None, li=None, dom=None, **top):
+    os.makedirs(os.path.join(out, name), exist_ok=True)
+    t = os.path.join(out, name, "trace.jsonl")
+    open(t, "w").write("".join(json.dumps(r) + "\n" for r in base + extra_rows))
+    m = json.load(open(src)); m["trace_path"] = t; m["best"].update(best or {}); m.update(top)
+    if dom is not None: m["domain"]["objective"] = dom
+    if li is not None:
+        os.makedirs(os.path.join(out, name, "optimizer"), exist_ok=True)
+        json.dump(li, open(os.path.join(out, name, "optimizer", "local_identifiability.json"), "w"))
+    json.dump(m, open(os.path.join(out, name, "opt_manifest.json"), "w"))
+row = lambda eid, a, obj, **k: dict({"eval_id": eid, "params": {"a": a}, "objective": obj, "feasible": True}, **k)
+E1 = {"eval_id": "e1", "objective": 0.5, "params": {"a": 1.0}}
+put("held", [row("h1", 2.0, 0.19, phase="final", fidelity="x@test")], {"eval_id": "h1", "objective": 0.19})
+put("worse", [], E1, objective=MIN)
+put("bysel", [], dict(E1, selection={"by": "validation"}), objective=MIN)
+put("tie", [row("e4", 2.1, 0.203)], {"eval_id": "e4", "objective": 0.203, "params": {"a": 2.1}})
+put("beyond", [row("e4", 2.1, 0.21)], {"eval_id": "e4", "objective": 0.21, "params": {"a": 2.1}})
+put("nocount", [row("h2", 2.0, 0.1, phase="final"), row("i1", 2.5, 0.05, feasible=False), row("c1", 2.2, 0.15, fidelity="coarse")])
+put("max_ok", [], E1, objective={"direction": "maximize"})
+put("max_bad", [], None, objective={"direction": "maximize"})
+put("dir_text_ok", [], E1, dom="maximize the yield (kg/h)")
+put("dir_text_bad", [], None, dom="maximize the yield (kg/h)")
+put("dir_sense_ok", [], E1, dom={"description": "yield", "sense": "max"})
+put("dir_goal_ok", [], E1, dom={"goal": "higher"})
+put("dir_desc", [], None, dom={"description": "the maximum error over the cases"})
+put("nodir_high", [], E1)
+put("own_reps", [row("r1", 2.0, 0.15), row("r2", 2.0, 0.17)], None, objective=MIN)
+put("own_spread", [row("x1", 2.5, 0.15, objective_spread=0.1)], None, objective=MIN)
+put("lucky", [row("x1", 2.5, 0.15), row("x2", 2.5, 0.26), row("x3", 2.5, 0.25), row("x4", 2.5, 0.24)], None, objective=MIN)
+put("role_best", [row("v1", 2.5, 0.9, phase="validation", fidelity="x@validation")], {"eval_id": "v1", "objective": 0.9, "params": {"a": 2.5}})
+put("role_elsewhere", [row("v1", 2.5, 0.3, phase="validation", fidelity="x@validation")], E1, objective=MIN)
+put("role_on_best", [row("v1", 1.0, 0.3, phase="validation", fidelity="x@validation")], E1, objective=MIN)
+LI = {"status": "not_determined", "centre": {"eval_id": "e2", "params": {"a": 2.0}}, "intervals": None,
+      "recommendation": "the quadratic fitted to the 25 points near the centre does not fit them to within delta 0.002"}
+put("li_contra", [], None, li=LI)
+put("li_computed", [], None, li=dict(LI, status="computed", intervals={"a": [1.8, 2.2]}))
+put("li_other_point", [], None, li=dict(LI, centre={"eval_id": "e1", "params": {"a": 1.0}}))
+put("li_stated", [], None, li=LI)
+m = json.load(open(os.path.join(out, "li_stated", "opt_manifest.json")))
+m["chosen"]["robustness"]["parameter_uncertainty"] = {"status": "not_determined", "reason": LI["recommendation"]}
+json.dump(m, open(os.path.join(out, "li_stated", "opt_manifest.json"), "w"))
+PYX
+  _ok() { optcheck "$d/bb/$1/opt_manifest.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: $2 was refused"; rc=1; }; }
+  _no() { _fails_with "$d/bb/$1/opt_manifest.json" "$2" "$3"; }
+  _no held "best.eval_id 'h1' is a held-out or role-check row" "a held-out row reported as the best"
+  _no worse "best.objective 0.5 is not the best evaluated value" "a best with a better feasible tuning row beside it"
+  _ok bysel "a best the validation cases chose (best.selection)"
+  _ok tie "a best tied with a lower row within the recorded noise"
+  _no beyond "best.objective 0.21 is not the best evaluated value" "a best worse than another row beyond the recorded noise, neither the lowest nor the highest"
+  _ok nocount "a best with only lower held-out, infeasible or other-fidelity rows beside it"
+  _ok max_ok "the highest row of a maximized objective"
+  _no max_bad "for a maximized objective" "the lowest row of a maximized objective reported as the best"
+  _ok dir_text_ok "the highest row of an objective to 'maximize the yield' (domain.objective in words)"
+  _no dir_text_bad "for a maximized objective" "the lowest row of an objective to 'maximize the yield' reported as the best"
+  _ok dir_sense_ok "the highest row of an objective with sense max"
+  _ok dir_goal_ok "the highest row of an objective with goal higher"
+  _ok dir_desc "the lowest row of an objective described as 'the maximum error' (no direction)"
+  _ok nodir_high "the highest row of an objective with no recorded direction"
+  _ok own_reps "a best whose own repeats score lower"
+  _ok own_spread "a best beaten by a point within that point's own objective_spread"
+  _ok lucky "a best beaten only by one lucky draw of a point whose repeats score worse"
+  _no role_best "best.eval_id 'v1' is a held-out or role-check row" "a role-check row reported as the best"
+  _no role_elsewhere "best.objective 0.5 is not the best evaluated value" "a worse best beside a role check of another point"
+  _ok role_on_best "a best whose own parameters were role-checked (the validation cases chose it)"
+  _no li_contra "UNCERTAINTY: robustness.parameter_uncertainty states ranges, but optimizer/local_identifiability.json" "ranges stated where identify-local found none for the chosen point"
+  _ok li_computed "ranges beside an identify-local file that computed them"
+  _ok li_other_point "ranges beside an identify-local file about another point"
+  _ok li_stated "a not-determined uncertainty stated as identify-local found it"
+
+  # (16) convergence is a criterion, not a count or budget (the stop-reason pattern): each count-only text FAILs, each
+  #      real criterion PASSes; a count FAILs with met: false too; a criterion that says it did not converge FAILs only
+  #      when it is recorded as met
+  mkdir -p "$d/stop"
+  python3 - "$d/b.json" "$d/stop" <<'PYX'
+import json,sys
+src, out = sys.argv[1:3]
+count_only = ["ran 200 epochs", "max_iter", "maxiter", "budget exhausted", "300 evaluations", "20 iterations",
+              "ran 20 generations", "max_generations reached", "STOP-B budget", "max_epochs", "epochs", "n_epochs",
+              "fixed_epochs", "iteration_count", "max_iterations", "n_evals", "max_evals", "fixed_budget", "budget",
+              "budget_spent", "Maximum number of function evaluations has been exceeded.",
+              "ran 200 epochs (final loss 0.01)", "{'maxfevals': 300}",
+              "Maximum iterations (200) reached and the optimization hasn't converged yet.",
+              "walltime", "lbfgs failed to converge (status=1): STOP: TOTAL NO. of ITERATIONS REACHED LIMIT", "max_trials",
+              "max_iter reached before convergence", "no convergence within 500 epochs",
+              "convergence not reached after 200 epochs", "max_iter=100 (ConvergenceWarning)",
+              "ran 200 epochs; loss was decreasing", "200 epochs, val loss improved to 0.12", "increased max_iter to 500"]
+criteria = ["early stopping on val loss after 200 epochs", "val loss plateau (patience 20 epochs)",
+            "val RMSE plateau over n_estimators 50-800 (within 0.06 mm)",
+            "Nelder-Mead fatol 1e-4 and xatol 1e-4 (simplex spread)",
+            "relative improvement < 1e-3 over a window of 50 evaluations",
+            "no improvement beyond the measured noise over K=30 evaluations",
+            "gradient norm < 1e-6 at iteration 312", "CMA-ES sigma below 1e-8 after 3000 evaluations",
+            "pycma termination {'tolfun': 1e-11}", "lbfgs CONVERGENCE: REL_REDUCTION_OF_F_<=_FACTR*EPSMCH",
+            "loss plateau AND validation plateau over the last 50 epochs",
+            "STOP-C: incumbent improved 0.00% (< 0.1%) over the last 3 generations",
+            "early_stopping", "converged after 200 epochs", "patience 20 epochs", "STOP-A target_met after 120 evaluations",
+            "val loss no better for 10 epochs", "unchanged for 10 epochs", "loss stable over the last 50 epochs",
+            "levelled off after 300 epochs", "target accuracy reached at epoch 40", "val acc >= 0.95 at epoch 30",
+            "val accuracy ≥ 0.95 after 30 epochs", "val loss rising for 10 epochs", "conv after 37 epochs",
+            "ES at epoch 37 (pat=10)", "10 epochs without val gain", "no new incumbent in 20 generations",
+            "incumbent unchanged over 30 evals", "target objective 0.01 reached after 120 evaluations",
+            "objective threshold met after 50 evals", "front stable over 10 generations",
+            "converged; loss still decreasing slowly (1e-7/epoch, below tol)",
+            "validation loss stopped decreasing for 10 epochs", "converged (no non-convergence warnings)"]
+def put(name, text, met=True):
+    m=json.load(open(src)); m["convergence"].update(criterion=text, met=met)
+    json.dump(m,open(f"{out}/{name}.json","w")); open(f"{out}/{name}.txt","w").write(text)
+for i, t in enumerate(count_only): put(f"f{i:02d}", t)
+for i, t in enumerate(criteria): put(f"p{i:02d}", t)
+put("m1", "budget", False); put("m2", "the simplex had not converged", False); put("m3", "the simplex had not converged", True)
+PYX
+  for f in "$d"/stop/f*.json; do _fails_with "$f" "FAIL optcheck: convergence" "the count-only criterion '$(cat "${f%.json}.txt")'"; done
+  for f in "$d"/stop/p*.json; do optcheck "$f" >/dev/null 2>&1 || { echo "SELFTEST FAIL: the convergence criterion '$(cat "${f%.json}.txt")' was refused"; rc=1; }; done
+  _fails_with "$d/stop/m1.json" "convergence criterion 'budget' is an iteration/budget count" "a budget criterion recorded as not met"
+  optcheck "$d/stop/m2.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a criterion honestly recorded as not met was refused"; rc=1; }
+  _fails_with "$d/stop/m3.json" "convergence.met is true but the criterion" "a criterion recorded as met that says the search did not converge"
+
+  # (17) a parameter uncertainty that is not determined (identify-local: a flat direction, or a fit that misses its
+  #      points by more than delta) PASSes with its reason and FAILs without one
+  python3 - "$d/b.json" "$d" <<'PYX'
+import json,sys
+src, d = sys.argv[1:3]
+m=json.load(open(src))
+m["chosen"]["robustness"]["parameter_uncertainty"]={"status":"not_determined","reason":"identify-local: the quadratic does not fit its points to within delta"}
+json.dump(m,open(f"{d}/nd1.json","w"))
+del m["chosen"]["robustness"]["parameter_uncertainty"]["reason"]; json.dump(m,open(f"{d}/nd2.json","w"))
+PYX
+  optcheck "$d/nd1.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a not-determined parameter uncertainty with its reason was refused"; rc=1; }
+  _fails_with "$d/nd2.json" "UNCERTAINTY: robustness.parameter_uncertainty states neither" "a not-determined parameter uncertainty with no reason"
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 39 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: optcheck agrees with all 137 known-answer cases" \
                   || echo "FAIL selftest: optcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

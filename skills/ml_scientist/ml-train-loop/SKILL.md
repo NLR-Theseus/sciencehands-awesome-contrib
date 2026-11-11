@@ -112,6 +112,10 @@ can hide a term that never descended.
 descending, the run is **undertrained** and must be reported that way, not as a converged result. Record
 which criterion was met and its measured value — the same discipline the optimizer agent applies to a
 search, and for the same reason: a number from an unconverged run says nothing about the model.
+`mlcheck` reads `stopped_by` as text: on a fit not recorded `undertrained` or `did_not_converge`, a count or budget
+with no criterion in it ("ran 200 epochs", "max_iter", "budget exhausted") FAILs, and so does a reason that says the
+fit did not converge ("before convergence", "loss was decreasing"); "early stopping on val loss after 200 epochs" or "patience 20 epochs" passes. A fit that stopped
+at its count is `status: undertrained` (or `did_not_converge`), and then the count is its honest `stopped_by`.
 
 ## 5 — Diagnostic signatures (read the curves before changing anything)
 | What you see | What it means | First move |
@@ -156,7 +160,7 @@ A sweep multiplies one configuration by many fits; verify it before the multipli
 ```
 training: { optimizer, settings: {lr, schedule, warmup, clip, weight_decay, batch_size},
             reason: "<why this optimizer for this shape>",
-            epochs_run, stopped_by: "<criterion, not a count>",
+            epochs_run, stopped_by: "<criterion, not a count; a count only when status is not converged>",
             convergence: {loss_plateau: {met, window, value},
                           val_plateau:  {met, window, value}},
             loss_terms: [{name, weight, units, initial_share, final_share, converged}] | null,

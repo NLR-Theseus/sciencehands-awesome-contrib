@@ -28,9 +28,9 @@ SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
      r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 508),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
-     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 44),
+     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 49),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 272),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 280),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -46,9 +46,9 @@ SUITES = [
     ("check_skill_triggers", [sys.executable, str(REPO / "scripts/check_skill_triggers.py")],
      r"no trigger collisions", None),
     ("gate-ml selftest", ["bash", str(SK / "_gate/gate-ml.sh"), "selftest"],
-     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 43),
+     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 136),
     ("gate-opt selftest", ["bash", str(SK / "_gate/gate-opt.sh"), "selftest"],
-     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 39),
+     r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 137),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
      r">>> FIXTURE TEST PASS", None),
     ("gate-cfd logs", ["bash", str(SK / "_gate/cfd/tests/run_gate_logs.sh")],
@@ -2824,7 +2824,7 @@ class WorkerRouter(unittest.TestCase):
             "cfd-foamagent": ('{"request": {"user_requirement":', '"case_category":', "[Errno 36] File name too long",
                               "keep the text you sent, the next call needs it"),
             "cfd-experiment": ("runcheck <scratch>/<case> <expected_ranks>", "`RUNCONS`: conservation",
-                               "It has no inlet/outlet flux leg", "sacct `Elapsed` in seconds",
+                               "On an open domain (a `type patch;` boundary)", "sacct `Elapsed` in seconds",
                                "`min_iters` is compared with the rows of the case's quantity history",
                                "scontrol show job <id>", "%T %M %R"),
             "cfd-error-triage": ("counted cumulatively from `attempts` in `foamagent_repair.json`",
@@ -2990,6 +2990,507 @@ class SkillCores(unittest.TestCase):
                 self.assertEqual(set(agent), {p.parent.name for p in (SK / pack).glob("*/SKILL.md")})
                 stems = {p.stem for p in (SK / pack).glob("*/references/*.md")}
                 self.assertEqual(stems & (set(repo_skills) | set(knowledge) | set(agent)), set())
+
+
+class DryRunGateFindings(unittest.TestCase):
+    """The four gate findings of the 2026-11-10 offline dry run (run_reviews/OFFLINE_DRY_RUN_2026-11-10.md, A2 A7 A9
+    A10), each on small synthetic studies: the case the gate judged wrongly before, and a correct one that still passes.
+    A2: `converged` judged a series it picked (min τ_x, settled) while the named QoI drifted, and `complete` counted a
+    case whose `residualfloor` FAILed. A7: RUNCONS's absolute continuity limit FAILed every open-domain run. A9: an
+    identifiability claim was checked against the modelled set, not the jointly identified count. A10: nothing compared
+    a campaign report's numbers with the record."""
+
+    GATE = SK / "_gate" / "cfd" / "gate-cfd.sh"
+
+    def setUp(self):
+        self.td = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.td, ignore_errors=True)
+
+    def _gate(self, *args):
+        p = subprocess.run(["bash", str(self.GATE), *map(str, args)], cwd=self.td, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    @staticmethod
+    def _row(out, name):
+        m = re.search(rf"(?m)^  {name}\s+(PASS|FAIL|WARN|N/A|INFO)\s?(.*)$", out)
+        return (m.group(1), m.group(2)) if m else (None, out)
+
+    def _case(self, name, *, p_final=1e-5, glob=1e-12, boundary=None, ddt="steadyState", converged_line=True, p_series=None):
+        """A steady simpleFoam case folder: a log whose p decays to `p_final` (or follows `p_series`, 300 values), `glob`
+        the global continuity error."""
+        d = self.td / name
+        (d / "system").mkdir(parents=True)
+        (d / "system" / "controlDict").write_text("application simpleFoam;\n")
+        (d / "system" / "fvSchemes").write_text("ddtSchemes\n{\n    default         %s;\n}\n" % ddt)
+        if boundary is not None:
+            (d / "constant" / "polyMesh").mkdir(parents=True)
+            (d / "constant" / "polyMesh" / "boundary").write_text("FoamFile\n{\n    object boundary;\n}\n%d\n(\n%s)\n" % (
+                len(boundary), "".join("    %s\n    {\n        type            %s;\n        nFaces          30;\n    }\n" % nt
+                                       for nt in boundary)))
+        n, cum, lines = 300, 0.0, ["Create time\n\nStarting time loop\n\n"]
+        for i in range(n):
+            p = p_series[i] if p_series else 0.3 * (p_final / 0.3) ** (i / (n - 1))
+            cum += glob
+            lines += [f"Time = {i + 1}\n\nsmoothSolver:  Solving for Ux, Initial residual = {0.5 * 10 ** (-6 * i / (n - 1)):.6g}, "
+                      "Final residual = 1e-9, No Iterations 2\n",
+                      f"GAMG:  Solving for p, Initial residual = {p:.6g}, Final residual = 1e-9, No Iterations 5\n",
+                      f"time step continuity errors : sum local = {abs(glob) * 3:.6g}, global = {glob:.6g}, cumulative = {cum:.6g}\n",
+                      f"ExecutionTime = {12 + i * 0.5:.2f} s  ClockTime = {13 + i} s\n\n"]
+        if converged_line:
+            lines.append(f"\nSIMPLE solution converged in {n} iterations\n")
+        lines.append("\nEnd\n")
+        (d / "log.simpleFoam").write_text("".join(lines))
+        return d
+
+    @staticmethod
+    def _table(path, values, header="# time x_r"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(header + "\n" + "".join(f"{50 * (i + 1)} {v:.6g}\n" for i, v in enumerate(values)))
+
+    @staticmethod
+    def _flux(d, patch, t, value, region="patch", fo=None):
+        """An OF-10 flow-rate FO's surfaceFieldValue.dat: patchFlowRate(patch=<patch>) unless another FO is named."""
+        f = d / "postProcessing" / (fo or f"patchFlowRate(patch={patch})") / str(t) / "surfaceFieldValue.dat"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"# Region type : {region} {patch}\n# Faces  :    30\n# Time        \tsum(phi)\n"
+                     f"{t}             \t{value:.6e}\n{t + 1}             \t{value:.6e}\n")
+
+    # ---- A2 ----------------------------------------------------------------------------------------------------------
+    def test_a2_converged_judges_the_named_table(self):
+        d = self._case("hump")
+        wss = d / "postProcessing" / "wallShearStress1" / "0" / "wallShearStress.dat"
+        wss.parent.mkdir(parents=True)
+        wss.write_text("# Wall shear stress\n# Time patch min max\n" + "".join(
+            f"{50 * (i + 1)} lowerWall (-0.5 0 0) (0.1 0 0)\n" for i in range(12)))       # min τ_x settled early
+        self._table(d / "reattachment.dat", [0.10 + 0.01 * i for i in range(12)])          # the QoI still moves
+        rc, out = self._gate("converged", d)
+        st, det = self._row(out, "CONVERGED")
+        self.assertEqual(st, "PASS", out)                                                   # the gate's own pick: as before
+        self.assertIn("wallShearStress.dat, the first component of the first (…) vector: the gate's own pick", det)
+        self.assertEqual(json.loads((d / "verdict_converged.json").read_text())["judged"]["named"], False)
+        for col in ([], ["2"], ["x_r"]):
+            with self.subTest(col=col):
+                rc, out = self._gate("converged", d, 2, 5, "reattachment.dat", *col)
+                st, det = self._row(out, "CONVERGED")
+                self.assertEqual((st, rc), ("FAIL", 1), out)
+                self.assertIn("reattachment.dat, column 2 (x_r)", det)
+                judged = json.loads((d / "verdict_converged.json").read_text())["judged"]
+                self.assertEqual((judged["file"], judged["named"]), ("reattachment.dat", True))
+        rc, out = self._gate("converged", d, "reattachment.dat")                            # the table in the tol slot
+        self.assertIn("must be numbers (the window a whole number), and they come before the table", self._row(out, "CONVERGED")[1])
+        rc, out = self._gate("converged", d, 2, 5, "reattachment.dat", "Cd")
+        self.assertIn("no column 'Cd' in the header", self._row(out, "CONVERGED")[1])
+        # a correct case: the named QoI has plateaued (an absolute path here)
+        self._table(d / "flat.dat", [0.17 + 1e-5 * (i % 2) for i in range(12)])
+        rc, out = self._gate("converged", d, 2, 5, d / "flat.dat")
+        self.assertEqual((self._row(out, "CONVERGED")[0], rc), ("PASS", 0), out)
+
+    def test_a2_complete_needs_the_residual_floor(self):
+        # the stock tutorial's case: residualControl p 1e-2 stops the run with "solution converged" and p at 1.3e-3
+        early = self._case("early", p_final=1.3e-3)
+        self._gate("residualfloor", early)
+        self.assertEqual(json.loads((early / "verdict_residualfloor.json").read_text())["status"], "FAIL")
+        rc, out = self._gate("complete", 1, early)
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("FAIL", 1), out)            # the steady fast path passed it
+        self.assertIn("early: NOT converged (steady residualControl, log.simpleFoam, but verdict_residualfloor.json FAILs", out)
+        # the record path: a quasi-steady plateau (residuals flat high, the named QoI flat) counts, under a WARN row
+        quasi = self._case("quasi", p_final=0.4, converged_line=False)
+        self._table(quasi / "x.dat", [0.17] * 12)
+        self._gate("converged", quasi, 2, 5, "x.dat")
+        self._gate("residualfloor", quasi)
+        rc, out = self._gate("complete", 1, quasi)
+        self.assertEqual((self._row(out, "COMPLETE"), rc), (("PASS", "1/1 cases counted: 0 converged, 1 quasi-steady (COMPLETEQUASI)"), 0), out)
+        st, det = self._row(out, "COMPLETEQUASI")
+        self.assertEqual(st, "WARN", out)
+        self.assertIn("quasi [p(final=0.4", det)
+        self.assertIn("report each as QUASI_STEADY or QUASI_PERIODIC", det)
+        # not counted: residuals still falling when the run stopped (a sudden drop, or a slow steady descent that
+        # RESIDPLATEAU passes: 0.3 to 2e-3, the floor about 40 solves away), or a plateau on a series the gate picked
+        falling = self._case("falling", p_series=[0.4] * 290 + [0.002] * 10, converged_line=False)
+        self._table(falling / "x.dat", [0.17] * 12)
+        self._gate("converged", falling, 2, 5, "x.dat")
+        self.assertEqual(self._row(self._gate("residualfloor", falling)[1], "RESIDPLATEAU")[0], "WARN")
+        slow = self._case("slow", p_final=2e-3, converged_line=False)
+        self._table(slow / "x.dat", [0.17] * 12)
+        self._gate("converged", slow, 2, 5, "x.dat")
+        out = self._gate("residualfloor", slow)[1]
+        self.assertEqual((self._row(out, "RESIDFLOOR")[0], self._row(out, "RESIDPLATEAU")[0]), ("FAIL", "PASS"), out)
+        rc, out = self._gate("complete", 1, slow)
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("FAIL", 1), out)
+        self.assertIn("p is still falling (0.002, the 1e-03 floor about", out)
+        # nor a FAIL that is no plateau above the floor: a restart whose p is already under it and fell only 2.5x, and a
+        # log with no residual lines (written before `converged` ran, so that record is not stale)
+        restart = self._case("restart", p_series=[5e-4 * 0.4 ** (i / 299) for i in range(300)], converged_line=False)
+        nores = self._case("nores", converged_line=False)
+        (nores / "log.simpleFoam").write_text("Create time\n\nStarting time loop\n\nTime = 1\n\nEnd\n")
+        for d, why in ((restart, "p is under the 1e-03 floor and FAILed on its drop"), (nores, "its FAIL names no residual field")):
+            self._table(d / "x.dat", [0.17] * 12)
+            self._gate("converged", d, 2, 5, "x.dat")
+            self.assertEqual(self._row(self._gate("residualfloor", d)[1], "RESIDFLOOR")[0], "FAIL")
+            rc, out = self._gate("complete", 1, d)
+            self.assertEqual((self._row(out, "COMPLETE")[0], self._row(out, "COMPLETEQUASI")[0], rc), ("FAIL", None, 1), out)
+            self.assertIn(why, out)
+        picked = self._case("picked", p_final=0.4, converged_line=False)
+        self._table(picked / "postProcessing" / "f1" / "0" / "x.dat", [0.17] * 12)
+        self._gate("converged", picked)
+        self.assertEqual(json.loads((picked / "verdict_converged.json").read_text())["judged"]["named"], False)
+        self._gate("residualfloor", picked)
+        rc, out = self._gate("complete", 3, quasi, falling, picked)
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("FAIL", 1), out)
+        self.assertIn("converged 1 (1 of them quasi-steady)", out)
+        for b in ("falling", "picked"):
+            self.assertIn(f"{b}: NOT converged (verdict_converged.json: the QoI plateau passed, but verdict_residualfloor.json FAILs", out)
+        self.assertIn("counts as QUASI-STEADY only when no core residual is still falling", out)
+        self.assertNotIn("picked", self._row(out, "COMPLETEQUASI")[1])
+        # a correct case passes; one without a residual record passes with a WARN row
+        good = self._case("good")
+        self._gate("residualfloor", good)
+        bare = self._case("bare")
+        rc, out = self._gate("complete", 2, good, bare)
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("PASS", 0), out)
+        st, det = self._row(out, "COMPLETERESID")
+        self.assertEqual(st, "WARN", out)
+        self.assertIn("bare", det)
+        self.assertNotIn("good", det)
+        # the record is dated against the table it judged: a table rewritten after the gate makes it stale
+        self._table(quasi / "x.dat", [0.17] * 13)
+        rc, out = self._gate("complete", 1, quasi)
+        self.assertIn("verdict_converged.json is older than x.dat", out)
+
+    def test_a2_complete_exempts_a_transient_run_judged_stationary(self):
+        import os
+        import time
+        outs = {}
+        for ddt in ("Euler", "steadyState"):
+            d = self._case(f"les_{ddt}", p_final=0.02, ddt=ddt, converged_line=False)
+            fc = d / "postProcessing" / "forceCoeffs1" / "0" / "forceCoeffs.dat"
+            self._table(fc, [1.0 + 0.1 * (i % 2) for i in range(12)], header="# Time Cd")
+            old = time.time() - 60
+            os.utime(fc, (old, old))
+            (d / "verdict_stationary.json").write_text(json.dumps(
+                {"mode": "stationary", "status": "PASS", "rows": [{"check": "STATIONARY", "status": "PASS", "detail": "x"}]}))
+            self._gate("residualfloor", d)                                                  # FAILs: per-step residuals
+            outs[ddt] = self._gate("complete", 1, d)[1]
+        self.assertEqual(self._row(outs["Euler"], "COMPLETE")[0], "PASS", outs["Euler"])
+        self.assertIn("a transient run, so the residual floor does not apply", outs["Euler"])
+        self.assertEqual(self._row(outs["steadyState"], "COMPLETE")[0], "FAIL", outs["steadyState"])  # a steady case: no
+
+    # ---- A7 ----------------------------------------------------------------------------------------------------------
+    def test_a7_runcons_on_an_open_domain_reads_the_flux_balance(self):
+        open_bc = [("inlet", "patch"), ("outlet", "patch"), ("upperWall", "wall"), ("frontAndBack", "empty")]
+        # the stock pitzDaily: global continuity about 5e-4 every step, which the absolute 1e-6 FAILed
+        bal = self._case("bal", glob=5e-4, boundary=open_bc)
+        self._flux(bal, "inlet", 0, -2.54e-4)
+        self._flux(bal, "outlet", 0, 2.540079e-4)
+        st, det = self._row(self._gate("runcheck", bal)[1], "RUNCONS")
+        self.assertEqual(st, "PASS", det)
+        self.assertIn("open domain (inlet outlet)", det)
+        self.assertEqual(self._row(self._gate("conservation", bal)[1], "MASSBALANCE")[0], "PASS")
+        unbal = self._case("unbal", glob=5e-4, boundary=open_bc)
+        self._flux(unbal, "inlet", 0, -2.54e-4)
+        self._flux(unbal, "outlet", 0, 2.40e-4)
+        st, det = self._row(self._gate("runcheck", unbal)[1], "RUNCONS")
+        self.assertEqual(st, "FAIL", det)
+        self.assertIn("mass flux IMBALANCE", det)
+        nofo = self._case("nofo", glob=5e-4, boundary=open_bc)
+        st, det = self._row(self._gate("runcheck", nofo)[1], "RUNCONS")
+        self.assertEqual(st, "WARN", det)
+        self.assertIn("gate.sh conservation", det)
+        # a continuation's FO folder replaces the first run's: the first run's unsettled balance is not added to it
+        self._flux(bal, "outlet", 0, 1.8e-4)
+        self._flux(bal, "inlet", 300, -2.54e-4)
+        self._flux(bal, "outlet", 300, 2.54e-4)
+        self.assertEqual(self._row(self._gate("runcheck", bal)[1], "RUNCONS")[0], "PASS")
+
+    def test_a7_closed_and_periodic_domains_are_unchanged(self):
+        for name, bc in (("closed", [("movingWall", "wall"), ("fixedWalls", "wall"), ("frontAndBack", "empty")]),
+                         ("periodic", [("left", "cyclic"), ("right", "cyclic"), ("bottomWall", "wall")]), ("nomesh", None)):
+            with self.subTest(domain=name):
+                st, det = self._row(self._gate("runcheck", self._case(f"{name}_bad", glob=5e-4, boundary=bc))[1], "RUNCONS")
+                self.assertEqual(st, "FAIL", det)
+                self.assertIn("does not balance", det)
+                st, det = self._row(self._gate("runcheck", self._case(f"{name}_ok", glob=1e-12, boundary=bc))[1], "RUNCONS")
+                self.assertEqual(st, "PASS", det)
+
+    # ---- A9 ----------------------------------------------------------------------------------------------------------
+    def test_a9_identclaim_reads_the_jointly_modelled_count(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("campaign_lib_a9", CAMPAIGN_LIB)
+        cl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cl)
+        (self.td / "run_manifest.json").write_text("{}")
+        (self.td / "report.md").write_text("5 of 7 coefficients are jointly identifiable (Cb1, Cb2, Cv1, Cs, Cw2).\n")
+        active = ["Cb1", "Cb2", "Cv1", "Cs", "Cw2"]
+        for count, want in ((0, "FAIL"), (5, "PASS"), (None, "PASS")):        # underdetermined; computed; no count
+            with self.subTest(jointly_modelled_count=count):
+                iv = {"joint_identifiability": {"active_vars_modelled": active}}
+                if count is not None:
+                    iv["jointly_modelled_count"] = count
+                (self.td / "identifiability_verdict.json").write_text(json.dumps(iv))
+                st, det = self._row(self._gate("reportcheck", self.td / "report.md", self.td / "run_manifest.json")[1], "IDENTCLAIM")
+                self.assertEqual(st, want, det)
+                if count == 0:
+                    self.assertIn("jointly modelled 0", det)
+                ic = next(c for c in cl.judge_checks(self.td, report="report.md", write=False)["checks"] if c["name"] == "ident_claims")
+                self.assertEqual((ic["status"], ic["found"]), (want, 5 if count is None else count), ic)
+
+    # ---- A10 ---------------------------------------------------------------------------------------------------------
+    def _campaign(self, held_out=True, best=None):
+        """A campaign study's record; returns the Campaign result block `render` prints from it."""
+        best = best or {"a": 0.1602, "b": 0.812}
+        (self.td / "phases").mkdir(exist_ok=True)
+        (self.td / "phases" / "baseline_result.json").write_text(json.dumps(
+            {"baseline": {"objective_fine": 0.002769, "objective_coarse": 0.002736}}))
+        rows = [{"eval_id": "anchor", "phase": "anchor", "fidelity": "coarse", "params": {"a": 0.1355, "b": 0.622},
+                 "objective": 0.002736, "feasible": True},
+                {"eval_id": "confirm_01", "phase": "confirm", "fidelity": "fine", "params": best, "objective": 0.002281, "feasible": True}]
+        if held_out:
+            rows.append({"eval_id": "final_x", "phase": "final", "fidelity": "fine", "params": best, "objective": 0.0025134, "feasible": True})
+        (self.td / "results_db.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        (self.td / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E"}, "campaign_result": {
+            "best": {"eval_id": "confirm_01", "fidelity": "fine", "objective": 0.002281, "parameters": best},
+            "results_db": "results_db.jsonl"}}))
+        out = self._gate("render", self.td / "run_manifest.json")[1].splitlines()
+        i = next(k for k, line in enumerate(out) if line.startswith("### Campaign result"))
+        j = next((k for k in range(i + 2, len(out)) if not out[k].startswith("|")), len(out))
+        return "\n".join(out[i:j]) + "\n"
+
+    def _reportcamp(self, text):
+        (self.td / "report.md").write_text("## Calibration\n\nThe calibrated set lowers the RMSE.\n\n" + text)
+        return self._row(self._gate("reportcheck", self.td / "report.md", self.td / "run_manifest.json")[1], "REPORTCAMP")
+
+    def test_a10_render_prints_the_campaign_block_from_the_record(self):
+        block = self._campaign()
+        for must in ("| Best objective | 0.002281 | campaign_result.best: confirm_01 at fidelity fine |",
+                     "| Best parameters | a=0.1602, b=0.812 |", "| Baseline at fine (the best's fidelity) | 0.002769 |",
+                     "| Improvement on that baseline | 17.62% |", "| Held-out (final) | 0.0025134 |"):
+            self.assertIn(must, block)
+        self.assertNotIn("0.002736", block)                                  # the coarse baseline is not the one compared
+
+    def test_a10_reportcheck_compares_the_block_with_the_record(self):
+        block = self._campaign()
+        self.assertEqual(self._reportcamp(block)[0], "PASS")                 # the block as rendered
+        sci = block.replace("| 0.002281 |", "| 2.281e-03 |").replace("| 0.002769 |", "| 2.769E-3 |")
+        self.assertEqual(self._reportcamp(sci)[0], "PASS")                   # the same numbers in scientific notation
+        for bad, why in ((block.replace("| 0.002281 |", "| 0.002181 |"), "Best objective 0.002181, the record 0.002281"),
+                         (block.replace("17.62%", "21.40%"), "Improvement 21.40, the record 17.6"),
+                         (block.replace("b=0.812", "b=0.821"), "parameter b 0.821, the record 0.812"),
+                         (block.replace("Baseline at fine", "Baseline at coarse"), "no Baseline at fine in the block"),
+                         ("".join(line + "\n" for line in block.splitlines() if "Held-out" not in line), "no Held-out in the block"),
+                         ("Best objective 2.281e-3, 17.6% better than the stock 2.769e-3.\n", "has no rendered")):
+            with self.subTest(why=why):
+                st, det = self._reportcamp(bad)
+                self.assertEqual(st, "FAIL", det)
+                self.assertIn(why, det)
+        st, det = self._reportcamp("Best objective 2.281e-3.\n")
+        self.assertIn("rendered — never hand-typed", det)                    # the lead prompt's rule, and the command
+        self.assertIn("gate.sh render", det)
+
+    def test_a10_a_block_needs_a_campaign_and_follows_its_record(self):
+        block = self._campaign(held_out=False)
+        self.assertNotIn("Held-out", block)
+        self.assertEqual(self._reportcamp(block)[0], "PASS")
+        st, det = self._reportcamp(block + "| Held-out (final) | 0.0025 | results_db |\n")
+        self.assertEqual(st, "FAIL", det)
+        self.assertIn("a held-out value the record does not have", det)
+        (self.td / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "A"}, "deliverable": {}}))
+        self.assertIsNone(self._reportcamp("no campaign here\n")[0])         # no campaign result: no row
+
+    # ---- the independent review's findings (2026-11-10) -------------------------------------------------------------
+    @staticmethod
+    def _age(path, seconds):
+        import os
+        import time
+        t = time.time() - seconds
+        os.utime(path, (t, t))
+
+    def test_review_1_complete_dates_its_records_against_the_run(self):
+        d = self._case("cont", converged_line=False)
+        self._table(d / "xr.dat", [0.17] * 12)
+        self._gate("converged", d, 2, 5, "xr.dat")
+        self._gate("residualfloor", d)
+        conv, resid = d / "verdict_converged.json", d / "verdict_residualfloor.json"
+        self._age(d / "log.simpleFoam", 120); self._age(d / "xr.dat", 120)
+        self.assertEqual(self._row(self._gate("complete", 1, d)[1], "COMPLETE")[0], "PASS")
+        # a `startFrom latestTime` continuation: the solver log grows, the derived table is never regenerated
+        with open(d / "log.simpleFoam", "a") as fh:
+            fh.write("\nStarting time loop\n\nTime = 301\n\nEnd\n")
+        self._age(conv, 60); self._age(resid, 60)
+        out = self._gate("complete", 1, d)[1]
+        self.assertEqual(self._row(out, "COMPLETE")[0], "FAIL", out)
+        self.assertIn("verdict_converged.json is older than log.simpleFoam", out)
+        # converged judged again, residualfloor not: a stale residual PASS is not counted either
+        self._age(d / "log.simpleFoam", 30)
+        self._gate("converged", d, 2, 5, "xr.dat")
+        out = self._gate("complete", 1, d)[1]
+        self.assertIn("verdict_residualfloor.json (PASS) is older than log.simpleFoam: stale", out)
+        self._gate("residualfloor", d)
+        self.assertEqual(self._row(self._gate("complete", 1, d)[1], "COMPLETE")[0], "PASS")
+        # a continuation's new FO folder dates the record too, whatever table it judged
+        self._age(conv, 10); self._age(resid, 10)
+        self._table(d / "postProcessing" / "forces" / "300" / "forceCoeffs.dat", [1.0] * 6, header="# Time Cd")
+        self.assertIn("verdict_converged.json is older than forceCoeffs.dat", self._gate("complete", 1, d)[1])
+        # a stale residual FAIL says it is stale
+        early = self._case("early_cont", p_final=1.3e-3, converged_line=False)
+        self._table(early / "xr.dat", [0.17] * 12)
+        self._gate("residualfloor", early)
+        self._age(early / "verdict_residualfloor.json", 60); self._age(early / "xr.dat", 120)
+        self._age(early / "log.simpleFoam", 30)
+        self._gate("converged", early, 2, 5, "xr.dat")
+        self.assertIn("verdict_residualfloor.json (FAIL) is older than log.simpleFoam: stale", self._gate("complete", 1, early)[1])
+
+    def test_review_2_complete_flags_the_gate_s_own_pick_and_time_is_no_qoi(self):
+        own, named = self._case("own", converged_line=False), self._case("named", converged_line=False)
+        self._table(own / "postProcessing" / "forces" / "0" / "forceCoeffs.dat", [1.0] * 12, header="# Time Cd")
+        self._table(named / "x.dat", [0.17] * 12)
+        self._gate("converged", own)                                          # the gate's own pick
+        self._gate("converged", named, 2, 5, "x.dat")
+        for d in (own, named):
+            self._gate("residualfloor", d)
+        rc, out = self._gate("complete", 2, own, named)
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("PASS", 0), out)
+        st, det = self._row(out, "COMPLETEQOI")
+        self.assertEqual(st, "WARN", out)
+        self.assertEqual(det.split("table:")[1].split("—")[0].split(), ["own"], det)   # the named one is not listed
+        # the first column of a table is its time axis: never the QoI (Time once PASSed at 1.342 %)
+        self._table(named / "t.dat", [0.17] * 12)
+        st, det = self._row(self._gate("converged", named, 2, 5, "t.dat", 1)[1], "CONVERGED")
+        self.assertEqual(st, "FAIL", det)
+        self.assertIn("column 1 is the table's first column, its time axis", det)
+        (named / "one.dat").write_text("".join("%.4f\n" % 0.17 for _ in range(12)))   # a one-column table: column 1 is the QoI
+        self.assertEqual(self._row(self._gate("converged", named, 2, 5, "one.dat")[1], "CONVERGED")[0], "PASS")
+
+    def test_review_2c_reattach_series_writes_the_table_converged_judges(self):
+        d = self._case("bfs", converged_line=False)
+        hdr = "#      face_x        face_y        face_z wallShearS... wallShearS... wallShearS...\n"
+        for i in range(12):
+            xr = 0.10 + 0.01 * i if i < 8 else 0.17                         # the bubble grows, then settles
+            f = d / "postProcessing" / "sampleCf" / str(50 * (i + 1)) / "lowerWall.xy"
+            f.parent.mkdir(parents=True)
+            rows = [(0.01 * k, -0.0254, 0, 0.001 * k if 0.01 * k < xr else -0.005, 0, 0) for k in range(1, 40)]
+            rows += [(0.0, -0.001 * j, 0, 0.5, 0.3, 0) for j in range(1, 8)]          # the step's riser: one x
+            f.write_text(hdr + "".join(" ".join("%.6g" % v for v in r) + "\n" for r in rows))
+        p = subprocess.run([sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "reattach-series",
+                            str(d), "lowerWall"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        table = (d / "reattachment_lowerWall.dat").read_text().splitlines()
+        self.assertEqual(table[0], "# time x_r")
+        self.assertEqual(len(table), 13)
+        self.assertTrue(0.16 < float(table[-1].split()[1]) <= 0.17, table[-1])           # not the riser at x = 0
+        st, det = self._row(self._gate("converged", d, 2, 8, "reattachment_lowerWall.dat")[1], "CONVERGED")
+        self.assertEqual(st, "FAIL", det)                                              # the last 8 still grow
+        st, det = self._row(self._gate("converged", d, 2, 4, "reattachment_lowerWall.dat")[1], "CONVERGED")
+        self.assertEqual(st, "PASS", det)
+        self.assertIn("reattachment_lowerWall.dat, column 2 (x_r)", det)
+
+    def test_review_3_only_open_patches_are_balanced(self):
+        io = [("inlet", "patch"), ("outlet", "patch"), ("walls", "wall")]
+        fz = self._case("fz", glob=5e-4, boundary=io)
+        self._flux(fz, "inlet", 0, -2.54e-4)
+        self._flux(fz, "outlet", 0, 2.54e-4)
+        self._flux(fz, "mid", 0, 2.54e-4, region="faceZone", fo="faceZoneFlowRate(name=mid)")   # a monitor, not a boundary
+        for mode, name in (("runcheck", "RUNCONS"), ("conservation", "MASSBALANCE")):
+            st, det = self._row(self._gate(mode, fz)[1], name)
+            self.assertEqual(st, "PASS", det)
+            self.assertIn("not an open patch, not counted: faceZoneFlowRate(name=mid)", det)
+        two = self._case("two_outlets", glob=5e-4, boundary=io[:2] + [("outlet2", "patch"), ("walls", "wall")])
+        self._flux(two, "inlet", 0, -2.54e-4)
+        self._flux(two, "outlet", 0, 1.27e-4)                                  # outlet2 carries the rest, unmonitored
+        st, det = self._row(self._gate("runcheck", two)[1], "RUNCONS")
+        self.assertEqual(st, "WARN", det)
+        self.assertIn("no flux FO on the open patch(es) outlet2", det)
+        # a case kept decomposed: the open patches are the union over processor*/ (outlet has faces on processor1 only)
+        dec = self._case("decomposed", glob=5e-4)
+        for proc, entries in (("processor0", [("inlet", "patch", 30), ("outlet", "patch", 0), ("procBoundary0to1", "processor", 12)]),
+                              ("processor1", [("inlet", "patch", 0), ("outlet", "patch", 57), ("procBoundary1to0", "processor", 12)])):
+            b = dec / proc / "constant" / "polyMesh" / "boundary"
+            b.parent.mkdir(parents=True)
+            b.write_text("%d\n(\n%s)\n" % (len(entries), "".join(
+                "    %s\n    {\n        type            %s;\n        nFaces          %d;\n    }\n" % e for e in entries)))
+        self._flux(dec, "inlet", 0, -2.54e-4)
+        st, det = self._row(self._gate("runcheck", dec)[1], "RUNCONS")
+        self.assertEqual(st, "WARN", det)
+        self.assertIn("open domain (inlet outlet)", det)
+        self.assertIn("no flux FO on the open patch(es) outlet", det)
+
+    def test_review_4_reportcamp_reads_any_parameter_name(self):
+        block = self._campaign(best={"C-mu": 0.0912, "kOmegaSST:betaStar": 0.083, "x[0]": 1.5, "Cb1": 0.1355})
+        self.assertEqual(self._reportcamp(block)[0], "PASS")                 # the gate's own rendered block
+        st, det = self._reportcamp(block.replace("x[0]=1.5", "x[0]=1.6"))
+        self.assertEqual(st, "FAIL", det)
+        self.assertIn("parameter x[0] 1.6, the record 1.5", det)
+
+    def test_review_5_a_flat_direction_takes_one_off_and_both_checks_agree(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("campaign_lib_r5", CAMPAIGN_LIB)
+        cl = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cl)
+        (self.td / "run_manifest.json").write_text("{}")
+        # tuning_lib's shape: count 3 and one flat direction, of one, two or three members; each leaves at most 2
+        for flat in ({"Cb1": 0.71, "Cv1": -0.7}, {"sigmaNut": 1.0}, {"Cb1": 0.58, "Cv1": 0.58, "sigmaNut": -0.57}):
+            (self.td / "identifiability_verdict.json").write_text(json.dumps(
+                {"joint_identifiability": {"active_vars_modelled": ["Cb1", "Cv1", "sigmaNut"], "status": "computed",
+                                           "flattest_direction_if_near_zero": flat},
+                 "jointly_modelled_count": 3}))
+            self._ident_claims_found(cl, flat)
+
+    def _ident_claims_found(self, cl, flat):
+        for text, want in (("All three coefficients are jointly identifiable.", "FAIL"),
+                           ("all 3 parameters were jointly identifiable", "FAIL"),
+                           ("Every 3 coefficients are jointly identifiable.", "FAIL"),
+                           ("3 of 7 coefficients are jointly identifiable.", "FAIL"),
+                           ("Three parameters are jointly identifiable.", "FAIL"),
+                           ("2 of 7 coefficients are jointly identifiable.", "PASS"),
+                           ("Two parameters are jointly identifiable.", "PASS"),
+                           ("Re_b=5600\n\n3 of the coefficients were screened.", "PASS")):
+            with self.subTest(text=text, flat=flat):
+                (self.td / "report.md").write_text(text + "\n")
+                st, det = self._row(self._gate("reportcheck", self.td / "report.md", self.td / "run_manifest.json")[1], "IDENTCLAIM")
+                ic = next(c for c in cl.judge_checks(self.td, report="report.md", write=False)["checks"] if c["name"] == "ident_claims")
+                self.assertEqual((st, ic["status"], ic["found"]), (want, want, 2), (det, ic))
+
+    def test_review_6_a_transient_case_never_needs_the_residual_floor(self):
+        for name, record in (("unst_fail", True), ("unst_none", False)):
+            d = self._case(name, p_final=0.02, ddt="backward", converged_line=False)
+            self._table(d / "x.dat", [1.0] * 12)
+            self._gate("converged", d, 2, 5, "x.dat")                          # no stationary record at all
+            if record:
+                self._gate("residualfloor", d)                                  # FAILs: per-step residuals
+        rc, out = self._gate("complete", 2, self.td / "unst_fail", self.td / "unst_none")
+        self.assertEqual((self._row(out, "COMPLETE")[0], rc), ("PASS", 0), out)
+        self.assertIn("a transient run, so the residual floor does not apply", out)
+        self.assertIsNone(self._row(out, "COMPLETERESID")[0], out)
+
+    def test_review_7_the_scheme_not_a_comment_and_scientific_tolerances(self):
+        for block, transient in (("    // default Euler;\n    default steadyState;", False), ("    default bounded steadyState;", False),
+                                 ("    default localEuler;", False), ("    default none;\n    ddt(U) Euler;", True),
+                                 ("    default CrankNicolson 0.9;", True)):
+            with self.subTest(block=block):
+                d = self._case("t%d" % len(list(self.td.iterdir())), p_final=0.02, converged_line=False)
+                (d / "system" / "fvSchemes").write_text("// a steady case, ddtSchemes default steadyState\nddtSchemes\n{\n%s\n}\n" % block)
+                self._table(d / "x.dat", [1.0] * 12)
+                self._gate("converged", d, 2, 5, "x.dat")
+                self._gate("residualfloor", d)                                  # FAILs: p flat at 0.02
+                out = self._gate("complete", 1, d)[1]                           # steady: judged on that floor (quasi)
+                self.assertEqual(("a transient run, so the residual floor does not apply" in out, self._row(out, "COMPLETEQUASI")[0]),
+                                 (True, None) if transient else (False, "WARN"), out)
+        st, det = self._row(self._gate("converged", d, "1e-1", 5, "x.dat")[1], "CONVERGED")
+        self.assertEqual(st, "PASS", det)                                       # tol% in scientific notation
+
+    def test_review_8_residctrl_fails_a_target_looser_than_the_floor(self):
+        d = self.td / "rc"
+        (d / "system").mkdir(parents=True)
+        (d / "system" / "controlDict").write_text("application simpleFoam;\n")
+        for p, u, want in (("1e-2", "1e-3", "FAIL"), ("1e-5", "1e-2", "FAIL"), ("1e-5", "1e-5", "PASS"), ("1e-7", "1e-5", "WARN")):
+            with self.subTest(p=p, U=u):
+                (d / "system" / "fvSolution").write_text(
+                    "SIMPLE\n{\n    residualControl\n    {\n        p               %s;\n        U               %s;\n"
+                    "        \"(k|epsilon|omega)\" 1e-3;\n    }\n}\n" % (p, u))
+                st, det = self._row(self._gate("case", d, "kEpsilon")[1], "RESIDCTRL")
+                self.assertEqual(st, want, det)
 
 
 if __name__ == "__main__":

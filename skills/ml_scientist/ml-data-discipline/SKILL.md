@@ -102,9 +102,11 @@ split at all, say that plainly — a small-group dataset limits what any result 
 ## 3 — LOCK the test partition (the lockbox rule)
 - Choose the test partition ONCE, from the split design, **before** any model is fit; write its identifiers
   to disk (`test_ids.json`) and never regenerate it from a seed you might change.
-- **Name both partitions explicitly** in the data card: `selection_split` (what the search optimizes against)
-  and `deliverable_split` (what the reported result is claimed on). They must be different, and the gate
-  checks that they are — it is the one structural guard against reporting the number you tuned on.
+- **Name both partitions explicitly** in the data card: `selection_split` (what the search optimizes against;
+  `none` only when nothing was ever selected; a model from an earlier turn or another maker names the split it was
+  selected on there) and `deliverable_split` (what the reported result is claimed
+  on). They must be different, and the gate checks that they are — it is the one structural guard against
+  reporting the number you tuned on; a deliverable split named with no `selection_split` FAILs.
 - **Select on train/validation. Freeze. Then score test — once.** Test exists to estimate what you would
   get on new data; every extra look spends that estimate. Repeated peeking is how a search overfits the
   test set as surely as the training set.
@@ -156,6 +158,7 @@ folds rather than files — say so explicitly:
 | single split | `val` | `test` (the locked partition) |
 | k-fold, no tuning | `cv_train_folds` | `cv_held_fold` |
 | nested CV | `inner_cv` | `outer_cv` |
+| MODE E (evaluate-only: no search now) | the split the model was selected on before; `none` only if nothing ever was | `test` |
 They must still name different things, for exactly the same reason as with files: the estimate you report
 cannot come from the data you selected on. Record `protocol`, `k` and `folds_path` alongside them.
 

@@ -68,12 +68,19 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 **`best.objective` vs the range of the trace's feasible, live `objective` values**: checked when the trace has rows and `best.objective` is a number; the rule: opt-search-loop §1; opt-results-package §3
 - FAIL: best.objective <…> lies outside the range of feasible evaluated values in the trace -> not an evaluated result
 
+**`best.eval_id` vs its trace row's `phase` and `fidelity` (held out: phase final, aposteriori, baseline_check or test, or a fidelity `<f>@test`; role check: phase validation, or a fidelity `<f>@validation` or `<f>@guardrail`)**: checked when `best.eval_id` is a row in the trace; the rule: opt-evaluate §Tier B
+- FAIL: best.eval_id '<…>' is a held-out or role-check row (phase <…>, fidelity <…>) — a held-out score is taken once, after the parameters are frozen, and a role-check score is another objective: neither is the best; report the tuning row of those parameters (opt-evaluate §Tier B)
+
+**`best.objective` vs the other points evaluated at the best's fidelity (live, feasible tuning rows; with the direction in `objective` or `domain.objective` (`direction`, `sense`, `goal`, or "maximize …" in words), the measured noise (`best.objective_spread`, the repeat spread, `noise.spread`, each point's `objective_spread` and repeats), and `best.selection`)**: checked when `best.eval_id` is a row in the trace that is neither held out nor a role check; the rule: opt-evaluate §Robust final selection
+- FAIL: best.objective <…> is not the best evaluated value at fidelity <…>: the point of trace row <…> (<…>) scores <…><…> against <…><…>, better by more than the noise measured there (<…>) for <…> — report the trace's best feasible tuning row, or record why another point was chosen: `best.selection` when the validation cases chose it, the measured noise it ties within (`best.objective_spread`), the objective's direction (`domain.objective.direction`) (opt-evaluate §Robust final selection)
+
 **`initial`**: checked always; the rule: opt-results-package §8
 - WARN: no 'initial' entry — an optimum reported without the objective at the starting point is uninterpretable
 
-**`convergence.criterion`**: checked always; the rule: opt-evaluate §Convergence
+**`convergence.criterion` (with `convergence.met`)**: checked always; the rule: opt-evaluate §Convergence
 - FAIL: no convergence criterion recorded
-- FAIL: convergence criterion '<…>' is an iteration/budget count, not real convergence ("ran N evals" != converged)
+- FAIL: convergence criterion '<…>' is an iteration/budget count, not real convergence ("ran N evals" != converged) — name the criterion and its tolerance or window (opt-evaluate §Convergence); a cap reached first is met: false
+- FAIL: convergence.met is true but the criterion '<…>' says the search did not converge — record met: false and report the result as budget-limited and provisional (opt-evaluate §Convergence)
 
 **`convergence.value`**: checked when `convergence.met` is true; the rule: opt-evaluate §Convergence
 - FAIL: convergence claimed MET but no measured value recorded (what was the improvement/step/window?)
@@ -115,9 +122,10 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 **`chosen.robustness.spread_sources` (or `chosen.robustness.repeats.spread_sources`)**: checked when the robustness block records a repeat spread; the rule: opt-robustness §1; opt-robustness §8
 - WARN: robustness repeat spread present but no 'spread_sources' (noise | condition_split | both) — declare what the spread includes
 
-**`chosen.robustness.parameter_uncertainty`**: checked when `chosen.robustness` is an object whose status is not not_applicable; the rule: opt-robustness §6
+**`chosen.robustness.parameter_uncertainty` (ranges against the status of `optimizer/local_identifiability.json` in the study, when that file is about the chosen point)**: checked when `chosen.robustness` is an object whose status is not not_applicable; the rule: opt-robustness §6
 - WARN: UNCERTAINTY: robustness has no parameter_uncertainty (written before it was asked for?) — a reported optimum carries its uncertainty: the ranges near the optimum, or a status with its reason (opt-robustness §6)
 - FAIL: UNCERTAINTY: robustness.parameter_uncertainty states neither ranges nor a reason — a reported optimum carries its uncertainty (opt-robustness §6: the ranges near the optimum, or {"status": "not_quantified", "reason": ...})
+- FAIL: UNCERTAINTY: robustness.parameter_uncertainty states ranges, but optimizer/local_identifiability.json says <…> for this point: <…> — state {"status": "<…>", "reason": ...}} with its reason, or run identify-local again (opt-robustness §6)
 
 **`chosen.multi_objective.reading`**: checked when `chosen.multi_objective` is recorded; the rule: opt-multi-objective §1; opt-multi-objective §6
 - FAIL: multi_objective.reading must be one of constrained | scalarized | front (opt-multi-objective section 1)

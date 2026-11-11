@@ -1,7 +1,9 @@
 # cfd-convergence reference: the moving-window plateau test (Step 6)
 
-Run this on the named QoI series (SKILL.md Step 6). `gate.sh converged` is a simpler check on a series it picks
-itself (no net-drift, span or period test), so it never replaces this one.
+Run this on the named QoI series (SKILL.md Step 6), and pass the same table and column to `gate.sh converged <case>
+<tol%> <window> <qoi_table> [<col>]`. The gate counts columns from 1 (or takes a header name); `<QOI_COL>` below is
+numpy's index from 0, so the gate's column 2 is `data[:, 1]`. Without the table the gate judges a series it picks
+itself, which may not be the QoI. It has no net-drift, span or period test, so it never replaces this one.
 
 ```python
 import numpy as np, json
@@ -36,8 +38,9 @@ print(json.dumps({
 
 Notes: report **both** the window spread (catches oscillation the net-drift alone misses) and the
 net drift (catches slow monotone creep); the QoI has plateaued iff **both** are `< tol`. For
-reattachment length, first reduce the sampled wall-`Cf` line to a scalar-per-time (x of the
-sign change), then plateau-test that scalar series. `n_samples < 5` in-window ⇒ **invalid**, not a
+reattachment length, `postprocess_lib.py reattach-series <case> <patch>` reduces each sampled
+wall-shear line to its x_r (the end of the primary bubble) and writes the two-column `time x_r`
+table; plateau-test that table here and in the gate. `n_samples < 5` in-window ⇒ **invalid**, not a
 plateau (write `qoi_plateau_failed.json` or state it) — never a fake plateau. **≥5 samples is necessary
 but NOT sufficient:** the window must also span ≥ ~10% of the run (the temporal guard above), and for an
 **oscillatory / vortex-shedding** flow the QoI FO must write often enough to resolve the oscillation

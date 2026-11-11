@@ -41,9 +41,9 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `freshcheck` | <case_dir> [min_iters] [walltime_s] | FRESH, FRESHITERS, FRESHFINITE, FRESHWALLTIME |
 | `ofcheck` | <case_dir> | OF, OFMODULE, OFVERSION |
 | `runcheck` | <case_dir> [expected_ranks] | RUN, RUNLOG, RUNPROCS, RUNFLOOR, RUNFINAL, RUNPREP, RUNCONS, RUNTIME |
-| `complete` | <n> <dir>... | COMPLETE |
+| `complete` | <n> <dir>... | COMPLETEQUASI, COMPLETERESID, COMPLETEQOI, COMPLETE |
 | `qoicheck` | <csv> [quantity] | QOIROWS, QOIDEGEN, QOISMOOTH, QOISIGN |
-| `converged` | <case_dir> [tol%] [window] | CONVERGED |
+| `converged` | <case_dir> [tol%] [window] [qoi_table [col]] | CONVERGED |
 | `residualfloor` | <case_dir> [floor] [window] | RESID, RESIDFLOOR, RESIDPLATEAU |
 | `stationary` | <case_dir> [coeff=Cd] [flat_tol=0.02] | STATIONARY |
 | `conservation` | <case_dir> [imbalance_tol%=1.0] | CONSERV, CONTINUITY, MASSBALANCE |
@@ -54,7 +54,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
 | `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, IMPORTCHECK, EVALANCHOR, TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
-| `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM |
+| `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM, REPORTCAMP |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |
 | `yplus` | <case_dir> <wall_treatment> | YPLUS |
 | `meshdepth` | <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | MESHDEPTH, MESHSPOT, MESHSTUDY, MESHPROD, MESHRATIO, MESHTOL, MESHQTY |

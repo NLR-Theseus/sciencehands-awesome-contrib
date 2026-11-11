@@ -113,12 +113,19 @@ claim at most `jointly_modelled_count` jointly-identified parameters (reportchec
   reported unavailable and the joint model uses every parameter (and will usually hit the guard).
 * **Bounds are never violated**: CMA-ES runs in normalized [0, 1] with pycma's box transform; candidates
   are clipped on the way out. `bound_report` flags rows within `near_bound_frac` of a bound, best first.
+* **`identify-local` checks its own fit**: when the local quadratic misses its points (residual RMS) or the centre
+  by more than 3 x delta (10 x when delta is the spread of only two evaluations of the centre), delta being the
+  tolerance its ranges are defined by, it gives no ranges: `status: "not_determined"` with the reason
+  (`fit_residual_rms`, `fit_centre_misfit` in `optimizer/local_identifiability.json`), which `campaign-result`
+  carries. Within 10 x delta the misfit is more likely noise: evaluate the centre again (3 or more in all) or give
+  `--delta` with its source. Beyond it the objective is not quadratic there: evaluate more points closer to the
+  centre and run it again with a smaller `--radius-frac`. Or report the uncertainty as not determined.
 * **Delegation**: `incumbent`, `db_append`, `stop_check`, `bound_report` delegate to `campaign_lib` when the
   installed copy has them; otherwise the built-in implementation with the same semantics runs.
 
 ## Verify
 ```
-python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 76 known-answer cases
+python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 280 known-answer cases
 python3 -m pytest tests/              # the same suite plus lazy-import and CLI checks
 ```
 Planted answers: two flat parameters come back NOT IDENTIFIABLE; a pair aliased as a sum is isolated by the

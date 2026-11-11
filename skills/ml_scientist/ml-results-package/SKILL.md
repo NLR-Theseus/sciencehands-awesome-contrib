@@ -70,7 +70,11 @@ Every number in the manifest and in the report resolves to a **captured run** on
 containing that number. This includes baselines, controls, ablations, robustness spreads, and any figure's
 underlying values; the one exception is a published value, cited with its source and labelled `published` (§8).
 A number you cannot point at does not go in — the node is buggy, or the entry is
-`unresolved`. Never re-type a remembered number; read it from the log.
+`unresolved`. Never re-type a remembered number; read it from the log. `mlcheck` FAILs a deliverable value it cannot
+find among the numbers of its `run_log`, compared at the coarser of the two printed precisions with at least 3
+significant figures in both: write the manifest value with 3 or more (0.21 is not 0.2063). Scientific notation, a
+percentage (`92.34%` for 0.9234), thousands separators (`12,345.6`) and a Unicode minus are read; a decimal comma is
+not (`2,063` reads as 2063), so print a decimal point.
 **Never invent RESULTS; freely invent EXPERIMENTS.** Running another probe is always allowed; asserting an
 untested conclusion never is.
 

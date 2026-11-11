@@ -28,9 +28,10 @@ Your operating contract is your system prompt and skill `cfd-worker-workflow` (t
 prompt wins where this summary differs; the rules most relevant here:
 
 - **The data is the ONE run's log and `postProcessing`**, read with `hpc_slurm_command`.
-- **The dual gate is two checks; run BOTH:** `gate.sh converged <case> [tol% = 2] [window = 5]` (the QoI plateau)
-  and `gate.sh residualfloor <case> [floor = 1e-3] [window = 20]` (momentum and pressure decayed at least 100× to a
-  floor; a still-descending residual WARNs). CONVERGED needs both to PASS. You own the verdict built on them.
+- **The dual gate is two checks; run BOTH:** `gate.sh converged <case> [tol% = 2] [window = 5] <qoi_table> [<col>]`
+  (the named QoI's plateau, Step 6) and `gate.sh residualfloor <case> [floor = 1e-3] [window = 20]` (momentum and
+  pressure decayed at least 100× to a floor; a still-descending residual WARNs). CONVERGED needs both to PASS. You own
+  the verdict built on them.
 - **Honest verdict.** The cap reached without a QoI plateau is NOT converged; a residual floor alone is never
   success. A `FOAM FATAL ERROR`, `MPI_Abort`, segfault, missing `End` or `nan`/`inf` is a FAILED run even when
   `sacct` says `COMPLETED`: check the log first.
@@ -70,7 +71,9 @@ keep the history (`purgeWrite 0;`); `writeTime` under `purgeWrite 2` leaves 2 sa
 only inside the case. The wall-shear / Cf block is `cfd-case-setup` A6.1's, in
 `../cfd-case-setup/references/qoi-function-objects.md`; the QoI-to-FO map, the
 `forceCoeffs` block and its column order (by header, never position: `postprocess_lib.py forces`):
-`references/fo-and-early-stop.md`. A QoI no function object can produce: say so.
+`references/fo-and-early-stop.md`. A QoI no function object can produce: say so. A through-flow case, steady or
+unsteady (a `type patch;` boundary: an inlet, an outlet), also registers `#includeFunc patchFlowRate(patch=<name>)`
+on each open patch: `runcheck` (RUNCONS) and `gate.sh conservation` balance them (Step 7).
 
 ### Step 3 — Set the cap as a GENEROUS SAFETY ENVELOPE (not the target)
 Measure the settling iteration on an exploratory stretch first (residuals and QoI drift together); then cap at 2–3×
@@ -93,14 +96,15 @@ stall: a relaxation or scheme fix, not more time.
 
 ### Step 6 — Test (b) QoI plateau over a trailing moving window
 Test the named QoI series (state its file and column) with the moving-window test in `references/plateau-math.md`
-(`window_M`, `qoi_tol`), and run `gate.sh converged <case> <100·qoi_tol> <window_M>` (the gate's tolerance is a
-percentage). The gate judges a series it picks itself (the newest `wallShearStress.dat`'s first value, else the
-newest other `.dat`'s last column), which may not be the named QoI, and it has no net-drift, span or period test;
-it never replaces the test on the named QoI. Both the window spread and the net drift must be under tol. Fewer than 5
-in-window samples is invalid; the window must span at least about 10 % of the run; an oscillating QoI needs at
-least about 10 samples per period (a sparse write on one phase reads a live cycle as flat); a running-mean QoI needs
-its instantaneous signal settled too. A reattachment length is first reduced to one scalar per time (the x of the
-Cf sign change).
+(`window_M`, `qoi_tol`), and run `gate.sh converged <case> <100·qoi_tol> <window_M> <qoi_table> [<col>]` on the same
+table (tolerance in percent; `<col>` 1-based or a header name, the last by default). Without the table the gate judges
+a series it picks (the newest `wallShearStress.dat`'s first value, which settles before the reattachment point), as
+its row says. It has no net-drift, span or period test, so it never replaces the test on the QoI. Both the window
+spread and the net drift must be under tol. Fewer than 5 in-window samples is invalid; the window must span at least
+about 10 % of the run; an oscillating QoI needs at least about 10 samples per period (a sparse write on one phase
+reads a live cycle as flat); a running-mean QoI needs its instantaneous signal settled too. A QoI that is not a column
+is first reduced to one scalar per time, a two-column `time value` table, the table you pass: for a reattachment
+length, `postprocess_lib.py reattach-series <case> <patch>` writes it from the A6.1 wall-shear sampler.
 
 ### Step 6b — UNSTEADY runs: judge STATIONARITY, not a plateau (+ a conservation check)
 An unsteady run (`pimpleFoam`, LES/DES, shedding; a tail whose spread far exceeds its drift) never plateaus. Use
@@ -114,13 +118,11 @@ mean ± 95 % CI):
 | `STILL_DRIFTING` | continue (`startFrom latestTime`, raise `endTime`) |
 | `NEED_MORE_DATA` | extend, write denser (≥ 10 samples/period, ≥ 8 periods); no value yet |
 
-A through-flow case also needs `gate.sh conservation <case_dir>` (bounded continuity; inlet flux ≈ outlet, from a
-`patchFlowRate` or `surfaceFieldValue sum(phi)` on both, registered in Step 2); it is N/A for a periodic or closed
-domain.
-
 ### Step 7 — Combine into the honest verdict
-Steady: CONVERGED iff Step 5 and Step 6 pass. Unsteady: iff Step 5 passes and `stationary` is `STATIONARY_*` (and
-`conservation` for a through-flow).
+Steady: CONVERGED iff Step 5 and Step 6 pass. Unsteady: iff `stationary` is `STATIONARY_*` (each time step restarts its residuals, so
+the residual floor does not apply).
+Either, on a through-flow case: also `gate.sh conservation <case_dir>` (bounded continuity; inlet flux ≈ outlet
+within 1 %, from the Step 2 flux FOs); N/A on a periodic or closed domain.
 
 | residual floor | QoI | Verdict | Recommendation |
 |---|---|---|---|
@@ -134,9 +136,11 @@ Steady: CONVERGED iff Step 5 and Step 6 pass. Unsteady: iff Step 5 passes and `s
 | FATAL, `MPI_Abort`, segfault, no `End`, `nan` | — | **FAILED** | not a convergence question |
 
 The quasi rows are for a valid solution that cannot reach the floor (a strong closure correction at full strength):
-the QoI decides, never a forced floor, and `residualfloor` FAILs on them by design. A residual merely orders above
-its floor is the stall row, not these. Report drift, oscillation and stall as measured, with the window spread, the
-net drift and each field's final residual.
+the QoI decides, never a forced floor, and `residualfloor` FAILs on them by design. `complete` counts one, with a
+COMPLETEQUASI warning, if its residuals stopped falling and `converged` passed on the named table; it cannot tell
+one from a stall, so you decide by this matrix and report it quasi, never CONVERGED. A residual merely orders above
+its floor is the stall row, not these. Report drift, oscillation and stall as measured,
+with the window spread, the net drift and each field's final residual.
 
 ### Step 8 — If NOT converged: recommend (or, if delegated, submit) a continuation
 A healthy run (an `End`, no FATAL) that has not plateaued needs time, not a restart: in `system/controlDict` only,
@@ -146,9 +150,9 @@ the delegation said "continue the run"; otherwise recommend it. One bounded exte
 
 ### Step 9 — Assemble the TEXT report
 `verdict` (`CONVERGED | NOT_CONVERGED | QUASI_STEADY | QUASI_PERIODIC | FAILED | NEEDS_INFO`) with its matrix row;
-`recommendation`; the QoI (name, last value and units, window, spread, drift, tol, samples, its `postProcessing`
-path); each field's final residual, floor and flatness; the cap, whether it was hit, the stop mode; the `job_id`; on
-FAILED, the FATAL block and log tail. Start nothing else: the lead decides what runs next.
+`recommendation`; the QoI (name, last value and units, window, spread, drift, tol, samples, the table and column
+`converged` judged); each field's final residual, floor and flatness; the cap, whether it was hit, the stop mode; the
+`job_id`; on FAILED, the FATAL block and log tail. Start nothing else: the lead decides what runs next.
 
 ## Re-entry: "judge convergence for job `<id>`"
 `hpc_slurm_status` (note a `COMPLETED`); find the case; confirm `log.<solver>` ends with `End` and has no FATAL

@@ -87,7 +87,7 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 
 **`chosen_model.deliverable_metric.run_log`, and the metric's `value` found in it**: checked when the deliverable metric is an object; the rule: ml-results-package §3
 - FAIL: deliverable_metric has no existing run_log (provenance) -> possible fabrication
-- WARN: deliverable_metric value not found textually in its run_log — confirm the log is the one that produced it
+- FAIL: deliverable_metric value <…> is not in its run_log <…> at the log's printed precision (at least 3 significant figures in both; scientific notation, a percentage and thousands separators are read, a decimal comma is not) — a number traces to the captured run that produced it: copy it from that log, or point run_log at the log that prints it (ml-results-package §3)
 
 **`chosen_model.deliverable_metric.split`**: checked when the deliverable metric is an object (a WARN, not a FAIL, when the a-posteriori mode is done); the rule: ml-evaluate §Emit
 - WARN: deliverable_metric.split not named (a-posteriori done) — name the partition anyway if this number is an offline score
@@ -99,6 +99,7 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 **`chosen_model.deliverable_metric.split` vs `data.split.selection_split` and `data.split.deliverable_split`**: checked when the deliverable metric is an object; the rule: ml-data-discipline §3
 - FAIL: deliverable claimed on a training partition ('<…>') — that is not a generalisation estimate
 - FAIL: deliverable split '<…>' is the SAME partition the search selected on — select, freeze, then score a different partition
+- FAIL: data.split.selection_split not declared, but the deliverable is claimed on '<…>' — name the partition the model was selected on (for a model from an earlier turn or another maker, the one it was selected on there), or `none` only when nothing was ever selected, so the gate can check the two differ (ml-data-discipline §3)
 - WARN: data.split.selection_split not declared — cannot verify the deliverable split differs from the selection split
 - WARN: deliverable_metric.split '<…>' differs from the declared data.split.deliverable_split '<…>' — say which partition the number is actually from
 
@@ -125,7 +126,8 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 **`training.status`, `training.stopped_by`**: checked when `chosen_model` and `training` are recorded; the rule: ml-train-loop §4; ml-train-loop §8
 - WARN: training block present with no 'status' (converged | undertrained | did_not_converge)
 - WARN: training.status '<…>' is not one of converged/undertrained/did_not_converge
-- FAIL: training.stopped_by '<…>' is an epoch count, not a convergence criterion (ml-train-loop section 4: loss plateau AND validation plateau)
+- FAIL: training.stopped_by '<…>' is a count or budget, not a convergence criterion, on a fit <…> (ml-train-loop §4: loss plateau AND validation plateau, each over a stated window) — name the criterion met and its value, or record status undertrained
+- FAIL: training.stopped_by '<…>' says the fit did not converge, on a fit <…> — record status undertrained or did_not_converge (ml-train-loop §4)
 
 **`comparison.protocol`**: checked when `chosen_model` and `comparison` are recorded; the rule: ml-compare-models §1
 - FAIL: comparison recorded with no 'protocol' — the protocol must be fixed BEFORE any candidate runs

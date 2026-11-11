@@ -70,6 +70,7 @@ CLI (agents call this; they do not reimplement it)
     python postprocess_lib.py derive_cf    <meanfield.dat>  <Re> <Ubar>  <out.csv>
     python postprocess_lib.py wall_table   <published.dat>  <Cf|Cp> <Re> <out.csv> [source]   # a shipped wall file
     python postprocess_lib.py reattach     <cf.csv>         [sep_hint]
+    python postprocess_lib.py reattach-series <case_dir> <patch> [out.dat]   # `time x_r` per sampled time, for converged
     python postprocess_lib.py sensitivity  derive_cf <meanfield> <Re> <Ubar>   # recipe-sensitivity probe
     python postprocess_lib.py qoicheck     <cf.csv>         [quantity=Cf]
     python postprocess_lib.py seriescheck  <quantity> <csv1> <csv2> ...   # comparability of an overlay set
@@ -337,6 +338,42 @@ def all_crossings(x, cf):
             xc = x[i] + (0 - cf[i]) * (x[i + 1] - x[i]) / (cf[i + 1] - cf[i])
             out.append((round(float(xc), 3), "neg->pos" if cf[i] < 0 else "pos->neg"))
     return out
+
+
+def reattachment_series(case_dir, patch, out=None):
+    """The reattachment x per sampled time: main_reattachment of each `<patch>.xy` wall-shear sample under postProcessing.
+
+    Reads every `postProcessing/<sampler>/<time>/<patch>.xy` whose header names wallShearStress (cfd-case-setup's
+    A6.1 sampler writes one per write step), reduces it with extract_cf + main_reattachment, and writes `out`
+    (default `<case_dir>/reattachment_<patch>.dat`) as a two-column `# time x_r` table: the table `gate.sh converged`
+    and the plateau test judge. Points that share one x (a face normal to the stream, such as a backward-facing
+    step's riser) are left out first: they have no streamwise tangent, and their Cf read as the deepest recirculation.
+    A time whose flow does not reattach is left out and listed. Returns (out_path, [(time, x_r)], [times left out]).
+    """
+    import glob
+    import os
+    rows, skipped = {}, []
+    for f in glob.glob(os.path.join(case_dir, "postProcessing", "*", "*", patch + ".xy")):
+        try:
+            t = float(os.path.basename(os.path.dirname(f)))
+        except ValueError:
+            continue
+        if not any("wallshear" in tok.lower() for tok in _load_with_header(f)[1]):
+            continue                                      # another sampler of the same patch (p, U, ...)
+        x, cf = extract_cf(f)
+        _, inv, cnt = np.unique(x, return_inverse=True, return_counts=True)
+        xr = main_reattachment(x[cnt[inv] == 1], cf[cnt[inv] == 1])
+        if xr is None:
+            skipped.append(t)
+        else:
+            rows[t] = xr
+    if not rows:
+        raise ValueError("no %s.xy wall-shear sample with a reattachment under %s/postProcessing" % (patch, case_dir))
+    out = out or os.path.join(case_dir, "reattachment_%s.dat" % patch)
+    series = sorted(rows.items())
+    with open(out, "w") as fh:
+        fh.write("# time x_r\n" + "".join("%.10g %.10g\n" % tr for tr in series))
+    return out, series, sorted(skipped)
 
 
 # ----------------------------------------------------------------------------- sanity gate
@@ -1017,6 +1054,35 @@ def _selftest():
           [d for _, d in cr] == ["pos->neg", "neg->pos", "pos->neg", "neg->pos"], cr)
     check("all_crossings last crossing is the reattachment at 6.5", near(cr[-1][0], 6.5), cr[-1])
 
+    # ---------------------------------------------------------------- reattachment_series: one x_r per sampled time
+    # A6.1's sampler layout, postProcessing/<sampler>/<time>/<patch>.xy: the bubble ends at 4.5 then 6.5 (wSS_x =
+    # -Cf/2 on a flat wall); a p sample of the same patch is not read; a time with no reattachment is left out.
+    case = os.path.join(td, "rs_case")
+    def sample(t, name, rows, header):
+        os.makedirs(os.path.join(case, "postProcessing", "sampleCf", t), exist_ok=True)
+        with open(os.path.join(case, "postProcessing", "sampleCf", t, name), "w") as f:
+            f.write("# " + header + "\n" + "".join(" ".join("%.10g" % v for v in r) + "\n" for r in rows))
+    wss = "x y z wallShearStress_0 wallShearStress_1 wallShearStress_2"
+    for t, xr0 in (("100", 4.5), ("200", 6.5)):
+        sample(t, "bottomWall.xy", [[0.5 * i, 0, 0, -0.5 * (0.01 if 0.5 * i >= xr0 else -0.01 * (1 + i)), 0, 0]
+                                    for i in range(20)], wss)
+    sample("300", "bottomWall.xy", [[0.5 * i, 0, 0, 0.005, 0, 0] for i in range(20)], wss)    # reversed everywhere
+    sample("400", "bottomWall.xy", [[0.5 * i, 0, 0, -0.5 * (0.01 if 0.5 * i >= 6.5 else -0.01 * (1 + i)), 0, 0]
+                                    for i in range(1, 20)] + [[0, -0.1 * k, 0, 0.5, 0.3, 0] for k in range(6)], wss)
+    os.makedirs(os.path.join(case, "postProcessing", "sampleP", "200"))
+    with open(os.path.join(case, "postProcessing", "sampleP", "200", "bottomWall.xy"), "w") as f:
+        f.write("# x y z p\n0 0 0 1\n1 0 0 2\n")
+    rs_out, rs, rs_skip = reattachment_series(case, "bottomWall")
+    check("reattachment_series: one x_r per sampled time, in time order",
+          [t for t, _ in rs] == [100.0, 200.0, 400.0] and rs_out.endswith("reattachment_bottomWall.dat"), rs)
+    check("reattachment_series: x_r is main_reattachment of each sample (4.25..4.5, 6.25..6.5)",
+          4.25 <= rs[0][1] <= 4.5 and 6.25 <= rs[1][1] <= 6.5, rs)
+    check("reattachment_series: a step's riser (six points at one x, deeply 'reversed') is not the bubble",
+          6.25 <= rs[2][1] <= 6.5, rs)
+    check("reattachment_series: a time with no reattachment is left out and listed", rs_skip == [300.0], rs_skip)
+    with open(rs_out) as f:
+        check("reattachment_series writes a `# time x_r` table", f.readline().strip() == "# time x_r")
+
     # ---------------------------------------------------------------- qoicheck: Cf is STRICT
     xg = np.linspace(0, 9, 40)
     good = 0.02 * np.sin(xg * 0.7) - 0.004          # both signs, smooth, O(1e-2)
@@ -1210,6 +1276,10 @@ def main(argv):
         x, cf = _read_csv(argv[2])
         sep = float(argv[3]) if len(argv) > 3 else 0.5
         print("reatt=%s crossings=%s" % (main_reattachment(x, cf, sep), all_crossings(x, cf)))
+    elif cmd == "reattach-series":               # reattach-series <case_dir> <patch> [out.dat]
+        out, series, skipped = reattachment_series(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
+        print("wrote %s  n=%d times %g..%g  last x_r=%.6g%s" % (out, len(series), series[0][0], series[-1][0], series[-1][1],
+              "  (no reattachment at t=%s: left out)" % ", ".join("%g" % t for t in skipped) if skipped else ""))
     elif cmd == "sensitivity":
         # sensitivity derive_cf <meanfield> <Re> <Ubar>  -> perturb the near-wall stencil n_pts and report drift
         what = argv[2] if len(argv) > 2 else ""

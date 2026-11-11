@@ -10,7 +10,9 @@
 #                                   CAMPBOUNDS FAIL (that screen row sits on Cb1/Cb2/Cs upper bounds, no bounds_decision)
 #                     deliverable   VERDICTS FAIL (cosolver-written judge, stale sha) + JUDGECHECKS FAIL
 #                     reportcheck   IDENTCLAIM FAIL (claims all 7 jointly identifiable; verdict modelled 5)
-#   study_corrected : plancheck, campaigncheck, deliverable all GATE PASS; the three rows above PASS; IDENTCLAIM PASS
+#                                   REPORTCAMP FAIL (the campaign numbers are hand-typed: no block rendered by `gate.sh render`)
+#   study_corrected : plancheck, campaigncheck, deliverable all GATE PASS; the three rows above PASS; IDENTCLAIM PASS;
+#                     REPORTCAMP PASS (report.md carries the rendered Campaign result block, matching the record)
 #                     JUDGECHECKS PASS with verdicts/judge_checks.json present (§3.1: inputs sha matches, no PASS over a FAILed check, claims[] present)
 #   study_cwd_db    : campaigncheck run from another folder that holds the relative results_db: CAMPDB FAIL, and
 #                     CAMPDBMIN + CAMPBOUNDS WARN (a DB found only in the gate's cwd is never read)
@@ -68,14 +70,14 @@ echo "================ study_defective (the #208 record) ================"
 D="$TMP/study_defective"
 run "$D" plancheck run_manifest.json;     expect_row CAMPSTOPFID FAIL; expect_row CAMPCONTRACT PASS; expect_row HANDOFFSEQ FAIL; expect_row TOOLS WARN; expect_rc 1
 run "$D" campaigncheck run_manifest.json; expect_row CAMPDBMIN FAIL; expect_row CAMPBOUNDS FAIL; expect_row CAMPPHASES PASS; expect_row CAMPLOCKBOX FAIL; expect_rc 1
-run "$D" deliverable run_manifest.json report.md; expect_row VERDICTS FAIL; expect_row JUDGECHECKS FAIL; expect_row IDENTCLAIM FAIL; expect_rc 1
+run "$D" deliverable run_manifest.json report.md; expect_row VERDICTS FAIL; expect_row JUDGECHECKS FAIL; expect_row IDENTCLAIM FAIL; expect_row REPORTCAMP FAIL; expect_rc 1
 
 echo
 echo "================ study_corrected (per docs/STUDY_RECORD_SPEC.md) ================"
 C="$TMP/study_corrected"
 run "$C" plancheck run_manifest.json;     expect_row TOOLS PASS; expect_row CAMPCONTRACT PASS; expect_row CAMPSTOPFID PASS; expect_row HANDOFFSEQ PASS; expect_rc 0
 run "$C" campaigncheck run_manifest.json; expect_row CAMPDBMIN PASS; expect_row CAMPBOUNDS PASS; expect_row CAMPPHASES PASS; expect_row CAMPLOCKBOX PASS; expect_rc 0
-run "$C" deliverable run_manifest.json report.md; expect_row VERDICTS PASS; expect_row JUDGECHECKS PASS; expect_row IDENTCLAIM PASS; expect_rc 0
+run "$C" deliverable run_manifest.json report.md; expect_row VERDICTS PASS; expect_row JUDGECHECKS PASS; expect_row IDENTCLAIM PASS; expect_row REPORTCAMP PASS; expect_rc 0
 
 echo
 echo "================ study_corrected, results DB only in the gate's cwd (a relative path is the manifest's) ================"
@@ -130,4 +132,4 @@ else echo "  SKIPPED: plancheck CAMPSTOPFID under python < 3.8 (numbers parsed a
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo ">>> FIXTURE TEST FAIL: $FAILS assertion(s) missed"; exit 1
-else echo ">>> FIXTURE TEST PASS: defective twin fails on CAMPSTOPFID/CAMPDBMIN/CAMPBOUNDS (+VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM); corrected twin passes; a results DB only in the cwd is not read; CAMPSTOPFID holds under python < 3.8 when one is found"; exit 0; fi
+else echo ">>> FIXTURE TEST PASS: defective twin fails on CAMPSTOPFID/CAMPDBMIN/CAMPBOUNDS (+VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM/REPORTCAMP); corrected twin passes; a results DB only in the cwd is not read; CAMPSTOPFID holds under python < 3.8 when one is found"; exit 0; fi

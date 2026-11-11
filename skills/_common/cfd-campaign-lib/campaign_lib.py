@@ -3615,9 +3615,29 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
 # else it raises is a QUESTION, not a failure (#208: judge #2 called a true sentence confabulated).
 JUDGE_CHECKS_FILE = "judge_checks.json"
 CLAIM_STATUSES = ("verified", "contradicted", "unverifiable")
-_IDENT_CLAIM = re.compile(
-    r"(?:all|every)\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)\s+(?:are|were|remain)\s+jointly\s+identifiable"
-    r"|(\d+)\s+of\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)?\s*(?:are|were)?\s*jointly\s+identifiable", re.I)
+# A joint-identifiability claim in a report: the three patterns gate.sh reportcheck's IDENTCLAIM uses (keep them in
+# step): "all N ... jointly identifiable", "N of M ... jointly", "N ... are jointly identifiable"; the number in digits
+# or words, on one line, with alphabetic filler words only (a stray "Re_b=5600" is never a claim).
+_IDENT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "eleven": 11, "twelve": 12}
+_IDENT_N, _IDENT_SP, _IDENT_WD = r"(\d+|" + "|".join(_IDENT_WORDS) + ")", r"[ \t]+", r"(?:[A-Za-z][\w\-]*[ \t]+)"
+_IDENT_CLAIMS = tuple(re.compile(rx, re.I) for rx in (
+    r"\b(?:all|every)" + _IDENT_SP + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,6}?jointly[ \t\-]+identifiable",
+    r"(?<![\w.=])" + _IDENT_N + _IDENT_SP + r"(?:of|out of)" + _IDENT_SP + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,4}?jointly",
+    r"(?<![\w.=])(?<!of[ \t])" + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,4}?(?:are|were|remain|proved|found|is)" + _IDENT_SP
+    + r"jointly[ \t\-]+identifiable"))
+
+
+def _ident_claims(text):
+    """The parameter counts a report claims jointly identifiable, in order, each once (IDENTCLAIM's patterns)."""
+    out = []
+    for rx in _IDENT_CLAIMS:
+        for m in rx.finditer(text):
+            g = m.group(1).lower()
+            n = int(g) if g.isdigit() else _IDENT_WORDS[g]
+            if n not in out:
+                out.append(n)
+    return out
 
 
 def _sha_or_none(p):
@@ -3647,7 +3667,7 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
       stop_rederived  stop_check() against the contract; any threshold/basis/fidelity flag is a FAIL
       bounds_report   rows at/better than the incumbent on a bound need a recorded bounds_decision
       phases_present  every DB phase has phases/<phase>_result.json
-      ident_claims    report text may not claim more jointly-identifiable parameters than the verdict modelled
+      ident_claims    report text may not claim more jointly-identifiable parameters than the verdict jointly modelled
       lockbox         lockbox.json contacts <= max_contacts (test-set discipline)
       provenance      DB job ids known to sacct (SKIP when sacct is not available here)
       prev_verdict    the previous judge verdict and whether the INPUTS are unchanged since it
@@ -3809,15 +3829,23 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     if iv == "INVALID":
         add("ident_claims", "FAIL", detail="identifiability_verdict.json is not valid JSON")
     elif isinstance(iv, dict):
-        modelled = (iv.get("joint_identifiability") or {}).get("active_vars_modelled") or []
+        # what the joint fit covered: jointly_modelled_count (0 when it was underdetermined, while active_vars_modelled
+        # still lists the active set), else the active set's length (a verdict written without the count); as IDENTCLAIM
+        ji = iv.get("joint_identifiability") or {}
+        jc = next((x for x in (iv.get("jointly_modelled_count"), ji.get("jointly_modelled_count"))
+                   if isinstance(x, int) and not isinstance(x, bool) and x >= 0), None)
+        n_mod = jc if jc is not None else len(ji.get("active_vars_modelled") or [])
+        flat = ji.get("flattest_direction_if_near_zero")
+        if isinstance(flat, dict) and flat:      # one combination the data does not fix, any member count: one less, as IDENTCLAIM
+            n_mod = max(0, n_mod - 1)
         if rep_text is None:
-            add("ident_claims", "SKIP", found=len(modelled), detail="no report text given (report=...)")
+            add("ident_claims", "SKIP", found=n_mod, detail="no report text given (report=...)")
         else:
-            claims = [int(m.group(1) or m.group(2)) for m in _IDENT_CLAIM.finditer(rep_text)]
-            over = [n for n in claims if n > len(modelled)]
-            add("ident_claims", "FAIL" if over else "PASS", found=len(modelled), claimed=claims,
-                detail=f"report claims {over} jointly identifiable but the verdict modelled {len(modelled)}" if over
-                else "no identifiability claim exceeds what the verdict modelled")
+            claims = _ident_claims(rep_text)
+            over = [n for n in claims if n > n_mod]
+            add("ident_claims", "FAIL" if over else "PASS", found=n_mod, claimed=claims,
+                detail=f"report claims {over} jointly identifiable but the verdict jointly modelled {n_mod}" if over
+                else "no identifiability claim exceeds what the verdict jointly modelled")
 
     if is_campaign and isinstance(contract, dict):
         st_, dt_ = design_review_problems(root)

@@ -96,7 +96,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 ## The credibility checklist (final review) — what each item needs, and what it becomes
 | Item | Evidence | Outcome when it fails |
 |---|---|---|
-| Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
+| Iterative convergence | `gate.sh converged` (on the named QoI table) + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
 | Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent for a self-built mesh (a trusted mesh inherits its source's study: cited source + quality + y+); LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
 | Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
 | Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |

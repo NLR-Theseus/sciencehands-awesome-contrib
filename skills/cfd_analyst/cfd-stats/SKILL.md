@@ -129,8 +129,8 @@ print(json.dumps({"drift_last_10pct": float(drift),
                   "n_samples": int(N)}))
 ```
 
-**Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** — QoI-plateau last-5
-drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
+**Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** on the named QoI table
+(`gate.sh converged <case> <tol%> <window> <qoi_table> [<col>]`) — QoI-plateau last-5 drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
 5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24%).
 Measure max−min over ≥5 samples (endpoints alone miss non-monotonic drift).
 

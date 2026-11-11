@@ -78,6 +78,10 @@ MAX_SIGMA0 = 0.5
 FLAT_FRAC = 0.01                   # mu* <= 1% of the largest mu*  => NOT IDENTIFIABLE
 FLAT_EIG_FRAC = 0.01               # |lambda_min| < 1% of |lambda_max| => flat joint direction
 DIRECTION_COMPONENT_MIN = 0.15     # eigenvector components below this are not reported
+FIT_MISFIT_FACTOR = 3.0            # identify-local: a fit missing its points or centre by > 3 x delta gives no ranges
+                                   # (delta and a sound fit's residual both estimate the noise: 1 x would fail half of them)
+FIT_NOISE_FACTOR = 10.0            # ... 10 x when delta is the spread of only 2 evaluations (1 in 6 of those is under a
+                                   # third of the noise); a misfit within 10 x delta is more likely noise than shape
 NOT_IDENTIFIABLE = "NOT IDENTIFIABLE (fix at literature value)"
 STOP_RULE_TYPES = ("target_met", "budget", "stall", "feasibility_collapse", "validation_stall")
 STOP_PRECEDENCE = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3, "validation_stall": 4}
@@ -563,10 +567,11 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
     free parameter the range over which the fitted objective stays within `delta` of that minimum with the others
     re-optimized (its uncertainty at that tolerance), clipped to the bounds (`at_bound` names the clipped ones). delta
     is given, else the repeat spread at the centre when it was evaluated more than once, else 1 % of its objective;
-    the result says which, and a delta that is not > 0 gives no ranges (status delta_unknown). A Hessian that is not
-    positive definite (not_determined), a fitted minimum beyond the bounds (at_bound) or outside the spread of the
-    fitted points (underdetermined) gives no ranges either. `pool` fingerprints the rows fitted: campaign-result
-    states the ranges only while they are unchanged."""
+    the result says which, and a delta that is not > 0 gives no ranges (status delta_unknown). A quadratic that does
+    not fit its points (residual RMS, or its misfit at the centre, above FIT_MISFIT_FACTOR x delta, FIT_NOISE_FACTOR x
+    when delta is the spread of two evaluations: fit_residual_rms, fit_centre_misfit), a Hessian that is not positive definite (both not_determined), a fitted minimum beyond the
+    bounds (at_bound) or outside the spread of the fitted points (underdetermined) gives no ranges either. `pool`
+    fingerprints the rows fitted: campaign-result states the ranges only while they are unchanged."""
     deps = ensure_deps()
     np = deps["numpy"]
     c = validate_contract(contract)
@@ -626,7 +631,8 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
            "fidelity": fid, "incumbent": _row_summary(inc),
            "centre": {"by": by, "eval_id": inc.get("eval_id"), "params": dict(inc.get("params") or {})},
            "pool": {"n": len(pool), "tag": _pool_tag(pool)}, "free": free, "fixed": sorted(fixed), "points_required": need, "n_points_used": 0,
-           "radius_frac": None, "delta": dlt, "delta_source": dsrc, "eigenvalues": None, "condition_number": None,
+           "radius_frac": None, "delta": dlt, "delta_source": dsrc, "fit_residual_rms": None, "fit_centre_misfit": None,
+           "eigenvalues": None, "condition_number": None,
            "flat_direction": None, "fit_minimum": None, "intervals": None, "at_bound": [], "status": None,
            "recommendation": None}
     if m == 0:
@@ -655,6 +661,31 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
         out.update(status="underdetermined", recommendation=(
             f"the {len(sel)} points near the centre do not span a quadratic in {free} (rank {int(rank)} < "
             f"{A.shape[1]}): add points spread around it"))
+        return out
+    # The fit checks itself before anything is read from it: the ranges say where the FITTED objective stays within
+    # delta of its minimum, which means nothing when the quadratic misses its own points, or the centre, by much more.
+    # Delta (a repeat spread, or a given noise) and a sound fit's residual both measure the noise, so the bar is
+    # FIT_MISFIT_FACTOR x delta, FIT_NOISE_FACTOR x when delta is the spread of two evaluations only; a misfit within
+    # FIT_NOISE_FACTOR x delta is more likely noise than shape.
+    res_rms = float(np.sqrt(np.mean((A.dot(coef) - Y[sel]) ** 2)))
+    c_mis = abs(float(coef[0]) - float(np.mean(reps)))      # the fitted value at the centre vs its evaluations
+    out.update(fit_residual_rms=res_rms, fit_centre_misfit=c_mis)
+    fk = FIT_NOISE_FACTOR if (delta is None and len(reps) == 2 and max(reps) > min(reps)) else FIT_MISFIT_FACTOR
+    if dlt > 0 and max(res_rms, c_mis) > fk * dlt:
+        what = (f"the quadratic fitted to the {len(sel)} points near the centre does not fit them to within "
+                f"{fk:g} x delta {dlt:.3g} ({dsrc}): residual RMS {res_rms:.3g} ({res_rms / dlt:.3g} x delta), "
+                f"misfit at the centre {c_mis:.3g} ({c_mis / dlt:.3g} x delta), so no range at this tolerance is determined")
+        if max(res_rms, c_mis) <= FIT_NOISE_FACTOR * dlt:
+            how = (f"; a misfit of this size is more likely noise than shape: evaluate the centre again ({max(3, len(reps) + 2)} "
+                   "evaluations in all) so delta is the measured repeat spread, or give --delta with its source, and run "
+                   "identify-local again")
+        else:
+            how = (f"; the objective is not quadratic over this neighbourhood (radius_frac {rad:g}): evaluate more points "
+                   "closer to the centre and run identify-local again with a smaller --radius-frac"
+                   + ("" if len(reps) >= 3 else " (if the objective is noisy, first evaluate the centre again, so delta "
+                                                  "measures the noise)"))
+        out.update(status="not_determined",
+                   recommendation=what + how + ", or report the parameters' uncertainty as not determined there")
         return out
     H = np.zeros((m, m))
     for q, (i, j) in enumerate(pairs):
@@ -3867,6 +3898,59 @@ def _selftest():
               and abs(li_o["fit_minimum"]["objective"] - 1e-3) < 1e-12
               and all(abs(li_o["fit_minimum"]["params"][n] - _phys(n, 0.04)) < 1e-9 for n in ("Cb1", "Cw2")),
               "the ranges have the known width 2 sqrt(2 delta / H) and the fitted minimum its known place and value")
+        check(li_o["fit_residual_rms"] is not None and li_o["fit_residual_rms"] < 1e-12
+              and li_o["fit_centre_misfit"] < 1e-12, "an exact quadratic fits its points: residual RMS and centre misfit ~0")
+        # the fit checks itself: a quadratic that misses its points (or the centre) by more than 3 x delta gives no range;
+        # within that, delta and the residual both measure the noise, and the ranges stand
+        _chk = lambda u1, u2, h=1e-5: h * (1 if round(10 * u1 + 10 * u2) % 2 else -1)   # noqa: E731  +-h, not quadratic
+        _qd = lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.04) ** 2 + (u2 - 0.04) ** 2)          # noqa: E731
+        li_p = local_identifiability(_grid(lambda u1, u2: _qd(u1, u2) + _chk(u1, u2, 5e-5)), cq, delta=1e-6)
+        check(li_p["status"] == "not_determined" and li_p["intervals"] is None and li_p["fit_residual_rms"] > 1e-5
+              and "does not fit them to within 3 x delta" in li_p["recommendation"]
+              and "smaller --radius-frac" in li_p["recommendation"],
+              f"a fit whose residual RMS ({li_p.get('fit_residual_rms')}) is over 10 x delta 1e-6 gives no ranges: not "
+              "quadratic there, evaluate closer to the centre")
+        li_n = local_identifiability(_grid(lambda u1, u2: _qd(u1, u2) + _chk(u1, u2, 5e-6)), cq, delta=1e-6)
+        check(li_n["status"] == "not_determined" and "evaluate the centre again" in li_n["recommendation"]
+              and "smaller --radius-frac" not in li_n["recommendation"],
+              f"a misfit of 3-10 x delta ({li_n.get('fit_residual_rms')}) is more likely noise: repeat the centre")
+        li_q = local_identifiability(_grid(lambda u1, u2: _qd(u1, u2) + _chk(u1, u2, 2e-6)), cq, delta=1e-6)
+        check(li_q["status"] == "computed" and li_q["intervals"] is not None and 1e-6 < li_q["fit_residual_rms"] < 3e-6,
+              f"a misfit between delta and 3 x delta ({li_q.get('fit_residual_rms')}) keeps its ranges: noise, not shape")
+        _gq = _grid(lambda u1, u2: _qd(u1, u2) + _chk(u1, u2, 1e-5))
+        _cq0 = min(_gq, key=lambda r: r["objective"])
+        li_2 = local_identifiability(_gq + [dict(_cq0, eval_id="rep2", objective=_cq0["objective"] + 2e-6)], cq)
+        check(li_2["status"] == "computed" and "repeat spread" in li_2["delta_source"]
+              and 3 * li_2["delta"] < li_2["fit_residual_rms"] < 10 * li_2["delta"],
+              "with delta the spread of only 2 evaluations, a misfit of 3-10 x delta keeps its ranges (2 draws are often "
+              f"far closer than the noise): RMS {li_2.get('fit_residual_rms')}, delta {li_2.get('delta')}")
+        import random as _rnd
+        _nd = {}
+        for _sd in range(40):
+            _rg = _rnd.Random(_sd)
+            _gn = _grid(lambda u1, u2: _qd(u1, u2) + _rg.gauss(0.0, 1e-5))
+            _cn = next(r for r in _gn if r["eval_id"] == "g22")
+            _reps = [dict(_cn, eval_id=f"g22r{k}", objective=_qd(0.0, 0.0) + _rg.gauss(0.0, 1e-5)) for k in range(2)]
+            for _k, _rows in (("rep3", _gn + _reps), ("given", _gn)):
+                _li = local_identifiability(_rows, cq, delta=1e-5 if _k == "given" else None)
+                _nd[_k] = _nd.get(_k, 0) + (_li["status"] == "not_determined")
+        check(_nd["rep3"] <= 4 and _nd["given"] == 0,
+              f"a sound quadratic with noise (sigma 1e-5, 40 seeds) keeps its ranges: not determined {_nd.get('rep3')} of 40 "
+              f"with 3 centre evaluations, {_nd.get('given')} of 40 with delta = sigma given")
+        _gd = _grid(lambda u1, u2: 1e-3 + 2e-3 * (u1 ** 2 + u2 ** 2))
+        _gd = [dict(r, objective=r["objective"] - 1e-5) if r["eval_id"] == "g22" else r for r in _gd]
+        li_c = local_identifiability(_gd, cq, delta=1e-6)
+        check(li_c["status"] == "not_determined" and li_c["centre"]["eval_id"] == "g22" and li_c["fit_centre_misfit"] > 3e-6
+              and li_c["fit_residual_rms"] <= 3e-6,
+              "a centre the fit misses by more than 3 x delta (a dip of 1e-5 there) gives no ranges, though the residual "
+              f"RMS is within it: misfit {li_c.get('fit_centre_misfit')}, RMS {li_c.get('fit_residual_rms')}")
+        _lip.write_text(json.dumps(dict(li_a, status="not_determined", intervals=None, recommendation=li_p["recommendation"])))
+        cr_pf = campaign_result(ds, cq)["uncertainty"]["parameters"]
+        check(cr_pf["status"] == "not_determined" and "does not fit them to within" in (cr_pf.get("reason") or "")
+              and "intervals" not in cr_pf,
+              "campaign-result states a fit that misses its points as not determined, with identify-local's reason "
+              "(CAMPUNC then warns, never passes ranges)")
+        _lip.write_text(json.dumps(li_a))
         _gr = _grid(lambda u1, u2: 1e-3 + 2e-3 * ((u1 - 0.04) ** 2 + (u2 - 0.04) ** 2))
         _c0 = min(_gr, key=lambda r: r["objective"])
         li_r = local_identifiability(_gr + [dict(_c0, eval_id="rep", objective=_c0["objective"] + 2e-6)], cq)

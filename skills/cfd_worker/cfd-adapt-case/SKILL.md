@@ -65,7 +65,7 @@ refinement study).
 
 ### 5. Run + gate (same gates as any case)
 Submit via the active HPC site (`cfd-hpc-site`), then the same gates as any case (`cfd-worker-workflow` §2–3):
-`gate.sh case` (the change is present + model matches the request), `gate.sh converged`,
+`gate.sh case` (the change is present + model matches the request), `gate.sh converged` (on the named QoI table, `cfd-convergence` Step 6),
 `gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (the Re the variant runs at; |U| vs Ubar if driven),
 `gate.sh qoicheck`, and update `cfd-run-manifest`. If the run
 crashes, repair it with `cfd-error-triage`'s tutorial-grep method, within its repair budget; if it won't

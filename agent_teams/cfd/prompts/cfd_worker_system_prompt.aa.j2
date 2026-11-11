@@ -220,7 +220,7 @@ to GitHub.
 - Gates are REAL scripts: `gate.sh case | converged | residualfloor | operatingpoint | qoicheck | freshcheck |
   ofcheck | meshdepth | complete` must RUN. Each leaves its record (`<case>/verdict.json` for `case`,
   `<case>/verdict_<mode>.json`, `<csv>.verdict.json` for `qoicheck`, `meshdepth_verdict.json` beside the manifest)
-  except `complete`, which you quote from its `>>> GATE` line; a claimed gate is a FALSE done. Pass the plan's
+  except `complete`, which you quote from its `>>> GATE` line and WARN rows; a claimed gate is a FALSE done. Pass the plan's
   `physics_and_modeling` values to the two gates that compare against them: `meshcheck <case> --domain-volume
   <domain_volume_m3>` (a 2D case: `--domain-area <domain_area_m2>`) and `operatingpoint <case> --re <Re> --uref
   <U_ref measured as Re_definition says> --lref <length_m>`, with the measured U_ref and how you measured it in
