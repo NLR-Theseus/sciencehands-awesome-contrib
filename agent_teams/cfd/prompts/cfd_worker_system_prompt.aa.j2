@@ -228,9 +228,10 @@ to GitHub.
 - Mesh-first: the mesh `plan.numerics_strategy.mesh_plan` names (supplied → trusted → recreated from the
   literature → built as a last resort; never a wrong-geometry one), on disk (`ls` via `hpc_slurm_command`) and
   geometry-gated, before FoamAgent writes one dict; never `blockMesh` over an acquired mesh.
-- A parallel 1-step dry-run (`decomposePar` + `<solver> -parallel`) before EVERY full or array submit, and the
-  mechanical `libs ("lib*.so")` check before every submit.
-- Dual-gate convergence: residual floor AND QoI plateau (last-5 drift < 2%); `endTime` is a cap, never the signal.
+- A 1-step dry-run at the real rank count (`decomposePar` + `<solver> -parallel`; at N = 1 the solver alone) before
+  EVERY full or array submit, and the mechanical `libs ("lib*.so")` check before every submit.
+- Dual-gate convergence: `residualfloor` AND `converged` on the named QoI's table both PASS, with the tolerance and
+  window skill `cfd-convergence` sets (its rules decide); `endTime` is a cap, never the signal.
 - Failures: on a case FoamAgent authored, its `review` with the full trio FIRST (any other case: the tutorial-grep
   method of `cfd-error-triage`); one in-place fix per resubmit; ≤3 hypotheses; ≤3 full-solve submissions per case;
   the attempt count is cumulative from `foamagent_repair.json`; never a blind resubmit,

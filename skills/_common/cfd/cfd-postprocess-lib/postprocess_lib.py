@@ -65,8 +65,8 @@ EXTENDING TO OTHER QUANTITIES — the contract every extractor MUST follow
     fold a new quantity into extract_cf — keep each quantity a named, separately-tested function.
 
 CLI (agents call this; they do not reimplement it)
-    python postprocess_lib.py extract_cf   <wall_wss_sample.xy> <Ubar> [out.csv]
-    python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv]
+    python postprocess_lib.py extract_cf   <wall_wss_sample.xy> <Ubar> [out.csv [H]]   (x, or x/H with H)
+    python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv [H]]
     python postprocess_lib.py derive_cf    <meanfield.dat>  <Re> <Ubar>  <out.csv>
     python postprocess_lib.py wall_table   <published.dat>  <Cf|Cp> <Re> <out.csv> [source]   # a shipped wall file
     python postprocess_lib.py reattach     <cf.csv>         [sep_hint]
@@ -1206,9 +1206,30 @@ def _selftest():
         f.write(body)
     check("wall_table reads a Reynolds number written 5,600 as 5600",
           cli("wall_table", sep, "Cf", 5600, os.path.join(td, "sep.csv")) == 0)
-    cli("extract_cf", f_flat, 1.0, mod_csv)
+    cli("extract_cf", f_flat, 1.0, mod_csv, 1.0)
     ok, why = seriescheck([mod_csv, ref_csv], "Cf")
-    check("a wall_table reference and an extract_cf model curve form one series", ok, why)
+    check("a wall_table reference and an extract_cf model curve given H form one series", ok, why)
+    raw_csv = os.path.join(td, "model_cf_m.csv")
+    cli("extract_cf", f_flat, 1.0, raw_csv)
+    with open(raw_csv) as f:
+        raw_hdr = f.readline()
+    check("extract_cf without H declares the sample's x, never x/H, and seriescheck will not join it to an x/H "
+          "reference", "coordinate=x;" in raw_hdr and not seriescheck([raw_csv, ref_csv], "Cf")[0], raw_hdr)
+    check("extract_cf refuses an H that is not a positive length",
+          cli("extract_cf", f_flat, 1.0, os.path.join(td, "bad.csv"), 0) == 2)
+    step_xy, step_csv = os.path.join(td, "step.xy"), os.path.join(td, "step_cf.csv")
+    with open(step_xy, "w") as f:                  # metres: separated up to 0.045 m, attached from 0.05 m
+        f.write("# x y z wallShearStress_0 wallShearStress_1 wallShearStress_2\n" + "".join(
+            "%g 0 0 %g 0 0\n" % (0.005 * i, 0.005 if i < 10 else -0.005) for i in range(21)))
+    out_ = io.StringIO()
+    with contextlib.redirect_stdout(out_):
+        main(["postprocess_lib.py", "extract_cf", step_xy, "1.0", step_csv, "0.01"])
+    import re
+    xr_ = re.search(r"reatt=(\S+)", out_.getvalue())
+    xc_, yc_ = _read_csv(step_csv)
+    check("extract_cf given H prints the reattachment in x/H, as its CSV holds it, not in the sample's metres",
+          xr_ is not None and xr_.group(1) != "None" and main_reattachment(xc_, yc_) is not None
+          and abs(float(xr_.group(1)) - main_reattachment(xc_, yc_)) < 1e-9 and float(xr_.group(1)) > 1, out_.getvalue())
     check("wall_table's CSV holds the shipped numbers", np.allclose(_read_csv(ref_csv)[1], cfk))
 
     if state["fail"]:
@@ -1217,6 +1238,21 @@ def _selftest():
         return 1
     print("PASS selftest: postprocess_lib agrees with all %d known-answer cases" % (state["pass"],))
     return 0
+
+
+def _length_arg(argv, i):
+    """The optional reference length H at argv[i] (the sample's x is in metres; with H the CSV holds x/H), None when
+    absent, False (after saying why) when it is not a positive number."""
+    if len(argv) <= i:
+        return None
+    try:
+        H = float(argv[i])
+    except ValueError:
+        H = 0.0
+    if not H > 0:
+        print("H must be a positive length (the one the reference normalizes x by), not %r" % argv[i])
+        return False
+    return H
 
 
 def main(argv):
@@ -1228,19 +1264,27 @@ def main(argv):
         Ubar = float(argv[3]) if len(argv) > 3 else 1.0
         x, cf = extract_cf(argv[2], Ubar)
         ok, why = qoicheck(x, cf, "Cf")
-        if len(argv) > 4:  # optional out.csv -> declared-convention header
-            write_series_csv(argv[4], x, cf, "Cf", "0.5*Ubar^2", "x/H",
+        H = None
+        if len(argv) > 4:  # optional out.csv -> declared-convention header: the sample's x, or x/H when H is given
+            H = _length_arg(argv, 5)
+            if H is False:
+                return 2
+            write_series_csv(argv[4], x / H if H else x, cf, "Cf", "0.5*Ubar^2", "x/H" if H else "x",
                              origin="declare", sign="attached_positive", source="RANS/wallShearStress")
-        print("n=%d |Cf|max=%.3e range=[%.3e,%.3e] reatt=%s crossings=%s qoicheck=%s %s"
+        xs = x / H if H else x             # the printed positions are in the CSV's coordinate
+        print("n=%d |Cf|max=%.3e range=[%.3e,%.3e] reatt=%s crossings=%s (in %s) qoicheck=%s %s"
               % (len(cf), np.max(np.abs(cf)), np.nanmin(cf), np.nanmax(cf),
-                 main_reattachment(x, cf), all_crossings(x, cf), "PASS" if ok else "FAIL", why))
+                 main_reattachment(xs, cf), all_crossings(xs, cf), "x/H" if H else "x", "PASS" if ok else "FAIL", why))
     elif cmd == "extract_cp":
         Ubar = float(argv[3]) if len(argv) > 3 else 1.0
         p_ref = float(argv[4]) if len(argv) > 4 else 0.0
         x, cp = extract_cp(argv[2], Ubar, p_ref)
         ok, why = qoicheck(x, cp, "Cp")
         if len(argv) > 5:
-            write_series_csv(argv[5], x, cp, "Cp", "0.5*Ubar^2", "x/H",
+            H = _length_arg(argv, 6)
+            if H is False:
+                return 2
+            write_series_csv(argv[5], x / H if H else x, cp, "Cp", "0.5*Ubar^2", "x/H" if H else "x",
                              origin="declare", sign="identity", source="wall_p_sample")
         print("n=%d Cp range=[%.3e,%.3e] qoicheck=%s %s"
               % (len(cp), np.nanmin(cp), np.nanmax(cp), "PASS" if ok else "FAIL", why))

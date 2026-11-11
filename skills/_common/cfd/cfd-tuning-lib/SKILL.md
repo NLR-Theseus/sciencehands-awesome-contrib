@@ -40,9 +40,9 @@ nominal, unless `--x0 nominal` is passed on purpose. `stop_check` and `bound_rep
 
 ## The exact calls (bash, from the study root; `tools/tuning_lib.py` is the staged copy)
 ```bash
-T=tools/tuning_lib.py; C=contracts/design.contract.json; DB=results_db.jsonl; S=cmaes_state.pkl
+T=tools/tuning_lib.py; C=contracts/design.contract.json; DB=results_db.jsonl; S=optimizer/cmaes_state.pkl   # drive's path too
 
-python3 $T contract-check $C --baseline handoffs/h-001.request.json      # thresholds vs basis, within 1 %
+python3 $T contract-check $C --baseline handoffs/h-001.request.json      # thresholds vs basis, within 1 %; >= 2 Morris trajectories
 python3 $T screen   --contract $C --out phaseA_screen/design.json       # anchor_nominal + screen_morris_NN + screen_lhs_NN
 #   -> stage the cases with campaign_lib (mode "explicit"), run, db_append one row per eval_id (failed: objective null)
 python3 $T identify --contract $C --db $DB --out identifiability_verdict.json
@@ -60,6 +60,11 @@ python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimiz
 #   a suite with validation/guardrail cases (contract `validation`, `top_k`): drive checks the nominal and the best
 #   points at the target fidelity on the roles it names
 # after a stop: the order is USAGE.md "After a stop"; optimizer/drive_report.json `next` prints it for this study
+#   when identify-local asks for more points around the optimum: identify-local . --contract $C --design-out
+#   optimizer/local_design.json, then run-points . --contract $C --evaluator tools/evaluator.py --design
+#   optimizer/local_design.json --phase local (never --phase screen), then identify-local again
+#   a search run by hand (ask/tell) with its state elsewhere: campaign-result . --contract $C --state <that state>
+#   no Slurm on this host (a sandbox, never a login node): add --local and the batch commands run their tasks here
 #   stages / imported results (spec §6): campaign_lib.py import-piece <study> <name> --kind stage|study|published|provided
 #   --source <path|doi|url> --by <you> --params '<json>' [--values '<json>'] [--files a,b]; re-evaluate the
 #   parameters once here, after the stage's design review: write <name>_check.json = [{"eval_id": "<name>_check",
@@ -79,8 +84,8 @@ import sys; sys.path.insert(0, "tools"); import tuning_lib as tl, campaign_lib a
 state = tl.cmaes_init(contract, x0_params=tl.incumbent(rows, "coarse")["params"],
                       bounds={n: contract["parameters"][n]["bounds"] for n in free},
                       popsize=tl.batch_size(len(free), array_width=4), seed=contract["screen"]["seed"])
-cands = tl.cmaes_ask(state); tl.save_state(state, "cmaes_state.pkl")      # ... run, cl.db_append rows ...
-state = tl.load_state("cmaes_state.pkl"); tl.cmaes_tell(state, cl.read_db(db))
+cands = tl.cmaes_ask(state); tl.save_state(state, "optimizer/cmaes_state.pkl")      # ... run, cl.db_append rows ...
+state = tl.load_state("optimizer/cmaes_state.pkl"); tl.cmaes_tell(state, cl.read_db(db))
 verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline)
 ```
 
@@ -125,7 +130,7 @@ claim at most `jointly_modelled_count` jointly-identified parameters (reportchec
 
 ## Verify
 ```
-python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 280 known-answer cases
+python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 297 known-answer cases
 python3 -m pytest tests/              # the same suite plus lazy-import and CLI checks
 ```
 Planted answers: two flat parameters come back NOT IDENTIFIABLE; a pair aliased as a sum is isolated by the

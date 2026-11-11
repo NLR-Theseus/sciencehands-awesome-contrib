@@ -105,8 +105,10 @@ as one array (each call returns within `--deadline-min 4`; when the array outlas
 id and a later task calls it again — nothing is resubmitted). The generations: `tuning_lib.py drive-script` →
 submit → read `optimizer/drive_report.json` (`USAGE.md` in the cfd-tuning-lib directory). Wait for either only when
 it ends inside your time box; otherwise hand off its job id (worker prompt, hard rule 2 and rule 5). At
-the end `tuning_lib.py campaign-result` writes the manifest's `campaign_result`. The driver does what the steps
-below describe, for every generation.
+the end `tuning_lib.py campaign-result` writes the manifest's `campaign_result`. When `identify-local` asks for more
+points around the optimum, `identify-local --design-out optimizer/local_design.json` writes them and `run-points
+--design optimizer/local_design.json --phase local` runs them: their own phase, never the screen's. The driver does
+what the steps below describe, for every generation.
 
 ### What one generation is (the driver does this; by hand only to debug)
 ```python

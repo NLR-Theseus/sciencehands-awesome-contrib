@@ -30,7 +30,9 @@ previous verdict stands unless you record a `change_reason`. Not staged? Upload 
 the `cfd-campaign-lib` skill directory (the listing gives its path) and say so.
 
 ## Step 2 — gates, scoped
-`gate.sh deliverable <manifest> report.md` (chains reportcheck); campaigns: `gate.sh campaigncheck`. Wall-curve
+`gate.sh deliverable <manifest> report.md` (chains reportcheck, which checks only the tables `gate.sh render` prints,
+pasted: check yourself that every number the prose states equals the same number in those tables, and list any that
+differs as a finding); campaigns: `gate.sh campaigncheck`. Wall-curve
 quantities: `gate.sh judge <manifest> <csvs>` and `gate.sh refcheck <ref> <Re> <model csv>`; `gate.sh reconcile <manifest>`
 where the task has normalisation anchors (a WARN there you confirm or explain, in either direction). Per-case physics
 gates (converged, residualfloor, operatingpoint with the plan's `--re --uref --lref`, meshcheck with its

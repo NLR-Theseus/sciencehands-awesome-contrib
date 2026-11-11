@@ -75,8 +75,9 @@ Read `validation.aposteriori` from the domain contract; it has exactly two forms
 official scorer. Protocol: select on train/validation → **freeze the model and every choice** → score the locked
 partition ONCE → report. If a prescribed submission format exists, produce it exactly. Record each look in
 `lockbox.json` before it (`campaign_lib.py lockbox-init` once first, then `lockbox-record ... --phase final`; skill
-`benchmark-evaluation` §5); `test_scored_n_times` is their count. Extra looks are permitted only when declared and
-the number is then reported as optimistic.
+`benchmark-evaluation` §5); `test_scored_n_times` is their count. An extra look is permitted only with the person's
+go-ahead, recorded first (`campaign_lib.py lockbox-extend <study_root> --link <their comment> --by <you>`), and its
+number is then reported as optimistic.
 
 **SIZE THE OFFLINE GATE TO THE UNIT COUNT** (`ml-data-discipline` §3b OWNS the protocol table — this is the
 bridge to it, not a copy). With plentiful independence units, the locked single partition IS the gate. When

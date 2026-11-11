@@ -26,11 +26,11 @@ CAMPAIGN_LIB = SK / "_common" / "cfd-campaign-lib" / "campaign_lib.py"
 # (label, argv, pass-line regex, minimum case count or None)
 SUITES = [
     ("campaign_lib", [sys.executable, str(CAMPAIGN_LIB), "selftest"],
-     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 508),
+     r"PASS selftest: campaign_lib agrees with all (\d+) known-answer cases", 517),
     ("postprocess_lib", [sys.executable, str(SK / "_common/cfd/cfd-postprocess-lib/postprocess_lib.py"), "selftest"],
-     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 49),
+     r"PASS selftest: postprocess_lib agrees with all (\d+) known-answer cases", 52),
     ("tuning_lib", [sys.executable, str(SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"), "selftest"],
-     r"PASS selftest: tuning_lib (\d+) known-answer cases", 280),
+     r"PASS selftest: tuning_lib (\d+) known-answer cases", 301),
     ("ml_lib", [sys.executable, str(SK / "_common/cfd/cfd-ml-lib/ml_lib.py"), "selftest"],
      r"PASS selftest: ml_lib (\d+) known-answer cases", 95),
     ("case_lib", [sys.executable, str(SK / "cfd_worker/cfd-case-setup/case_lib.py"), "selftest"],
@@ -46,7 +46,7 @@ SUITES = [
     ("check_skill_triggers", [sys.executable, str(REPO / "scripts/check_skill_triggers.py")],
      r"no trigger collisions", None),
     ("gate-ml selftest", ["bash", str(SK / "_gate/gate-ml.sh"), "selftest"],
-     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 136),
+     r"PASS selftest: mlcheck agrees with all (\d+) known-answer cases", 138),
     ("gate-opt selftest", ["bash", str(SK / "_gate/gate-opt.sh"), "selftest"],
      r"PASS selftest: optcheck agrees with all (\d+) known-answer cases", 137),
     ("gate-cfd fixtures", ["bash", str(SK / "_common/cfd-campaign-lib/tests/run_gate_fixtures.sh")],
@@ -2510,8 +2510,11 @@ class PublishedWallFileIsFetchedAndRead(unittest.TestCase):
             sample = Path(d) / "wall.xy"
             sample.write_text("# x y z wallShearStress_0 wallShearStress_1 wallShearStress_2\n"
                               + "".join("%g 0 0 -0.005 0 0\n" % (0.5 * i) for i in range(12)))
-            model = Path(d) / "model.csv"
-            self.assertEqual(self._pp("extract_cf", sample, 1.0, model).returncode, 0)
+            raw = Path(d) / "model_m.csv"               # without H the CSV declares the sample's x, never x/H
+            self.assertEqual(self._pp("extract_cf", sample, 1.0, raw).returncode, 0)
+            self.assertEqual(postprocess_lib.read_convention(raw).get("coordinate"), "x")
+            model = Path(d) / "model.csv"               # the hill height H = 1 normalizes it as the reference does
+            self.assertEqual(self._pp("extract_cf", sample, 1.0, model, 1.0).returncode, 0)
             keys = ("quantity", "normalization", "coordinate", "origin", "sign")
             ref_conv, mod_conv = postprocess_lib.read_convention(ref), postprocess_lib.read_convention(model)
             self.assertEqual({k: ref_conv.get(k) for k in keys}, {k: mod_conv.get(k) for k in keys})

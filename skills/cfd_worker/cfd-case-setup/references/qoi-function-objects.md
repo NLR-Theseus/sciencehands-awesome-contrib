@@ -45,6 +45,7 @@ wallShearStress1
     writeControl    timeStep;
     writeInterval   50;                               // dense history for the convergence plateau
     patches         (bottomWall);                     // MUST match constant/polyMesh/boundary EXACTLY
+    objects         ();                               // writes no field folders of its own; the sampler reads it in memory
 }
 sampleCf                                              // sample wall shear along the streamwise line -> Cf(x)
 {
@@ -60,6 +61,12 @@ sampleCf                                              // sample wall shear along
 ```
 
 Set `purgeWrite 0;` in `controlDict` so the history survives (A6, dense-write note below).
+
+Keep `objects ();`. Without it the FO writes a time folder holding only `wallShearStress` every 50 steps. When
+`endTime` is not on a write step, the newest folder is one of those, and a continuation (`startFrom latestTime`)
+FATALs: `cannot find file ".../p"`. Do not use `writeControl writeTime` instead: it thins `wallShearStress.dat` to the
+field writes, too few samples for `converged`. Checked on OpenFOAM-10 (pitzDaily, serial and 2 ranks): the `.dat`
+and the sampler keep a row every 50 steps, and the only time folders are the full field writes.
 
 **A6.2 — CORRECT self-repair if a `libs` FATAL still appears** (e.g. the writer's FO slipped through, or
 a `#include`d preset). The FATAL text is `wrong token type - expected string, found on line ... the word

@@ -47,7 +47,8 @@ fix: reading the wall **boundary** field with the same tangent projection gave s
 reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts is a finding, not an expectation).
 
 **The rules (both mechanical now):**
-1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv]` —
+1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv [H]]` (H: the
+   length the reference normalizes x by; without it the CSV declares x in metres, not x/H) —
    it reads columns by header, applies the tangent + into-domain sign flip, and sorts by x. If you find
    yourself parsing `polyMesh/faces`/`points` or reading `internalField` by hand, **STOP** — that is the
    That bug.

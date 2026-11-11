@@ -89,8 +89,9 @@ For every owner and every kind of look: scoring a locally locked test once, or a
   scored on the test cases (one budget counts every look).
 - Before each look (for a submission, after the owner's go-ahead): `campaign_lib.py lockbox-record <study_root>
   --purpose "<what is submitted, its sha256>" --by <you> --phase submission --cases <the same names>`. It refuses
-  beyond the budget: then stop and ask. A campaign's `tuning_lib.py final-eval` records its own contact: never add
-  one for it.
+  beyond the budget: then stop and ask. On the person's go-ahead, `campaign_lib.py lockbox-extend <study_root> --link
+  <their comment> --by <you>` raises the budget by one, and then you record the look; never edit lockbox.json by hand.
+  A campaign's `tuning_lib.py final-eval` records its own contact: never add one for it.
 - **A submission is an approval point** unless the task lets you submit: prepare the file and ask the owner on your
   issue to approve it; on the go-ahead, record the contact, then submit (a declined submission is never recorded);
   when a person submits (agents usually have no account on the test server), ask them to submit it and post the

@@ -44,9 +44,9 @@ CLI (JSON in / JSON out, so a worker can call it from bash)
     python3 tuning_lib.py selftest
     python3 tuning_lib.py screen   --contract C.json [--out design.json]
     python3 tuning_lib.py identify --contract C.json --db results_db.jsonl [--out verdict.json]
-    python3 tuning_lib.py ask      --contract C.json --db results_db.jsonl --state S.pkl [--verdict V.json] [--array-width 4] [--out cands.json]
-    python3 tuning_lib.py tell     --contract C.json --db results_db.jsonl --state S.pkl [--baseline B.json] [--array-width 4]
-    python3 tuning_lib.py stop     --contract C.json --db results_db.jsonl [--state S.pkl] [--baseline B.json]
+    python3 tuning_lib.py ask      --contract C.json --db results_db.jsonl --state optimizer/cmaes_state.pkl [--verdict V.json] [--array-width 4] [--out cands.json]
+    python3 tuning_lib.py tell     --contract C.json --db results_db.jsonl --state optimizer/cmaes_state.pkl [--baseline B.json] [--array-width 4]
+    python3 tuning_lib.py stop     --contract C.json --db results_db.jsonl [--state optimizer/cmaes_state.pkl] [--baseline B.json]
     python3 tuning_lib.py bounds   --contract C.json --db results_db.jsonl
     python3 tuning_lib.py contract-check C.json [--baseline B.json]
 """
@@ -362,6 +362,7 @@ def _id_prefix(p):
 
 
 _PREFIXED_SCREEN = re.compile(r"^[A-Za-z][A-Za-z0-9]*_(screen_(morris|lhs)_\d+|anchor_nominal)$")
+_SCREEN_ID = re.compile(r"^(?:[A-Za-z][A-Za-z0-9]*_)?(screen_(morris|lhs)_\d+|anchor_nominal)$")   # a screen's point, re-screens' too
 
 
 def screen_rows(rows, id_prefix=""):
@@ -571,7 +572,9 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
     not fit its points (residual RMS, or its misfit at the centre, above FIT_MISFIT_FACTOR x delta, FIT_NOISE_FACTOR x
     when delta is the spread of two evaluations: fit_residual_rms, fit_centre_misfit), a Hessian that is not positive definite (both not_determined), a fitted minimum beyond the
     bounds (at_bound) or outside the spread of the fitted points (underdetermined) gives no ranges either. `pool`
-    fingerprints the rows fitted: campaign-result states the ranges only while they are unchanged."""
+    fingerprints the rows fitted: campaign-result states the ranges only while they are unchanged. `more_points` is
+    the evaluation the recommendation asks for, when it asks for one ({centre, radius_frac, n, repeat_centre}):
+    `identify-local --design-out` writes it as a design for `run-points --phase local`."""
     deps = ensure_deps()
     np = deps["numpy"]
     c = validate_contract(contract)
@@ -634,7 +637,13 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
            "radius_frac": None, "delta": dlt, "delta_source": dsrc, "fit_residual_rms": None, "fit_centre_misfit": None,
            "eigenvalues": None, "condition_number": None,
            "flat_direction": None, "fit_minimum": None, "intervals": None, "at_bound": [], "status": None,
-           "recommendation": None}
+           "recommendation": None, "more_points": None}
+    _DESIGN = ("`identify-local --design-out optimizer/local_design.json` writes it, `run-points --design "
+               "optimizer/local_design.json --phase local` runs it")
+
+    def ask(centre, rad_, n_, repeat=False):   # the evaluation a recommendation asks for (identify-local --design-out)
+        return {"centre": dict(centre), "radius_frac": float(rad_), "n": max(1, int(n_)), "repeat_centre": bool(repeat),
+                "fidelity": fid}
     if m == 0:
         out.update(status="no_free_parameters", recommendation="no parameter varies among the rows: nothing to examine")
         return out
@@ -646,9 +655,11 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
             sel, rad = s_, r_
             break
     if sel is None:
-        out.update(status="underdetermined", recommendation=(
-            f"fewer than {need} feasible points near the centre: evaluate a small design around it (e.g. `run-points` "
-            f"with {need} points within {radius_frac:g} of each range) before claiming the parameters are determined there"))
+        n_near = int(np.sum(np.max(np.abs(Xn[:, idx] - xi[idx]), axis=1) <= 2.0 * radius_frac))
+        out.update(status="underdetermined", more_points=ask(inc["params"], radius_frac, need - n_near), recommendation=(
+            f"fewer than {need} feasible points near the centre: evaluate a small design around it ({need - n_near} points "
+            f"within {radius_frac:g} of each range; {_DESIGN}), then identify-local again, before claiming the parameters "
+            "are determined there"))
         return out
     D = Xn[sel][:, idx] - xi[idx]
     cols = [np.ones(len(sel))] + [D[:, i] for i in range(m)]
@@ -658,9 +669,9 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
     coef, _res, rank, _sv = np.linalg.lstsq(A, Y[sel], rcond=None)
     out.update(n_points_used=int(len(sel)), radius_frac=rad)
     if rank < A.shape[1]:
-        out.update(status="underdetermined", recommendation=(
+        out.update(status="underdetermined", more_points=ask(inc["params"], rad, n_coef), recommendation=(
             f"the {len(sel)} points near the centre do not span a quadratic in {free} (rank {int(rank)} < "
-            f"{A.shape[1]}): add points spread around it"))
+            f"{A.shape[1]}): add points spread around it ({_DESIGN})"))
         return out
     # The fit checks itself before anything is read from it: the ranges say where the FITTED objective stays within
     # delta of its minimum, which means nothing when the quadratic misses its own points, or the centre, by much more.
@@ -676,12 +687,14 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
                 f"{fk:g} x delta {dlt:.3g} ({dsrc}): residual RMS {res_rms:.3g} ({res_rms / dlt:.3g} x delta), "
                 f"misfit at the centre {c_mis:.3g} ({c_mis / dlt:.3g} x delta), so no range at this tolerance is determined")
         if max(res_rms, c_mis) <= FIT_NOISE_FACTOR * dlt:
+            out["more_points"] = ask(inc["params"], 0.0, max(3, len(reps) + 2) - len(reps), repeat=True)
             how = (f"; a misfit of this size is more likely noise than shape: evaluate the centre again ({max(3, len(reps) + 2)} "
-                   "evaluations in all) so delta is the measured repeat spread, or give --delta with its source, and run "
-                   "identify-local again")
+                   f"evaluations in all; {_DESIGN}) so delta is the measured repeat spread, or give --delta with its source, "
+                   "and run identify-local again")
         else:
+            out["more_points"] = ask(inc["params"], rad / 2.0, need)
             how = (f"; the objective is not quadratic over this neighbourhood (radius_frac {rad:g}): evaluate more points "
-                   "closer to the centre and run identify-local again with a smaller --radius-frac"
+                   f"closer to the centre ({_DESIGN}) and run identify-local again with a smaller --radius-frac ({rad / 2.0:g})"
                    + ("" if len(reps) >= 3 else " (if the objective is noisy, first evaluate the centre again, so delta "
                                                   "measures the noise)"))
         out.update(status="not_determined",
@@ -721,10 +734,11 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
             "gives no range; report the bound as active (bounds_protocol) and say so"))
         return out
     if beyond or bool(np.any(np.abs(dx) > spread + 1e-12)):
-        out.update(status="underdetermined", recommendation=(
+        near = dict(inc["params"], **{n: float(min(max(v, lb_a[k]), ub_a[k])) for n, k, v in zip(free, idx, phys)})
+        out.update(status="underdetermined", more_points=ask(near, rad, need), recommendation=(
             "the fitted minimum lies outside the spread of the points used (" + ", ".join(
                 f"{n}={v:.4g}" for n, v in out["fit_minimum"]["params"].items()) + "): the optimum is not where the "
-            "points are; evaluate around it, then run identify-local again"))
+            f"points are; evaluate around it ({_DESIGN}), then run identify-local again"))
         return out
     if not dlt > 0:
         out.update(status="delta_unknown", recommendation=(
@@ -743,6 +757,35 @@ def local_identifiability(rows, contract, *, fidelity=None, radius_frac=0.15, mi
         f"each range keeps the fitted objective within {dlt:.3g} of its minimum ({dsrc})"
         + (f"; clipped at the bounds: {atb}" if atb else "")))
     return out
+
+
+def _local_design(rows, contract, li, *, seed):
+    """identify-local --design-out: the evaluation li["more_points"] asks for, as a design for `run-points --phase
+    local`: `n` points drawn by Latin hypercube within radius_frac of each free parameter's range from the centre
+    (clipped to the bounds; every other parameter at the centre's value), or the centre `n` times. The ids continue
+    after the study's last `local_NN`, so a second round never reuses one."""
+    np = ensure_deps()["numpy"]
+    from scipy.stats import qmc
+    more = li["more_points"]
+    names, _nom, lb, ub = _param_table(contract["parameters"])
+    free = [n for n in li.get("free") or [] if n in names]
+    n0 = 1 + max((int(m.group(1)) for m in (re.fullmatch(r"local_(\d+)", str(r.get("eval_id", ""))) for r in rows) if m),
+                 default=-1)
+    pts = [dict(more["centre"]) for _ in range(int(more["n"]))]
+    if not more.get("repeat_centre") and free:
+        c_, r_ = more["centre"], more["radius_frac"]
+        span = {n: (lb[names.index(n)], ub[names.index(n)]) for n in free}
+        lo = np.array([max(span[n][0], float(c_[n]) - r_ * (span[n][1] - span[n][0])) for n in free])
+        hi = np.array([min(span[n][1], float(c_[n]) + r_ * (span[n][1] - span[n][0])) for n in free])
+        X = lo + qmc.LatinHypercube(d=len(free), seed=int(seed)).random(n=len(pts)) * (hi - lo)
+        for p_, x in zip(pts, X):
+            p_.update({n: float(v) for n, v in zip(free, x)})
+    cases = [{"eval_id": f"local_{n0 + i:02d}", "phase": "local", "source": "repeat" if more.get("repeat_centre") else "lhs",
+              "fidelity": more["fidelity"], "params": p_} for i, p_ in enumerate(pts)]
+    return {"schema": SCHEMA_VERSION, "producer": "tuning_lib.identify-local", "library_version": __version__,
+            "phase": "local", "fidelity": more["fidelity"], "seed": int(seed), "centre": more["centre"],
+            "radius_frac": more["radius_frac"], "repeat_centre": bool(more.get("repeat_centre")), "n_cases": len(cases),
+            "cases": cases}
 
 
 # ============================================================================ batch size
@@ -1334,6 +1377,42 @@ def _screen_traj_count(contract):
     return n_cases // (k + 1)
 
 
+def _screen_size(contract):
+    """contract-check on the screen's size: (problem or None, warnings). The identifiability verdict needs at least 2
+    clean Morris trajectories (fewer: no individual verdict at all), so a Morris screen with fewer is refused. A screen
+    with fewer points than a full quadratic in every parameter needs (coefficients + min_points_per_param) warns: the
+    joint fit runs on the Morris-active set only, which is often smaller."""
+    scr, k = contract["screen"], len(contract["parameters"])
+    traj = _screen_traj_count(contract)
+    morris = "morris" in str(scr.get("method", "")).lower() or "morris" in str((scr.get("identifiability") or {}).get("individual", "")).lower()
+    given = (f"n_morris_traj {traj}" if "n_morris_traj" in scr
+             else f"n_morris {scr['n_morris']} Morris cases = {traj} trajectories of k+1 = {k + 1} cases")
+    warns = []
+    if traj < 2 and morris:
+        return (f"the screen has {traj} Morris trajectories ({given}): the identifiability verdict needs at least 2 clean "
+                "ones, and a failed point drops its whole trajectory — give n_morris_traj >= 2 (n_morris counts cases, "
+                "trajectories x (k+1); STUDY_RECORD_SPEC §6)"), warns
+    if traj < 2:
+        warns.append(f"no Morris screen ({given}): identify gives no individual verdict and fits the joint model in every parameter")
+    n_pts = 1 + traj * (k + 1) + int(scr["n_lhs"])
+    need = 1 + 2 * k + k * (k - 1) // 2 + int((scr.get("identifiability") or {}).get("min_points_per_param", 5))
+    if n_pts < need:
+        warns.append(f"the screen has {n_pts} points (the anchor, {traj * (k + 1)} Morris, {scr['n_lhs']} LHS), fewer than the "
+                     f"{need} a full quadratic in all {k} parameters needs: the joint verdict is underdetermined unless Morris "
+                     "finds fewer parameters active — add LHS points if all of them may matter")
+    return None, warns
+
+
+def _screen_seed(seed, id_prefix=""):
+    """The seed a screen is drawn with: the contract's, or for a re-screen (`--id-prefix`) one derived from it and the
+    prefix, so a re-screen draws new points instead of repeating the first screen's under new names."""
+    pre = _id_prefix(id_prefix)
+    if not pre:
+        return int(seed)
+    import hashlib
+    return int(hashlib.sha256(f"{int(seed)}:{pre}".encode()).hexdigest()[:8], 16)
+
+
 # ============================================================================ the campaign driver
 # The loop is code. One call runs a STRETCH of generations on the cluster: [a scheduled confirmation when one is due]
 # -> ask -> campaign_lib.run_generation (stage, ONE job array, wait, harvest, db_append) -> tell -> stop rules ->
@@ -1515,9 +1594,9 @@ def _next_step(contract, status, root=None, health=None):
         steps.append("role-check: tuning_lib.py role-check (the best points at the target fidelity on the role cases the "
                      "contract names)")
     steps.append("uncertainty: tuning_lib.py identify-local --verdict identifiability_verdict.json (are the parameters "
-                 "still told apart near the optimum, and over what range; when it asks for more points, evaluate that "
-                 "small design with run-points, then " + ("role-check again and " if roles else "") + "identify-local "
-                 "again)")
+                 "still told apart near the optimum, and over what range; when it asks for more points, `--design-out "
+                 "optimizer/local_design.json` writes that small design and `run-points --design optimizer/local_design.json "
+                 "--phase local` runs it, then " + ("role-check again and " if roles else "") + "identify-local again)")
     steps.append("campaign-result (the reported best, chosen on the role cases when the contract names them, with its "
                  "uncertainty)")
     if finer:
@@ -1730,6 +1809,248 @@ def _job_alive(job_id):
         return "Invalid job id" not in (r.stderr or "")
     states = {ln.strip().upper() for ln in r.stdout.splitlines() if ln.strip()}
     return bool(states & _SLURM_ALIVE)
+
+
+LOCAL_JOBS = "optimizer/local_jobs.json"
+
+
+def _local_jobs(root):
+    try:
+        d = json.loads((Path(root) / LOCAL_JOBS).read_text())
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _local_hooks(study_root):
+    """The batch commands' executor with --local (a sandbox or a workstation): the submit_fn / poll_fn pair
+    campaign_lib.run_generation takes. Submitting only records the array's tasks as PENDING in
+    optimizer/local_jobs.json (it runs while SIGTERM is deferred, so it must be quick). Polling runs the pending tasks
+    here, one after another, with SLURM_ARRAY_TASK_ID set, each in its own process group, its output in
+    <script dir>/<job name>_<id>_<task>.out: at the script's --time, or when this process is stopped (SIGTERM, SIGHUP,
+    Ctrl-C), the whole group is stopped, the solver included. A stopped task is PENDING again, so the next call with
+    --local runs it; the batch's checkpoint stays `submitted`. The runner holds the study's lock
+    (optimizer/local_jobs.lock) while it runs tasks, so a second --local call is refused, naming the holder. The kernel
+    drops the lock when its holder dies, SIGKILL included, so a task still RUNNING under a free lock lost its runner:
+    while its process group lives (the solver in its own session) the call is refused, naming the group; once the group
+    is gone the task runs again. `poll.peek` reads the states without running anything (the in-flight checks). A job id
+    the file does not know is a Slurm job: polling it is refused (resume it without --local)."""
+    root = Path(study_root)
+
+    def submit(script):
+        txt = Path(script).read_text()
+        arr = re.search(r"^#SBATCH --array=0-(\d+)", txt, re.M)
+        lim = re.search(r"^#SBATCH --time=(\S+)", txt, re.M)
+        name = re.search(r"^#SBATCH --job-name=(\S+)", txt, re.M)
+        job = f"local{_dt.datetime.now(_dt.timezone.utc):%Y%m%d%H%M%S%f}"
+        rec = {"script": str(Path(script).resolve()), "name": name.group(1) if name else "job",
+               "limit_s": (_seconds(lim.group(1)) or None) if lim else None, "submitted_at": _now(),   # 0: none, as Slurm
+               "states": {str(i): "PENDING" for i in range(int(arr.group(1)) + 1 if arr else 1)}}
+        _write_report(root / LOCAL_JOBS, dict(_local_jobs(root), **{job: rec}))
+        return job
+
+    def _set(job, i, st, **extra):
+        reg = _local_jobs(root)
+        reg[job]["states"][i] = st
+        reg[job].setdefault("tasks", {})[i] = dict(extra, state=st, at=_now())
+        _write_report(root / LOCAL_JOBS, reg)
+
+    def poll(job_id):
+        if str(job_id) not in _local_jobs(root):
+            raise TuningError(f"the batch in flight is job {job_id}, a Slurm job, not one --local ran: resume it without "
+                              "--local where Slurm is (or `scancel` it, then `abandon-batch`)")
+        fd, held = _runner_lock(root)
+        if fd is None:
+            raise TuningError(f"another --local call is running this study's batch ({held}): wait for it to end, or stop "
+                              "that process, then call again; a task never runs twice at once")
+        try:
+            rec = _local_jobs(root)[str(job_id)]          # read again under the lock
+            for i, st in sorted(rec["states"].items(), key=lambda kv: int(kv[0])):
+                if st == "RUNNING":                       # the lock was free, so its runner died
+                    pg = ((rec.get("tasks") or {}).get(i) or {}).get("pgid")
+                    if pg and _group_alive(pg):
+                        raise TuningError(f"task {i} of {job_id} still runs in process group {pg}, left by a --local "
+                                          f"runner that died: wait for it, or stop the group (`kill -TERM -- -{pg}`), "
+                                          "then call again")
+                    _set(str(job_id), i, "PENDING", stopped="its runner died and its process group is gone: run again")
+                    st = "PENDING"
+                if st != "PENDING":
+                    continue
+                out = Path(rec["script"]).parent / f"{rec['name']}_{job_id}_{i}.out"
+                _set(str(job_id), i, "RUNNING", runner=os.getpid())
+                try:
+                    st = _run_task(["bash", rec["script"]], dict(os.environ, SLURM_ARRAY_TASK_ID=i, SLURM_ARRAY_JOB_ID=str(job_id)),
+                                   out, rec.get("limit_s"),
+                                   on_start=lambda pg, i=i: _set(str(job_id), i, "RUNNING", runner=os.getpid(), pgid=pg))
+                except BaseException:
+                    pg = ((_local_jobs(root)[str(job_id)].get("tasks") or {}).get(i) or {}).get("pgid")
+                    if pg and _group_alive(pg):   # the stop did not end it: keep its group, so no call runs it twice
+                        _set(str(job_id), i, "RUNNING", pgid=pg, stopped="this process was stopped, but the task's "
+                             "process group still runs: the next --local call refuses until it is gone")
+                    else:
+                        _set(str(job_id), i, "PENDING", stopped="this process was stopped; the next call with --local runs it")
+                    raise
+                _set(str(job_id), i, st)
+            return peek(job_id)
+        finally:
+            os.close(fd)
+
+    def peek(job_id):
+        return {int(k): v for k, v in ((_local_jobs(root).get(str(job_id)) or {}).get("states") or {}).items()}
+    poll.peek = peek
+    return {"submit_fn": submit, "poll_fn": poll}
+
+
+LOCAL_LOCK = "optimizer/local_jobs.lock"
+
+
+def _runner_lock(root):
+    """The study's --local runner lock, taken without waiting: (fd, None), the holder's record written into it; or
+    (None, the holder's record) when another process holds it. Close the fd to release it; the kernel releases it when
+    the holder dies, SIGKILL included."""
+    import fcntl
+    import socket
+    lp = Path(root) / LOCAL_LOCK
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lp), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        held = lp.read_text(errors="replace").strip() or "a process"
+        os.close(fd)
+        return None, held
+    except OSError as e:
+        os.close(fd)
+        raise TuningError(f"cannot lock {lp} ({e}): the local executor needs a filesystem with flock") from None
+    os.ftruncate(fd, 0)
+    os.write(fd, f"pid {os.getpid()} on {socket.gethostname()} since {_now()}".encode())
+    return fd, None
+
+
+def _group_alive(pgid):
+    """Does process group `pgid` still have a live process (a task's solver, in its own session)? A group that holds
+    only zombies is gone: in a container whose PID 1 never reaps orphans, a dead runner's task stays a zombie for good,
+    and counting it alive wedged the study."""
+    pg = int(pgid)
+    try:
+        os.killpg(pg, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return True                       # no /proc: killpg's answer stands
+    for p in pids:
+        try:
+            f = Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split()   # state, ppid, pgrp, ...
+        except (OSError, IndexError):
+            continue
+        if len(f) > 2 and f[2] == str(pg) and f[0] != "Z":
+            return True
+    return False
+
+
+def _local_busy(root, job):
+    """Why the local batch `job` is still running (a runner holds the study's lock, or a task's process group lives),
+    or None."""
+    fd, held = _runner_lock(root)
+    if fd is None:
+        return f"a --local runner holds the study: {held}"
+    try:
+        for i, t in sorted(((_local_jobs(root).get(str(job)) or {}).get("tasks") or {}).items()):
+            if t.get("state") == "RUNNING" and t.get("pgid") and _group_alive(t["pgid"]):
+                return f"task {i} still runs in process group {t['pgid']}"
+    finally:
+        os.close(fd)
+    return None
+
+
+def _pid_alive(pid):
+    if not pid or int(pid) == os.getpid():
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:                       # another user's process: alive
+        return True
+    try:                                  # a zombie (not yet reaped) is dead
+        return Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _stop_signal(signum, _frame):
+    import signal
+    raise SystemExit(f"{signal.Signals(signum).name}: stopped")
+
+
+def _run_task(cmd, env, out, limit_s, on_start=None):
+    """One local task in its own process group: COMPLETED | FAILED | TIMEOUT. `on_start(pgid)` records the group. At
+    `limit_s`, or when this process gets SIGTERM or SIGHUP (raised here as SystemExit) or Ctrl-C, the group gets SIGTERM,
+    then SIGKILL after 10 s if any of it is left."""
+    import signal
+    import time
+    stops = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    # held from before the task starts until its group is recorded and the handlers are in, so a stop in between is
+    # delivered inside the try below (it once killed the runner and left the task RUNNING with no group to find)
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, stops)
+    try:
+        with open(out, "w") as fh:
+            pr = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True,
+                                  preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, held))   # the task's own
+    except BaseException:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+        raise
+
+    def stop():
+        for s in stops:                   # a second stop during the grace must not cut the SIGKILL short
+            try:
+                signal.signal(s, signal.SIG_IGN)
+            except ValueError:            # not the main thread
+                pass
+        for sig, grace in ((signal.SIGTERM, 10.0), (signal.SIGKILL, 5.0)):
+            try:
+                os.killpg(pr.pid, sig)
+            except ProcessLookupError:
+                return
+            t_end = time.monotonic() + grace
+            while time.monotonic() < t_end:
+                pr.poll()                 # reap the group's leader, or a zombie keeps the group alive
+                if not _group_alive(pr.pid):
+                    return
+                time.sleep(0.1)
+    prev = {}
+    for sig in stops:
+        try:
+            prev[sig] = signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else _stop_signal)
+        except ValueError:                # not the main thread
+            pass
+    try:
+        if on_start is not None:
+            on_start(pr.pid)              # start_new_session: the task's pid is its group's id
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)   # a stop held until now arrives here
+        pr.wait(timeout=limit_s)
+        return "COMPLETED" if pr.returncode == 0 else "FAILED"
+    except subprocess.TimeoutExpired:
+        stop()
+        return "TIMEOUT"
+    except BaseException:
+        stop()
+        raise
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
+        for sig, h in prev.items():
+            signal.signal(sig, h)
+
+
+def _executor(a):
+    """The hooks a batch command runs with: Slurm (none) by default, the local executor with --local. Never by itself
+    when sbatch is missing: on a cluster login node without Slurm loaded that would run the evaluations on the login
+    node. A host with no sbatch and no --local is refused by campaign_lib.submit_array, which names --local."""
+    return _local_hooks(a.study_root) if getattr(a, "local", False) else {}
 
 
 def _lock_stale(held, now, alive):
@@ -2189,9 +2510,18 @@ def _run_design(study_root, contract, evaluator, *, design, phase, fidelity=None
     other = sorted({x.get("phase") for x in todo if x.get("phase") and x.get("phase") != phase})
     if other == ["anchor"] and any(r.get("phase") == "anchor" for r in by_db.values()):
         other = []                        # a re-screen's own anchor: the evaluator already passed its anchor check
+    if other and other != ["anchor"]:
+        raise TuningError(f"the design's points are marked phase {other}, not {phase!r}: run it with --phase {other[0]} "
+                          "(one phase per call; the design identify-local asks for around the optimum is --phase local)")
     if other:
         raise TuningError(f"design points of phase(s) {other} are not in the results DB yet: run them first — the anchor is "
                           "`tuning_lib.py anchor-check` (it runs the nominal point and records it), then this phase")
+    if phase == "screen" and (root / "phases" / "screen_result.json").is_file():
+        stray = [x["eval_id"] for x in todo if not _SCREEN_ID.match(str(x["eval_id"]))]
+        if stray:                         # e.g. a design around the optimum: in the screen record it would mix into identify
+            raise TuningError(f"the screen is recorded (phases/screen_result.json) and {stray[:3]} are not screen points: "
+                              "give them their own phase — the design identify-local asks for around the optimum is "
+                              "--phase local; a re-screen is `screen --id-prefix s2`")
     ap = root / "phases" / "anchor_result.json"
     if phase != "anchor" and ap.is_file():
         try:
@@ -2483,7 +2813,7 @@ def final_eval(study_root, contract, evaluator, *, by="cfd_worker", producer="cf
     contacted = any(eid in str(x.get("purpose", "")) for x in (lb.get("contacts") or []) if isinstance(x, dict))
     if not resuming and ck.get("status") == "submitted":
         try:
-            st = cl.array_states(ck.get("job_id"), poll_fn)
+            st = cl.array_states(ck.get("job_id"), poll_fn, peek=True)   # a query: a local poll would run the batch
         except Exception:                 # noqa: BLE001 - cannot tell: assume it runs
             st = {}
         n_old = len(ck.get("eval_ids") or [])
@@ -2549,7 +2879,11 @@ def abandon_batch(study_root, *, reason, alive_fn=None):
     if not str(reason or "").strip():
         raise TuningError("abandon-batch needs --reason (why the job was cancelled): it is the study's record")
     job = ck.get("job_id")
-    if (alive_fn or _job_alive)(str(job) if job else None):
+    if str(job) in _local_jobs(root):     # a local batch: not while its runner or any task's process group lives
+        why = _local_busy(root, job)
+        if why:
+            raise TuningError(f"the local batch {job} is still running ({why}): stop it first, then abandon it")
+    elif (alive_fn or _job_alive)(str(job) if job else None):
         raise TuningError(f"job {job} is still queued or running (or Slurm cannot say): `scancel {job}` first, then abandon")
     stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     moved = []
@@ -2570,9 +2904,11 @@ def abandon_batch(study_root, *, reason, alive_fn=None):
             "next": "run the design (or drive / confirm) again: its points are re-run"}
 
 
-def campaign_result(study_root, contract, *, manifest="run_manifest.json", accept_guardrail=None, uncertainty_gap=None):
+def campaign_result(study_root, contract, *, manifest="run_manifest.json", accept_guardrail=None, uncertainty_gap=None,
+                    state_path=None):
     """Write the manifest's campaign_result from the files, never by hand: best = incumbent(results_db,
-    target_fidelity) with its parameters, stop_reason from the optimizer state (or the driver report), generations
+    target_fidelity) with its parameters, stop_reason from the optimizer state (`state_path`, default
+    STUDY_ROOT/optimizer/cmaes_state.pkl, the path `drive` writes; else the driver report), generations
     (best objective and failure rate of each, from the state history) and the DB path. Keys already there that this
     does not compute (anchor_result, test_evaluations, bounds_decision, plot) are kept. Idempotent: the manifest is
     rewritten only when the block changes, so a re-run never stales a verdict that hashed it. Returns the block.
@@ -2631,7 +2967,9 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
                               for x in vs["candidates"]]}
         if vs["status"] == "chosen_accepted":
             sel["accepted"] = str(accept_guardrail).strip()
-    sp = root / DRIVE_STATE
+    sp = Path(state_path) if state_path else root / DRIVE_STATE
+    if state_path and not sp.is_file():
+        raise TuningError(f"--state {state_path}: no such file (without --state the study's {DRIVE_STATE} is read)")
     state = load_state(sp) if sp.is_file() else None
     try:
         rep = json.loads((root / DRIVE_REPORT).read_text()) if (root / DRIVE_REPORT).is_file() else {}
@@ -2639,7 +2977,7 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
         rep = {}
     if state is None and not rep:
         raise TuningError(f"no optimizer record ({DRIVE_STATE}, {DRIVE_REPORT}): the stop reason and the generations would be "
-                          "invented — run the optimizer with `drive` first")
+                          "invented — run the optimizer with `drive` first, or give --state <the ask/tell state you used>")
     stop = (state or {}).get("stop_reason") or ((rep.get("stop") or {}).get("reason"))
     if not stop:
         raise TuningError("the optimizer has no stop reason yet (it has not stopped, or its last call ended in an error): "
@@ -2730,22 +3068,27 @@ def campaign_result(study_root, contract, *, manifest="run_manifest.json", accep
     return block
 
 
-def _minutes(time_limit):
-    """Whole minutes in a Slurm time limit, by Slurm's own grammar: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S."""
+def _seconds(time_limit):
+    """Seconds in a Slurm time limit, by Slurm's own grammar: M, M:S, H:M:S, D-H, D-H:M, D-H:M:S."""
     t = str(time_limit).strip()
     m = re.fullmatch(r"(\d+)-(\d+)(?::(\d+))?(?::(\d+))?", t)
     if m:
         d, h, mi, se = (int(x) if x else 0 for x in m.groups())
-        return d * 1440 + h * 60 + mi + se // 60
+        return ((d * 24 + h) * 60 + mi) * 60 + se
     parts = t.split(":")
     if 1 <= len(parts) <= 3 and all(re.fullmatch(r"\d+", x) for x in parts):
         v = [int(x) for x in parts]
         if len(v) == 1:
-            return v[0]                                   # minutes
+            return 60 * v[0]                              # minutes
         if len(v) == 2:
-            return v[0] + v[1] // 60                      # minutes:seconds
-        return v[0] * 60 + v[1] + v[2] // 60              # hours:minutes:seconds
+            return 60 * v[0] + v[1]                       # minutes:seconds
+        return 3600 * v[0] + 60 * v[1] + v[2]             # hours:minutes:seconds
     raise TuningError(f"time limit {time_limit!r} is not a Slurm time (M, M:S, H:M:S, D-H, D-H:M, D-H:M:S)")
+
+
+def _minutes(time_limit):
+    """Whole minutes in a Slurm time limit (_seconds)."""
+    return _seconds(time_limit) // 60
 
 
 def drive_script(path, study_root, *, site, time_limit, drive_args=(), python="python3", env_lines=(),
@@ -2812,13 +3155,14 @@ def _emit(obj, out=None):
 def _cli_screen(a):
     c = validate_contract(a.contract)
     scr = c["screen"]
-    design = screen_design(c["parameters"], _screen_traj_count(c), scr["n_lhs"], scr["seed"], scr.get("levels", 4),
+    seed = _screen_seed(scr["seed"], a.id_prefix)
+    design = screen_design(c["parameters"], _screen_traj_count(c), scr["n_lhs"], seed, scr.get("levels", 4),
                            id_prefix=a.id_prefix)
     for d in design:
         d["fidelity"] = scr["fidelity"]
-    _emit({"schema": SCHEMA_VERSION, "producer": "tuning_lib", "library_version": __version__, "seed": scr["seed"],
-           "n_morris_traj": _screen_traj_count(c), "n_lhs": scr["n_lhs"], "levels": scr.get("levels", 4),
-           "n_cases": len(design), "fidelity": scr["fidelity"], "cases": design}, a.out)
+    _emit({"schema": SCHEMA_VERSION, "producer": "tuning_lib", "library_version": __version__, "seed": seed,
+           "contract_seed": scr["seed"], "n_morris_traj": _screen_traj_count(c), "n_lhs": scr["n_lhs"],
+           "levels": scr.get("levels", 4), "n_cases": len(design), "fidelity": scr["fidelity"], "cases": design}, a.out)
 
 
 def _cli_identify(a):
@@ -2883,6 +3227,9 @@ def _cli_bounds(a):
 
 def _cli_contract_check(a):
     doc = validate_contract(a.contract, baseline=_load_baseline(a.baseline))
+    prob, warns = _screen_size(doc)
+    if prob:
+        raise TuningError(prob)
     mesh_checked = "no --baseline request given"
     if a.baseline:
         req = _load_json(a.baseline)
@@ -2898,7 +3245,11 @@ def _cli_contract_check(a):
             mesh_checked = "the request carries no inputs.mesh.change_pct: objective name not checked against a mesh study"
     _emit({"ok": True, "contract": str(a.contract), "parameters": list(doc["parameters"]),
            "stop_rules": [r["id"] for r in doc["stop_rules"]], "basis_checked": a.baseline is not None,
-           "mesh_name_checked": mesh_checked})
+           "mesh_name_checked": mesh_checked, "warnings": warns})
+
+
+_LOCAL_HELP = ("run the batch here, one task after another, instead of submitting it to Slurm (a sandbox or a "
+               "workstation; never a cluster login node). Without it, a host with no sbatch refuses the batch")
 
 
 def main(argv=None):
@@ -2941,11 +3292,12 @@ def main(argv=None):
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60.0)
     p.add_argument("--producer", default="cfd_worker")
     p.add_argument("--allow-unreviewed-design", action="store_true", help="a study that predates the design review")
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(drive(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), state_path=_rel(a, a.state),
                                             allow_unreviewed=a.allow_unreviewed_design,
                                             baseline=_load_baseline(_rel(a, a.baseline)), verdict=_rel(a, a.verdict), array_width=a.array_width,
                                             max_generations=a.max_generations, producer=a.producer, interval_s=a.poll_s,
-                                            deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                            deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("confirm", help="run the incumbent (+ runners-up) once at a fidelity: confirm or final_check")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--phase", required=True, help="confirm | final_check"); p.add_argument("--fidelity", required=True)
@@ -2955,11 +3307,12 @@ def main(argv=None):
     p.add_argument("--manifest", default="run_manifest.json", help="the manifest whose campaign_result.best a final_check runs")
     p.add_argument("--rerun", action="store_true",
                    help="HEALTHRESPONSE's exit, once the case is fixed: run the points again; the new rows supersede every earlier row at --fidelity")
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(confirm(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), phase=a.phase, fidelity=a.fidelity,
                                               top_k=a.top_k, from_fidelity=a.from_fidelity, producer=a.producer,
                                               manifest=a.manifest, rerun=a.rerun,
                                               interval_s=a.poll_s,
-                                              deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                              deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("drive-script", help="write the one-task batch script that runs `drive` for a stretch")
     p.add_argument("study_root"); p.add_argument("--site", required=True, help="site facts JSON, or the run manifest (plan.environment); relative paths are relative to study_root")
     p.add_argument("--time", required=True, help="wall time HH:MM:SS; the driver stops 10 minutes before it")
@@ -2984,17 +3337,19 @@ def main(argv=None):
     p.add_argument("--phase", default="screen"); p.add_argument("--fidelity"); p.add_argument("--deadline-min", type=float)
     p.add_argument("--poll-s", type=float, default=60.0); p.add_argument("--producer", default="cfd_worker")
     p.add_argument("--allow-unreviewed-design", action="store_true", help="a study that predates the design review")
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(run_design(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), design=_rel(a, a.design),
                                                  allow_unreviewed=a.allow_unreviewed_design,
                                                  phase=a.phase, fidelity=a.fidelity, producer=a.producer, interval_s=a.poll_s,
-                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("campaign-result", help="write the manifest's campaign_result (best, stop_reason, generations) from the files")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--manifest", default="run_manifest.json")
     p.add_argument("--accept-guardrail", help="the link to the owner's comment accepting a guardrail regression")
     p.add_argument("--uncertainty-gap", help="why the parameters' uncertainty is not quantified (no identify-local)")
+    p.add_argument("--state", help=f"the ask/tell state the search used (default STUDY_ROOT/{DRIVE_STATE})")
     p.set_defaults(fn=lambda a: _emit(campaign_result(a.study_root, _rel(a, a.contract), manifest=_rel(a, a.manifest),
                                                       accept_guardrail=a.accept_guardrail,
-                                                      uncertainty_gap=a.uncertainty_gap)))
+                                                      uncertainty_gap=a.uncertainty_gap, state_path=_rel(a, a.state))))
     p = sub.add_parser("identify-local", help="identifiability near the optimum and each parameter's range (step 3)")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--fidelity")
     p.add_argument("--delta", type=float); p.add_argument("--radius-frac", type=float, default=0.15)
@@ -3002,6 +3357,8 @@ def main(argv=None):
     p.add_argument("--around", help="the centre's parameters as JSON (default: the reported result)")
     p.add_argument("--accept-guardrail", help="the link to the owner's acceptance, as given to campaign-result")
     p.add_argument("--out", default=LOCAL_IDENT)
+    p.add_argument("--design-out", help="when the result asks for more points, write them here as a design for "
+                                        "`run-points --phase local` (relative to study_root)")
 
     def _cli_identify_local(a):
         root = Path(a.study_root)
@@ -3018,26 +3375,41 @@ def main(argv=None):
         outp = Path(a.out) if Path(a.out).is_absolute() else root / a.out
         outp.parent.mkdir(parents=True, exist_ok=True)
         outp.write_text(json.dumps(res, indent=2) + "\n")
-        _emit(res)
+        if a.design_out is None:
+            return _emit(res)
+        if not res.get("more_points"):
+            return _emit(dict(res, design={"path": None, "why": f"identify-local {res['status']} asks for no evaluation"}))
+        c_ = validate_contract(_rel(a, a.contract))
+        n0 = sum(1 for r in db_rows(root / "results_db.jsonl") if r.get("phase") == "local")
+        des = _local_design(db_rows(root / "results_db.jsonl"), c_, res, seed=_screen_seed(c_["screen"]["seed"], f"local{n0}"))
+        dp = Path(_rel(a, a.design_out))
+        dp.parent.mkdir(parents=True, exist_ok=True)
+        dp.write_text(json.dumps(des, indent=2) + "\n")
+        _emit(dict(res, design={"path": str(dp), "n_cases": des["n_cases"], "phase": "local", "next": (
+            f"run-points {a.study_root} --contract {a.contract} --evaluator tools/evaluator.py --design {a.design_out} "
+            f"--phase local --fidelity {des['fidelity']}, then identify-local again")}))
     p.set_defaults(fn=_cli_identify_local)
     p = sub.add_parser("role-check", help="score the confirmed points on the validation and guardrail cases (contract.validation)")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(role_check(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), interval_s=a.poll_s,
-                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("anchor-check", help="run the nominal point through the evaluator once and compare with the contract's anchor")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
     p.add_argument("--allow-unreviewed-design", action="store_true")
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(anchor_check(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), interval_s=a.poll_s,
                                                    allow_unreviewed=a.allow_unreviewed_design,
-                                                   deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                                   deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("final-eval", help="the held-out evaluation, once: frozen parameters on the lockbox test cases (phase final)")
     p.add_argument("study_root"); p.add_argument("--contract", required=True); p.add_argument("--evaluator", required=True)
     p.add_argument("--by", default="cfd_worker"); p.add_argument("--deadline-min", type=float); p.add_argument("--poll-s", type=float, default=60)
+    p.add_argument("--local", action="store_true", help=_LOCAL_HELP)
     p.set_defaults(fn=lambda a: _emit(final_eval(a.study_root, _rel(a, a.contract), _rel(a, a.evaluator), by=a.by,
                                                  interval_s=a.poll_s,
-                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min)))
+                                                 deadline_s=None if a.deadline_min is None else 60.0 * a.deadline_min, **_executor(a))))
     p = sub.add_parser("abandon-batch", help="after scancel: mark the in-flight batch abandoned so the study can go on")
     p.add_argument("study_root"); p.add_argument("--reason", required=True)
     p.set_defaults(fn=lambda a: _emit(abandon_batch(a.study_root, reason=a.reason)))
@@ -3914,6 +4286,30 @@ def _selftest():
         check(li_n["status"] == "not_determined" and "evaluate the centre again" in li_n["recommendation"]
               and "smaller --radius-frac" not in li_n["recommendation"],
               f"a misfit of 3-10 x delta ({li_n.get('fit_residual_rms')}) is more likely noise: repeat the centre")
+        des_n = _local_design([], cq, li_n, seed=1)
+        check(li_n["more_points"]["repeat_centre"] and des_n["n_cases"] == 2
+              and all(_params_equal(x["params"], li_n["centre"]["params"]) for x in des_n["cases"]),
+              "a noisy misfit's design is the centre twice more (3 evaluations in all)")
+        check(li_p["more_points"] and abs(li_p["more_points"]["radius_frac"] - li_p["radius_frac"] / 2.0) < 1e-12,
+              "a fit that is not quadratic asks for points at half the radius")
+        # the evaluation a recommendation asks for is recorded (more_points), and --design-out turns it into a design
+        # for `run-points --phase local`: the points it lacks around the centre, or the centre again
+        li_u = local_identifiability(_grid(_qd)[::6][:4], cq, delta=1e-6)    # 4 points, both parameters vary
+        mp_u = li_u["more_points"] or {}
+        check(li_u["status"] == "underdetermined" and mp_u.get("n") == li_u["points_required"] - 4 and not mp_u["repeat_centre"]
+              and "--phase local" in li_u["recommendation"],
+              "an underdetermined fit records the points it lacks (more_points) and names the command that runs them")
+        des_u = _local_design([{"eval_id": "local_03"}, {"eval_id": "screen_lhs_09"}], cq, li_u, seed=5)
+        _c_u = mp_u["centre"]
+        check(des_u["n_cases"] == mp_u["n"] and [x["eval_id"] for x in des_u["cases"]][:2] == ["local_04", "local_05"]
+              and all(x["phase"] == "local" and x["fidelity"] == "coarse" for x in des_u["cases"])
+              and all(abs(x["params"][n] - _c_u[n]) <= 0.15 * (bounds[n][1] - bounds[n][0]) + 1e-12
+                      and bounds[n][0] <= x["params"][n] <= bounds[n][1] for x in des_u["cases"] for n in ("Cb1", "Cw2"))
+              and all(x["params"][n] == _c_u[n] for x in des_u["cases"] for n in _c_u if n not in ("Cb1", "Cw2"))
+              and len({x["params"]["Cb1"] for x in des_u["cases"]}) == mp_u["n"],
+              "the local design: the asked number of points, ids after the last local_NN, phase local, inside the radius "
+              "and the bounds, every other parameter at the centre's value")
+        check(li_o["more_points"] is None, "a computed fit asks for no evaluation")
         li_q = local_identifiability(_grid(lambda u1, u2: _qd(u1, u2) + _chk(u1, u2, 2e-6)), cq, delta=1e-6)
         check(li_q["status"] == "computed" and li_q["intervals"] is not None and 1e-6 < li_q["fit_residual_rms"] < 3e-6,
               f"a misfit between delta and 3 x delta ({li_q.get('fit_residual_rms')}) keeps its ranges: noise, not shape")
@@ -4099,6 +4495,55 @@ def _selftest():
         again = run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": des}, phase="screen", **hooks)
         check(again["status"] == "done" and again["skipped_existing"] == len(des) and again["job_id"] is None,
               "run_design is idempotent: a finished design runs nothing")
+        # the design around the optimum is its own phase (`local`): run as the screen it is refused, and so is a point
+        # that is not a screen point once the screen is recorded (it would mix into the screen's identify)
+        _lc = [{"eval_id": f"local_{i:02d}", "phase": "local", "fidelity": "coarse",
+                "params": dict(x0, Cb1=x0["Cb1"] + 0.001 * (i + 1))} for i in range(3)]
+        raises(lambda: run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": _lc}, phase="screen", **hooks),
+               "a local design run as --phase screen is refused (it names --phase local)")
+        raises(lambda: run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": [{k: v for k, v in x.items() if k != "phase"}
+                                                                                     for x in _lc]}, phase="screen", **hooks),
+               "a point that is not a screen point is refused as the screen once the screen is recorded")
+        _scr0 = (ds_r / "phases" / "screen_result.json").read_text()
+        # ... and with no Slurm the batch runs here (the local executor through the submit_fn/poll_fn hooks)
+        _lh = _local_hooks(ds_r)
+        rl = run_design(ds_r, cq, _Ev(planted_quadratic), design={"cases": _lc}, phase="local", **_lh)
+        _lj = json.loads((ds_r / LOCAL_JOBS).read_text())
+        check(rl["status"] == "done" and rl["n_rows"] == 3 and (ds_r / "phases" / "local_result.json").is_file()
+              and (ds_r / "phases" / "screen_result.json").read_text() == _scr0
+              and _lj[rl["job_id"]]["states"] == {"0": "COMPLETED", "1": "COMPLETED", "2": "COMPLETED"}
+              and len(list((ds_r / "optimizer").glob(f"t_local_{rl['job_id']}_*.out"))) == 3,
+              "run-points --phase local runs here without Slurm: three tasks COMPLETED, rows and phases/local_result.json "
+              "written, the screen record untouched")
+        import argparse as _ap
+        _path0 = os.environ.get("PATH", "")
+        try:
+            os.environ["PATH"] = str(td / "no_bin")
+            _hx = _executor(_ap.Namespace(study_root=str(ds_r), local=False))
+        finally:
+            os.environ["PATH"] = _path0
+        check(_hx == {} and set(_executor(_ap.Namespace(study_root=str(ds_r), local=True))) == {"submit_fn", "poll_fn"},
+              "the batch commands run locally with --local only, never by themselves on a host with no sbatch")
+        check(_local_hooks(ds_r)["poll_fn"].peek("123456") == {},
+              "an in-flight check (peek) on a job the local record does not know reads no state: still running")
+        raises(lambda: _local_hooks(ds_r)["poll_fn"]("123456"), "--local refuses to wait on a Slurm job it cannot see")
+        _fd1, _ = _runner_lock(td)
+        _fd2, _held = _runner_lock(td)
+        check(_fd1 is not None and _fd2 is None and f"pid {os.getpid()}" in _held,
+              "one --local runner per study: a second taker of the lock is refused and told the holder")
+        _lj_id = rl["job_id"]
+        _busy = _local_busy(td, _lj_id)
+        os.close(_fd1)
+        _fd3, _ = _runner_lock(td)
+        check(_busy and "holds the study" in _busy and _fd3 is not None, "abandon-batch's check: busy while the lock is "
+              "held, free once its holder lets go")
+        os.close(_fd3)
+        import time as _tt
+        _t0 = _tt.monotonic()
+        _st = _run_task(["bash", "-c", f"sleep 30 & echo $! > {td / 'tmo.pid'}; wait"], dict(os.environ), td / "tmo.out", 0.5)
+        _tt.sleep(0.2)
+        check(_st == "TIMEOUT" and not _pid_alive((td / "tmo.pid").read_text().strip()) and _tt.monotonic() - _t0 < 15,
+              "a local task past its --time is TIMEOUT and its whole process group is stopped, the solver too")
         (ds / "run_manifest.json").write_text(json.dumps({"campaign_result": {"anchor_result": {"anchor_pass": True}}}))
         cr = campaign_result(ds, cq)
         inc_t = incumbent(db_rows(ds / "results_db.jsonl"), "fine")
@@ -4107,6 +4552,17 @@ def _selftest():
               and cr["stop_reason"].startswith("STOP-A") and len(cr["generations"]) == rep["generations_run"]
               and all("failure_rate" in g for g in cr["generations"]) and man_r["anchor_result"] == {"anchor_pass": True},
               "campaign_result writes best = incumbent at the target fidelity, the stop reason and the generations; keeps anchor_result")
+        ds_st = td / "state_elsewhere"
+        (ds_st / "checkpoints").mkdir(parents=True)
+        for f_ in ("results_db.jsonl", "run_manifest.json"):
+            (ds_st / f_).write_text((ds / f_).read_text())
+        for f_ in (ds / DRIVE_STATE, _sidecar_path(ds / DRIVE_STATE)):
+            (ds_st / "checkpoints" / f_.name).write_bytes(f_.read_bytes())
+        raises(lambda: campaign_result(ds_st, cq), "campaign-result without the state (not at optimizer/cmaes_state.pkl) refuses")
+        cr_st = campaign_result(ds_st, cq, state_path=ds_st / "checkpoints" / "cmaes_state.pkl")
+        check(cr_st["stop_reason"] == cr["stop_reason"] and cr_st["generations"] == cr["generations"],
+              "campaign-result --state reads the ask/tell state where the search kept it")
+        raises(lambda: campaign_result(ds_st, cq, state_path=ds_st / "no_state.pkl"), "a --state that does not exist is refused")
         req = {"inputs": {"baseline": base_q, "mesh": {"production": "coarse", "change_pct": {"J_rmse": 1.2}}}}
         check(mesh_name_problem(cq, req) is not None and mesh_name_problem({"objective": {"quantity": "J_rmse"}}, req) is None
               and mesh_name_problem(cq, {"inputs": {"baseline": base_q}}) is None,
@@ -4597,7 +5053,31 @@ def _selftest():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = main(["contract-check", str(cpath), "--baseline", str(bpath)])
-        check(rc == 0 and json.loads(buf.getvalue())["ok"], "CLI contract-check passes")
+        check(rc == 0 and json.loads(buf.getvalue())["ok"] and json.loads(buf.getvalue())["warnings"] == [],
+              "CLI contract-check passes")
+        for n_tr, what in ((1, "one"), (0, "no")):
+            small = json.loads(cpath.read_text()); small["screen"]["n_morris_traj"] = n_tr
+            (td / "small.json").write_text(json.dumps(small))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as er_:
+                rc = main(["contract-check", str(td / "small.json")])
+            check(rc == 2 and "at least 2" in er_.getvalue(), f"contract-check refuses a Morris screen with {what} trajectory")
+        small = json.loads(cpath.read_text()); small["screen"].pop("n_morris_traj"); small["screen"]["n_morris"] = 16
+        small["screen"]["n_lhs"] = 2
+        (td / "small.json").write_text(json.dumps(small))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["contract-check", str(td / "small.json")])
+        check(rc == 0 and any("fewer than the 41" in w for w in json.loads(buf.getvalue())["warnings"]),
+              "n_morris counts cases (16 = 2 trajectories of 8): passes, and a screen below the full quadratic's 41 points warns")
+        bufs = []
+        for pre in ([], ["--id-prefix", "s2"]):
+            bufs.append(io.StringIO())
+            with contextlib.redirect_stdout(bufs[-1]):
+                main(["screen", "--contract", str(cpath)] + pre)
+        d0_, d2_ = (json.loads(b_.getvalue()) for b_ in bufs)
+        check(d2_["seed"] != d0_["seed"] and d2_["contract_seed"] == d0_["seed"]
+              and d0_["cases"][1]["params"] != d2_["cases"][1]["params"] and d2_["cases"][1]["eval_id"] == "s2_screen_morris_00",
+              "a re-screen (--id-prefix) draws new points from a seed derived from the prefix, and records both seeds")
         with contextlib.redirect_stderr(io.StringIO()):
             rc = main(["identify", "--contract", str(cpath), "--db", str(td / "nonexistent.jsonl")])
         check(rc == 2, "CLI returns 2 on a TuningError")

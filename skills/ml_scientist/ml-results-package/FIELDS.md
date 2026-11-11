@@ -48,6 +48,9 @@ About the manifest file itself: FAIL `manifest not found`; FAIL `manifest not va
 **`data.split.test_ids_path`**: checked when `data.split.test_ids_path` is set; the rule: ml-data-discipline §3
 - FAIL: data.split.test_ids_path does not exist on disk: <…> (the locked partition is unverifiable)
 
+**`lockbox.json` beside the manifest**: checked when `data.split.test_ids_path` is set; the rule: ml-data-discipline §3; benchmark-evaluation §5
+- WARN: LOCKBOX: data.split.test_ids_path names a locked test partition, but there is no lockbox.json beside the manifest, so no look at it is on record — `campaign_lib.py lockbox-init` once, then `lockbox-record` before each look; an extra look needs the person's go-ahead first (`lockbox-extend`)
+
 **`data.split.folds_path`**: checked when `data.split.protocol` is kfold, repeated_kfold or nested_cv; the rule: ml-data-discipline §3b
 - FAIL: protocol '<…>' but data.split.folds_path not recorded — the realized folds are the lockbox on this route and every candidate must be scored on the same ones
 - FAIL: data.split.folds_path does not exist on disk: <…> (the folds are unverifiable, so equal-footing across candidates is unverifiable)

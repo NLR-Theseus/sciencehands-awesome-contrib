@@ -26,7 +26,7 @@ $SCRATCH/<study>/
   provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
   tools/gate.sh             # the staged gate, on the cluster only (§6); never committed
   opt_trace.jsonl           # every evaluation, append-only (results_db.jsonl instead when tuning_lib ran the search)
-  checkpoints/              # optimizer state for resume/warm-start
+  optimizer/                # optimizer state for resume/warm-start (tuning_lib: optimizer/cmaes_state.pkl, its sidecar beside it)
   eval/                     # per-evaluation logs, incl. the initial point and the held-out runs
   params/                   # the chosen parameter set(s) in the exact format the consumer needs
   report.md                 # human-readable summary, generated FROM the manifest

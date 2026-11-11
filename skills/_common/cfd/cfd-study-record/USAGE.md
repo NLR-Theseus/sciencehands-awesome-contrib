@@ -36,11 +36,11 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `plancheck` | <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | PLAN, PLANJSON, PLANMODE, PLANENV, PLANEXEC, PLANOFVER, ENVDECL, OVERLAYPROV, PLANSKILLS, PLANASK, PLANPHYS, PLANEXPECT, PLANACCEPT, CAMPBLOCK, CAMPPARAM, CAMPOBJ, CAMPFAIL, CAMPSPLIT, CAMPIDENT, CAMPBUDGET, CAMPSUITE, CAMPANCHOR, TOOLS, CAMPCONTRACT, MESHFID, CAMPSTOPFID, HANDOFFSEQ |
 | `campaigncheck` | <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | CAMPAIGN, CAMPJSON, CAMPRESULT, CAMPANCHORRUN, CAMPANCHORTOL, CAMPGENS, CAMPDB, CAMPTEST, CAMPUNC, CAMPREFFLOOR, CAMPDBMIN, CAMPBOUNDS, CAMPPHASES, CAMPCONTRACTREAD, MESHFINAL, CAMPLOCKBOX |
 | `litcheck` | <literature.json> | LIT, LITJSON, LITAVAIL, LITFORM, LITTIER, LITCITE, LITVERIFIED, LITREF, LITEMPTY |
-| `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
+| `contractcheck` | <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | CONTRACT, CONTRACTKIND, CONTRACTWARN, CONTRACTJSON, CONTRACTFORM, CONTRACTAPPLIC, CONTRACTSOURCE, CONTRACTFORMDEF, CONTRACTCONSTR, CONTRACTVOCAB |
 | `meshcheck` | <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | MESH, MESHLOG, MESHCELLS, MESHILLEGAL, MESHVOL, MESHAREA, MESHTOPO, MESHNONORTH, MESHSKEW, MESHASPECT, MESHDET, MESHCONCAVE, MESHVOLEXP, MESHNONORTHFIX, MESHPATCH |
-| `freshcheck` | <case_dir> [min_iters] [walltime_s] | FRESH, FRESHITERS, FRESHFINITE, FRESHWALLTIME |
+| `freshcheck` | <case_dir> [min_iters] [walltime_s] [--qoi <qoi_file>] | FRESH, FRESHITERS, FRESHFINITE, FRESHWALLTIME |
 | `ofcheck` | <case_dir> | OF, OFMODULE, OFVERSION |
-| `runcheck` | <case_dir> [expected_ranks] | RUN, RUNLOG, RUNPROCS, RUNFLOOR, RUNFINAL, RUNPREP, RUNCONS, RUNTIME |
+| `runcheck` | <case_dir> [expected_ranks] | RUN, RUNLOG, RUNPROCS, RUNFLOOR, RUNFINAL, RUNLATEST, RUNPREP, RUNCONS, RUNTIME |
 | `complete` | <n> <dir>... | COMPLETEQUASI, COMPLETERESID, COMPLETEQOI, COMPLETE |
 | `qoicheck` | <csv> [quantity] | QOIROWS, QOIDEGEN, QOISMOOTH, QOISIGN |
 | `converged` | <case_dir> [tol%] [window] [qoi_table [col]] | CONVERGED |
@@ -54,7 +54,7 @@ Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash g
 | `judge` | <manifest.json> <committed_model_csv>... | JUDGE, SCOPE |
 | `deliverable` | <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | POSTED, DELIVER, MANIFEST, SKILLREAD, ENVRESOLVED, ENVSELFCODED, IMPORTCHECK, EVALANCHOR, TEAMAPPROVAL, VERDICTS, JUDGECHECKS, DESIGNREVIEW, CAMPBEST, CAMPHIST, CAMPGATE, PLOT, MODELS, REFERENCE, REF_RE, QOI, RUNPROV, REPORTCHK |
 | `reconcile` | <manifest.json> | RECONCILE, NORM, EFFECT, ANCHOR |
-| `reportcheck` | <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM, REPORTCAMP |
+| `reportcheck` | <deliverable_text> <manifest.json> (TABLE: the pasted render tables vs the record, + IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | REPORTCHK, TIMECHK, TIMECONFAB, IDENTCLAIM, REPORTCAMP |
 | `repaircheck` | <case_dir> [manifest.json] | REPAIR, REPAIRREC, REPAIRFALLBACK, REPAIRCONSULT, REPAIRESCALATE, REPAIROUTCOME |
 | `yplus` | <case_dir> <wall_treatment> | YPLUS |
 | `meshdepth` | <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | MESHDEPTH, MESHSPOT, MESHSTUDY, MESHPROD, MESHRATIO, MESHTOL, MESHQTY |

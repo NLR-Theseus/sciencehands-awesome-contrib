@@ -49,6 +49,9 @@ LIBS = [
             ("resolve_env <the manifest's folder> <run_manifest.json>", "probe plan.environment.packages and write environment_resolved.json beside the manifest, where the gate's ENVRESOLVED reads it; installs nothing; exit 1 if anything is unavailable"),
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
+            ("lockbox-extend <study_root> --link <the person's go-ahead> --by <you>",
+             "record the go-ahead for ONE more look at the held-out cases than the budget allows: the budget rises by one "
+             "and lockbox.json keeps the link; then lockbox-record the look (editing lockbox.json leaves no go-ahead)"),
             ("lockbox-status <study_root>", "print lockbox.json"),
             ("record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>",
              "record the go-ahead for an approval point the task named (plan.team.approvals[].id) in approvals.json, outside "
@@ -137,44 +140,46 @@ LIBS = [
             ("selftest", "known-answer suite"),
             ("deps", "install SALib / scipy / cma once (pip) and print versions"),
             ("contract-check <contract.json> [--baseline <handoffs/h-NNN.request.json>]",
-             "validate a design contract (THE contract check; exit 2 on a problem)"),
-            ("screen --contract <contract.json> [--out <design.json>] [--id-prefix <p>]", "Morris + LHS design (+ anchor) from the contract; --id-prefix names a re-screen's points"),
+             "validate a design contract (THE contract check; exit 2 on a problem, e.g. a Morris screen of fewer than 2 "
+             "trajectories; `warnings` names a screen smaller than a full quadratic in all parameters)"),
+            ("screen --contract <contract.json> [--out <design.json>] [--id-prefix <p>]", "Morris + LHS design (+ anchor) from the contract; --id-prefix names a re-screen's points and draws them from a seed derived from the prefix"),
             ("identify --contract <contract.json> --db <results_db.jsonl> [--out <verdict.json>] [--phases <a,b>] [--id-prefix <p>]",
              "identifiability verdict from the screen rows"),
-            ("ask --contract <contract.json> --state <state.pkl> [--db <results_db.jsonl>] [--verdict <verdict.json>] [--array-width <n>]",
+            ("ask --contract <contract.json> --state <optimizer/cmaes_state.pkl> [--db <results_db.jsonl>] [--verdict <verdict.json>] [--array-width <n>]",
              "propose one CMA-ES generation (initialised from the DB incumbent when there is no state)"),
-            ("tell --db <results_db.jsonl> --state <state.pkl> [--contract <contract.json>] [--baseline <b.json>] [--array-width <n>]",
+            ("tell --db <results_db.jsonl> --state <optimizer/cmaes_state.pkl> [--contract <contract.json>] [--baseline <b.json>] [--array-width <n>]",
              "feed the pending generation back from the DB, then evaluate the stop rules"),
-            ("stop --contract <contract.json> --db <results_db.jsonl> [--state <state.pkl>] [--baseline <b.json>] [--out <o.json>]",
+            ("stop --contract <contract.json> --db <results_db.jsonl> [--state <optimizer/cmaes_state.pkl>] [--baseline <b.json>] [--out <o.json>]",
              "evaluate the stop rules against the DB"),
             ("bounds --contract <contract.json> --db <results_db.jsonl> [--out <o.json>]", "near-bound report over feasible rows"),
             ("confirm-due --contract <contract.json> --db <results_db.jsonl> [--cadence <n>]",
              "is a periodic target-fidelity confirmation due; an unchanged incumbent is not re-confirmed"),
             ("drive <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> [--verdict <v.json>] [--baseline <b.json>] "
-             "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>]",
+             "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>] [--local]",
              "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
              "optimizer/drive_report.json with `health` (campaign_lib.campaign_health); a FAIL row ends the stretch as halted"),
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
-             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>] [--rerun]",
+             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>] [--rerun] [--local]",
              "run the incumbent (+ runners-up) once at a fidelity; skips points already run there; returns `health` "
              "(campaign_lib.campaign_health) after a batch, as drive does; `--rerun` (HEALTHRESPONSE's exit, once the "
              "case is fixed) runs the points again and their rows supersede every earlier row at that fidelity"),
-            ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
+            ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>] [--local]",
              "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
-            ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
+            ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>] [--local]",
              "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final); the evaluator's stage() takes roles and writes roles.json"),
-            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--fidelity <f>] [--deadline-min <m>]",
-             "run a fixed design (the screen) as ONE array, resumably; call again with --deadline-min 4 to "
-             "continue"),
+            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen|local] [--fidelity <f>] [--deadline-min <m>] [--local]",
+             "run a fixed design (the screen; the design identify-local writes around the optimum, as --phase local) as "
+             "ONE array, resumably; call again with --deadline-min 4 to continue"),
             ("abandon-batch <study_root> --reason <why>",
              "after `scancel`: mark the in-flight batch abandoned (refused while Slurm shows the job alive) so the study can go on"),
-            ("identify-local <study_root> --contract <c> [--verdict <identifiability_verdict.json>] [--delta <d>] [--fidelity <f>] [--around <json>] [--accept-guardrail <link>]",
+            ("identify-local <study_root> --contract <c> [--verdict <identifiability_verdict.json>] [--delta <d>] [--fidelity <f>] [--around <json>] [--accept-guardrail <link>] [--design-out <optimizer/local_design.json>]",
              "step 3 of the identifiability ladder: the curvature near the optimum, a flat direction if any, and each "
-             "parameter's range; writes optimizer/local_identifiability.json, which campaign-result states"),
-            ("campaign-result <study_root> --contract <c> [--accept-guardrail <link>] [--uncertainty-gap <why>]",
+             "parameter's range; writes optimizer/local_identifiability.json, which campaign-result states; when it "
+             "asks for more points, --design-out writes them as a design for run-points --phase local"),
+            ("campaign-result <study_root> --contract <c> [--accept-guardrail <link>] [--uncertainty-gap <why>] [--state <optimizer/cmaes_state.pkl>]",
              "write the manifest's campaign_result (best = incumbent at target, or the validation choice with contract "
              "`validation`; stop_reason, generations) from the files"),
-            ("role-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
+            ("role-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>] [--local]",
              "score the nominal parameters and each confirmed point once on the validation and guardrail cases (phase "
              "validation, fidelity <target>@<role>); drive runs it after each confirmation; `incomplete` lists the "
              "checks still due: run it again"),
@@ -217,17 +222,29 @@ LIBS = [
   values is refused: a re-screen is `screen --id-prefix s2`, `run-points`, then `identify --id-prefix s2`.
 - **A batch you cancelled:** `scancel <job>`, then `abandon-batch <study_root> --reason "..."`; the next call re-runs
   its points. One batch at a time: drive, confirm and run-points all refuse to start over a batch in flight.
+- **No Slurm on this host** (a sandbox or a workstation, never a cluster login node): with `--local`, drive, confirm,
+  run-points, anchor-check, role-check and final-eval run each task of their batch here, one after another. Without
+  it, a host with no `sbatch` refuses the batch. The call returns when the batch is done (`--deadline-min` does not
+  cut it short). Each task runs in its own process group: its `--time`, or stopping the command (`pkill`, SIGHUP,
+  Ctrl-C), stops the whole group, and the next call with `--local` runs the tasks left. One runner per study: it
+  holds `optimizer/local_jobs.lock`, and a second `--local` call is refused, naming it. After a runner was killed,
+  a task whose process group still runs is refused, naming the group (wait for it, or `kill -TERM -- -<pgid>`), and so
+  is `abandon-batch`. The job ids start with `local`; their states are in `optimizer/local_jobs.json`. A local batch is
+  resumed with `--local` only, a Slurm batch without it.
 - **After a stop, in order:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper
   fidelity; `role-check` when the contract names role cases (`validation`); `identify-local`; `campaign-result`,
   which writes the manifest's `campaign_result`; `confirm --phase final_check --fidelity <finer mesh>` once
   whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
   the mesh effect). The batch commands take `--deadline-min 4` and are called again (a
   later task, once a batch outlasts yours) until `done`. Points evaluated at the
-  target fidelity after `role-check` (e.g. the small design `identify-local` asks for around the optimum, run with
-  `run-points`) can change the best points: run `role-check` again, then `identify-local` again (it centres on the
+  target fidelity after `role-check` (e.g. the small design around the optimum: `identify-local --design-out
+  optimizer/local_design.json` writes it and `run-points --design optimizer/local_design.json --phase local` runs it,
+  never as the screen) can change the best points: run `role-check` again, then `identify-local` again (it centres on the
   point the role cases choose), before `campaign-result`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
-  `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
+  `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due. Keep the state at
+  `optimizer/cmaes_state.pkl`, the path `drive` and `campaign-result` read; a state kept elsewhere is
+  `campaign-result --state <it>`.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
   `cmaes_init`; pass `fixed=` only to hold them elsewhere on purpose.
 - **Reading rows here:** `db_rows(db_path)` reads the DB in this library (in campaign_lib the reader is `read_db`).""",
@@ -277,8 +294,9 @@ LIBS = [
         purpose="extracting and checking quantities of interest: wall Cf / Cp, derived Cf from mean fields, "
                 "reattachment, profiles, forces, stationarity, series checks and comparison plots.",
         cli=[
-            ("extract_cf <wall_shear_sample> [Ubar=1.0] [out.csv]", "Cf along a wall from a wallShearStress sample"),
-            ("extract_cp <wall_p_sample> [Ubar=1.0] [p_ref=0.0] [out.csv]", "Cp along a wall"),
+            ("extract_cf <wall_shear_sample> [Ubar=1.0] [out.csv [H]]",
+             "Cf along a wall from a wallShearStress sample; the CSV's coordinate is the sample's x, or x/H with H"),
+            ("extract_cp <wall_p_sample> [Ubar=1.0] [p_ref=0.0] [out.csv [H]]", "Cp along a wall (x, or x/H with H)"),
             ("derive_cf <meanfield> <Re> <Ubar> <out.csv>", "Cf derived from a DNS/LES mean field"),
             ("wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]",
              "a published wall table (e.g. a DNS c_f file) as a declared series, the numbers as shipped"),
@@ -297,7 +315,9 @@ LIBS = [
             ("stationary <forceCoeffs_dir|series.csv> [coeff_or_col=Cd] [tol]", "is an unsteady signal stationary"),
             ("selftest", "known-answer suite (no OpenFOAM, no cluster)"),
         ],
-        recipes="""- **Cf on a wall:** `python3 postprocess_lib.py extract_cf <sample> <Ubar> cf.csv`, then `qoicheck cf.csv Cf`.
+        recipes="""- **Cf on a wall:** `python3 postprocess_lib.py extract_cf <sample> <Ubar> cf.csv <H>` (H: the length the
+  reference normalizes x by), then `qoicheck cf.csv Cf`. Without H the CSV declares x in the sample's units, and
+  seriescheck will not join it to an x/H reference.
 - **A published wall file as the reference:** `wall_table <file> Cf <Re> ref.csv` (never a converter of your own).
 - **Compare curves fairly:** `seriescheck Cf model.csv reference.csv` before any RMSE.""",
         groups=[

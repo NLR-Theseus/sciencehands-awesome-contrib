@@ -188,8 +188,9 @@ and never claim a gate you did not execute — attach the verdict path. `gate.sh
 own known-answer check; run it once per study so the verifier's verdicts are themselves verified.
 
 ## 7 — SCRATCH IS NOT STORAGE
-Before declaring a phase complete, commit the work products to the branch: the model artifact (or a pointer
-plus its checksum if it is too large), the training/eval code, the manifest with the `ml_verdict.json` your gate
+Before declaring a phase complete, commit the work products to the branch: the model artifact (or, when it is
+too large to commit, `chosen_model.model_path` naming where it is kept and `chosen_model.model_sha256` beside it;
+it then stays out of `artifacts`, every entry of which must exist in the commit), the training/eval code, the manifest with the `ml_verdict.json` your gate
 wrote for it (both unchanged since that run, downloaded with `hpc_hpc_download_file` when the gate ran on the
 cluster: a requester's gate refuses a verdict whose manifest changed after it), `skills_read.json`, `approvals.json`
 and `handoffs/` when you have them, the simulation owner's manifest and verdict you fetched for an in-system

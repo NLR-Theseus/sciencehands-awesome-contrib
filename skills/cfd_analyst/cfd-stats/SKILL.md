@@ -27,10 +27,10 @@ See your role's system prompt. The rules most relevant here:
 - **A defined array:** run the same snippet per array task and tabulate; never launch new runs from a result here.
 
 ## Overview
-The convergence check for a delegated run is two passive numerical tests on data the run already
-produced: **residual plateau** (steady / quasi-steady periodic) and **QoI drift** (was `endTime`
-long enough). Both keep their original math and thresholds. Around them are a few equally passive
-scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
+Convergence is decided by two gates, `gate.sh residualfloor` and `gate.sh converged`, whose records sit in the
+case (`verdict_residualfloor.json`, `verdict_converged.json`). The two passive tests here describe the data the run
+already produced around them: the **residual tail** (Pattern 1) and the **QoI drift** (Pattern 2). Around them are a
+few equally passive scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
 when the task asks "how close is the measured QoI to the reference?". Every recipe returns a small
 JSON dict with explicit units and an `n_samples` count so the cosolver can trust or reject it.
 
@@ -60,10 +60,11 @@ and run it with Bash. Emit the resulting JSON in your report.
 
 ---
 
-## Pattern 1 — Residual plateau check (steady / quasi-steady)
+## Pattern 1 — Residual tail (steady / quasi-steady)
 
-**Use when:** the task asks whether the run reached steady-state (or quasi-steady periodicity for
-a transient case).
+**Use when:** the task asks how each field's residual ended (flat, still falling, stuck). Whether the run reached
+steady state is not this pattern's call: `gate.sh residualfloor` and `gate.sh converged` decide; read their
+records in the case (`verdict_residualfloor.json`, `verdict_converged.json`).
 
 **Source:** the solver log — lines like
 `DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0123, Final residual = 1.2e-9`.
@@ -76,32 +77,34 @@ import re, json
 from pathlib import Path
 
 log = Path("<LOG_TXT>").read_text(errors="replace")   # cluster-fetched log.<solver> text
-fields = ["Ux", "Uy", "p", "k", "epsilon", "omega"]
+fields = ["Ux", "Uy", "Uz", "p", "p_rgh", "k", "epsilon", "omega", "nuTilda"]
 hist = {f: [] for f in fields}
-for line in log.splitlines:
-    m = re.search(r"Solving for (\w+),.*Final residual = ([-+0-9.eE]+)", line)
+for line in log.splitlines():
+    m = re.search(r"Solving for (\w+), Initial residual = ([-+0-9.eE]+)", line)   # the residual the gate reads
     if m and m.group(1) in hist:
         hist[m.group(1)].append(float(m.group(2)))
 
-# Plateau test: last 10% of samples have (max-min)/max < 5%
-plateau = {}
-for f, vals in hist.items:
+# Tail flatness: the last 10% of samples (at least 50) spread less than 5% of their max. A description of the
+# tail, never a convergence verdict.
+tails = {}
+for f, vals in hist.items():
+    if not vals:
+        continue                                          # a field this solver does not solve
     if len(vals) < 50:
-        plateau[f] = {"converged": False, "reason": "too few samples", "n_samples": len(vals)}
+        tails[f] = {"tail_flat": None, "reason": "too few samples", "n_samples": len(vals)}
         continue
     tail = vals[-max(50, len(vals)//10):]
-    plateau[f] = {
-        "converged": (max(tail) - min(tail)) / (max(tail) + 1e-30) < 0.05,
-        "final": vals[-1],
-        "tail_max": max(tail),
-        "tail_min": min(tail),
-        "n_samples": len(vals),
-    }
-print(json.dumps(plateau, indent=2))
+    spread = (max(tail) - min(tail)) / (max(tail) + 1e-30)
+    tails[f] = {"tail_flat": spread < 0.05, "tail_rel_spread": spread, "final": vals[-1],
+                "tail_max": max(tail), "tail_min": min(tail), "n_samples": len(vals)}
+print(json.dumps({"residual_tails": tails,
+                  "convergence": "not judged here: gate.sh residualfloor and gate.sh converged decide"}, indent=2))
 ```
 
-**Threshold:** last-10% relative spread `< 5%` per field (the mesh-gate convention). Fewer than 50
-samples ⇒ not enough to judge; report `converged: false, reason: too few samples`, not a fake pass.
+**Reading it:** `tail_flat` is a last-10% relative spread `< 5%` per field (the mesh-gate convention). It describes
+the tail and never decides convergence: a converged residual that is still falling has `tail_flat: false` (on a
+pitzDaily run whose `residualfloor` passed, every field had). Fewer than 50 samples ⇒ `tail_flat: null, reason: too
+few samples`, never a fake flat.
 
 ---
 
@@ -118,21 +121,25 @@ shouldn't drift more than tolerance.
 import numpy as np, json
 
 t, q = np.loadtxt("<qoi_csv_or_table>", unpack=True)   # cluster-fetched postProcessing text
+tol = float("<the record's tolerance in percent>") / 100   # verdict_converged.json args[1], else the plan's qoi_tol
 N = len(t)
 if N < 10:
-    print(json.dumps({"converged": False, "reason": "too few samples", "n_samples": int(N)}))
+    print(json.dumps({"within_tol": None, "reason": "too few samples", "n_samples": int(N)}))
     raise SystemExit
 last_10 = q[int(0.9*N):]
 drift = (last_10[-1] - last_10[0]) / (np.mean(np.abs(last_10)) + 1e-30)
-print(json.dumps({"drift_last_10pct": float(drift),
-                  "converged": abs(drift) < 0.05,
+print(json.dumps({"drift_last_10pct": float(drift), "tol": tol,
+                  "within_tol": bool(abs(drift) < tol),      # a pre-check; gate.sh converged decides
                   "n_samples": int(N)}))
 ```
 
 **Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** on the named QoI table
-(`gate.sh converged <case> <tol%> <window> <qoi_table> [<col>]`) — QoI-plateau last-5 drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
-5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24%).
-Measure max−min over ≥5 samples (endpoints alone miss non-monotonic drift).
+(`gate.sh converged <case> <tol%> <window> <qoi_table> [<col>]`). Grade at the tolerance and window the record
+names: the plan's `qoi_tol` and `window_M`, which the case's `verdict_converged.json` keeps in its `args` (the case,
+the tolerance in percent, the window, the table). Never grade looser than that: against a 2 % record, a 5 % pass
+admits a 2–3 % drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24 %). With no record, use the
+plan's tolerance, and say which. This Pattern-2 arithmetic is only a rough pre-check. Measure max−min over ≥5
+samples (endpoints alone miss non-monotonic drift).
 
 ---
 

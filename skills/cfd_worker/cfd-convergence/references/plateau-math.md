@@ -11,16 +11,20 @@ import numpy as np, json
 data = np.loadtxt("<QOI_TABLE>")          # cluster-fetched postProcessing table
 t = data[:, 0]; q = data[:, <QOI_COL>]    # e.g. Cd column; NEVER guess the column silently
 N = len(q)
-M = max(5, min(int("<window_M>"), N))     # trailing window; require >= 5 real in-window samples
 if N < 5:
     print(json.dumps({"qoi_plateau": False, "reason": "too few QoI samples", "n_samples": int(N)}))
     raise SystemExit
+W = "<window_M>"                          # the task's window_M, or "" for the default
+# the default: the fewest trailing samples that span 10 % of the run on evenly spaced writes, ceil(0.1·(N−1)) + 1,
+# and at least 5. N//10 spans less than 10 % from N = 42 on, so the span guard below refused every such window.
+M = max(5, min(int(W), N)) if W.strip() else max(5, -(-(N - 1) // 10) + 1)
 win = q[-M:]; tw = t[-M:]
 # Temporal-span guard: >=5 samples is necessary but NOT sufficient. If those samples are crammed into
 # a sliver of run-time (sparse writing) or land on one phase of a limit cycle, a real oscillation reads
 # as "flat". Require the window to cover a meaningful stretch of the run before trusting the plateau.
+# (The 1e-9 allows for rounding: a window of exactly 10 % read as less on float time steps such as 0.001.)
 run_span = float(t[-1] - t[0]); win_span = float(tw[-1] - tw[0])
-if run_span > 0 and win_span < 0.10 * run_span:
+if run_span > 0 and win_span < 0.10 * run_span * (1 - 1e-9):
     print(json.dumps({"qoi_plateau": False, "reason": "window spans too little run-time (sparse sampling)",
                       "win_span": win_span, "run_span": run_span}))
     raise SystemExit

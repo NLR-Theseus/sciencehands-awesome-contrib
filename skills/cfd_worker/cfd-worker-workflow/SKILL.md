@@ -92,7 +92,7 @@ in the same task.
   quantity's min and max). Never weaken or drop the correction to make it run; a coupled solve that cannot be made
   healthy is `partial`, with the a-priori result and the failure.
 - **B1:** size the run (`cfd-efficient-parallel`) → the batch script for the active site (`cfd-hpc-site`) → the
-  `libs` check (`cfd-case-setup` A6.3) → a 1-step PARALLEL dry-run at the real rank count (`cfd-experiment` Step 3)
+  `libs` check (`cfd-case-setup` A6.3) → a 1-step dry-run at the real rank count, serial at N = 1 (`cfd-experiment` Step 3)
   → its hard gate (`End`, no FATAL, no `MPI_Abort`, no `nan`) and `ofcheck`. `runcheck` is for a real run: on one
   step its RUNTIME row FAILs.
 - **B2 submit:** B1 passed → submit ALL N at once: ONE Slurm array when they share a footprint, else one right-sized

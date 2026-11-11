@@ -1768,7 +1768,7 @@ def record_phase_from_db(study_root, phase, *, producer, db_path=None, generatio
     best = min(feas, key=lambda r: float(r["objective"])) if feas else None
     objs = [float(r["objective"]) for r in feas]
     payload = {"producer": str(producer), "source": "results_db", "n_cases": len(sel), "n_rows": len(sel),
-               "n_converged": sum(1 for r in sel if r.get("status") == "converged"),
+               "n_converged": sum(1 for r in sel if r.get("status") in ("converged", "ok")),   # the driver writes ok
                "n_failed": sum(1 for r in sel if r.get("status") in ("failed", "error")), "n_feasible": len(feas),
                "fidelity": sorted({str(r.get("fidelity")) for r in sel}),
                "job_ids": sorted({str(r["job_id"]).split("_")[0] for r in sel if r.get("job_id")}),
@@ -2304,6 +2304,26 @@ def lockbox_record(study_root, purpose, cases, by, phase):
     return doc
 
 
+def lockbox_extend(study_root, *, link, by):
+    """Record the person's go-ahead for ONE more look at the held-out cases than the budget allows: max_contacts rises
+    by one and `extensions` keeps the link, who recorded it and the budget before and after. lockbox_record then
+    records the look as usual. The only way to raise the budget: editing lockbox.json by hand leaves no go-ahead on
+    record. Returns the updated document."""
+    doc = lockbox_read(study_root)
+    if not isinstance(doc, dict):
+        raise CampaignError(f"no {LOCKBOX_FILE} in {study_root} — lockbox_init first")
+    if not re.match(r"https?://\S+$", str(link or "").strip()):
+        raise CampaignError("the link must be the URL of the person's comment allowing one more look at the held-out cases")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    old = int(doc.get("max_contacts", 0))
+    doc["max_contacts"] = old + 1
+    doc.setdefault("extensions", []).append({"when": _utcnow(), "link": str(link).strip(), "by": str(by),
+                                             "max_contacts_before": old, "max_contacts_after": old + 1})
+    _write_json_atomic(Path(study_root) / LOCKBOX_FILE, doc)
+    return doc
+
+
 def _lockbox_hit(test_case, case_dir, eval_id, study_root=None):
     """A held-out case name matches a row only as a whole token (between characters that are not letters or digits),
     in its eval id or its case directory taken relative to the study root: `Re1800` is not `Re180`, and a study folder
@@ -2768,7 +2788,8 @@ def campaign_health(study_root, contract=None):
 
 # ----------------------------------------------------------------------------- imported pieces and the Pareto front
 IMPORT_KINDS = ("study", "stage", "published", "provided")
-_DB_PHASE_NAMES = ("anchor", "screen", "confirm", "confirm_periodic", "final_check", "final", "validation", "aposteriori")
+_DB_PHASE_NAMES = ("anchor", "screen", "local", "confirm", "confirm_periodic", "final_check", "final", "validation",
+                   "aposteriori")
 
 
 def _root_path(root, p):
@@ -3357,7 +3378,11 @@ def submit_array(script, submit_fn=None):
     """sbatch --parsable <script> -> job id (string). `submit_fn(script)` injects a fake for tests."""
     if submit_fn is not None:
         return str(submit_fn(script))
+    import shutil
     import subprocess
+    if shutil.which("sbatch") is None:   # a sandbox or a workstation: say so, never a traceback
+        raise CampaignError(f"sbatch is not on this host's PATH, so {script} cannot be submitted: run the batch where Slurm "
+                            "is, or run it here with `tuning_lib.py <command> --local`")
     out = subprocess.run(["sbatch", "--parsable", str(script)], capture_output=True, text=True, timeout=120,
                          env=_submit_env())
     if out.returncode != 0:
@@ -3368,11 +3393,19 @@ def submit_array(script, submit_fn=None):
 _TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE"}
 
 
-def array_states(job_id, poll_fn=None):
-    """{task_index: STATE} for an array job via sacct; `poll_fn(job_id)` injects a fake."""
+def array_states(job_id, poll_fn=None, peek=False):
+    """{task_index: STATE} for an array job via sacct; `poll_fn(job_id)` injects a fake, or the local executor
+    (`tuning_lib.py --local`), whose poll runs the batch's pending tasks. `peek` asks only for the states (an in-flight
+    check): `poll_fn.peek` when it has one. A local job, or no sacct on this host, without a poll_fn is refused."""
     if poll_fn is not None:
-        return dict(poll_fn(job_id))
+        return dict((getattr(poll_fn, "peek", poll_fn) if peek else poll_fn)(job_id))
+    import shutil
     import subprocess
+    if str(job_id).startswith("local"):
+        raise CampaignError(f"job {job_id} is a batch `--local` ran on this host, not a Slurm job: resume it with --local")
+    if shutil.which("sacct") is None:
+        raise CampaignError(f"sacct is not on this host's PATH, so job {job_id} cannot be followed: resume it where Slurm "
+                            "is, or, for a batch --local ran, with --local")
     out = subprocess.run(["sacct", "-j", str(job_id), "-n", "-X", "-P", "-o", "JobID,State"], capture_output=True, text=True, timeout=60).stdout
     states = {}
     for ln in out.splitlines():
@@ -3521,7 +3554,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         # scheduler reports FINISHED whose harvest was interrupted (rows appended, status never reached "harvested")
         # is no longer in flight: its recorded rows stay, its other points are asked or run again — never a wedge.
         try:
-            old_st = array_states(ck.get("job_id"), poll_fn)
+            old_st = array_states(ck.get("job_id"), poll_fn, peek=True)
         except Exception:                 # noqa: BLE001 - no accounting here: cannot tell, so assume it runs
             old_st = {}
         n_old = len(ck.get("eval_ids") or [])
@@ -5047,6 +5080,24 @@ def _selftest():
         check("lockbox refuses a disallowed phase", raises(lambda: lockbox_record(lr, "peek", ["AR_1_Ret_360"], "lead", "optimize")))
         lockbox_record(lr, "final submission", ["alpha_05_4071_2024", "AR_1_Ret_360"], "lead", "final")
         check("lockbox refuses beyond the budget", raises(lambda: lockbox_record(lr, "again", ["AR_1_Ret_360"], "lead", "final")))
+        check("lockbox_extend needs the link to the person's go-ahead",
+              raises(lambda: lockbox_extend(lr, link="they said yes", by="lead")) and lockbox_read(lr)["max_contacts"] == 2)
+        lockbox_extend(lr, link="https://github.com/o/r/issues/1#issuecomment-2", by="lead")
+        lockbox_record(lr, "re-score after the approved change", ["AR_1_Ret_360"], "lead", "final")
+        _lbx = lockbox_read(lr)
+        check("lockbox_extend raises the budget by one, records the go-ahead, and the extra look is recorded within it",
+              _lbx["max_contacts"] == 3 and len(_lbx["contacts"]) == 3 and _lbx["extensions"][0]["max_contacts_before"] == 2
+              and _lbx["extensions"][0]["link"].endswith("issuecomment-2"), _lbx.get("extensions"))
+        # --- array_states: a local batch is followed with --local only; an in-flight check peeks, never runs it
+        check("array_states refuses a local job without the local executor (never sacct's traceback)",
+              raises(lambda: array_states("local20261111000000000000")))
+        _ran = []
+        def _lpoll(j):
+            _ran.append(j); return {0: "COMPLETED"}
+        _lpoll.peek = lambda j: {0: "PENDING"}
+        check("array_states(peek=True) reads a local poll's peek, and only a real poll runs the batch",
+              array_states("local1", _lpoll, peek=True) == {0: "PENDING"} and not _ran
+              and array_states("local1", _lpoll) == {0: "COMPLETED"} and _ran == ["local1"])
         ldoc = lockbox_read(lr)
         viol = lockbox_violations(ldoc, [{"eval_id": "gen03_02", "phase": "optimize", "case_dir": "runs/gen03/AR_1_Ret_360"},
                                          {"eval_id": "final_01", "phase": "final", "case_dir": "runs/final/AR_1_Ret_360"}])
@@ -5630,6 +5681,14 @@ def _selftest():
               raises(lambda: record_phase_from_db(root, "confirm", producer="w", db_path=db)))
         pr_ = json.loads(Path(record_phase_from_db(root, "optimize", producer="cfd_worker", db_path=db, generation=1,
                                                    contract=contract_c)).read_text())
+        with tempfile.TemporaryDirectory() as _tdk:          # the driver writes status ok: it counts as converged
+            _dbk = Path(_tdk) / "results_db.jsonl"
+            for _i, _st in enumerate(("ok", "ok", "converged", "failed")):
+                db_append(_dbk, {**_row(f"k{_i}", "screen", 0, None if _st == "failed" else 1.0 + _i, {"a": 0.5, "b": 0.5}),
+                                 "status": _st, "feasible": _st != "failed"})
+            _pk = json.loads(Path(record_phase_from_db(Path(_tdk), "screen", producer="cfd_worker", db_path=_dbk)).read_text())
+        check("a phase record counts the driver's ok rows as converged, and a failed row as failed",
+              _pk["n_converged"] == 3 and _pk["n_failed"] == 1, _pk)
         check("optimize phase record: optimize_gen01 with the spec's counts and db_range from the DB",
               pr_["phase"] == "optimize_gen01" and pr_["n_cases"] == 2 and pr_["n_converged"] == 2 and pr_["n_failed"] == 0
               and pr_["best"]["eval_id"] == "g1" and pr_["db_range"] == {"min": 0.8, "min_eval_id": "g1", "max": 0.9}, pr_)
@@ -6403,6 +6462,18 @@ if __name__ == "__main__":
         doc = lockbox_record(a[0], _opt("--purpose", ""), (_opt("--cases", "") or "").split(",") if _opt("--cases") else [],
                              _opt("--by", ""), _opt("--phase", ""))
         print(f"lockbox: {len(doc['contacts'])} of {doc['max_contacts']} contacts used"); sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-extend", "lockbox_extend"):
+        # python campaign_lib.py lockbox-extend <study_root> --link <the person's go-ahead> --by <who>
+        a = sys.argv[2:]
+        def _opt(name, default=None):
+            return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+        try:
+            doc = lockbox_extend(a[0], link=_opt("--link"), by=_opt("--by"))
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"lockbox: budget {doc['max_contacts']} contacts ({len(doc['contacts'])} used); the go-ahead is recorded in "
+              f"{LOCKBOX_FILE}: now lockbox-record the look"); sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
     _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase",

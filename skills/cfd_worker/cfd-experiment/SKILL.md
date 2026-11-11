@@ -62,12 +62,13 @@ files. A compiled library is activated case-relatively, `libs ("customModels/<Cl
 ### Step 3 — Stage on the cluster + verify binaries
 1. Stage every case with `hpc_hpc_write_file` (never local tools).
 2. `command -v` the solver, `decomposePar`, the site's launcher and any converter, via `hpc_slurm_command`.
-3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step PARALLEL dry-run (`endTime = startTime +
-   deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL `numberOfSubdomains` through the
-   active site's launcher. It catches setup FATALs (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC
-   mismatch) and the parallel-path ones (a malformed `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees.
-   One case: dry-run it. A sweep: one representative case (and any variant that changes a dictionary the dry-run
-   exercises), as a tiny sbatch on the row's dry-run queue, never inside the array. It must end with `End` and no
+3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count (`endTime =
+   startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL `numberOfSubdomains`
+   through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches setup FATALs
+   (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC mismatch) and the parallel-path ones (a malformed
+   `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees. One case: dry-run it. A sweep:
+   one representative case (and any variant that changes a dictionary the dry-run exercises), as a tiny sbatch on the
+   row's dry-run queue, never inside the array. It must end with `End` and no
    `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. On a FATAL: the known gotcha, or
    `foam_agent_review` on the log and the fix its `analysis` names, applied yourself (`cfd-error-triage` §CONSULT);
    then re-dry-run (the fix counts as one of the 3 hypotheses; a re-dry-run is not a submission: `cfd-error-triage`
@@ -77,10 +78,11 @@ files. A compiled library is activated case-relatively, `libs ("customModels/<Cl
 ### Step 4 — Submit (single job or ONE Slurm array) — ONLY after the Step 3 dry-run PASSED
 Submitting over a failed or missing dry-run is a bug (a setup FATAL once hit a full array and churned 16
 resubmits). Each case runs `decomposePar`, then the solver under the active site's launcher (`cfd-hpc-site`), with
-`numberOfSubdomains == N == --ntasks`; never `runParallel` (an unsourced function that always uses `mpirun`). One
-case: one sbatch via `hpc_slurm_submit`. A sweep: ONE `#SBATCH --array=0-(N-1)` mapping the task id to its case dir,
-submitted once (cases of different footprints: one right-sized job each, `cfd-efficient-parallel`); never `&`. Read
-the solver from each `controlDict`. Record the `job_id`. Script: `references/dry-run-and-array.md`.
+`numberOfSubdomains == N == --ntasks` (N = 1: the solver alone); never `runParallel` (an unsourced function that
+always uses `mpirun`). One case: one sbatch via `hpc_slurm_submit`. A sweep: ONE `#SBATCH --array=0-(N-1)` mapping
+the task id to its case dir, submitted once (cases of different footprints: one right-sized job each,
+`cfd-efficient-parallel`); never `&`. Read the solver from each `controlDict`. Record the `job_id`. Script:
+`references/dry-run-and-array.md`.
 
 ### Step 5 — Monitor the job / array
 Wait only as your prompt's hard rule 2 allows, with the bounded wait
@@ -96,19 +98,22 @@ Wait only as your prompt's hard rule 2 allows, with the bounded wait
 One gate call per case: `hpc_slurm_command("bash <gate> runcheck <scratch>/<case> <expected_ranks>")` (`<gate>`:
 `cfd-worker-workflow` §0). Its rows: `RUNLOG` (a log exists); `RUNPROCS` (decomposed across the planned ranks);
 `RUNFLOOR` (the residual floor; without "solution converged" it only WARNs: `residualfloor` and `converged` decide);
-`RUNFINAL` (a clean end, not a kill, OOM or wall time); `RUNPREP` (a FATAL in `blockMesh`, `decomposePar` or
-`checkMesh`); `RUNTIME` (a solve of seconds solved nothing); and `RUNCONS`: conservation over the final steps. On a
-periodic or closed domain, the global continuity error near zero and the cumulative one not drifting; it catches an
-unconserved solve with low residuals and a flat quantity. On an open domain (a `type patch;` boundary), where that
-error is not near zero, the inlet/outlet balance of the flux FOs `conservation` reads, within 1 %; without them it
-WARNs (`cfd-convergence` Step 2). Read the log yourself only around a FAIL row.
+`RUNFINAL` (a clean end, not a kill, OOM or wall time); `RUNLATEST` (the run appended last to the log ended too);
+`RUNPREP` (a FATAL in `blockMesh`, `decomposePar` or `checkMesh`); `RUNTIME` (a solve of seconds solved nothing);
+and `RUNCONS`: conservation over the final steps. On a periodic or closed domain, the global continuity error near
+zero and the cumulative one not drifting; it catches an unconserved solve with low residuals and a flat quantity. On
+an open domain (a `type patch;` boundary), where that error is not near zero, the inlet/outlet balance of the flux
+FOs `conservation` reads, within 1 %; without them it WARNs (`cfd-convergence` Step 2). Read the log yourself only
+around a FAIL row.
 
-A FATAL, `nan`/`inf` or no `End` is a failed case (the FATAL block with about 10 lines of context), whatever sbatch's
-exit code says. Then `gate.sh freshcheck <case> <min_iters> <wall_time_s>`, `wall_time_s` being the job's sacct
-`Elapsed` in seconds. `min_iters` is compared with the rows of the case's quantity history (`forceCoeffs*.dat`, else
-the latest other `.dat` under `postProcessing/`, one row per write; default 200): with a write every k iterations,
-pass the fewest iterations a real solve needs divided by k. The final value must be finite (below 1e12) and the wall
-time must fit the iterations. Never copy a converged case in place of a solve. Convergence: `cfd-convergence`.
+A FATAL, `nan`/`inf` or no `End` in the log's latest run (`RUNLATEST`) is a failed case (the FATAL block with about
+10 lines of context), whatever sbatch says. Then `gate.sh freshcheck <case> <min_iters> <wall_time_s> --qoi
+<qoi_table>`, `wall_time_s` being the job's sacct `Elapsed` in seconds, `<qoi_table>` the named QoI's history (the
+table `converged` judges; unnamed, the gate picks one and its row names it). `min_iters` is compared with the rows of the case's quantity history, that
+file, each time counted once (a continuation repeats some; one row per write; default 200): with a write every k
+iterations, pass the fewest iterations a real solve needs divided by k. The final value must be finite (below 1e12)
+and the wall time must fit the iterations. Never copy a converged case in place of a solve. Convergence:
+`cfd-convergence`.
 
 Classify a failure (`code_mod_source_bug | sbatch_bug | of_version | oom | divergence | mesh | bc | other`): a
 harness fault (sbatch, decomposition, staging) gets a corrective resubmit, one of the 3 submissions; a numerical
@@ -131,12 +136,12 @@ or study holds (`gate.sh refcheck` on a file first): ratio each case and roll up
 cited. Then the report (Output). Start nothing else: the lead decides what runs next.
 
 ## Re-entry: "collect results for job `<id>`"
-`hpc_slurm_status` (every array task completed); find each case dir; Steps 6–8; report with the same `job_id`.
-Continuity is the `job_id` and the study record (`progress.log`, the files under STUDY_ROOT), never a private file.
+Every task COMPLETED in `sacct -j <id> -X -n -P -o JobID,State` (`hpc_slurm_status` shows one); find each case dir;
+Steps 6–8; report with the same `job_id`. Continuity is the `job_id` and the study record, never a private file.
 
 ## DEBUG CADENCE
 While debugging, a probe of under a minute may run on the login node, serial, detached and capped at 60 s: the recipe
-is `../cfd-hpc-site/SKILL.md` DEBUG CADENCE. It never replaces the PARALLEL **dry-run gate** (Procedure Step 3 above).
+is `../cfd-hpc-site/SKILL.md` DEBUG CADENCE. It never replaces the PARALLEL **dry-run gate** (Step 3).
 
 ## Bounded sweep (this skill) vs iterative CAMPAIGN (`cfd-evaluator-build`)
 A point list fixed before you start (e.g. SA `Cb1` over three values) is this skill: one array, dry-run gated, N

@@ -28,13 +28,13 @@ Your operating contract is your system prompt and skill `cfd-worker-workflow` (t
 prompt wins where this summary differs; the rules most relevant here:
 
 - **The data is the ONE run's log and `postProcessing`**, read with `hpc_slurm_command`.
-- **The dual gate is two checks; run BOTH:** `gate.sh converged <case> [tol% = 2] [window = 5] <qoi_table> [<col>]`
-  (the named QoI's plateau, Step 6) and `gate.sh residualfloor <case> [floor = 1e-3] [window = 20]` (momentum and
-  pressure decayed at least 100× to a floor; a still-descending residual WARNs). CONVERGED needs both to PASS. You own
-  the verdict built on them.
+- **What decides: two gates; run BOTH.** `gate.sh converged <case> <100·qoi_tol> <window_M> <qoi_table> [<col>]`
+  (the named QoI's plateau, with Step 6's test on the same window) and `gate.sh residualfloor <case> [floor = 1e-3]`
+  (`p` and `U` fell at least 100× to below the floor, Step 5). CONVERGED needs both to PASS; the residual table only
+  guides. You own the verdict built on them.
 - **Honest verdict.** The cap reached without a QoI plateau is NOT converged; a residual floor alone is never
-  success. A `FOAM FATAL ERROR`, `MPI_Abort`, segfault, missing `End` or `nan`/`inf` is a FAILED run even when
-  `sacct` says `COMPLETED`: check the log first.
+  success. A `FOAM FATAL ERROR`, `MPI_Abort`, segfault, missing `End` or `nan`/`inf` in the log's latest run
+  (`runcheck` RUNLATEST) is a FAILED run even when `sacct` says `COMPLETED`.
 - **The QoI function object is required:** fix its syntax (the quoted `.so`, a real patch, a confirmed type), never
   delete or disable it. A run that "converged" only after its QoI FO was removed is NOT converged (QoI
   instrumentation removed).
@@ -42,21 +42,21 @@ prompt wins where this summary differs; the rules most relevant here:
 ## Inputs (from the delegated task)
 
 `case_dir` or `job_id`; `qoi`, the named quantity (unnamed and unreadable: NEEDS_INFO); `qoi_tol` (default 0.01
-steady, 0.05 exploratory; state it); `window_M` (default `max(5, N//10)`, at least 5 in-window samples);
-`residual_floor` (defaults below); the cap, a safety envelope, never the target (flag a suspiciously round cap set
-as a goal). A missing QoI or a threshold with no safe default is NEEDS_INFO; never invent one.
+steady, 0.05 exploratory; state it); `window_M` (default `max(5, ceil(0.1·(N−1)) + 1)`, the fewest samples
+spanning 10 % of the run); `residual_floor` (default the gate's `1e-3`); the cap, a safety envelope, never the target
+(flag a suspiciously round cap set as a goal). A missing QoI or a threshold with no safe default is NEEDS_INFO; never
+invent one.
 
-## Field-appropriate residual floors (defaults — state any override)
+## Typical residual floors (guidance; `residualfloor` decides)
 
-| Field(s) | Floor | Notes |
+| Field(s) | Typical floor | Notes |
 |---|---|---|
 | `p`, `p_rgh` | `1e-4` … `1e-5` | slowest; binding for steady RANS |
 | `U` | `1e-5` … `1e-6` | usually falls faster than `p` |
 | `k`, `epsilon`, `omega`, `nuTilda` | `1e-4` … `1e-5` | SA `nuTilda` can lag |
 | `h`, `e`, `T` | `1e-5` … `1e-6` | compressible or buoyant |
 
-Every solved field must be at its floor and flat (its last-10 % spread under 5 %); one field stuck orders higher is a
-stall, never averaged away.
+Report each solved field against it; one stuck orders above the others is named, never averaged away.
 
 ## Procedure
 
@@ -86,13 +86,12 @@ verdict, then a bounded continuation if needed. Block: `references/fo-and-early-
 `/dev/null` so it is not read as an error.
 
 ### Step 5 — Test (a) residual floor
-Run `gate.sh residualfloor`: it hard-checks only that `p` and `U` fell at least 100× to below its floor (default
-`1e-3`) and WARNs on the other fields. Then hold every solved field to the table's floor yourself (final residual and
-flatness, above). Fewer than 50 residual samples is invalid, not a pass. A field flat
-just ABOVE an over-tight `residualControl` target (e.g. `p` at `1.2e-5` against `1e-6`) runs to the cap without
-"solution converged" (`grep -c "solution converged"` is 0): if it is at or below the default floor and the QoI has
-plateaued, it is CONVERGED with `residualControl` set too tight (say so). Flat orders above the floor is a real
-stall: a relaxation or scheme fix, not more time.
+Run `gate.sh residualfloor`, which decides: `p` and `U` fell at least 100× to below its floor (default `1e-3`); the
+other fields it reports. Report each field's final residual against the table (guidance, never a FAIL of its own).
+Fewer than 50 residual samples is invalid, not a pass. A field flat just ABOVE an over-tight `residualControl` target
+(e.g. `p` at `1.2e-5` against `1e-6`) runs to the cap without "solution converged" (`grep -c "solution converged"` is
+0): if it is at or below the default floor and the QoI has plateaued, it is CONVERGED with `residualControl` set too
+tight (say so). Flat orders above the floor is a real stall: a relaxation or scheme fix, not more time.
 
 ### Step 6 — Test (b) QoI plateau over a trailing moving window
 Test the named QoI series (state its file and column) with the moving-window test in `references/plateau-math.md`
@@ -155,8 +154,8 @@ the delegation said "continue the run"; otherwise recommend it. One bounded exte
 `job_id`; on FAILED, the FATAL block and log tail. Start nothing else: the lead decides what runs next.
 
 ## Re-entry: "judge convergence for job `<id>`"
-`hpc_slurm_status` (note a `COMPLETED`); find the case; confirm `log.<solver>` ends with `End` and has no FATAL
-before computing any plateau; Steps 4–7 (and 8 if warranted); report with the same `job_id`. Continuity is the
+`hpc_slurm_status` (note a `COMPLETED`); find the case; confirm the log's latest run ended cleanly (`runcheck`
+RUNLATEST) before any plateau; Steps 4–7 (and 8 if warranted); report with the same `job_id`. Continuity is the
 `job_id` and the study record, never a private state file.
 
 ## Cross-links

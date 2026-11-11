@@ -233,6 +233,11 @@ else:
     tip = split.get("test_ids_path")
     if has(tip) and not os.path.exists(_rel(tip)):
         fails.append(f"data.split.test_ids_path does not exist on disk: {tip} (the locked partition is unverifiable)")
+    # FIELD `lockbox.json` beside the manifest | when `data.split.test_ids_path` is set | ml-data-discipline §3; benchmark-evaluation §5
+    if has(tip) and not os.path.isfile(os.path.join(_base, "lockbox.json")):
+        warns.append("LOCKBOX: data.split.test_ids_path names a locked test partition, but there is no lockbox.json beside "
+                     "the manifest, so no look at it is on record — `campaign_lib.py lockbox-init` once, then "
+                     "`lockbox-record` before each look; an extra look needs the person's go-ahead first (`lockbox-extend`)")
     # Under a CV protocol there is no locked test file — the realized FOLDS are the lockbox analogue.
     # FIELD `data.split.folds_path` | when `data.split.protocol` is kfold, repeated_kfold or nested_cv | ml-data-discipline §3b
     proto = (split.get("protocol") or "").strip().lower()
@@ -1127,8 +1132,19 @@ PYX
   mlcheck "$d/v/v13.json" >/dev/null 2>&1 || { echo "SELFTEST FAIL: a value rounded to 3 figures whose last is 0 (12.0 for 12.03) was not found"; rc=1; }
   _fails_with "$d/v/v14.json" "deliverable_metric value 0.9 is not in its run_log" "0.9 for a logged 0.9006 (which rounds to 0.901)"
 
+  # (15) a locked test partition with no lockbox.json beside the manifest WARNs (no look at it is on record: the file
+  #      was never made, or was deleted); with the file the WARN is gone
+  mkdir -p "$d/lb"; echo '["u7", "u9"]' > "$d/lb/test_ids.json"
+  python3 - "$d/e.json" "$d/lb/m.json" <<'PYX'
+import json,sys
+m=json.load(open(sys.argv[1])); m["data"]["split"]["test_ids_path"]="test_ids.json"; json.dump(m,open(sys.argv[2],"w"))
+PYX
+  _warns_with "$d/lb/m.json" "LOCKBOX: data.split.test_ids_path names a locked test partition, but there is no lockbox.json" "a locked test partition with no lockbox.json"
+  printf '{"schema":1,"max_contacts":1,"test_cases":["test"],"allowed_phases":["final"],"contacts":[]}\n' > "$d/lb/lockbox.json"
+  if mlcheck "$d/lb/m.json" 2>&1 | grep -qF "no lockbox.json"; then echo "SELFTEST FAIL: the no-lockbox WARN stayed after lockbox.json was made"; rc=1; fi
+
   rm -rf "$d"
-  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 136 known-answer cases" \
+  [ "$rc" -eq 0 ] && echo "PASS selftest: mlcheck agrees with all 138 known-answer cases" \
                   || echo "FAIL selftest: mlcheck disagrees with a known answer — do NOT trust its verdicts"
   return "$rc"
 }

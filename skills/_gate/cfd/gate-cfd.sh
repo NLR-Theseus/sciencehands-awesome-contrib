@@ -33,7 +33,7 @@
 #   gate.sh campaigncheck <manifest.json>             # CAMPAIGN provenance + CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL against results_db.jsonl; a row another row `supersedes` is never the best, a confirmation or the final check (worker/judge)
 #   gate.sh campaigncheck <manifest.json> --running   # WHILE the campaign runs: campaign_lib.campaign_health rows HEALTH* (records, anchor, held-out, failures, bounds, fidelity) (lead/worker/judge)
 #   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ + SKILLREAD (a WARN: the read records are self-reported) (analyst self-runs; cosolver re-runs)
-#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up numbers vs manifest: self-contradiction / confabulation net (cosolver runs before posting) (#100/#107) + IDENTCLAIM vs identifiability_verdict.json + REPORTCAMP: a campaign's rendered result block vs the record
+#   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up vs manifest: each results table `gate.sh render` prints, pasted, equals what render prints now (TABLE; the #100/#107 confabulation net; no number outside them is read) + IDENTCLAIM vs identifiability_verdict.json + REPORTCAMP: a campaign's rendered result block vs the record
 #   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM REPORTCAMP) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
 #   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference; a campaign's result block) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
@@ -724,8 +724,13 @@ _tools=env.get("tools")
 if _tools is None:
     warn("TOOLS","plan.environment.tools absent — stage tools/ (gate.sh postprocess_lib.py campaign_lib.py tuning_lib.py ml_lib.py reference/) at plan time and record the paths; an agent that has to SEARCH for a tool spends turns and finds the wrong copy (#208: a toolkit nobody had staged)")
 else:
-    if isinstance(_tools,dict): _paths=[str(v) for v in _tools.values()]
-    elif isinstance(_tools,(list,tuple)): _paths=[str(v) for v in _tools]
+    # one nested level: cfd-plan has the architect write tools.reference = {name: path}, one entry per reference file
+    def _tpaths(v):
+        if isinstance(v,dict): return [str(x) for x in v.values()]
+        if isinstance(v,(list,tuple)): return [str(x) for x in v]
+        return [str(v)]
+    if isinstance(_tools,dict): _paths=[q for v in _tools.values() for q in _tpaths(v)]
+    elif isinstance(_tools,(list,tuple)): _paths=[q for v in _tools for q in _tpaths(v)]
     else: _paths=[str(_tools)]
     _missing=[]
     for _q in _paths:
@@ -1368,6 +1373,14 @@ PY
     local args=("$lib" contract-check "$C"); [ "$kind" = design ] && [ -n "${2:-}" ] && args+=(--baseline "$2")
     res="$(python3 "${args[@]}" 2>&1)"; rc=$?
     if [ "$rc" -eq 0 ]; then row CONTRACTKIND PASS "$kind contract validated by $name contract-check"
+      # its warnings (e.g. a screen with fewer points than the full quadratic needs) reach the reader as a WARN row
+      local warns; warns="$(printf '%s' "$res" | python3 -c 'import sys, json
+t = sys.stdin.read()
+try: d = json.loads(t[t.index("{"):]) if "{" in t else {}
+except Exception: d = {}
+w = d.get("warnings") if isinstance(d, dict) else None
+print("; ".join(map(str, w)) if isinstance(w, list) else "")' 2>/dev/null | cut -c1-400)"
+      [ -z "$warns" ] || row CONTRACTWARN WARN "$name contract-check passed with warnings: $warns"
     else
       local why; why="$(printf '%s' "$res" | python3 -c 'import sys, json
 t = sys.stdin.read()
@@ -1640,19 +1653,40 @@ check_meshcheck() { # MESH PREFLIGHT (the BFS #141 net): a CONVERTED grid is val
 check_freshcheck() { # INTEGRITY (the #150 net): a result counts as a REAL FRESH solve only if it (1) iterated
   # enough, (2) has a finite+physical QoI, and (3) has a wall-time CONSISTENT with the iteration count. Rejects
   # the three #150 failure modes: copy-and-present-as-fresh (1932 iters that "ran" in 4s = #146 copied),
-  # diverged (Cl=5e109), and collapsed/under-iterated (Cl~0 in 12-45 iters). args: <case_dir> [min_iters] [walltime_s]
-  local D="$1" mn="${2:-200}" wt="${3:-}"
-  echo "### gate.sh freshcheck: $D (min_iters=$mn, walltime=${wt:-unknown}s)"
+  # diverged (Cl=5e109), and collapsed/under-iterated (Cl~0 in 12-45 iters).
+  # args: <case_dir> [min_iters] [walltime_s] [--qoi <file>]. --qoi names the QoI's history (absolute, or relative to
+  # the case), the table `converged` judges. Without it the gate picks one: the newest forceCoeffs*.dat, else the
+  # series `converged` picks (_qoi_history). The newest .dat by mtime was often yPlus.dat, written at write times only,
+  # and a valid 2000-iteration run FAILed. The count is of unique times: a continuation repeats the times it restarts
+  # from, and comment, header and blank lines are no samples.
+  local qf="" _pos=()
+  while [ $# -gt 0 ]; do case "$1" in
+    --qoi)   qf="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --qoi=*) qf="${1#*=}"; shift;;
+    *) _pos+=("$1"); shift;;
+  esac; done
+  set -- ${_pos[@]+"${_pos[@]}"}
+  local D="${1:-}" mn="${2:-200}" wt="${3:-}"; GATE_CASE="$D"
+  echo "### gate.sh freshcheck: $D (min_iters=$mn, walltime=${wt:-unknown}s${qf:+, QoI file $qf})"
   [ -d "$D" ] || { row FRESH FAIL "case dir not found: $D"; return 9; }
-  local FC; FC=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
-  [ -z "$FC" ] && FC=$(ls -t "$D"/postProcessing/*/*/*.dat 2>/dev/null | grep -viE 'residual' | head -1)
+  local FC="" what
+  if [ -n "$qf" ]; then
+    case "$qf" in /*) FC="$qf";; *) FC="${D%/}/$qf";; esac
+    [ -f "$FC" ] || { row FRESH FAIL "the named QoI file $qf is not a file (an absolute path, or one relative to the case)"; return 0; }
+    what="$FC, the named QoI file"
+  else
+    FC=$(ls -t "$D"/postProcessing/*/*/forceCoeffs*.dat 2>/dev/null | head -1)
+    [ -z "$FC" ] && FC="$(_qoi_history "$D")"
+    what="$FC, the gate's own pick: name the QoI's history with --qoi <file> if this is not it"
+  fi
   if [ -z "$FC" ]; then row FRESH WARN "no postProcessing QoI history (.dat) — cannot verify a real solve; register a QoI FO (cfd-convergence)"; return 0; fi
-  local niter; niter=$(grep -vcE '^[[:space:]]*#' "$FC" 2>/dev/null)
+  local niter; niter=$(awk '!/^[[:space:]]*(#|$)/ && $1 ~ /^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$/ {t[sprintf("%.15g", $1)]=1}
+      END{n=0; for (k in t) n++; print n}' "$FC" 2>/dev/null)
   local val; val=$(grep -vE '^[[:space:]]*#' "$FC" 2>/dev/null | tail -1 | awk '{m=0; for(i=2;i<=NF;i++){v=$i+0; a=(v<0?-v:v); if(a==a && a>m)m=a} printf "%g", m}')
   # (1) enough iterations
   if [ "${niter:-0}" -lt "$mn" ]; then
-    row FRESHITERS FAIL "only ${niter:-0} QoI samples/iterations (< $mn) — NOT a real converged solve (diverged/collapsed early, or a stub). A high-Re RANS solve needs ~1000s of iterations."
-  else row FRESHITERS PASS "${niter} iterations recorded"; fi
+    row FRESHITERS FAIL "only ${niter:-0} unique QoI times (< $mn) in $what — NOT a real converged solve (diverged/collapsed early, or a stub). A high-Re RANS solve needs ~1000s of iterations."
+  else row FRESHITERS PASS "${niter} unique QoI times recorded in $what"; fi
   # (2) DIVERGED = the QoI blew up (non-finite / astronomically large). This is a GENERAL divergence test, not a
   #     per-quantity magnitude band: a real physical coefficient/force/pressure is far below 1e6; a diverged run
   #     explodes to ~1e9+/inf (issue #150 hit 5e109). Whether a FINITE value is the RIGHT physics is NOT this
@@ -1661,22 +1695,67 @@ check_freshcheck() { # INTEGRITY (the #150 net): a result counts as a REAL FRESH
   elif awk "BEGIN{v=$val+0; exit !(v>1e12 || v!=v)}" 2>/dev/null; then
     row FRESHFINITE FAIL "final |QoI|=$val is non-finite / a true divergence signature (>1e12; #150 hit 5e109) — the run DIVERGED. Apply the high-Re startup-robustness recipe (potentialFoam init + bounded schemes + low relaxation, cfd-case-setup A7b) and re-solve. (NOTE: this sentinel is deliberately far above ANY physical QoI incl. raw dimensional forces/pressures — whether a finite value is the RIGHT physics is the plan's expected_behavior + the judge's recompute, never this gate.)"
   else row FRESHFINITE PASS "final |QoI|=$val is finite (not diverged) — correctness vs expected is the judge's call"; fi
-  # (3) wall-time consistent with iteration count (copy/no-op net)
-  if [ -n "$wt" ] && [ "${niter:-0}" -gt 0 ]; then
-    if awk "BEGIN{exit !($wt/$niter < 0.01)}" 2>/dev/null; then
-      row FRESHWALLTIME FAIL "wall-time ${wt}s for ${niter} iterations = $(awk "BEGIN{printf \"%.4f\", $wt/$niter}")s/iter — IMPOSSIBLY fast; this is a COPY / no-op (a converged case that 'ran' in seconds = a prior solve copied in, the #150 integrity bug), NOT a fresh solve. Solve the case genuinely in its OWN dir; never copy a prior converged case."
-    else row FRESHWALLTIME PASS "wall-time ${wt}s / ${niter} iters is consistent with a genuine solve"; fi
-  else row FRESHWALLTIME WARN "no wall_time_s provided — record sacct Elapsed as wall_time_s so a copy/no-op (fast wall-time vs iterations) can be caught"; fi
+  # (3) wall-time consistent with the run (copy/no-op net). Judged on the solver log's LATEST run (after its last
+  # `Exec :` banner), the run this job made. OpenFOAM prints that run's ClockTime, its wall seconds since it started,
+  # and no run outlasts its job: a copied case carries the original's log (2000 iterations, ClockTime 25 s) into a
+  # 2 s job. Without a ClockTime, the 0.01 s/iteration floor on the iterations that run solved (its `Time =` lines),
+  # else on the QoI rows. The floor on rows alone passed a copy: a named table has one row per write, not per
+  # iteration. The floor is not applied to solved iterations when a ClockTime exists: a genuine 2-rank pitzDaily ran
+  # 0.009 s per iteration.
+  local LG RUN="" nsolv ct; LG=$(_solver_log "$D")
+  [ -n "$LG" ] && RUN=$(awk '/^Exec[[:space:]]+:/ {n=0; ct=""} /^Time = / {n++}
+      /ClockTime = / {for (i = 1; i < NF; i++) if ($i == "ClockTime") ct = $(i+2)} END {print n+0, ct}' "$LG" 2>/dev/null)
+  read -r nsolv ct <<<"${RUN:-0}"
+  local nwt="$niter" per="QoI rows"; [ "${nsolv:-0}" -gt 0 ] && { nwt="$nsolv"; per="iterations of the log's latest run"; }
+  if [ -z "$wt" ]; then
+    row FRESHWALLTIME WARN "no wall_time_s provided — record sacct Elapsed as wall_time_s so a copy/no-op (fast wall-time vs iterations) can be caught"
+  elif [ -n "$LG" ] && [ "${nsolv:-0}" -eq 0 ]; then
+    row FRESHWALLTIME FAIL "the latest run in $(basename "$LG") has no 'Time =' line: this job solved no iterations, so the results in the case are not its own. Solve the case genuinely in its OWN dir; never copy a prior converged case."
+  elif [ -n "$ct" ] && awk -v c="$ct" -v w="$wt" 'BEGIN{exit !(c + 0 > w + 2)}' 2>/dev/null; then
+    row FRESHWALLTIME FAIL "the latest run in $(basename "$LG") reports ClockTime ${ct}s for ${nsolv} iterations, longer than the job's wall time ${wt}s: this log was not written by this job — a COPY (a prior solve copied in, the #150 integrity bug), NOT a fresh solve. Solve the case genuinely in its OWN dir; never copy a prior converged case."
+  elif [ -n "$ct" ]; then
+    row FRESHWALLTIME PASS "the latest run in $(basename "$LG"): ${nsolv} iterations in ClockTime ${ct}s, within the job's wall time ${wt}s"
+  elif [ "${nwt:-0}" -gt 0 ] && awk "BEGIN{exit !($wt/$nwt < 0.01)}" 2>/dev/null; then
+    row FRESHWALLTIME FAIL "wall-time ${wt}s for ${nwt} ${per} = $(awk "BEGIN{printf \"%.4f\", $wt/$nwt}")s each — IMPOSSIBLY fast; this is a COPY / no-op (a converged case that 'ran' in seconds = a prior solve copied in, the #150 integrity bug), NOT a fresh solve. Solve the case genuinely in its OWN dir; never copy a prior converged case."
+  elif [ "${nwt:-0}" -gt 0 ]; then row FRESHWALLTIME PASS "wall-time ${wt}s / ${nwt} ${per} is consistent with a genuine solve"
+  else row FRESHWALLTIME WARN "no iterations to compare the wall time with: no solver log and no QoI rows"; fi
+}
+
+_run_start() { # _run_start <log>: when the log's latest solver run started, as YYYYMMDDHHMMSS, or nothing for a log
+  # that holds no solver run. Read from OpenFOAM's banner (Exec / Date / Time), the last one that is not a -postProcess
+  # run: a rerun that crashed at startup still has its banner, a renamed older log keeps its older one, and a
+  # post-processing run appended later is not a solve. A log without a banner counts by its mtime if it started a time
+  # loop. File times alone misled: an appended -postProcess run made the first job's log the newest.
+  local k
+  k=$(grep -E '^(Exec|Date|Time) +:' "$1" 2>/dev/null | awk '
+    BEGIN { n = split("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", M, " "); for (i = 1; i <= n; i++) mon[M[i]] = sprintf("%02d", i) }
+    /^Exec/ { pp = ($0 ~ /-postProcess/) }
+    /^Date/ { d = ($3 in mon) ? sprintf("%04d%s%02d", $5, mon[$3], $4) : "" }
+    /^Time/ { if (!pp && d != "") { t = $3; gsub(":", "", t); if (t ~ /^[0-9][0-9][0-9][0-9][0-9][0-9]$/) last = d t } }   # mawk: no {6}
+    END { if (last != "") print last }')
+  if [ -n "$k" ]; then printf '%s' "$k"
+  elif grep -q -m1 'Starting time loop' "$1" 2>/dev/null; then date -r "$1" +%Y%m%d%H%M%S; fi
 }
 
 _solver_log() { # THE SOLVER'S LOG, not the newest log. A case dir also holds postProcess / foamToVTK / wrapper logs
   # written AFTER the solve; picking the newest `log.*` read those, so every solver signature came back absent and the
-  # rows WARNed while the gate printed PASS (found on 27 verified cases). Order: log.<application> named in
-  # system/controlDict; else the newest log.*Foam that is not a utility; else the newest log.* containing solver
-  # iterations. Prints nothing when no solver log exists, and every caller treats that as a FAIL.
-  local D="$1" app f
+  # rows WARNed while the gate printed PASS (found on 27 verified cases). Order: of log.<application> named in
+  # system/controlDict and its suffixed logs (`runApplication -s 2 <app>` writes log.<app>.2 for a continuation in a new
+  # job), the one whose latest solver run started last (_run_start), log.<app> on a tie; else log.<app>; else the
+  # newest log.*Foam that is not a utility; else the newest log.* containing solver iterations. Prints nothing when no
+  # solver log exists, and every caller treats that as a FAIL.
+  local D="$1" app f x k best=""
   app=$(sed -n 's/^[[:space:]]*application[[:space:]]\{1,\}\([A-Za-z0-9_]\{1,\}\)[[:space:]]*;.*/\1/p' "$D/system/controlDict" 2>/dev/null | head -1)
-  if [ -n "$app" ] && [ -f "$D/log.$app" ]; then echo "$D/log.$app"; return 0; fi
+  if [ -n "$app" ]; then
+    f=""
+    for x in "$D/log.$app" "$D/log.$app".*; do
+      [ -f "$x" ] || continue
+      k=$(_run_start "$x"); [ -n "$k" ] || continue
+      if [ -z "$best" ] || [[ "$k" > "$best" ]]; then best="$k"; f="$x"; fi
+    done
+    [ -z "$f" ] && [ -f "$D/log.$app" ] && f="$D/log.$app"
+    if [ -n "$f" ]; then echo "$f"; return 0; fi
+  fi
   f=$(ls -t "$D"/log.*Foam 2>/dev/null | grep -viE 'decomposePar|reconstructPar|blockMesh|checkMesh|potentialFoam' | head -1)
   if [ -n "$f" ]; then echo "$f"; return 0; fi
   for f in $(ls -t "$D"/log.* 2>/dev/null); do
@@ -1791,6 +1870,25 @@ check_runcheck() { # THE RUN'S MECHANICAL SIGNATURES, IN ONE CALL. The worker pr
     row RUNFINAL PASS "clean shutdown"
   else
     row RUNFINAL FAIL "no 'Finalising parallel run' / 'End' — the solver did not exit cleanly (killed, OOM, node failure, or wall limit). Partial output from an unclean exit still looks like output"
+  fi
+  # (3b) the LATEST run in the log. A continuation appends to the first run's log (`tee -a`: residualfloor reads the
+  # whole history), so RUNFINAL finds the first run's `End` even when the continuation then FATALed. It did on
+  # pitzDaily: its newest time folder held only wallShearStress (`cannot find file ".../p"`), and sacct said
+  # COMPLETED. So nothing may follow the last `End` except a run that is still to end: a FATAL there, or a new run's
+  # `Exec :` banner with no `End` after it, is a failed latest run.
+  local LAST; LAST=$(awk '/Finalising parallel run|^End$/ {e=NR; f=0; s=0; next}
+      /^Exec[[:space:]]+:/ {n++; if (e) s=NR}
+      e && !f && /FOAM FATAL|MPI_Abort|MPI_ABORT/ {f=NR}
+      END {print e+0, f+0, s+0, n+0}' "$LOG" 2>/dev/null)
+  local _e _f _s _n; read -r _e _f _s _n <<<"${LAST:-0 0 0 0}"; [ "${_n:-0}" -gt 0 ] || _n=1   # a log with no banner holds one run
+  if [ "${_e:-0}" -eq 0 ]; then
+    row RUNLATEST N/A "no 'End' in the log: RUNFINAL covers it"
+  elif [ "${_f:-0}" -gt 0 ]; then
+    row RUNLATEST FAIL "a FATAL at line $_f of $(basename "$LOG"), after its last 'End' (line $_e): the latest run, a continuation appended to the log, crashed, and RUNFINAL read the earlier run's 'End'. Read that FATAL block; 'cannot find file \".../p\"' means the newest time folder held only a function object's field (the cfd-case-setup A6.1 block writes none: objects ();)"
+  elif [ "${_s:-0}" -gt 0 ]; then
+    row RUNLATEST FAIL "a run started at line $_s of $(basename "$LOG") (its 'Exec :' banner), after the last 'End' (line $_e), and never reached its own: the latest run was killed, ran out of memory or time, or is still running"
+  else
+    row RUNLATEST PASS "the latest of the $_n run(s) in $(basename "$LOG") ended cleanly"
   fi
 
   # (4) preprocessing. A FATAL here explains a solver failure that looks mysterious downstream.
@@ -2162,6 +2260,16 @@ PY
   esac
 }
 
+_newest_u() { # _newest_u <dir>: the newest time folder of <dir> (a case, or one of its processor* dirs) holding a U field,
+  # or nothing. Never time 0, the initial condition: a mapped or non-uniform start passed OPPOINT before the run had
+  # changed it. Never a folder a function object wrote alone (wallShearStress every 50 steps): it holds no U.
+  local t
+  for t in $(ls "$1" 2>/dev/null | grep -E '^[-+]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?$' | sort -g -r); do
+    awk -v t="$t" 'BEGIN{exit !(t + 0 > 0)}' && [ -f "$1/$t/U" ] && { printf '%s' "$t"; return 0; }
+  done
+  return 0
+}
+
 check_operatingpoint() { # PHYSICS-SANITY: did the flow reach its intended operating point? (the #87 backstop)
   # A driven internal/periodic flow declares a target bulk velocity (meanVelocityForce Ubar). If the
   # ACHIEVED velocity is far below it, the flow is under-driven -> effective Re + Cf normalization are
@@ -2241,8 +2349,12 @@ PY
     [ -n "$uvec" ] && ubar=$(echo "$uvec" | awk '{printf "%.6g", sqrt($1*$1+$2*$2+$3*$3)}')
   fi
   if [ -z "$ubar" ] || awk "BEGIN{exit !($ubar+0<=0)}"; then row OPPOINT WARN "no meanVelocityForce Ubar — N/A for an EXTERNAL/inlet-driven case (BFS, airfoil, hump: the operating point is set by the inlet BC, reached by construction). This check targets INTERNALLY-driven flows (periodic hill / channel) where a fixed force can under-drive."; return 0; fi
-  local LT; LT=$(ls -d "$D"/[0-9]* 2>/dev/null | xargs -n1 basename 2>/dev/null | sort -n | tail -1)
-  [ -z "$LT" ] || [ ! -f "$D/$LT/U" ] && { row OPPOINT FAIL "MISSING reconstructed U field for a DRIVEN case (Ubar=$ubar) — the operating point CANNOT be verified, so the #87 under-drive check is unsubstantiated (absent instrumentation is a FAIL, not a silent pass). reconstructPar the latest time and re-run."; return 0; }
+  # The newest solved, reconstructed U (_newest_u). A decomposed time newer than it means the result was never
+  # reconstructed: judging the older field would pass a run on a state it has left.
+  local LT PT; LT=$(_newest_u "$D"); PT=$(_newest_u "$D/processor0")
+  [ -z "$LT" ] && { row OPPOINT FAIL "MISSING reconstructed U field at a solved time (0/ is the initial condition, never the result) for a DRIVEN case (Ubar=$ubar) — the operating point CANNOT be verified, so the #87 under-drive check is unsubstantiated (absent instrumentation is a FAIL, not a silent pass). reconstructPar (every time) and re-run."; return 0; }
+  if [ -n "$PT" ] && awk -v p="$PT" -v r="$LT" 'BEGIN{exit !(p + 0 > r + 0)}'; then
+    row OPPOINT FAIL "the newest reconstructed U is at time $LT, but processor0 holds U at time $PT: the result was not reconstructed, so the operating point would be judged on an older field. reconstructPar -newTimes and re-run."; return 0; fi
   local stats=""
   if command -v foamDictionary >/dev/null 2>&1; then
     stats=$(foamDictionary -entry internalField -value "$D/$LT/U" 2>/dev/null | tr '()' '  ' | awk '
@@ -2251,13 +2363,13 @@ PY
   fi
   [ -z "$stats" ] && stats=$(sed -n '/internalField/,/;/p' "$D/$LT/U" 2>/dev/null | grep -oE '\(-?[0-9.eE+-]+ -?[0-9.eE+-]+ -?[0-9.eE+-]+\)' | tr -d '()' | awk '{m=sqrt($1*$1+$2*$2+$3*$3); if(m>mx)mx=m; s+=m; n++} END{if(n>0)printf "%.5f %.5f %d",mx,s/n,n; else print "0 0 0"}')
   local umax umean un; read -r umax umean un <<<"$stats"
-  if [ "${un:-0}" -lt 10 ]; then row OPPOINT FAIL "could not parse the U field (n=${un:-0}) for a DRIVEN case — the operating point is unverifiable; confirm reconstructPar produced a readable internalField and re-run."; return 0; fi
+  if [ "${un:-0}" -lt 10 ]; then row OPPOINT FAIL "could not parse the U field in $LT/U (n=${un:-0}) for a DRIVEN case — the operating point is unverifiable; confirm reconstructPar produced a readable internalField and re-run."; return 0; fi
   local rmax rmean; rmax=$(awk "BEGIN{printf \"%.2f\", $umax/$ubar}"); rmean=$(awk "BEGIN{printf \"%.2f\", $umean/$ubar}")
   if awk "BEGIN{exit !($umax < 0.5*$ubar)}"; then
-    row OPPOINT FAIL "|U|max=$umax < 0.5*Ubar ($ubar) — flow did NOT reach its operating point (UNDER-DRIVEN; max/Ubar=${rmax}). Effective Re ~${rmax}x target => Cf/normalization INVALID. Use meanVelocityForce (fvConstraint) to MAINTAIN Ubar; a fixed semiImplicitSource does NOT (the #87 bug)."
+    row OPPOINT FAIL "$LT/U: |U|max=$umax < 0.5*Ubar ($ubar) — flow did NOT reach its operating point (UNDER-DRIVEN; max/Ubar=${rmax}). Effective Re ~${rmax}x target => Cf/normalization INVALID. Use meanVelocityForce (fvConstraint) to MAINTAIN Ubar; a fixed semiImplicitSource does NOT (the #87 bug)."
   elif awk "BEGIN{exit !($umean < 0.3*$ubar || $umean > 3.0*$ubar)}"; then
-    row OPPOINT FAIL "mean|U|=$umean outside [0.3,3]*Ubar ($ubar) — operating point off (mean/Ubar=${rmean}); check the driving force / Ubar target."
-  else row OPPOINT PASS "|U|max=$umax mean=$umean vs Ubar=$ubar (max/Ubar=${rmax}, mean/Ubar=${rmean}) — reached operating point"; fi
+    row OPPOINT FAIL "$LT/U: mean|U|=$umean outside [0.3,3]*Ubar ($ubar) — operating point off (mean/Ubar=${rmean}); check the driving force / Ubar target."
+  else row OPPOINT PASS "$LT/U: |U|max=$umax mean=$umean vs Ubar=$ubar (max/Ubar=${rmax}, mean/Ubar=${rmean}) — reached operating point"; fi
 }
 
 check_refcheck() { # REFERENCE AUTHENTICITY — judge the file by its OWN header, not the analyst's claim (the #94 net)
@@ -2299,14 +2411,15 @@ check_deliverable() { # DELIVERABLE-completeness gate for a compare-vs-reference
   # The analyst self-runs it before "done"; the cosolver RE-RUNS it independently before posting.
   # Verifies (from the durable manifest, not prose): every populated model passed qoicheck; a reference
   # is present+qoicheck-PASS OR an honest gap is recorded; the deliverable plot exists; reattachment (if
-  # a Cf/reattachment study) is present. Quantity-general — works for Cf, Cp, profiles, forces.
+  # a Cf/reattachment study) is present. Quantity-general — works for Cf, Cp, profiles, forces. A defined sweep with no
+  # models of its own is judged on its points in phases/sweep_result.json (_sweep_facts).
   local M="$1" T="${2:-}"
   echo "### gate.sh deliverable: $M${T:+  (+ reportcheck vs posted text: $T)}"
   if [ -n "$T" ] && [ ! -f "$T" ]; then row POSTED FAIL "posted text $T not found — the write-up to be posted cannot be checked"; fi
   [ -f "$M" ] || { echo "  DELIVERABLE FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row DELIVER WARN "no python3 to parse manifest JSON — verify the manifest by hand"; return 0; }
   local out
-  out=$(py - "$M" "$T" <<'PY'
+  out=$(py - "$M" "$T" "$(_sweep_facts "$M")" <<'PY'
 import json, sys, os, re
 try:
     m = json.load(open(sys.argv[1]))
@@ -2658,7 +2771,26 @@ if _cr is not None:
     sys.exit(0)
 models = m.get("models", {}) or {}
 present = {k: v for k, v in models.items() if v and (v.get("case_dir") or v.get("cf_csv") or v.get("job_id"))}
-if not present:
+# A defined sweep (shape 4, state SWEEP) records its points in phases/sweep_result.json, not as manifest models
+# (_sweep_facts). With no models of its own, the manifest is judged on those points: each passed its gates (its
+# verdict.json on disk) and traces to its case and job.
+_sw = json.loads(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else None
+if not present and _sw:
+    for k, v in _sw["models"].items():
+        cd = v.get("case_dir"); cdp = (cd if os.path.isabs(cd) else os.path.join(_base, cd)) if cd else None
+        vj_ok = bool(cdp and os.path.isfile(os.path.join(cdp, "verdict.json")))
+        at = ", ".join("%s=%g" % kv for kv in v["params"].items()) or "no parameter values"
+        if v.get("gate") != "PASS":
+            rows.append(("MODEL:%s" % k, "FAIL", "sweep point (%s) records gate=%s in %s — a point is reported only once its case passed its gates" % (at, v.get("gate"), _sw["file"])))
+        elif cd and not vj_ok:
+            rows.append(("MODEL:%s" % k, "FAIL", "sweep point (%s) CLAIMS gate=PASS but %s/verdict.json is NOT on disk — no proof gate.sh ran on this case (the #83 'claimed but never run' pattern); run gate.sh case/converged/qoicheck there" % (at, cd)))
+        else:
+            rows.append(("MODEL:%s" % k, "PASS", "sweep point (%s) gate=PASS%s" % (at, " (verdict.json on disk)" if vj_ok else " (no case_dir — token unverifiable on disk)")))
+        _miss = [x for x in ("case_dir", "job_id") if not v.get(x)]
+        rows.append(("PROV:%s" % k, "FAIL" if _miss else "PASS",
+                     "the sweep point records no %s in %s — each point records its values, case dir, job id, QoI and gate status (cfd-experiment), or its numbers do NOT trace to a run" % (" or ".join(_miss), _sw["file"]) if _miss
+                     else "sweep point traces to %s, job %s (%s)" % (v["case_dir"], v["job_id"], _sw["file"])))
+elif not present:
     rows.append(("MODELS", "FAIL", "manifest has no populated models"))
 for k, v in present.items():
     q = v.get("gate_qoicheck"); c = v.get("gate_converged")
@@ -2722,6 +2854,9 @@ for qk, qv in d.items():
     vv = {kk: x for kk, x in qv.items() if isinstance(x, (int, float))}
     if any(not _isref(kk) for kk in vv):   # >=1 non-reference model value = a real model->value QoI map (ANY model name, de-hardcoded)
         rows.append(("QOI:%s" % qk, "PASS", "present for %d model(s): %s" % (len(vv), vv))); nqoi += 1
+if nqoi == 0 and not present and _sw:
+    for qk, qv in _sw["qoi"].items():
+        rows.append(("QOI:%s" % qk, "PASS", "present for %d sweep point(s) in %s: %s" % (len(qv), _sw["file"], qv))); nqoi += 1
 if nqoi == 0:
     rows.append(("QOI", "WARN", "no model->value QoI map in deliverable (reattachment/separation/cf_peak/...) — a compare-vs-reference study should carry its key QoIs so render/reportcheck can verify them"))
 # RUN PROVENANCE (PR-minimal): record what THIS run produced so a stale/mismatched PR link is contradicted by the record
@@ -2751,6 +2886,50 @@ PY
       [ $first -eq 1 ] || printf ','; first=0
       printf '{"check":"%s","status":"%s","detail":"%s"}' "$n" "$s" "$(echo "$d"|sed 's/"/\\"/g')"; done
     printf ']}\n'; } > "$VD" 2>/dev/null && echo "  (wrote $VD)"
+}
+
+_sweep_facts() { # _sweep_facts <manifest.json>: a defined sweep's points as the models `deliverable` and `reportcheck` judge,
+  # as one JSON object; nothing without phases/sweep_result.json beside the manifest (STUDY_RECORD_SPEC §2.1 SWEEP,
+  # written by `campaign_lib.py phase-result . sweep`) or with no points. A point is named by its `name`, `id` or
+  # `eval_id`, else by its case folder. Its parameters are `values` (or `params`) and its QoIs `qoi`; in a point with
+  # neither, a number named as a QoI in the plan (acceptance, expected_behavior anchors, the mesh study's tracked
+  # quantities, the mesh levels' qoi) or in the phase file's `qoi` is a QoI, and any other number a parameter.
+  py - "$1" <<'PY'
+import json, math, os, sys
+def num(x): return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+def load(p):
+    try: return json.load(open(p))
+    except Exception: return None
+def dct(x): return x if isinstance(x, dict) else {}
+m = dct(load(sys.argv[1])); base = os.path.dirname(os.path.abspath(sys.argv[1]))
+d = dct(load(os.path.join(base, "phases", "sweep_result.json")))
+pts = [p for p in (d.get("points") if isinstance(d.get("points"), list) else []) if isinstance(p, dict)]
+if not pts: sys.exit(0)
+plan = dct(m.get("plan"))
+named = {str(a.get("quantity")) for a in (m.get("acceptance") or plan.get("acceptance") or []) if isinstance(a, dict) and a.get("quantity")}
+named |= {str(a.get("quantity")) for a in (dct(plan.get("expected_behavior")).get("anchors") or []) if isinstance(a, dict) and a.get("quantity")}
+def names(x): return {x} if isinstance(x, str) else {str(q) for q in x} if isinstance(x, (list, dict)) else set()
+named |= names(dct(dct(plan.get("numerics_strategy")).get("mesh_plan")).get("tracked_quantities"))
+named |= {str(q) for lv in (dct(m.get("mesh")).get("levels") or []) if isinstance(lv, dict) for q in dct(lv.get("qoi"))}
+named |= names(d.get("qoi"))
+SKIP = {"case_dir", "job_id", "gate", "status", "name", "id", "eval_id", "label", "wall_time_s", "wall_s", "verdict",
+        "cf_csv", "source_file", "qoi_csv", "converged", "fidelity", "mesh", "cells"}
+models, qoi = {}, {}
+for i, p in enumerate(pts):
+    nm = str(p.get("name") or p.get("id") or p.get("eval_id") or os.path.basename(str(p.get("case_dir") or "").rstrip("/")) or "point_%02d" % i)
+    nm = nm if nm not in models else "%s_%02d" % (nm, i)
+    flat = {k: float(v) for k, v in p.items() if num(v) and k not in SKIP and not k.startswith("gate")}
+    q = {k: float(v) for k, v in dct(p.get("qoi")).items() if num(v)} if isinstance(p.get("qoi"), dict) else {k: v for k, v in flat.items() if k in named}
+    pr = p.get("values") if isinstance(p.get("values"), dict) else p.get("params")
+    pr = {k: float(v) for k, v in pr.items() if num(v)} if isinstance(pr, dict) else {k: v for k, v in flat.items() if k not in q}
+    g = p.get("gate_qoicheck", p.get("gate"))
+    if isinstance(g, dict):   # one status per gate mode: PASS when every one passed (a WARN or N/A beside a PASS too)
+        st = {str(x) for x in g.values()}
+        g = "PASS" if "PASS" in st and st <= {"PASS", "WARN", "N/A"} else next((x for x in sorted(st) if x != "PASS"), None)
+    models[nm] = {"case_dir": p.get("case_dir"), "job_id": p.get("job_id"), "gate": g if isinstance(g, str) else None, "params": pr, "qoi": q}
+    for k, v in q.items(): qoi.setdefault(k, {})[nm] = v
+print(json.dumps({"file": "phases/sweep_result.json", "models": models, "qoi": qoi}))
+PY
 }
 
 _campaign_facts() { # _campaign_facts <manifest.json>: the campaign numbers `render` prints and `reportcheck` (REPORTCAMP)
@@ -2802,11 +2981,11 @@ PY
 }
 
 check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the durable manifest.
-  # Enforces MECHANICALLY what the analyst/judge prompts only ASK for in prose (single-source-of-truth):
-  # every reattachment number in the write-up MUST equal the manifest's deliverable.reattachment AND
-  # MUST NOT appear with two different values. This is the net for the #100/#107 failure — a Results
-  # Summary table saying 7.744/5.964 while a Key-Findings list says 3.405/3.422 (numbers confabulated
-  # into prose instead of quoted from the manifest). Run it on the EXACT text about to be posted.
+  # Enforces MECHANICALLY the single source of truth: every results table `gate.sh render` prints from the record (a
+  # deliverable QoI's, a defined sweep's) is in the write-up as printed, and equals what render prints now (TABLE rows);
+  # the campaign block equals the record (REPORTCAMP); a joint-identifiability claim stays within the verdict
+  # (IDENTCLAIM); a wall time matches wall_time_s (TIMECONFAB). The net for the #100/#107 failure: numbers confabulated
+  # into a write-up instead of quoted from the record. Run it on the EXACT text about to be posted.
   #   gate.sh reportcheck <deliverable_text_file> <manifest.json>
   local T="$1" M="$2"
   echo "### gate.sh reportcheck: text=$T  manifest=$M"
@@ -2814,7 +2993,7 @@ check_reportcheck() { # CONSISTENCY gate: the POSTED deliverable TEXT vs the dur
   [ -f "$M" ] || { echo "  REPORTCHK FAIL: manifest not found: $M"; fail=$((fail+1)); return 9; }
   command -v python3 >/dev/null 2>&1 || { row REPORTCHK WARN "no python3 — cannot scan the write-up; verify every number-vs-manifest by hand"; return 0; }
   local out
-  out=$(py - "$T" "$M" "$(_campaign_facts "$M")" <<'PY'
+  out=$(py - "$T" "$M" "$(_campaign_facts "$M")" "$(_sweep_facts "$M")" "$(check_render "$M" 2>/dev/null)" <<'PY'
 import json, sys, re, os
 txt = open(sys.argv[1], encoding="utf-8", errors="replace").read()
 try:
@@ -2822,108 +3001,80 @@ try:
 except Exception as e:
     print("REPORTCHK\tFAIL\tmanifest not valid JSON: %s" % e); sys.exit(0)
 
-def family(key):
-    k = re.sub(r'[\s\-_]', '', str(key).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
-    if k.startswith('base'): k = k[4:]
-    if k in ('dns', 'reference', 'les', 'dnsles', 'ref', 'cfl3d', 'cfl3dsa', 'exp', 'experiment', 'experimental'): return 'ref'
-    if k in ('sa', 'spalartallmaras', 'spalart', 'spalartalmaras'): return 'sa'
-    if 'kepsilon' in k or k == 'ke': return 'kepsilon'
-    if 'komega' in k or k in ('kw', 'ko', 'sst'): return 'komega'
-    return k
-
-# --- ground truth: EVERY deliverable QoI that maps model->number (reattachment, separation, cf_peak, cl, cd, ...) ---
-deliv = m.get("deliverable", {}) or {}
-models = m.get("models", {}) or {}
-# model families this run declares (models block + deliverable QoI maps), excluding the reference — DE-HARDCODED
-# from SA/kε/kω so a novel set (LES, RSM, two k-ε variants, a mesh/AoA sweep) is also cross-checked, not dropped.
-raw_by_fam = {}
-for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]:
-    f = family(kk)
-    if f != 'ref': raw_by_fam.setdefault(f, set()).add(str(kk))
-MODEL_KEYS = set(raw_by_fam)
-_BUILTIN_ALIAS = {
-    'sa':       re.compile(r'spalart[\s\-]?all?maras|(?<![a-z])s[\s\-]?a(?![a-z])', re.I),
-    'kepsilon': re.compile(r'k[\s\-]?epsilon|k[\s\-]?ε|k[\s\-]?e(?![a-z])', re.I),
-    'komega':   re.compile(r'k[\s\-]?omega|k[\s\-]?ω|k[\s\-]?w(?![a-z])|(?<![a-z])sst(?![a-z])', re.I),
-}
-def _alias(f, rawkeys):
-    if f in _BUILTIN_ALIAS: return _BUILTIN_ALIAS[f]
-    parts = {re.escape(w) for rk in rawkeys for w in re.split(r'[\s\-_]+', rk) if len(w) >= 3}
-    return re.compile('|'.join(sorted(parts, key=len, reverse=True)) or re.escape(f), re.I)
-ALIAS = {f: _alias(f, raw_by_fam[f]) for f in raw_by_fam} or dict(_BUILTIN_ALIAS)
-CUEWORDS = {'reattachment': r'reattach|x_?r|x\s*/\s*h', 'separation': r'separat|x_?s(ep)?',
-            'cf_peak': r'c_?f\s*peak|peak\s*c_?f|skin[\s\-]?friction', 'cl': r'(?<![a-z])c_?l(?![a-z])|lift',
-            'cd': r'(?<![a-z])c_?d(?![a-z])|drag'}
-def cue_for(qk):
-    if qk in CUEWORDS: return re.compile(CUEWORDS[qk], re.I)
-    ws = [re.escape(w) for w in re.split(r'[\s\-_]+', qk) if len(w) >= 3]
-    return re.compile('|'.join(ws) or re.escape(qk), re.I)
-def close(a, b): return abs(a - b) <= max(1e-6, 0.02 * max(abs(a), abs(b)))
-LABEL = {'sa': 'SpalartAllmaras', 'kepsilon': 'k-epsilon', 'komega': 'k-omega'}
-lines = txt.splitlines()
-# a REFERENCE row (CFL3D/DNS/experiment) — its number belongs to the reference, never a model (so "CFL3D SA | 1.267" is NOT read as OpenFOAM-SA)
-REFCUE = re.compile(r'cfl3d|(?<![a-z])dns(?![a-z])|reference|experiment(?:al)?|(?<![a-z])les(?![a-z])|(?<![a-z])exp(?![a-z])', re.I)
-qoi_cues = {qk: cue_for(qk) for qk, qv in deliv.items()
-            if isinstance(qv, dict) and not qk.endswith('_pct') and 'metric' not in qk.lower()}
 rows = []
-any_qoi = False
-for qk, qv in deliv.items():
-    if not isinstance(qv, dict) or qk.endswith('_pct') or 'metric' in qk.lower(): continue
-    truth = {family(kk): float(vv) for kk, vv in qv.items() if isinstance(vv, (int, float))}
-    truth = {k: v for k, v in truth.items() if k in MODEL_KEYS}
-    if not truth: continue
-    any_qoi = True
-    tvals = [v for v in truth.values() if v != 0] or [1.0]
-    CUE = qoi_cues.get(qk) or cue_for(qk)
-    others = [c for k2, c in qoi_cues.items() if k2 != qk]
-    inregion = [False] * len(lines)
-    for i, ln in enumerate(lines):
-        if not CUE.search(ln): continue
-        inregion[i] = True
-        for j in range(i + 1, min(len(lines), i + 9)):
-            if not lines[j].strip(): break                      # stop the region at a blank line
-            if any(c.search(lines[j]) for c in others): break   # ...or at another QoI's header (no cross-QoI bleed)
-            inregion[j] = True
-    def grab(seg, tvals=tvals):
-        seg = re.sub(r'-?\d+(?:\.\d+)?[eE][+-]?\d+', ' ', seg)      # strip sci-notation (RMSE 6.9e-3)
-        seg = re.sub(r'-?\d+(?:\.\d+)?\s*%', ' ', seg)              # strip percentages
-        seg = re.sub(r'-?\d+(?:\.\d+)?\s*[×xX](?!\s*/)', ' ', seg)  # strip N× multipliers, NOT x/h
-        for mo in re.finditer(r'-?\d+(?:\.\d+)?', seg):
-            raw = mo.group(0)
-            try: v = float(raw)
-            except ValueError: continue
-            if v == 0: continue
-            if '.' not in raw and abs(v) >= 1000: continue          # bare big int (id/year/Re)
-            if any(0.1 <= abs(v) / abs(t) <= 10 for t in tvals):    # same order of magnitude as a truth value -> it's THIS QoI
-                return v
-        return None
-    claims = {}
-    for i, ln in enumerate(lines):
-        if not inregion[i]: continue
-        if REFCUE.search(ln): continue                          # a reference row: its number is the reference's, not a model's
-        hits = sorted((mo.start(), mo.end(), f) for f, rgx in ALIAS.items() for mo in rgx.finditer(ln))
-        for idx, (st, en, f) in enumerate(hits):
-            stop = hits[idx + 1][0] if idx + 1 < len(hits) else len(ln)
-            v = grab(ln[en:stop])
-            if v is not None: claims.setdefault(f, []).append(v)
-    for f, vals in claims.items():
-        lab = LABEL.get(f, f)
-        distinct = []
-        for v in vals:
-            if not any(close(v, dd) for dd in distinct): distinct.append(v)
-        if len(distinct) > 1:
-            rows.append(("SELFCONTRA:%s:%s" % (qk, lab), "FAIL",
-                "write-up gives %s %s as %s in different places -- self-contradiction (#100/#107 net); quote it ONCE from the manifest" %
-                (lab, qk, " vs ".join("%.4g" % dd for dd in distinct))))
-        elif f in truth:
-            if close(distinct[0], truth[f]):
-                rows.append(("MATCH:%s:%s" % (qk, lab), "PASS", "%s %s %.4g == manifest %.4g" % (lab, qk, distinct[0], truth[f])))
-            else:
-                rows.append(("MISMATCH:%s:%s" % (qk, lab), "FAIL",
-                    "write-up %s %s %.4g but manifest holds %.4g -- number re-typed/confabulated, not quoted from the manifest" %
-                    (lab, qk, distinct[0], truth[f])))
-if not any_qoi:
-    rows.append(("REPORTCHK", "WARN", "manifest deliverable has no model->value QoI map to cross-check the write-up against"))
+lines = txt.splitlines()
+# --- the rendered tables (the #100/#107 net: a Results table saying 7.744/5.964 while a Key-Findings list said
+#     3.405/3.422). A results number reaches the write-up as a table `gate.sh render` prints from the record, never
+#     hand-typed (the lead's rule), and this check compares each such table in the write-up with what render prints NOW
+#     (argv[5]): every row (by its first cell) and every cell, a number at the precision render prints it, any other cell
+#     as text. Each table render prints for a deliverable QoI or a defined sweep must be there, under its heading; a
+#     pasted Execution Summary is checked too. Numbers typed elsewhere are not read: tying free text to models and points
+#     was guesswork that passed wrong reports and failed correct ones (four review rounds, 2026-11-10/11), so the judge
+#     compares the prose's numbers with these tables. The campaign block is REPORTCAMP's, below.
+_HEAD = re.compile(r"^\s*#{1,6}\s*\**\s*(.+?)\s*\**\s+[—–-]+\s+rendered from\b", re.I)
+def _blocks(text):                 # [(title, heading line, table rows as cell lists)] for each rendered heading
+    out_, ls_ = [], text.splitlines()
+    for i_, l_ in enumerate(ls_):
+        mo_ = _HEAD.match(l_)
+        if not mo_: continue
+        t_, rr_, j_ = re.sub(r"\s+", " ", mo_.group(1).strip().lower()), [], i_ + 1
+        while j_ < len(ls_) and not ls_[j_].strip(): j_ += 1
+        while j_ < len(ls_) and ls_[j_].strip().startswith("|"):
+            rr_.append([c_.strip() for c_ in ls_[j_].strip().strip("|").split("|")]); j_ += 1
+        out_.append((t_, l_.strip(), rr_))
+    return out_
+def _plain(c):                     # a cell without Markdown emphasis, its dashes and minus signs made one kind
+    c = re.sub(r"[*`]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])", "", c).replace("−", "-").strip()
+    return "—" if c in ("-", "–", "—") else re.sub(r"\s+", " ", c)
+_ONE = re.compile(r"([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(%?)")
+def _num(c):                       # (number as printed, "%" or "") when the cell is one number, else None
+    mo_ = _ONE.fullmatch(_plain(c))
+    return (mo_.group(1), mo_.group(2)) if mo_ else None
+def _half(raw):                    # half a unit of the last digit raw is printed with, scientific notation included
+    mo_ = re.fullmatch(r"[-+]?\d*(?:\.(\d*))?(?:[eE]([-+]?\d+))?", raw)
+    return 0.5 * 10.0 ** (int(mo_.group(2) or 0) - len(mo_.group(1) or ""))
+def _cell_ok(want, got):
+    wn, gn = _num(want), _num(got)
+    if wn:                         # at render's precision: a coarser or re-typed number is not the record's
+        return bool(gn) and gn[1] == wn[1] and abs(float(gn[0]) - float(wn[0])) <= _half(wn[0]) * (1 + 1e-9)
+    return _plain(got).lower() == _plain(want).lower()
+def _slug(t): return re.sub(r"[^a-z0-9]+", "_", t).strip("_")   # a row name has no spaces
+def _required(heading):            # a deliverable QoI's table or a defined sweep's, not the campaign block (REPORTCAMP)
+    return re.search(r"rendered from (?:the run manifest|phases/sweep_result\.json)", heading, re.I) is not None
+exp_blocks = [b for b in _blocks(sys.argv[5] if len(sys.argv) > 5 else "") if b[0] != "campaign result"]
+got_blocks = [b for b in _blocks(txt) if b[0] != "campaign result"]
+_RENDER = "paste the table `gate.sh render %s` prints, as printed (the lead's rule: a number that reaches a report comes from the record, rendered, never hand-typed)" % sys.argv[2]
+for t_, h_, want in exp_blocks:
+    got = [g_ for tt_, _h, g_ in got_blocks if tt_ == t_]
+    if not got:
+        if _required(h_):
+            rows.append(("TABLE:%s" % _slug(t_), "FAIL", "no rendered '%s' table in the write-up, so its numbers are not checked against the record — %s" % (h_.lstrip("# "), _RENDER)))
+        continue
+    for g_ in got:
+        prob = []
+        if len(want) < 2 or len(g_) < 2 or [_plain(x).lower() for x in g_[0]] != [_plain(x).lower() for x in want[0]]:
+            prob.append("its columns are %s, render prints %s" % (g_[0] if g_ else "none", want[0] if want else "none"))
+        else:
+            wrows = {_plain(r_[0]).lower(): r_ for r_ in want[2:] if r_}
+            grows = {}
+            for r_ in g_[2:]:
+                if r_: grows.setdefault(_plain(r_[0]).lower(), []).append(r_)
+            for k_, wr_ in wrows.items():
+                for gr_ in grows.get(k_) or [None]:
+                    if gr_ is None: prob.append("no row %s (render prints %s)" % (wr_[0], " | ".join(wr_[1:]))); continue
+                    if len(gr_) != len(wr_): prob.append("row %s has %d cells, render prints %d" % (wr_[0], len(gr_), len(wr_))); continue
+                    for col_, w_, g1_ in zip(want[0][1:], wr_[1:], gr_[1:]):
+                        if not _cell_ok(w_, g1_): prob.append("%s %s is %s, render prints %s" % (wr_[0], col_, g1_ or "empty", w_))
+            prob += ["row %s, which render does not print" % rr_[0][0] for kk_, rr_ in grows.items() if kk_ not in wrows]
+        if prob:
+            rows.append(("TABLE:%s" % _slug(t_), "FAIL", "the rendered '%s' table differs from the record: %s — a number re-typed, or a table rendered before the record changed; %s" % (t_, "; ".join(prob[:4]), _RENDER)))
+        else:
+            rows.append(("TABLE:%s" % _slug(t_), "PASS", "the rendered '%s' table matches the record: %d row(s), every cell at render's precision" % (t_, len(want) - 2)))
+for t_, h_, g_ in got_blocks:
+    if t_ not in {b[0] for b in exp_blocks}:
+        rows.append(("TABLE:%s" % _slug(t_), "FAIL", "a rendered '%s' table that render no longer prints from this record (a stale paste, or another study's) — %s" % (t_, _RENDER)))
+if not any(_required(h_) for _t, h_, _w in exp_blocks):
+    rows.append(("REPORTCHK", "WARN", "the record has no deliverable QoI map (model -> value) and no defined sweep, so render prints no results table to check the write-up against"))
 
 # --- time-consistency: write-up wall-time claims vs manifest wall_time_s (the #117 "9h 36m" units net) ---
 models = m.get("models", {}) or {}
@@ -2940,10 +3091,13 @@ claim_secs = []
 for i, ln in enumerate(lines):
     if not time_region[i]:
         continue
+    hms = []
     for mo in re.finditer(r'(\d+)\s*h\s*(\d+)\s*m(?:\s*(\d+)\s*s)?', ln, re.I):        # 9h 36m [12s]
         claim_secs.append((to_secs(int(mo.group(1)), int(mo.group(2)), int(mo.group(3) or 0)), mo.group(0)))
-    for mo in re.finditer(r'(?<![:\dh])(\d+)\s*m\s*(\d+)\s*s', ln, re.I):              # 9m 36s
-        claim_secs.append((to_secs(0, int(mo.group(1)), int(mo.group(2))), mo.group(0)))
+        hms.append(mo.span())
+    for mo in re.finditer(r'(?<![:\dh])(\d+)\s*m\s*(\d+)\s*s', ln, re.I):              # 9m 36s, not inside 1h 02m 03s
+        if not any(a <= mo.start() < b for a, b in hms):
+            claim_secs.append((to_secs(0, int(mo.group(1)), int(mo.group(2))), mo.group(0)))
     for mo in re.finditer(r'(?<!\d)(\d{1,2}):(\d{2}):(\d{2})(?!\d)', ln):              # HH:MM:SS
         claim_secs.append((to_secs(int(mo.group(1)), int(mo.group(2)), int(mo.group(3))), mo.group(0)))
 if claim_secs and not truth_secs:
@@ -3066,15 +3220,17 @@ PY
 check_render() { # Phase 2: RENDER the canonical numeric deliverable sections FROM the manifest.
   # Every results number is LOOKED UP from the manifest, never hand-typed → the results tables cannot be
   # confabulated or self-contradict (the #100/#107 defect). The cosolver runs this to PRODUCE the tables,
-  # writes its prose interpretation AROUND them, then runs `gate.sh reportcheck` before posting.
+  # writes its prose interpretation AROUND them, then runs `gate.sh reportcheck` before posting. A defined sweep's
+  # points (phases/sweep_result.json) are one table, one row per point; reportcheck checks a pasted table by its header.
   #   gate.sh render <manifest.json>
   local M="$1"
   [ -f "$M" ] || { echo "RENDER FAIL: manifest not found: $M" >&2; return 9; }
   command -v python3 >/dev/null 2>&1 || { echo "RENDER FAIL: no python3 to render" >&2; return 9; }
-  py - "$M" "$(_campaign_facts "$M")" <<'PY'
+  py - "$M" "$(_campaign_facts "$M")" "$(_sweep_facts "$M")" <<'PY'
 import json, sys, re
 m = json.load(open(sys.argv[1]))
 cf = json.loads(sys.argv[2]) if sys.argv[2:] and sys.argv[2] else None
+sw = json.loads(sys.argv[3]) if sys.argv[3:] and sys.argv[3] else None
 def isnum(x): return isinstance(x, (int, float)) and not isinstance(x, bool)
 def fam(k):
     k = re.sub(r'[\s\-_]', '', str(k).lower()).replace('ε', 'epsilon').replace('ω', 'omega')
@@ -3084,18 +3240,31 @@ def fam(k):
     if 'komega' in k or k == 'sst' or 'kwsst' in k: return 'komega'
     return k
 LAB = {"ref": "Reference", "sa": "Spalart-Allmaras", "kepsilon": "k-epsilon", "komega": "k-omega SST"}
-def lab(k): return LAB.get(k) or (str(k).replace('_', ' ').replace('-', ' ').strip().title() or k)
 deliv = m.get("deliverable", {}) or {}
 models = m.get("models", {}) or {}
 refblk = m.get("reference", {}) or {}
+# two record models of one family (kOmega and kOmegaSST) are two rows, each under its record name: reportcheck never
+# merges distinct models, so neither does the table it checks
+_RAW = {}
+for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]:
+    _RAW.setdefault(fam(kk), set()).add(re.sub(r'[\s\-_]', '', str(kk).lower()))
+def rid(kk): return fam(kk) if fam(kk) == 'ref' or len(_RAW.get(fam(kk), ())) <= 1 else str(kk)
+def lab(k):                        # a family's usual name only where it is the model's: a lone kOmega is not "k-omega SST"
+    n = next(iter(_RAW.get(k, ())), '')
+    if k == 'ref' or k == 'sa' or (k == 'komega' and 'sst' in n) or (k == 'kepsilon' and n == 'kepsilon'): return LAB[k]
+    if k in LAB: return next((str(kk) for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]
+                              if fam(kk) == k), k)
+    return k if k not in _RAW else (str(k).replace('_', ' ').replace('-', ' ').strip().title() or k)
 # MODORD is DERIVED from the manifest — 'ref' first, then whatever model families this run actually declares
 # (models block + any deliverable QoI map), de-duped in declaration order. NOT a hardcoded SA/kε/kω list, so an
 # LES {wale,smagorinsky}, an RSM {lrr,ssg}, two k-ε variants, or a 4-model / mesh-sweep study all render.
 _seen = []
 for kk in list(models.keys()) + [x for qv in deliv.values() if isinstance(qv, dict) for x in qv.keys()]:
-    f = fam(kk)
+    f = rid(kk)
     if f != 'ref' and f not in _seen: _seen.append(f)
 MODORD = ['ref'] + _seen
+def mrec(k):                       # the models block's entry for row k, keyed as the record keys it (SA, not sa)
+    return next((v for kk, v in models.items() if isinstance(v, dict) and rid(kk) == k), None) or models.get(k) or {}
 out = []
 
 # --- CAMPAIGN RESULT (_campaign_facts): the best, the baseline AT THE BEST'S FIDELITY, the improvement on it, the
@@ -3119,7 +3288,7 @@ if cf:
 # --- QoI COMPARISON: every deliverable key that maps model->number (reattachment, separation, cf_peak, cl, ...) ---
 for qk, v in deliv.items():
     if not isinstance(v, dict) or qk.endswith('_pct') or 'metric' in qk.lower(): continue
-    vals = {fam(kk): vv for kk, vv in v.items() if isnum(vv)}
+    vals = {rid(kk): vv for kk, vv in v.items() if isnum(vv)}
     if not any(f != 'ref' for f in vals): continue     # a real model->value QoI map (>=1 non-ref model, any name)
     refv = vals.get('ref')
     if refv is None:
@@ -3139,13 +3308,13 @@ for qk, v in deliv.items():
         out.append("| %s | %.4g | %s |" % (lab(k), val, err))
     if devs:
         devs.sort(reverse=True); _, mk, mp = devs[0]
-        out.append("\n> Largest deviation from reference: **%s %+.1f%%**. Whether that is expected for the model or a setup issue is for the reviewer to judge." % (LAB.get(mk, mk), mp))
+        out.append("\n> Largest deviation from reference: **%s %+.1f%%**. Whether that is expected for the model or a setup issue is for the reviewer to judge." % (lab(mk), mp))
 
 # --- SETUP (auditable): RAS model + wall treatment per model, so the near-wall setup is verifiable from the deliverable ---
 srows = []
 for k in MODORD:
     if k == 'ref': continue
-    mm = models.get(k) or models.get(fam(k)) or {}
+    mm = mrec(k)
     if not mm: continue
     ras = mm.get('ras_model') or "— **(NOT in manifest — record models.%s.ras_model)**" % k
     wf = mm.get('wall_functions') or mm.get('wall_treatment') or "— **(NOT in manifest — record wall_functions)**"
@@ -3159,7 +3328,7 @@ if srows:
 crows = []
 for k in MODORD:
     if k == 'ref': continue
-    mm = models.get(k) or models.get(fam(k)) or {}
+    mm = mrec(k)
     if not mm: continue
     d = mm.get("qoi_drift_pct"); gc = mm.get("gate_converged") or mm.get("converged")
     ds = ("%.3f%%" % d) if isnum(d) else str(d)
@@ -3175,7 +3344,7 @@ def fmt_hms(s):
 erows = []
 for k in MODORD:
     if k == 'ref': continue
-    mm = models.get(k) or models.get(fam(k)) or {}
+    mm = mrec(k)
     if not mm: continue
     jid = mm.get("job_id"); it = mm.get("iterations") or mm.get("endTime"); wt = mm.get("wall_time_s")
     erows.append("| %s | %s | %s | %s |" % (lab(k), jid if jid else "—",
@@ -3183,6 +3352,19 @@ for k in MODORD:
 if erows:
     out += ["\n### Execution Summary — rendered from the manifest (wall time from `wall_time_s`, never hand-typed)\n",
             "| Model | Job ID | Iterations | Wall time |", "|---|---|---|---|"] + erows
+
+# --- SWEEP (a defined sweep's points, phases/sweep_result.json through _sweep_facts): one row per point, its parameter
+#     columns and one column per QoI at the record's values. reportcheck reads it through its header, so the pasted
+#     table always checks.
+if sw and sw.get("models"):
+    pn = sorted({n for v in sw["models"].values() for n in (v.get("params") or {})})
+    qn = sorted(sw.get("qoi") or {})
+    def g6(x): return "%.6g" % x if isnum(x) else "—"
+    out += ["\n### Sweep — rendered from phases/sweep_result.json (single source of truth)\n",
+            "| Point | %s |" % " | ".join(pn + qn), "|---|" + "---|" * (len(pn) + len(qn))]
+    for k, v in sw["models"].items():
+        out.append("| %s | %s |" % (k, " | ".join([g6((v.get("params") or {}).get(n)) for n in pn]
+                                                  + [g6((v.get("qoi") or {}).get(q)) for q in qn])))
 
 if refblk.get("source"):
     rq = refblk.get("gate_qoicheck", "")
@@ -3680,7 +3862,7 @@ case "$mode" in
   yplus)         check_yplus "$@";;
   meshdepth)     check_meshdepth "$@";;
   render)        check_render "$@"; exit $?;;
-  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] [qoi_table [col]] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (+ IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
+  *) echo "usage: gate.sh case <case_dir> <model> | gate.sh plancheck <manifest.json> (incl. MODE-E campaign rows + study-record TOOLS/CAMPCONTRACT/MESHFID/CAMPSTOPFID/HANDOFFSEQ from tools/ contracts/ handoffs/ phases/ next to the manifest) | gate.sh campaigncheck <manifest.json> (+ CAMPDBMIN/CAMPBOUNDS/CAMPPHASES/MESHFINAL from results_db.jsonl + phases/ next to the manifest) [--running: the HEALTH rows while the campaign runs] | gate.sh litcheck <literature.json> | gate.sh contractcheck <contract.json> [baseline_request.json] (method contract checked here; a design contract is routed to tuning_lib.py contract-check, a model contract to ml_lib.py contract-check) | gate.sh meshcheck <case_dir> [min_cells] [expected,patches] [max_aspect] [--domain-volume <m3>] [--domain-area <m2>] | gate.sh freshcheck <case_dir> [min_iters] [walltime_s] [--qoi <qoi_file>] | gate.sh ofcheck <case_dir> | gate.sh runcheck <case_dir> [expected_ranks] | gate.sh complete <n> <dir>... | gate.sh qoicheck <csv> [quantity] | gate.sh converged <case_dir> [tol%] [window] [qoi_table [col]] | gate.sh residualfloor <case_dir> [floor] [window] | gate.sh stationary <case_dir> [coeff=Cd] [flat_tol=0.02] | gate.sh conservation <case_dir> [imbalance_tol%=1.0] | gate.sh operatingpoint <case_dir> [Ubar] [--re <Re> --uref <U_ref> --lref <L_ref>] | gate.sh refcheck <ref_csv> <run_Re> [fresher_than_file] | gate.sh magnitude <model_csv>... [reference_csv] | gate.sh meshindep <tol%> <coarse> <medium> [fine] | gate.sh deliverable <manifest.json> [posted_text] (+ VERDICTS/JUDGECHECKS from verdicts/) | gate.sh reportcheck <deliverable_text> <manifest.json> (TABLE: the pasted render tables vs the record, + IDENTCLAIM vs identifiability_verdict.json, REPORTCAMP vs campaign_result) | gate.sh repaircheck <case_dir> [manifest.json] | gate.sh yplus <case_dir> <wall_treatment> | gate.sh meshdepth <manifest.json> (+ the study in mesh.levels: ratio, tolerance, quantities, production mesh) | gate.sh judge <manifest.json> <committed_model_csv>... | gate.sh reconcile <manifest.json> | gate.sh render <manifest.json>"; exit 2;;
 esac
 
 echo "----"
