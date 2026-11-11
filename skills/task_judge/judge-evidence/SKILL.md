@@ -57,6 +57,31 @@ method fit the problem. Ask a narrow question that names the case, the quantity 
 the returned sources state, with their citations; if they disagree or are silent, say so. Never cite a source that
 neither the research nor the record gave you.
 
+**The sources the work rests on.** When the judged work takes a value, a bound or a method from a literature review
+(the literature agent's report, in a CFD study `literature/review.md`, or the sources its plan cites; skill
+`judge-record-map` says where a team keeps it), check the two or three sources the verdict depends on, not every
+reference:
+- **real, and the paper cited**: its identifier exists and names the cited work (title, first author, year).
+  - Any DOI (a journal's, arXiv's or a dataset's):
+    `curl -sL -H 'Accept: application/vnd.citationstyles.csl+json' https://doi.org/<doi>` returns its title,
+    authors and year, and no metadata when the DOI is not registered. One registry's 404 alone proves nothing:
+    arXiv and dataset DOIs are not in Crossref.
+  - An arXiv id: real only when `https://export.arxiv.org/api/query?id_list=<id>` returns an `<entry>` whose
+    `<title>` is the cited one; an unknown id still answers 200, with no entry.
+  - Any other identifier (a PubMed id, an ISBN, a patent or standard number, a database entry such as a structure
+    or material id, a URL): look it up at its own registry the same way.
+  - Or deep research returns the source (that counts toward your two calls).
+  - An identifier that names another paper: search the cited title first
+    (`https://api.crossref.org/works?query.bibliographic=<title>&rows=3`); a typo for a real paper is a `note`.
+- **says it**: the value or method the work takes is in the source itself (its abstract or text, or what deep
+  research returns about it), under the same conditions; the review's own wording is not evidence for itself;
+- **no source at all**: a review that cites none is model knowledge; the work may use it when it says so.
+
+A source that does not exist, names another paper with no real one behind the citation, or does not give what the
+work takes from it, or a review with no sources presented as cited, is FH3 `found` (skill `judge-failure-hunt`). One
+you cannot reach, or whose text you cannot read, is a doubt for `questions` (basis `unknown`, with what would settle
+it), not proof that it is invented. Cite what you ran and what it returned.
+
 ## 5. Expertise
 
 Use your own knowledge freely to raise concerns: units and dimensions, orders of magnitude, conservation and
