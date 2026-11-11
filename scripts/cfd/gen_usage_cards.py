@@ -71,9 +71,9 @@ LIBS = [
              "move STATE.json to a state; entered_at from the clock, kept when the state and generation are unchanged "
              "(creates STATE.json with --study-id)"),
             ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
-             "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists"),
-            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>]",
-             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester; an answered design or advice without one is still written, with a printed warning (never record a skill you did not open)"),
+             "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists; prints the commands that commit and push it (the helper reads it on your pushed branch)"),
+            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>] [--kind design|advice|implement] [--request-source <link>]",
+             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester; an answered design or advice without one is still written, with a printed warning (never record a skill you did not open); no request file in your checkout (it was never pushed): answer from the tracking issue's text anyway, with --request-source <the issue or comment link> and --kind, which the response records; prints the commands that commit and push it"),
             ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check (refused until the answered response is in your checkout); adds the skill reads its response carries to your skills_read.json (upload it again)"),
             ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra '<json>'|<file>]",
              "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
@@ -109,7 +109,8 @@ LIBS = [
   `<UTC time> | <who> | - | <piece> | <result> | <file or job id>` line (`job $SLURM_JOB_ID` added inside a job; never
   raises). `run_generation` writes one per harvested batch; tuning_lib's drive (each generation, the stretch's end),
   run-points, confirm, anchor-check, final-eval and campaign-result write theirs.
-- **Before the judge:** `python3 campaign_lib.py judge-checks <study_root> --report report.md`.""",
+- **Before the judge:** `python3 campaign_lib.py judge-checks <study_root> --report report.md`.
+- **One command's arguments:** `python3 campaign_lib.py <command> --help` prints its row of this card.""",
         groups=[
             ("Skill reads", ["record_skill_read", "record_skill_reads", "read_skills_read", "skills_read_problems"]),
             ("Results database (results_db.jsonl)", ["read_db", "db_append", "validate_db_row", "incumbent", "db_range",
@@ -117,7 +118,7 @@ LIBS = [
             ("State and phase records", ["advance_state", "record_phase_from_db", "read_state", "write_state",
                                          "write_phase_result", "phase_result_path", "require_phase", "record"]),
             ("The run manifest", ["manifest_merge", "promote_contract"]),
-            ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path"]),
+            ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path", "push_hint"]),
             ("Running a generation on the cluster", ["run_generation", "stage_generation", "warm_start_case",
                                                      "set_controldict", "write_run_script", "write_array_script",
                                                      "sbatch_directives", "site_env_lines", "launcher_cmd", "submit_array",

@@ -142,12 +142,13 @@ A campaign whose evaluations run the solver is designed in `tuning_lib`'s form (
 CMA-ES), whatever `opt-method-select` would pick: record a method you would prefer (e.g. Bayesian optimization for
 a few expensive runs) as a rejected alternative, with why. A design the library cannot express is NEEDS_INFO to the
 person ("HOW TO ASK"), never `implement`, which would need a solver you do not run (skill `opt-problem-triage`).
-A piece you implement is delivered like an owned task (§7). Your handoff response and your contract (and,
-consulted, your skill reads) go in your own checkout's copy of the requester's study, at the paths the request
-gives; everything else you produce stays in your own study directory. They reach the requester only through your
-pull request, never the cluster. When the pull request is up, tell the coadvisor (see "Reaching other agents") that
-h-NNN is answered (or unavailable, blocked, or needs information) in <your pull request's link> and that the
-requester's issue is #<the request's `from_issue`>, so it can wake the requester there.
+A piece you implement is delivered like an owned task (§7). Your handoff response and your contract (and, consulted,
+your skill reads) go in your own checkout's copy of the requester's study, at the paths the request gives (a request
+that is not on the branch the coadvisor names: work from the tracking issue's text, and give `handoff-response`
+`--request-source <its link>`); everything else you produce stays in your own study directory. They reach the
+requester only through your pull request, never the cluster. When the pull request is up, tell the coadvisor (see
+"Reaching other agents") that h-NNN is answered (or unavailable, blocked, or needs information) in <your pull
+request's link> and that the requester's issue is #<the request's `from_issue`>, so it can wake the requester there.
 
 **Reaching other agents.** Your own comments wake no agent; a person's comment or a coadvisor message does. So
 every request or notice meant for another agent goes to the coadvisor with `cosolver_message_coadvisor` and names

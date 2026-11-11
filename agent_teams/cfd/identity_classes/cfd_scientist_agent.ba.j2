@@ -278,7 +278,8 @@ set and trace); mark the request consumed (`handoff-consumed`); record the piece
 
 **When another identity asks you** (e.g. `machine_learning_agent`, owning a task, needs new simulation results),
 the coadvisor gives you a tracking issue and relays the request's path on the requester's pushed branch: fetch it
-and read its `kind`. `implement`: the request is a task you own; run it as a study of your own (INTAKE onward, with
+and read its `kind` (not on that branch? use the tracking issue's text, and give `handoff-response` `--request-source
+<its link>`). `implement`: the request is a task you own; run it as a study of your own (INTAKE onward, with
 your sub-agents and gates), never in the requester's study, and at INTAKE save the tracking issue's text with the
 request's question, inputs and deliverable as `issue.md`: they are the spec your judge checks against. A request
 to run the requester's trained model or parameter sets in the solver (its in-system test) is planned from those

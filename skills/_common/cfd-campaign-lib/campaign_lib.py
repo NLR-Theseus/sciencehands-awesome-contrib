@@ -1982,13 +1982,18 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
 
 
 def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None,
-                           manifest=None, outputs=None):
+                           manifest=None, outputs=None, kind=None, request_source=None):
     """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` names what it delivers, by the
     request's kind: a `design` request (or one with no kind) needs the contract path; an `advice` request needs the
     contract or a `note` linking the complete written answer; an `implement` request needs the helper's own `manifest`
     and its `outputs`. `NEEDS_INFO` needs the `missing` list. `unavailable` is the helper's finished result that the
     request cannot be met: it names the manifest that declares the gap (`manifest`) and the gap in one line (`note`).
     Only `answered` is ever consumed.
+
+    A request file that never reached this checkout (not pushed, or another path) does not stop the answer: with
+    `request_source` (the link of the tracking issue or comment that carries the request's text) the response is
+    written anyway, recording that source, with `kind` as given (else read from what it delivers) and `by` as the
+    answering role. The requester consumes it against its own request file as usual.
 
     The response also CARRIES the responder's skill reads (`skills_read`): the rows of this study's skills_read.json
     whose role is the request's to_identity_class, recorded in the responder's own checkout. The requester never copies
@@ -1997,8 +2002,12 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
     printed warning (SKILLREAD then WARNs; a read record is never something to make up); an implemented piece's reads
     live in the helper's own study, under its own gate."""
     req = handoff_path(study_root, hid, "request")
-    if not req.is_file():
-        raise CampaignError(f"no request {req} to answer")
+    source = str(request_source or "").strip()
+    if not req.is_file() and not source:
+        raise CampaignError(f"no request {req} here: fetch it from the requester's pushed branch (the coadvisor's relay "
+                            "names the branch and the path). If it is not there, answer from the tracking issue's text "
+                            "anyway: give --request-source <the issue or comment link that carries the request> and "
+                            "--kind advice|implement|design; the response records that source")
     if status not in ("answered", "NEEDS_INFO", "declined", "blocked", "unavailable"):
         raise CampaignError("response status must be answered, NEEDS_INFO, declined, blocked or unavailable")
     if status == "NEEDS_INFO" and not missing:
@@ -2006,13 +2015,19 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
     if status == "unavailable" and not (str(manifest or "").strip() and str(note or "").strip()):
         raise CampaignError("an unavailable response names the manifest that declares the gap (--manifest) and the gap "
                             "in one line (--note)")
-    reqd = _json_or_none(req)
-    if not isinstance(reqd, dict):
-        raise CampaignError(f"{req} is not a JSON object — cannot answer it")
-    rkind = reqd.get("kind") or "design"
+    if req.is_file():
+        reqd = _json_or_none(req)
+        if not isinstance(reqd, dict):
+            raise CampaignError(f"{req} is not a JSON object — cannot answer it")
+        rkind = reqd.get("kind") or "design"
+        reader = str(reqd.get("to_identity_class") or "").strip()
+        source = ""
+    else:                         # answered from the tracking issue's text
+        rkind = kind or ("implement" if manifest and outputs else "advice" if note else "design")
+        reader = str(by or "").strip() if _IDENTITY_CLASS.fullmatch(str(by or "").strip()) else ""
     if rkind not in HANDOFF_KINDS:
-        raise CampaignError(f"{req} has kind {rkind!r}; it must be one of {HANDOFF_KINDS}")
-    reader = str(reqd.get("to_identity_class") or "").strip()
+        raise CampaignError((f"{req} has kind {rkind!r}" if req.is_file() else f"--kind {rkind!r}")
+                            + f"; it must be one of {HANDOFF_KINDS}")
     # the helper's OWN reads: its role, recorded here (`via` marks a row an earlier consumption relayed in)
     carried = [r for r in _skills_read_for_update(study_root)["read"]
                if isinstance(r, dict) and reader and r.get("role") == reader and r.get("name") and r.get("sha256")
@@ -2045,9 +2060,43 @@ def write_handoff_response(study_root, hid, *, by, status="answered", contract=N
         doc["note"] = str(note)
     if missing:
         doc["missing"] = list(missing) if isinstance(missing, (list, tuple)) else [str(missing)]
+    if source:
+        doc["request_source"] = source
+        if not kind:
+            doc["kind_inferred"] = True       # read from what it delivers; the requester's consume step compares
     if carried:
         doc["skills_read"] = carried
     return _write_json_atomic(handoff_path(study_root, hid, "response"), doc)
+
+
+def push_hint(path, why):
+    """The commands that commit and push one record file the other side reads from your pushed branch, with your
+    repo, branch and path filled in (a generic line outside a git checkout). Printed by handoff-request and
+    handoff-response; it runs nothing."""
+    import shlex
+    import subprocess
+    p = Path(path).resolve()
+
+    def _git(*a):
+        try:
+            r = subprocess.run(["git", "-C", str(p.parent), *a], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return r.stdout.strip() if r.returncode == 0 else ""
+    top = _git("rev-parse", "--show-toplevel")
+    if not top:
+        return f"NEXT: commit and push {p.name} — {why}"
+    branch = _git("symbolic-ref", "--short", "HEAD")     # also on a branch with no commit yet; empty when detached
+    rel, q = os.path.relpath(p, top), shlex.quote(os.path.relpath(p, top))
+    msg = shlex.quote((p.name[:-5] if p.name.endswith(".json") else p.name).replace(".", " "))   # "h-001 request"
+    commit = f"cd {shlex.quote(top)} && git add {q} && git commit -m {msg} -- {q}"
+    check = f"board.py commit-check {shlex.quote(top)}   (the shared rule before any push)"
+    if not branch:
+        return (f"NEXT: commit and push it now — {why}. This checkout is on no branch (detached HEAD): first\n"
+                f"  git switch -c <your issue's branch>\n  {commit}\n  {check}\n"
+                f"  git push -u origin <your issue's branch>\n  (path {rel})")
+    return (f"NEXT: commit and push it now — {why}:\n  {commit}\n  {check}\n"
+            f"  git push -u origin {shlex.quote(branch)}\n  (branch {branch}, path {rel})")
 
 
 def mark_handoff_consumed(study_root, hid, *, by):
@@ -2070,6 +2119,22 @@ def mark_handoff_consumed(study_root, hid, *, by):
         raise CampaignError(f"no answered response at {rp} — fetch it from the helper's pull request first (it carries "
                             f"the helper's skill reads)")
     reader = str(d.get("to_identity_class") or "").strip()
+    # never refused here: a response written without the request (from the tracking issue's text) may answer another
+    # kind, or carry reads under another role name; say so, so the requester checks before relying on it
+    rk, pk = d.get("kind") or "design", resp.get("kind") or "design"
+    has = {"design": bool(resp.get("contract")), "advice": bool(resp.get("contract") or resp.get("note")),
+           "implement": bool(resp.get("manifest") and resp.get("outputs"))}
+    need = {"design": "a contract", "advice": "a contract or a note linking the written answer",
+            "implement": "the helper's manifest and outputs"}
+    if rk in has and not has[rk]:
+        print(f"WARNING: {hid} asked for {rk} ({need[rk]}); the response is {pk} and names none: check that it "
+              f"answers what you asked before you rely on it, or ask the helper (consumed anyway)", file=sys.stderr)
+    other = sorted({str(r.get("role")) for r in (resp.get("skills_read") or [])
+                    if isinstance(r, dict) and r.get("role") and r.get("role") != reader})
+    if other:
+        print(f"WARNING: the response carries skill reads for {', '.join(other)}, not {reader or 'the addressed role'}: "
+              f"not added. Ask the helper to record them with --role {reader or '<its class>'} and answer again; never "
+              f"record them yourself", file=sys.stderr)
     carried = [r for r in (resp.get("skills_read") or []) if isinstance(r, dict) and r.get("name")
                and r.get("sha256") and r.get("role") and r.get("role") == reader]
     if carried:
@@ -5586,12 +5651,22 @@ def _selftest():
         _rc = json.loads(Path(write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json")).read_text())
         check("a re-consult: the helper's own read of a skill already relayed in is recorded and carried",
               [(r["role"], r.get("via")) for r in _rc.get("skills_read") or []] == [("parameter_tuning_agent", None)], _rc)
+        # a request that never reached the helper's checkout: answered from the tracking issue's text, and recorded so
+        _hc3 = Path(tempfile.mkdtemp()) / "study"
+        check("no request file and no source: refused, naming the way to answer anyway",
+              raises_msg(lambda: write_handoff_response(_hc3, "h-001", by="parameter_tuning_agent", note="n"),
+                         "--request-source"))
+        _fb, _ = _warned(lambda: write_handoff_response(_hc3, "h-001", by="parameter_tuning_agent", note="https://x/issues/9#c",
+                                                        request_source="https://x/issues/9"))
+        check("... with the tracking issue's link it is written, recording that source (kind read from what it delivers)",
+              _fb["status"] == "answered" and _fb["kind"] == "advice" and _fb["request_source"] == "https://x/issues/9", _fb)
         # a hand-edited response cannot inject reads for another role
         _fake = dict(_rd, skills_read=_rd["skills_read"] + [dict(_rd["skills_read"][0], role="cfd_worker", sha256="f" * 64)])
         (root / "handoffs" / "h-001.response.json").write_text(json.dumps(_fake))
-        mark_handoff_consumed(root, "h-001", by="lead")
-        check("consuming adds only the addressed role's carried reads",
-              not any(r["role"] == "cfd_worker" for r in read_skills_read(root)["read"]))
+        _, _inj = _warned(lambda: mark_handoff_consumed(root, "h-001", by="lead"))
+        check("consuming adds only the addressed role's carried reads, and names the others it leaves out",
+              not any(r["role"] == "cfd_worker" for r in read_skills_read(root)["read"])
+              and "skill reads for cfd_worker" in _inj, _inj)
         # a corrupt skills_read.json is refused, never rebuilt from scratch (that would drop the reads in it)
         _good = (root / SKILLS_READ_FILE).read_text()
         (root / SKILLS_READ_FILE).write_text("<<<<<<< HEAD\n" + _good)
@@ -6381,7 +6456,31 @@ def _selftest():
     return 0
 
 
+def _usage_rows(cmd):
+    """The command-table rows of USAGE.md (beside this file) for one command: [(arguments, what it does)]; [] when no
+    row names it, None when the card is not here (a copy staged on the cluster)."""
+    try:
+        text = Path(__file__).with_name("USAGE.md").read_text()
+    except OSError:
+        return None
+    want = str(cmd).replace("_", "-")
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"(?m)^\| `([^`]+)` \| (.*) \|$", text)
+            if m.group(1).split()[0].replace("_", "-") == want]
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and any(a in ("-h", "--help") for a in sys.argv[2:]):
+        # <command> --help: that command's row of the usage card
+        _rows = _usage_rows(sys.argv[1])
+        if _rows is None:
+            print("USAGE.md is not beside this copy of campaign_lib.py: read it in the cfd-campaign-lib skill folder")
+            sys.exit(0)
+        if not _rows:
+            print(f"ERROR: unknown command {sys.argv[1]!r} (see USAGE.md)", file=sys.stderr)
+            sys.exit(2)
+        for _c, _w in _rows:
+            print(f"python3 campaign_lib.py {_c}\n  {_w}")
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "selftest":
         sys.exit(_selftest())
     if len(sys.argv) > 2 and sys.argv[1] in ("judge-checks", "judge_checks"):
@@ -6549,14 +6648,22 @@ if __name__ == "__main__":
                                             from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"),
                                             kind=_o("--kind") or "design")
                 print(f"wrote {out}")
+                print(push_hint(out, "the helper reads it on your pushed branch, not in your checkout; then give the "
+                                     "coadvisor that branch and path"))
             elif cmd == "handoff-response":
                 out = write_handoff_response(root, arg, by=_o("--by"), status=_o("--status") or "answered",
                                              contract=_o("--contract"), pr=_o("--pr"), note=_o("--note"),
                                              missing=_list("--missing") or None,
                                              manifest=_o("--manifest"),
-                                             outputs=_list("--outputs") or None)
-                _nc = len(json.loads(Path(out).read_text()).get("skills_read") or [])
-                print(f"wrote {out}" + (f" (carries {_nc} skill read(s) of yours to the requester)" if _nc else ""))
+                                             outputs=_list("--outputs") or None,
+                                             kind=_o("--kind"), request_source=_o("--request-source"))
+                _rd = json.loads(Path(out).read_text())
+                _nc = len(_rd.get("skills_read") or [])
+                print(f"wrote {out}" + (f" (carries {_nc} skill read(s) of yours to the requester)" if _nc else "")
+                      + (f" (no request file here: answered from {_rd['request_source']})" if _rd.get("request_source") else "")
+                      + (f"; kind {_rd['kind']} read from what you deliver: give --kind if the request asks for another"
+                         if _rd.get("kind_inferred") else ""))
+                print(push_hint(out, "the requester takes it from your pull request"))
             elif cmd == "handoff-consumed":
                 _n0 = len((read_skills_read(root) or {}).get("read") or [])
                 print(f"wrote {mark_handoff_consumed(root, arg, by=_o('--by'))}")
@@ -6604,6 +6711,14 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help", "help"):
         # an unknown command (or a known one missing its arguments) must not pass silently as "done"
-        print(f"ERROR: unknown command or missing arguments: {' '.join(sys.argv[1:4])!r} (see USAGE.md)", file=sys.stderr)
+        _rows = _usage_rows(sys.argv[1])
+        if _rows:
+            _name = _rows[0][0].split()[0]
+            print((f"ERROR: run it as {_name} (hyphens), with its arguments" if _name != sys.argv[1]
+                   else f"ERROR: missing arguments for {sys.argv[1]}") + "; its usage:", file=sys.stderr)
+            for _c, _w in _rows:
+                print(f"  python3 campaign_lib.py {_c}", file=sys.stderr)
+        else:
+            print(f"ERROR: unknown command or missing arguments: {' '.join(sys.argv[1:4])!r} (see USAGE.md)", file=sys.stderr)
         sys.exit(2)
     print(__doc__)
