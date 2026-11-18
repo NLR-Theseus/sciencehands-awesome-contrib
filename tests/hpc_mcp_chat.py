@@ -6,7 +6,7 @@ from sciencehands-awesome-contrib — no Docker) and drops into
 a chat loop so you can iterate on NERSC MCP tool calls without re-launching.
 
 Usage:
-    cd /Users/pana982/theseus/sh2
+    cd /path/to/sciencehands
     source .venv/bin/activate
     source secrets.env
     python tests/agents/hpc_mcp_chat.py [--llm MODEL] [--dry-run]

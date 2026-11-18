@@ -1,13 +1,8 @@
 # CFD on HPC — running OpenFOAM on NERSC Perlmutter from a plain-English GitHub issue
 
-This branch (`cfd-on-hpc`, built on top of the `hpc` branch) makes the ScienceHands
+The CFD team makes the ScienceHands
 pipeline turn a plain-English CFD request (a GitHub issue) into a **real, parallel
 OpenFOAM simulation on NERSC Perlmutter**, and post the results back to the issue.
-
-> For the *bug fixes* that made docker-mode delegation work, see
-> **[MAINTAINER_REPORT_cfd_worker.md](MAINTAINER_REPORT_cfd_worker.md)** (full diagnosis,
-> file:line evidence, and recommended upstream fixes). This document is the
-> *architecture + setup* guide.
 
 ---
 
@@ -115,7 +110,7 @@ are documented in `sciencehands/agents/prompts/cosolver/cfd_worker_system_prompt
 1. **litellm** proxy on `:4000` (→ Bedrock): `litellm --config litellm/config.yaml --port 4000`
 2. **FoamAgent** container on `:7860` (see §3)
 3. **NERSC SFAPI key** at `.superfacility/perlmutter_key/` (`clientid.txt` + `priv_key.pem`)
-4. **Agent-server image** built: `docker build -f docker/Dockerfile -t rabipathak9/agent-server:local .`
+4. **Agent-server image** built: `docker build -f docker/Dockerfile -t agent-server:local .`
 
 **Launch the daemon**
 ```bash

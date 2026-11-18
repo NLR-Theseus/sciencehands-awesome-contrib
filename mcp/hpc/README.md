@@ -101,7 +101,7 @@ Set the path to your organization’s root/intermediate PEM bundle in
 
 ```bash
 # Example: corporate proxy / TLS-inspection CA bundle
-export CORPORATE_SSL_PATH="/Users/$USER/Workspace/NLR-Theseus/cfd-on-hpc/thes_mcp/third_party/hpc/corporate-ca.pem"
+export CORPORATE_SSL_PATH="/path/to/corporate-ca.pem"
 ```
 
 When `CORPORATE_SSL_PATH` is present, the server merges that certificate bundle

@@ -11,7 +11,7 @@ Build  : 10-c4cf895ad8fa
 Exec   : simpleFoam
 Date   : Oct 05 2026
 Time   : 16:48:17
-Host   : "rabi-Z590-AORUS-ELITE-AX"
+Host   : "localhost"
 PID    : 4149224
 I/O    : uncollated
 Case   : /work/MITTCL/cases/flatPlate

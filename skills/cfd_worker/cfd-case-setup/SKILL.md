@@ -771,5 +771,3 @@ Do NOT auto-invoke `../cfd-experiment`, `../cfd-convergence`, or the cfd_analyst
 - `../cfd-experiment/SKILL.md` — run the completed case / submit the sweep (consumes a gate-passed case).
 - the cfd_analyst's cfd-viz / cfd-interpret (via the cosolver) — figures / physics read, invoked by the
   cosolver, not auto-chained from here.
-
-The file is written to /work/science_hands_rabi_branch/sciencehands/skills/cfd_worker/cfd-case-setup/SKILL.md (513 lines).
