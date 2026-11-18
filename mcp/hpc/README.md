@@ -11,10 +11,13 @@ agents. Two backends behind the same eight tool names:
 Lets a sciencehands agent submit jobs, write input files, and poll job state
 without dropping into a shell.
 
-> **Deployment note.** This server is copied into the installed tree
-> (`thes_mcp/third_party/hpc/`) by `scripts/unpack_sciencehands.py` and is
-> **baked into the agent image**. Changes here only take effect after the
-> image is rebuilt (`bash docker/build.sh`) — restarting the agent is not enough.
+> **Deployment note.** This server is copied into the checkout's
+> `thes_mcp/third_party/hpc/` by `scripts/unpack_sciencehands.py`, beside
+> `sciencehands/`. Team configs launch it as
+> `{mcp_root}/third_party/hpc/mcp_server.py`. When ScienceHands runs from a
+> checkout, it mounts that `thes_mcp/` into the agent container, so after
+> editing the server here, reinstall the team and restart the agent; no image
+> rebuild is needed.
 
 ## Authentication
 
