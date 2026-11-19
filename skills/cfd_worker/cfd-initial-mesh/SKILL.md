@@ -98,7 +98,7 @@ box and lost the hill); an impossible repair is NEEDS_INFO. Then:
   height), never typed or guessed; unobtainable is `failed` with `mesh_geometry_unavailable.json`;
 - reproduce a cited study's mesh statistics when published, else size it with `cfd-mesh-quality`'s targets;
 - the curved wall is graded `spline`/`polyLine` edges through the sampled profile: an empty `edges ;` on a curved
-  case is a FAIL; a 2D case is a one-cell `empty` extrusion;
+  case is a FAIL; a 2D case is a one-cell `empty` extrusion with the same curved edge on its front and back planes;
 - `blockMesh` with the active site's environment lines; no `End` or a FATAL in its log is a failure.
 
 Recipe: `references/build-blockmesh.md`. A built mesh goes through `cfd-mesh-independence`.

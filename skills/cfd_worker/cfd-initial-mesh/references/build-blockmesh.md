@@ -23,23 +23,31 @@ source you tried) — it is **NOT** a license to emit a flat rectangle or to gue
 **5b. Construct the non-trivial boundary as graded `polyLine`/`spline` edges.** Sample the real
 profile at enough points, and write a `blockMeshDict` (via `hpc_hpc_write_file`) whose lower wall
 follows those points — NOT a straight edge. The `edges` block must be **non-empty** for any curved
-geometry. For a genuinely **2D** periodic hill the span is a **single-cell `empty` extrusion**: you
-author **one** graded lower-wall spline in the z=0 plane and let the 1-cell extrusion carry it across
-the span — there is **no** second spanwise spline to grade (a graded back-plane spline only exists in
-a true **3D** span with multiple spanwise cells).
+geometry. For a genuinely **2D** case (the periodic hill, a hump) the span is a **single-cell `empty`
+extrusion**, but blockMesh does not carry a curved edge across it: an edge you do not list stays straight.
+Write the **same** curved edge (`spline` or `polyLine`) on **both** planes, the front (z = 0) and the back
+(z = span), with the same samples and only z changed, as the case library's
+`periodic_hill_re5600_sa/scripts/gen_blockmesh.py` does. A curved edge on the front plane alone gives a
+curved front wall and a straight back wall, and the case is no longer 2D.
 ```c
-// blockMeshDict — SHAPE-BEARING excerpt (periodic hill lower wall).
+// blockMeshDict — SHAPE-BEARING excerpt (periodic hill lower wall), for hex (0 1 2 3 4 5 6 7)
+// with 4-7 the back-plane copies of 0-3.
 // Points below are SAMPLED FROM THE CITED PROFILE, not invented; y = f(x) from the reference.
 edges
 (
     // lower wall: a spline through the real hill-profile samples (crest -> valley -> crest),
-    // in the z=0 plane; a 1-cell `empty` extrusion carries it across the span (no 2nd spline).
+    // on the front plane (z = 0) ...
     spline 0 1
     (
         ( 0.000  <y@x0>  0 ) ( 0.225 <y@x1> 0 ) ( 0.450 <y@x2> 0 ) /* ... real samples ... */
         ( 8.550 <y@xN-1> 0 ) ( 9.000 <y@xN> 0 )
     )
-    // (true 3D span only: repeat the matching graded spline on the back plane at z = span)
+    // ... and the same samples on the back plane (z = span); an edge left out stays straight
+    spline 4 5
+    (
+        ( 0.000  <y@x0>  <span> ) ( 0.225 <y@x1> <span> ) /* ... the same samples ... */
+        ( 9.000 <y@xN> <span> )
+    )
 );
 ```
 Grade toward the lower wall (`simpleGrading`) to hit the y+ target from step 1 — for the CONCRETE

@@ -11,11 +11,12 @@ version: 1.0.0
 
 ## 1. A claimed improvement
 
-- **Spread first.** One run per method says nothing about which one is better. Look for the spread over repeats
-  (random seeds, data splits, initial conditions) and compare the improvement with it. An improvement smaller than
-  the spread is not shown.
-- **Paired when possible.** When methods ran on the same splits, seeds or cases, compare them pair by pair, not by
-  their two averages.
+- **Spread first.** One run per method says nothing about which one is better. Look for repeats (random seeds, data
+  splits, initial conditions) and their spread.
+- **Paired when possible.** When methods ran on the same splits, seeds or cases, take the differences pair by pair
+  and put an interval on their mean (paired t or bootstrap): the improvement is shown when that interval excludes
+  zero on the improving side, even if each method's own spread is wider (cases of different difficulty widen both).
+  Unpaired, an improvement smaller than the spread is not shown.
 - **Same treatment.** Both sides had the same data, budget, tuning effort and evaluation code (FH8). A tuned new
   method against an untuned baseline shows the tuning, not the method.
 - **Many tries, one report.** When many variants were tried and the best is reported, the best of many is biased

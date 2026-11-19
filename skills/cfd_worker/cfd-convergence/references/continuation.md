@@ -25,10 +25,11 @@ RUNLATEST; a log appended to keeps an earlier crashed run's FATAL), the fix is m
    #!/bin/bash
    #SBATCH <the lines hpc_hpc_user_info returned>
    #SBATCH <the queue line and -c <cpus_per_task> the first run used (cfd-efficient-parallel)>
+   #SBATCH --ntasks=<N>
    <env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
    set -o pipefail                     # the solver's exit status survives the tee, so a FATAL fails the job
    cd <absolute path of the case dir> || exit 1   # sbatch starts in the submit dir, not the case
-   N=<N>                               # the first run's rank count; 1 below the serial floor
+   N=<N>                               # the first run's rank count, as in --ntasks; 1 below the serial floor
    command -v <solver> >/dev/null || { echo "MISSING <solver>"; exit 3; }
    if [ "$N" -gt 1 ]; then
      # continuation: mesh already decomposed; do NOT re-decompose over existing processor dirs
