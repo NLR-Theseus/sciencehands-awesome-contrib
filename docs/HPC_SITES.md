@@ -47,14 +47,17 @@ perlmutter:
   cpu_parallel:
     launcher: "srun -n {n} {solver} -parallel"
     mpi: cray-mpich
-    of_source: "source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc"
-    of_source_note: "this team's build; another allocation uses the path its task gives"
+    of_source: "source /global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10/etc/bashrc"
+    of_source_note: "this team's build, readable by members of project m4789 (its README.txt is beside it); another
+      allocation uses the path its task gives"
     env_lines:
       - module load PrgEnv-gnu cray-mpich/8.1.30
-      - source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
-      - export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH
-    env_lines_note: "the last line is required: without the user-space cray-mpich Pstream a parallel run FATALs on a
-      serial dummy Pstream"
+      - source /global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10/etc/bashrc
+    env_lines_note: "both lines are needed (tested in this order; checked 2026-11-18 that the order itself does not
+      matter). The build's etc/prefs.sh selects its Cray-MPICH Pstream, but a personal ~/.OpenFOAM/10/prefs.sh replaces
+      it (OpenFOAM reads only the first prefs.sh it finds): then a parallel run FATALs on a serial dummy Pstream or a
+      missing libmpi.so.40. echo $FOAM_MPI must print mpi-system; if it does not, ask the person to rename their
+      prefs.sh (their file, not yours)"
     sbatch_extra: "-C cpu, as hpc_user_info returns it (the constraint)"
     cores_per_node: 128
     cpus_per_task: 2

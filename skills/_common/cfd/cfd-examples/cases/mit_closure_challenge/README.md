@@ -5,8 +5,10 @@ test case (8 test cases, mean score; stock SST 0.1036; leaderboard 0.058–0.078
 over them, a model learned and embedded in the solver. Never train or validate on the 8 test cases (lockbox).
 
 **Verified base cases (start here, do not rebuild).** 27 stock-SST OpenFOAM-10 cases, run from scratch and verified
-(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): the local and cluster copies: the paths the issue names (this team's workstation copy was
-`/work/MITTCL/cases/{train,validation,test,guardrail}_base_cases/<name>/`). Each case: `0/ constant/
+(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): use the paths the issue names (a workstation copy was laid out as
+`<challenge root>/cases/{train,validation,test,guardrail}_base_cases/<name>/`; the verified shared copy for members of
+NERSC project m4789, `/global/cfs/cdirs/m4789/theseus_application/closure_challenge`, uses
+`base_cases/{train,validation,guardrail}/<name>/` and has no test cases). Each case: `0/ constant/
 system/`, the converged run (`<time>/` with U p k omega nut C wallShearStress), `shipped/<time>/` (dataset solution,
 also the warm-start state; hills carry `bijDelta`, `kDeficit`, `Pk`), `reference/0/{U_LES,k_LES,tauij_LES,C}`,
 `evaluation_points.csv` on test cases. `manifest.json` and `split.json` name every path. Report: `VERIFICATION_REPORT.md`.
@@ -25,7 +27,7 @@ in `constant/`); SA→SST guardrails need `limitedLinear 1` on k/omega; `postPro
 solver form `simpleFoam -postProcess`. Coded sources compile at run time (`dynamicCode/`): a compiler is needed where the
 solver runs, or build a library once.
 
-**Model implementation starting points (September 2026, issue sciencehands_cfd_runs#120, audited by the operator):**
+**Model implementation starting points (September 2026, an internal run (issue #120), audited by the operator):**
 `yang_fvOptions_template.foam` — Yang's 40-coefficient anisotropy correction as a `coded` momentum source: the eight bounded
 features x0..x7, Pope basis T1..T3, wall dyad from `wallDist::n()`, P/ε gate, trace enforcement, ‖b‖≤0.7 cap,
 `−∇·(2k b)` source, source telemetry; `COEFF_INSERT_POINT` is where the campaign writes the coefficients. Tested on

@@ -49,9 +49,8 @@ DIAGNOSING.
   `instantiate.py` are **validated templates** (see below). Currently:
   - `periodic_hill_re5600_sa/` — 2D periodic hill, Re_H=5600, Spalart–Allmaras, OF-10, cyclic +
     `meanVelocityForce`, fine 20k / coarse 9.8k cells. VALIDATED on Anvil (jobs 21023317 / 21023449, all gates PASS).
-  - `naca0012/` — NACA 0012 at Re=6e6, α=10°: where a validated pre-converted mesh came from (one team's repository,
-    a record with the fallbacks when it cannot be reached), its patches, validation and operating point. Not a
-    template.
+  - `naca0012/` — NACA 0012 at Re=6e6, α=10°: the public TMR grid a validated run converted (where to get it, how
+    it was converted), its patches, validation and operating point. Not a template.
 - **`references/`** — how each benchmark's reference data is read + which column is which (Ladson Cp/Cl-Cd,
   Krank/DNS periodic hill, NASA-TMR hump), so comparisons are like-with-like. Also the per-case **regression
   fixtures** (the concrete validated numbers our runs produced, in ONE place so they stop drifting across

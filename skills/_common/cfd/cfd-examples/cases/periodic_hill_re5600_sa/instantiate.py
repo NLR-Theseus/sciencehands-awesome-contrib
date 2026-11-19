@@ -41,10 +41,9 @@ TEMPLATE_VERSION = "1.0.0"
 
 # Provenance of the validated case this template was lifted from: a record only, nothing is fetched from it.
 SOURCE = {
-    "repo": "rabipathak9/sciencehands-cfd-demo",
-    "branch": "sciencehands/issue-208-build-brand-periodic",
+    "run": "ScienceHands validation run on Anvil (its run repository is not public)",
+    "study": "pehill_issue208_sa_calib",
     "commit": "0d105429c1d5f11753e912de5ba9f88c4f13b3c1",
-    "path": "cases/pehill_issue208_sa_calib",
     "jobs": {"fine": 21023317, "coarse": 21023449},
 }
 

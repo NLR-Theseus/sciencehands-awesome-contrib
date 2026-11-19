@@ -267,8 +267,8 @@ Success signatures (all must hold — honest status): `log.libs` lists the case-
 tolerance; `Finalising parallel run` (clean parallel shutdown). A `FOAM FATAL ERROR`, a missing `End`
 line, or `nan`/`inf` residuals is **NOT** success — report failure honestly. On divergence, be
 CFL-aware and conservative (reduce time step / adjust relaxation); do not retry blindly. On the
-`dummy Pstream` error, the row's `env_lines` were not applied verbatim and in order (on a cray-mpich site,
-the `LD_LIBRARY_PATH` line is missing/wrong) — fix and resubmit (each a concrete fix, within the repair budget of `../cfd-error-triage` §Rules).
+`dummy Pstream` error, check that the job script carries the row's `env_lines`, then what its `env_lines_note`
+names (e.g. a personal `prefs.sh`: ask the person) — fix and resubmit (each a concrete fix, within the repair budget of `../cfd-error-triage` §Rules).
 
 ### Step 8 — Record runtime dependencies (case must be self-contained)
 Declare every `.so` the case's `controlDict` loads, with source + sha256, so the dependency is

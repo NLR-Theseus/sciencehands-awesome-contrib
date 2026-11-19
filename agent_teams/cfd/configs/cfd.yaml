@@ -4,8 +4,8 @@ shared: &shared
   # Optional LiteLLM aliases. Identity classes may override either field.
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
-  model: litellm_proxy/us.anthropic.claude-sonnet-5
-  condenser_model: litellm_proxy/us.anthropic.claude-haiku-4-5-20251001-v1:0
+  model: litellm_proxy/us.anthropic.claude-sonnet-5-5
+  condenser_model: litellm_proxy/us.anthropic.claude-haiku-5-5
 
   # ENGINE prompt files (they live in sciencehands/agents/prompts/, not in this repo). The names must match
   # the engine checkout this overlay is installed into: engine v1.8.0-alpha and later ship only the *.aa.j2

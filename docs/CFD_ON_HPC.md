@@ -71,7 +71,7 @@ container exposing an **MCP (Model Context Protocol) HTTP server**.
 ```bash
 docker run -d --name foamagent -p 7860:7860 \
   -e FOAMAGENT_MODEL_PROVIDER=bedrock \
-  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-4-5-20250929-v1:0 \
+  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-5-5 \
   -e AWS_ACCESS_KEY_ID=... -e AWS_SECRET_ACCESS_KEY=... -e AWS_SESSION_TOKEN=... \
   -e AWS_DEFAULT_REGION=us-west-2 \
   foamagent:local \
@@ -99,8 +99,6 @@ cosolver_subagents:
       hpc: *hpc_docker
       foam_agent: *foam_agent_http
 ```
-> Note: the config also defines a standalone top-level `cfd_docker` profile with the same
-> servers. It is independent of the `cfd_worker` subagent's explicit MCP server map.
 
 `172.17.0.1` is the **Docker host gateway** — how the cosolver's agent-server container
 reaches the FoamAgent container on the host. At runtime the tools appear to the cfd_worker

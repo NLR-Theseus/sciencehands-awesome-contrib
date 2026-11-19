@@ -88,17 +88,16 @@ head -2 grid_file          # line 1 = nBlocks; line 2 = per-block dims
   (this produced **6,400 cells + 126 illegal** on the backstep 4-block grid; the fix was to use the
   grid's **2D** `.xyz` with `-2D`, or the 3D file with **no** `-2D`).
 - **`-noBlank`:** if the grid carries no iblank column, plot3dToFoam FATAL-IO-errors trying to read
-  blanks (`FOAM FATAL IO ERROR` right after `Reading N blocks`). Add **`-noBlank`** and retry. (Many
-  TMR `.xyz`/`.p3dfmt` grids have no iblank; the airfoil `.p2d` does have it — so this is per-grid,
-  read the error, don't assume.)
+  blanks (`FOAM FATAL IO ERROR` right after `Reading N blocks` or `Reading N blanks`). Add **`-noBlank`** and
+  retry. (Many TMR `.xyz`/`.p3dfmt` grids have no iblank, nor does the NACA 0012 `n0012_225-65.p2dfmt`; an older
+  airfoil `.p2d` had one — so this is per-grid, read the error, don't assume.)
 
 **VERIFIED recipes (offline on Anvil, OF-10):**
-- **NACA0012 — a mesh the task names comes first (step 0).** Otherwise PREFER a validated pre-converted polyMesh
-  (skip the fragile conversion entirely): the case folder `cfd-examples/cases/naca0012/` records one (its source,
-  pin, cell count, patches and validation). That source is one team's repository: if you cannot reach it, convert
-  the TMR grid as below, or ask.
-  **If you MUST convert a raw Plot3D grid instead:** use the 2D `.p2d`/`.p2dfmt` (not the `.p3d`) with
-  `plot3dToFoam -2D <span>`, set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>
+- **NACA0012 — a mesh the task names comes first (step 0).** Otherwise convert the TMR 225×65 grid as below: the
+  case folder `cfd-examples/cases/naca0012/` records where to get it and the cell count, patches and validation of
+  the mesh a validated run converted from it, to check yours against.
+  **Converting the 2D TMR grid:** use the 2D `.p2d`/`.p2dfmt` (not the `.p3d`) with
+  `plot3dToFoam -2D <span>` (add `-noBlank` for a file with no blanking column, e.g. `n0012_225-65.p2dfmt`), set the front/back patches to `empty`, then run **`gate.sh meshcheck <case>
   --domain-area <m2>`** (the 2D area: the span you chose does not count). A very
   large Max aspect ratio is normal for a wall-resolved airfoil grid (y⁺≪1 cells) and is a WARN, not a defect —
   read the Tier-1/non-orth/skew rows (`cfd-error-triage`). An earlier note blamed `-2D 1` for an SA divergence; a

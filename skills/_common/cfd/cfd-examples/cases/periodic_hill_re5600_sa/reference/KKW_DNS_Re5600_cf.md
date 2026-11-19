@@ -6,8 +6,7 @@ header (the "recompute, never recall" rule of `cfd-reference-data` / `cfd-case-k
 | item | value |
 |---|---|
 | fetch (the DOI opens an HTML landing page) | `https://dataserv.ub.tum.de/index.php/s/m1415670/download` → `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` (check its `.sha512`) → `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`; recipe: `cfd-reference-data/references/periodic-hill.md`, "Fetch recipes" |
-| a mirror (one team's run repository; you may not be able to read it, and the data share above is the source) | `rabipathak9/sciencehands-cfd-demo` (branch `main`): `references/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat` |
-| derived CSV used by the validated run | same repo, branch `sciencehands/issue-208-build-brand-periodic`: `cases/pehill_issue208_sa_calib/results/dns_cf_reference.csv` (578 rows, `x/H,Cf`, header declares `normalization=0.5*u_b^2; coordinate=x/H; sign=attached_positive`) |
+| derived CSV used by the validated run (not shipped: derive it from the `.dat`, "Known tooling note" below) | 578 rows, `x/H,Cf`, header declares `normalization=0.5*u_b^2; coordinate=x/H; sign=attached_positive` |
 | paper | Krank, Kronbichler & Wall (2018), *Flow, Turbulence and Combustion* 101:521–551, **DOI 10.1007/s10494-018-9941-3** |
 | dataset DOI (as recorded in the validated run manifest) | 10.14459/2018mp1415670 (TUM mediaTUM) |
 | Reynolds number | Re_H = u_b H / ν = 5600, u_b = bulk velocity at the hill-crest plane |
@@ -20,7 +19,7 @@ header (the "recompute, never recall" rule of `cfd-reference-data` / `cfd-case-k
   area-average of U at convergence: 0.99998742 fine / 1.000007 coarse), **not** by the forcing `Ubar = 0.7210180`
   (volume average). Both curves are therefore scaled by the same u_b definition the DNS header states.
 - RMSE: common grid = the SA x/H stations (200 fine / 140 coarse), DNS linearly interpolated onto it
-  (`scripts/compute_rmse.py` in the source case). Stock SA: 2.769225e-3 (fine), 2.736402e-3 (coarse).
+  (the validation run's `compute_rmse.py`, not shipped: recompute with this method). Stock SA: 2.769225e-3 (fine), 2.736402e-3 (coarse).
 - Reattachment/separation are compared **Cf = 0 crossing to Cf = 0 crossing** (same definition as the DNS header).
   Do not compare against the Breuer-LES streamline value (~5.09, tabulated at other Re) — see
   `cfd-examples/references/periodic_hill.md`.

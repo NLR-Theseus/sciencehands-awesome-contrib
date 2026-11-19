@@ -6,29 +6,35 @@ GitHub issue. Read the **Golden rules** first, then follow **Step 0 → Step 5**
 ---
 
 ## What this system does
-Post a GitHub issue describing a CFD problem (`@sciencehands …`) → the ScienceHands daemon
-spawns a `cfd_docker` agent → the agent uses **FoamAgent** to generate the OpenFOAM case →
-stages it to **NERSC Perlmutter** and runs it **in parallel** → posts the results back to the issue.
+Post a GitHub issue describing a CFD problem (`@sciencehands …`) → the ScienceHands daemon runs
+the coadvisor, which hands the task to the CFD team's lead (`cfd_scientist_agent`) → the lead's
+workers use **FoamAgent** to generate the OpenFOAM case, stage it to **NERSC Perlmutter** and run it
+**in parallel** → the results are posted back to the issue.
 
 ```
- GitHub issue ──▶ DAEMON (host, polls repo) ──▶ CFD AGENT (Docker; brain = Sonnet 5 via litellm)
-                                                   ├─▶ foam_agent MCP (:7860)  → generates the case (Bedrock + Qwen)
-                                                   ├─▶ hpc MCP (SFAPI)       → stage + parallel run on Perlmutter
-                                                   └─▶ github MCP              → posts the result back
+ GitHub issue ──▶ DAEMON (host, polls repo) ──▶ COADVISOR ──▶ CFD LEAD + its workers (Docker; Sonnet 5.5 via litellm)
+                                                                ├─▶ foam_agent MCP (:7860) → generates the case
+                                                                ├─▶ hpc MCP (SFAPI)        → stage + parallel run on Perlmutter
+                                                                └─▶ GitHub (as the App)    → posts the result back
 ```
 
 ## The four moving parts
 | Part | What | Where |
 |---|---|---|
-| **litellm** | LLM proxy for the CFD agent → AWS Bedrock (Sonnet 5) | host `:4000` |
+| **litellm** | LLM proxy for the CFD agent → AWS Bedrock (Sonnet 5.5) | host `:4000` |
 | **FoamAgent MCP** | generates OpenFOAM cases (own Bedrock brain + Qwen RAG) | container `foamagent`, host `:7860` |
-| **daemon** | polls GitHub, spawns the `cfd_docker` agent session | host process (`run_app.sh` → `app.py`) |
-| **CFD agent** | Sonnet 4.5, orchestrates foam_agent + hpc + github | spawned per trigger, Docker `agent-server-*` |
+| **daemon** | polls GitHub, runs the coadvisor, which starts the CFD team's agents | host process (`sciencehands start`) |
+| **CFD agents** | Sonnet 5.5: the lead (`cfd_scientist_agent`) and its workers, using foam_agent + hpc + GitHub | Docker `agent-server-*` |
 
 ## Golden rules
 - **AWS creds expire every few hours.** Both **litellm** and **FoamAgent** talk to Bedrock, so both need live creds. If either has been running a while, **restart it with fresh creds** (each captures creds at startup and won't pick up new ones).
 - **Stop things with `Ctrl+C`, never `Ctrl+Z`** (Ctrl+Z only *suspends* → stale processes pile up).
-- Repo owner = `<you>` (you post issues here); bot / `GH_TOKEN` owner = `<bot account>` (the daemon logs in as this).
+- You post issues as yourself; the daemon and the agents act on GitHub as a **GitHub App** and post as `<app>[bot]`.
+  Since engine v1.9 the App is required: a personal access token (a bot account's PAT) is not supported.
+- On native Linux Docker (not Docker Desktop), the agents on v1.9.0-alpha cannot read the App's token until engine
+  PR #269 (branch `feature/linux-fixes`) is merged: run that branch until then. Without it, the SFAPI key folder
+  must also stay readable by the container user (folder 755, files 644): an owner-only key works on the host but
+  fails inside the agents.
 - Only one daemon should run at a time (a second one double-polls).
 
 ---
@@ -61,7 +67,7 @@ Verify (another terminal) — want `Pong!`:
 ```
 curl -s http://localhost:4000/v1/chat/completions -H "Authorization: Bearer sk-1234" \
   -H "Content-Type: application/json" \
-  -d '{"model":"us.anthropic.claude-sonnet-4-5-20250929-v1:0","messages":[{"role":"user","content":"Reply with exactly: Pong!"}],"max_tokens":16}'
+  -d '{"model":"us.anthropic.claude-sonnet-5-5","messages":[{"role":"user","content":"Reply with exactly: Pong!"}],"max_tokens":16}'
 ```
 
 ## Step 3 — FoamAgent MCP (Terminal B) — routed THROUGH litellm (canonical since 2026-08-29)
@@ -71,7 +77,7 @@ Requires litellm to be up first. If restarting: `docker rm -f foamagent` first. 
 ```
 docker run -d --name foamagent -p 7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
   -e FOAMAGENT_MODEL_PROVIDER=openai \
-  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-4-5-20250929-v1:0 \
+  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-5-5 \
   -e OPENAI_API_KEY=sk-1234 \
   -e OPENAI_BASE_URL=http://172.17.0.1:4000 \
   -e OPENAI_API_BASE=http://172.17.0.1:4000 \
@@ -98,13 +104,18 @@ Notes:
 
 ## Step 4 — the daemon (Terminal C)
 If one is already running: kill its PIDs (`pgrep -af "app/app.py|run_app.sh"` → `kill -9 …`), then clear stray sessions: `docker ps -aq --filter name=agent-server | xargs -r docker rm -f` and `tmux kill-server`. Then:
+The daemon signs in as the GitHub App from the prerequisites (its settings are in `~/.config/sciencehands/.env`;
+nothing to export).
 ```
 cd /path/to/your/sciencehands && source .venv/bin/activate
 export PYTHONPATH=/path/to/your/sciencehands:$PYTHONPATH
-export GH_TOKEN=<the bot account's PAT>
-bash scripts/run_app.sh --repo <owner>/<run repo> --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
+sciencehands doctor --repo <owner>/<run repo>    # pre-flight: App, image, LLM, MCP servers, HPC key (changes no
+                                                 # settings; sends one small LLM test request, pulls the image if missing)
+sciencehands start --repo <owner>/<run repo> --agent-role coadvisor --clear-sessions
 ```
-Wait for `Self login: <bot account>` → `polling…` (no traceback).
+`--clear-sessions` fits this cold start (the clean-up above removed the old containers). To continue earlier sessions
+instead, leave it out and use `sciencehands resume --repo <owner>/<run repo>`.
+Wait for `Self login: <app>[bot]` → `polling…` (no traceback).
 
 ## Step 5 — run a simulation
 Open a GitHub issue on `<owner>/<run repo>` (as `<you>`) with `@sciencehands`
@@ -113,10 +124,11 @@ and the problem in plain English, e.g.:
 
 Watch it:
 ```
-tail -f ~/.sciencehands_runs/sh_cosolver_<owner>__<run repo>_0/runner.log   # agent reasoning
+tail -f ~/.sciencehands_runs/sh_coadvisor_<owner>__<run repo>_0/runner.log        # the coadvisor
+tail -f ~/.sciencehands_runs/sh_cosolver_<owner>__<run repo>__issue<N>/runner.log  # the CFD lead on its issue <N>
 docker logs -f foamagent                                                                            # generation calls
 ```
-The bot (`<bot account>`) posts the results comment when done.
+The App (`<app>[bot]`) posts the results comment when done.
 
 ## Shutdown
 ```
@@ -135,17 +147,42 @@ tmux kill-server 2>/dev/null
 | FoamAgent tool call fails / no case generated | FoamAgent creds expired or container down → `docker logs foamagent`; `docker rm -f foamagent` + restart (Step 3) |
 | daemon logs `tmux gone — marking CRASHED` with no reason | read `runner.log` in the session dir (`~/.sciencehands_runs/…/runner.log`) — it captures the real traceback |
 | `slurm_status` returns UNKNOWN | `sacct` accounting lag → the agent falls back to `scontrol show job <id>` (already in the prompt) |
-| `Trying to use the dummy Pstream library` in `log.<solver>` | the `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system` line is missing → it's baked into the cfd_worker prompt; check the generated job script |
+| `Trying to use the dummy Pstream library` (or `libmpi.so.40` not found) in `log.<solver>` | the build's MPI library was not picked up → the job script must carry the site's `env_lines` (`docs/HPC_SITES.md`; its `env_lines_note` names the other causes). On Perlmutter `echo $FOAM_MPI` must print `mpi-system`; if not, a personal `~/.OpenFOAM/10/prefs.sh` is being read (Prerequisites) |
+| `start` / `init` / `doctor` stop with a GitHub App error | no App settings (engine v1.9 has no token sign-in) → set up the App (Prerequisites) |
+| `start` refuses ("SCIENCEHANDS_APP_SLUG is not set"), or the daemon answers its own comments | the App slug is missing or wrong → set it to the last part of the App's URL (`…/apps/<slug>`); `sciencehands init` asks for it |
 | SFAPI 401 / auth errors | the NERSC Superfacility key expired (~2 days) → regenerate at iris.nersc.gov, replace `.superfacility/perlmutter_key/` |
 | stray/duplicate daemons or `agent-server` containers | Ctrl+Z pile-up → kill by PID + `docker rm -f` + `tmux kill-server` (Step 0/4) |
 
 ## Prerequisites (assumed already set up on this machine)
-- `secrets.env` with `GH_TOKEN`/`GITHUB_TOKEN`, `NERSC_ACCOUNT=<your NERSC project>`, `SFAPI_KEY_PATH`, etc. (gitignored)
+- A GitHub App installed on the run repo (Only select repositories), with its settings in
+  `~/.config/sciencehands/.env`: `SCIENCEHANDS_GH_APP_CLIENT_ID`, `SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH` (the `.pem`,
+  outside the repo, mode 600) and `SCIENCEHANDS_APP_SLUG`. Join your team's App
+  (`sciencehands github-app join <team-app.env> --key <your key>.pem`, with the settings and a key of your own from
+  whoever set it up) or create one (`sciencehands github-app create`, add `--org <org>` for an organization); then
+  `sciencehands init --repo <owner>/<run repo>`. Team management (the coadvisor's roster) also needs the Team Renderer
+  App. Details: the engine's `docs/sciencehands/github-app.md`.
+- `secrets.env` with `NERSC_ACCOUNT=<your NERSC project>`, `SFAPI_KEY_PATH`, etc. (gitignored; `init` writes it and
+  removes `GH_TOKEN`/`GITHUB_TOKEN`). The App key never goes in it: every agent container can read it.
 - `.superfacility/perlmutter_key/` with a valid SFAPI key (regenerate every ~2 days)
 - `foamagent:local` Docker image (or `leoyue123/foamagent:latest` to bootstrap it)
-- `litellm/config.yaml` with the Bedrock models + master key `sk-1234`
-- `cfd_docker` profile + `cfd_worker` prompt (in the repo)
-- On the NERSC project: the OpenFOAM-10 install + the user-space cray-mpich Pstream at `$FOAM_USER_LIBBIN/mpi-system` and `~/.OpenFOAM/10/prefs.sh` (see `docs/hpc_cfd_integration_findings.md` §4.1)
+- `litellm/config.yaml` with the Bedrock models + master key `sk-1234`. The CFD team config
+  (`agent_teams/cfd/configs/cfd.yaml`) asks for `us.anthropic.claude-sonnet-5-5` (agents) and
+  `us.anthropic.claude-haiku-5-5` (condenser), and FoamAgent (Step 3) for `us.anthropic.claude-sonnet-5-5`: each must
+  be a `model_name` in it (the engine's example config has neither). Our working entries for these 5.x models also set
+  `drop_params: true` and `additional_drop_params: ["temperature", "top_p"]`; if a call fails on those parameters,
+  add the same. The engine's own coadvisor config (`sciencehands/agents/config/coadvisor/default.yaml`) names
+  `litellm_proxy/gpt-5.4` and `gpt-5-mini` upstream: register those too, or point its model lines at the names above.
+- The CFD team installed: always set `SCIENCEHANDS_TEAM=SH_CFD_TEAM_0_BA` (in your settings,
+  `~/.config/sciencehands/.env`, or the shell). `sciencehands init` and the daemon install the configured team; left
+  unset, `init` installs the default `SH_DEFAULT_TEAM_0` over ours. Both skip a team that is already installed, and
+  the agents read the installed copies, not this repo: after pulling an update of this repo, reinstall by hand with
+  `scripts/unpack.sh --team cfd --variation SH_CFD_TEAM_0_BA --sciencehands-root <your ScienceHands checkout>/sciencehands
+  --mode copy`.
+- On Perlmutter: the shared OpenFOAM-10 build at `/global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10`
+  (readable by members of project m4789; its `etc/prefs.sh` selects the Cray-MPICH Pstream; job scripts and
+  troubleshooting in the `README.txt` beside it). A personal `~/.OpenFOAM/10/prefs.sh` replaces the build's (OpenFOAM
+  reads only the first `prefs.sh` it finds, the user's first), and runs then fail with `libmpi.so.40` or the dummy
+  Pstream: rename or remove the personal file (deleting only its `WM_MPLIB` line is not enough; checked 2026-11-18). Another site: its own build, in its `docs/HPC_SITES.md` row.
 
 ## Issue-prompt template: the AUTONOMY CONTRACT block (paste into every task issue)
 To prevent permission-seeking pauses (observed: 11 human interventions on one task, ~80% zero-information),
