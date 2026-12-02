@@ -31,7 +31,7 @@ for the authenticated cluster. Map the **scratch prefix** (and/or login host) to
 |---|---|---|---|
 | `/pscratch/…` · `*.nersc.gov`/`perlmutter` | perlmutter | sfapi | NERSC Perlmutter |
 | `/anvil/scratch/…` · `*.anvil.rcac.purdue.edu` | anvil | ssh | Purdue Anvil |
-| `/kfs*/…` or `/scratch/…` · `*.hpc.nrel.gov`/`kestrel` | kestrel | ssh | NREL Kestrel |
+| `/kfs*/…` or `/scratch/…` · `*.hpc.nlr.gov`/`kestrel` | kestrel | ssh | NLR Kestrel |
 
 Prefix matches none → STOP, `must_ask` ("unknown HPC site: `<scratch>` — need launcher/OF-source for this site").
 

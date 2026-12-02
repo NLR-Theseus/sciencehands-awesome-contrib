@@ -6,7 +6,7 @@ agents. Two backends behind the same eight tool names:
 - `HPC_BACKEND=sfapi` (default) — NERSC Perlmutter via the
   [Superfacility API](https://docs.nersc.gov/services/sfapi/) (`sfapi_client`).
 - `HPC_BACKEND=ssh` — plain SSH + SFTP (paramiko) to any Slurm login node
-  (e.g. Purdue Anvil, NREL Kestrel).
+  (e.g. Purdue Anvil, NLR Kestrel).
 
 Lets a sciencehands agent submit jobs, write input files, and poll job state
 without dropping into a shell.
