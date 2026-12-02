@@ -62,14 +62,14 @@ skills_dir: skills/optimizer   # or [] for no skills
 # Its own HPC tools. The engine merges this server onto the profile's (cosolver, odr), so the tool names carry
 # the prefix (hpc_slurm_command, hpc_hpc_user_info, ...). As owner, or implementing a piece, it runs training,
 # search and data work bigger than the sandbox on the system the task names (skill hpc-scale-up); consulted,
-# the tools are read-only. Same server and {package_root} workaround as cfd_scientist_agent.yaml (explained in cfd.yaml).
+# the tools are read-only. Same server as cfd.yaml, launched from {mcp_root}.
 hpc_docker: &hpc_docker
   command: bash
   args:
     - -lc
     - >-
       set -a && source /run/secrets/secrets.env && set +a
-      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/third_party/sciencehands-awesome-contrib/mcp/hpc/mcp_server.py
+      && cd /workspace && /agent-server/.venv/bin/python -u {mcp_root}/third_party/hpc/mcp_server.py
   timeout: 60
 mcpServers:
   hpc: *hpc_docker

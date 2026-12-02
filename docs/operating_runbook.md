@@ -179,6 +179,10 @@ tmux kill-server 2>/dev/null
   the agents read the installed copies, not this repo: after pulling an update of this repo, reinstall by hand with
   `scripts/unpack.sh --team cfd --variation SH_CFD_TEAM_0_BA --sciencehands-root <your ScienceHands checkout>/sciencehands
   --mode copy`.
+- An engine that resolves `{mcp_root}` (the current `NLR-Theseus/sciencehands`): the team's configs launch the HPC
+  server as `{mcp_root}/third_party/hpc/mcp_server.py`, from the `thes_mcp/` the team install fills. Older engines,
+  v1.9.0-alpha included, leave the placeholder as it is, and the HPC server does not start; with those, use this
+  repo at commit `698e269`, which launches the copy baked into the agent image.
 - On Perlmutter: the shared OpenFOAM-10 build at `/global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10`
   (readable by members of project m4789; its `etc/prefs.sh` selects the Cray-MPICH Pstream; job scripts and
   troubleshooting in the `README.txt` beside it). A personal `~/.OpenFOAM/10/prefs.sh` replaces the build's (OpenFOAM

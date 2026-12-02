@@ -46,17 +46,16 @@ skills_dir: skills/task_judge
 
 # Cluster access for evidence that lives there (job logs, outputs, progress.log) and for re-checks within the
 # request's compute cap. The judged study is READ-ONLY to the judge: a prompt rule, the tools do not enforce it. Same
-# server and {package_root} workaround as machine_learning_agent.yaml (explained in cfd.yaml). Merged onto the
-# profile's servers (cosolver, odr), so the tool names carry the prefix (hpc_slurm_command, ...). TEAM-SPECIFIC: a
-# team without this HPC server drops this block; the judge then works from the repository and the issue thread and
-# lists what only the cluster holds in its scope.
+# server as cfd.yaml, launched from {mcp_root}. Merged onto the profile's servers (cosolver, odr), so the tool names
+# carry the prefix (hpc_slurm_command, ...). TEAM-SPECIFIC: a team without this HPC server drops this block; the judge
+# then works from the repository and the issue thread and lists what only the cluster holds in its scope.
 hpc_docker: &hpc_docker
   command: bash
   args:
     - -lc
     - >-
       set -a && source /run/secrets/secrets.env && set +a
-      && cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/third_party/sciencehands-awesome-contrib/mcp/hpc/mcp_server.py
+      && cd /workspace && /agent-server/.venv/bin/python -u {mcp_root}/third_party/hpc/mcp_server.py
   timeout: 60
 mcpServers:
   hpc: *hpc_docker

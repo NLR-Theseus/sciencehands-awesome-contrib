@@ -179,24 +179,30 @@ class PromptFilesExist(unittest.TestCase):
                                         f"engine does not ship {builtin}")
 
 
-class HpcServerInImage(unittest.TestCase):
-    """Every Docker-mode HPC server launches THIS repository's copy inside the agent image (cfd.yaml): /tmp/sciencehands
-    is the image's baked engine checkout, with this repo at third_party/sciencehands-awesome-contrib. The installed
-    copy (/tmp/sciencehands/thes_mcp/third_party/hpc) is only in an image built after an overlay install, so upstream's
-    image has none, and an agent whose MCP server fails to start does not start."""
+class HpcServerFromMcpRoot(unittest.TestCase):
+    """Every HPC server in the CFD team's configs launches the installed copy, `{mcp_root}/third_party/hpc/mcp_server.py`:
+    the team install copies this repo's mcp/hpc there (team_config.yaml `mcp_servers`), and the engine resolves
+    {mcp_root} to that thes_mcp/ and mounts it into the agent container. An agent whose MCP server fails to start does
+    not start; the image's baked copy, which these configs launched before, is only as new as the image."""
 
-    BAKED = "/tmp/sciencehands/third_party/sciencehands-awesome-contrib/"
+    SCRIPT = "{mcp_root}/third_party/hpc/mcp_server.py"
 
-    def test_docker_hpc_servers_launch_this_repos_copy(self):
+    def test_hpc_servers_launch_from_mcp_root(self):
         import yaml
+        team = yaml.safe_load((REPO / "agent_teams" / "cfd" / "team_config.yaml").read_text())
+        self.assertIn({"source": "hpc", "target": "third_party/hpc"}, team["mcp_servers"])
+        self.assertTrue((REPO / "mcp" / "hpc" / "mcp_server.py").is_file())
+        seen = 0
         for cfg in sorted((REPO / "agent_teams" / "cfd" / "configs").glob("*.yaml")):
-            server = (yaml.safe_load(cfg.read_text()) or {}).get("hpc_docker")
-            if not server:
-                continue
-            with self.subTest(config=cfg.name):
-                script = server["args"][-1].split()[-1]
-                self.assertTrue(script.startswith(self.BAKED), f"{cfg.name} launches {script}, not this repo's copy")
-                self.assertTrue((REPO / script[len(self.BAKED):]).is_file(), f"{cfg.name}: {script} is not in this repo")
+            doc = yaml.safe_load(cfg.read_text()) or {}
+            for key in ("hpc_docker", "hpc_no_docker"):
+                if not doc.get(key):
+                    continue
+                seen += 1
+                with self.subTest(config=cfg.name, server=key):
+                    script = doc[key]["args"][-1].split()[-1]
+                    self.assertEqual(script, self.SCRIPT, f"{cfg.name} {key} launches {script}")
+        self.assertTrue(seen, "no HPC server found in the CFD team's configs")
 
 
 class SpecialistClusterAccess(unittest.TestCase):
