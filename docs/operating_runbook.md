@@ -31,10 +31,11 @@ workers use **FoamAgent** to generate the OpenFOAM case, stage it to **NERSC Per
 - **Stop things with `Ctrl+C`, never `Ctrl+Z`** (Ctrl+Z only *suspends* → stale processes pile up).
 - You post issues as yourself; the daemon and the agents act on GitHub as a **GitHub App** and post as `<app>[bot]`.
   Since engine v1.9 the App is required: a personal access token (a bot account's PAT) is not supported.
-- On native Linux Docker (not Docker Desktop), the agents on v1.9.0-alpha cannot read the App's token until engine
-  PR #269 (branch `feature/linux-fixes`) is merged: run that branch until then. Without it, the SFAPI key folder
-  must also stay readable by the container user (folder 755, files 644): an owner-only key works on the host but
-  fails inside the agents.
+- On native Linux Docker (not Docker Desktop), the agents on v1.9.0-alpha cannot read the App's token: the host
+  writes it owner-only, and the agent containers run as another user. Use an engine version with native-Linux
+  Docker support (see its release notes), or Docker Desktop. Without that support, the SFAPI key folder must also
+  stay readable by the container user (folder 755, files 644): an owner-only key works on the host but fails
+  inside the agents.
 - Only one daemon should run at a time (a second one double-polls).
 
 ---

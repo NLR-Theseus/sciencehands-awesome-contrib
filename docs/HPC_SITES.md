@@ -105,10 +105,10 @@ anvil:
           "a source line under /global/cfs", "the cray-mpich LD_LIBRARY_PATH line", "module load openfoam/<any>"]
 
 kestrel:
-  name: NREL Kestrel
+  name: NLR Kestrel
   status: TEMPLATE
   status_note: "not verified: one tiny dry-run first, record what it showed, then scale"
-  detect: {scratch_prefix: ["/kfs"], host: ["*.hpc.nrel.gov", "kestrel"]}
+  detect: {scratch_prefix: ["/kfs"], host: ["*.hpc.nlr.gov", "*.hpc.nrel.gov", "kestrel"]}
   detect_note: "a /scratch/ path counts as Kestrel only together with a Kestrel host"
   backend: ssh
   login_node: {internet: must_verify}
