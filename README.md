@@ -275,4 +275,9 @@ The `skill-search` helper is a lightweight stdlib-only discovery tool. It can po
 
 ## License
 
-This repository is licensed under the Apache License, Version 2.0. See the root `LICENSE` file for details.
+This repository is licensed under the BSD 3-Clause License, the same as ScienceHands; see `LICENSE`.
+
+Some content was copied from other projects and keeps its original license:
+
+- Skills from [Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills) by K-Dense Inc. (`skill-author: K-Dense Inc.` in their `SKILL.md`): `experimental-design`, `exploratory-data-analysis`, `peer-review`, `scholar-evaluation`, `scientific-writing`, `statistical-analysis` and `statistical-power` are MIT (`third_party/scientific-agent-skills/LICENSE.md`); `pytorch-lightning` is Apache-2.0, as its `SKILL.md` states.
+- `skill-search/` and the HPC references under `skills/_common/hpc-skills/` come from the Genesis skills catalog and are Apache-2.0 (`third_party/genesis-skills/LICENSE`).

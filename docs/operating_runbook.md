@@ -28,7 +28,7 @@ stages it to **NERSC Perlmutter** and runs it **in parallel** → posts the resu
 ## Golden rules
 - **AWS creds expire every few hours.** Both **litellm** and **FoamAgent** talk to Bedrock, so both need live creds. If either has been running a while, **restart it with fresh creds** (each captures creds at startup and won't pick up new ones).
 - **Stop things with `Ctrl+C`, never `Ctrl+Z`** (Ctrl+Z only *suspends* → stale processes pile up).
-- Repo owner = `rabipathak9` (you post issues here); bot / `GH_TOKEN` owner = `rabi-pathak` (the daemon logs in as this).
+- `OWNER/REPO` is the repository you post issues on; `BOT_LOGIN` is the bot account that owns `GH_TOKEN` (the daemon logs in as this).
 - Only one daemon should run at a time (a second one double-polls).
 
 ---
@@ -101,22 +101,22 @@ If one is already running: kill its PIDs (`pgrep -af "app/app.py|run_app.sh"` �
 ```
 cd /path/to/your/sciencehands && source .venv/bin/activate
 export PYTHONPATH=/path/to/your/sciencehands:$PYTHONPATH
-export GH_TOKEN=<your rabi-pathak PAT>
-bash scripts/run_app.sh --repo rabipathak9/sciencehands-cfd-demo --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
+export GH_TOKEN=<BOT_LOGIN's PAT>
+bash scripts/run_app.sh --repo OWNER/REPO --agent-role cosolver --agent-role-profile cfd_docker --clear-sessions
 ```
-Wait for `Self login: rabi-pathak` → `polling…` (no traceback).
+Wait for `Self login: BOT_LOGIN` → `polling…` (no traceback).
 
 ## Step 5 — run a simulation
-Open a GitHub issue on `rabipathak9/sciencehands-cfd-demo` (as `rabipathak9`) with `@sciencehands`
+Open a GitHub issue on `OWNER/REPO` with `@sciencehands`
 and the problem in plain English, e.g.:
 > `@sciencehands` Set up and run 2D incompressible laminar lid-driven cavity flow on Perlmutter, in parallel, and report the results.
 
 Watch it:
 ```
-tail -f /home/rabi/.sciencehands_runs/sh_cosolver_rabipathak9__sciencehands-cfd-demo_0/runner.log   # agent reasoning
+tail -f ~/.sciencehands_runs/sh_cosolver_OWNER__REPO_0/runner.log   # agent reasoning
 docker logs -f foamagent                                                                            # generation calls
 ```
-The bot (`rabi-pathak`) posts the results comment when done.
+The bot (`BOT_LOGIN`) posts the results comment when done.
 
 ## Shutdown
 ```

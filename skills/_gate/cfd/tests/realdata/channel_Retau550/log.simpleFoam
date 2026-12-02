@@ -11,7 +11,7 @@ Build  : 10-c4cf895ad8fa
 Exec   : simpleFoam
 Date   : Oct 05 2026
 Time   : 16:46:31
-Host   : "rabi-Z590-AORUS-ELITE-AX"
+Host   : "localhost"
 PID    : 4146933
 I/O    : uncollated
 Case   : /work/MITTCL/cases/channel_Retau550
