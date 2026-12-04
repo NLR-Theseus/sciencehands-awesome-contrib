@@ -77,6 +77,14 @@ SSH_KEY_PASSPHRASE= / SSH_KEY_PASSPHRASE_FILE=
 HPC_SCRATCH=/anvil/scratch/<user>      # scratch root reported by hpc_user_info
 ```
 
+Put in `/work/ssh` only the access you want to give the agents, such as the SSH
+key for your cluster. If the folder exists, everything in it goes into every
+agent's container, whichever backend is set, and the agents can read it. Keep
+other secrets elsewhere, above all those that could do harm: with a GitHub key,
+for example, an agent could push as you. Avoid broken links in the folder too:
+on an engine that copies the keys into the container (`main` since December
+2026), one of them stops all the keys, the SFAPI ones included.
+
 Every command runs as `timeout --kill-after=10 <HPC_CMD_TIMEOUT> bash -lc '<cmd>'`
 on the login node, so the cluster's module/OpenFOAM environment from `.bashrc`
 is present and a command that outlives the budget is killed **on the login
