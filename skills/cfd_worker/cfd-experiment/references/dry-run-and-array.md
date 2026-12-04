@@ -36,6 +36,14 @@ fi
 Want `End` and no `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. Then restore `endTime` in
 `system/controlDict` before Step 4.
 
+If one case runs the dry run and the solve in the same sbatch (the solve only after the dry run passed), weigh that
+a failed dry run there costs a whole submission, which matters when a person has limited the resubmits. Between the
+two, restore `endTime` and remove only what the dry run left: `postProcessing/`, and at N = 1 the time folders it
+wrote; `decomposePar -force` replaces the `processor*` folders by itself. Keep the start-time folder (`0/` in a new
+case). A clean-up by pattern must leave it out: `find … ! -name 0` does, `find … ! -name './0'` does not, because
+`-name` compares the bare folder name, never a path. That second line once removed `0/`; the next `decomposePar`
+wrote `processor*` folders with the mesh only, and the solve stopped on `cannot find file "…/processor0/0/p"`.
+
 ## The array script (Step 4)
 
 One array task per case, each inside its own case dir. A parallel run is reconstructed at every time it wrote:
