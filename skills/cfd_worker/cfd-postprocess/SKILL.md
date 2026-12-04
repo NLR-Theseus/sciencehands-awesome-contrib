@@ -222,7 +222,11 @@ forceCoeffs1
   invalid (needs ρ0/Cp0/Pr/Prt or a purpose-built utility).
 - **Wall U-profile / U+ vs y+** (boundary-layer validation): line-sample along a wall-normal ray
   (`sets`/`graphUniform`, `setFormat csv`) — different machinery (a *set*, not a surface). Inner-scale
-  with `u_tau = sqrt(|τ_w|)` (kinematic) only for U+ vs y+ plots.
+  with `u_tau = sqrt(|τ_w|)` (kinematic) only for U+ vs y+ plots. For any line profile in OF-10: inside a `sets`
+  function object the line set types are `lineUniform`, `lineFace`, `lineCell` and `lineCellFace` (the old names
+  `uniform`, `face`, `midPoint` and `midPointAndFace` stop the solver at start-up), and each set is written to one
+  file holding every sampled field, `postProcessing/<function>/<time>/<set>.csv` (`<set>.xy` with `setFormat raw`):
+  the file name carries the set's name and no field name.
 
 ---
 

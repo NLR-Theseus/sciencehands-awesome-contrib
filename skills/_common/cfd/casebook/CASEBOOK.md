@@ -269,7 +269,7 @@ CHECK     compare environment_resolved against plan.environment — the gate doe
 
 SYMPTOM   pip writes into $HOME and a later study behaves differently
 CAUSE     `pip install --user` is shared by every job that account runs
-CHECK     never --user; a venv inside the study's own directory
+CHECK     on a cluster never --user; a venv inside the study's own directory
 ```
 
 ## Agents, skills and cost

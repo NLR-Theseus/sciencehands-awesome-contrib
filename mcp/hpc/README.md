@@ -51,7 +51,7 @@ SFAPI_SYSTEM=perlmutter         # default
 # Slurm defaults surfaced by hpc_user_info. ALL default to blank; a blank value
 # is omitted from the #SBATCH directives. Set only what the target site needs.
 NERSC_ACCOUNT=mXXXX
-NERSC_PARTITION=                # e.g. regular (Perlmutter), shared/wholenode (Anvil)
+NERSC_PARTITION=                # e.g. shared/wholenode (Anvil); blank on Perlmutter (regular/debug/shared are QoS there)
 NERSC_CONSTRAINT=               # e.g. cpu / gpu on Perlmutter; leave blank on Anvil
 NERSC_QOS=                      # leave empty unless required
 
@@ -60,9 +60,10 @@ HPC_CMD_TIMEOUT=300
 ```
 
 The Slurm defaults are returned by `hpc_user_info` so the agent uses the
-correct `#SBATCH` headers without guessing. The old built-in fallbacks
-(`partition=regular`, `constraint=cpu`) were NERSC-only and made every
-`sbatch` fail on Anvil, so they are gone: a site that needs them sets them.
+correct `#SBATCH` headers without guessing. The server has no built-in
+Slurm values: what suits one site fails on another (the old fallbacks
+`partition=regular` / `constraint=cpu` made every `sbatch` fail on Anvil),
+so set only what your site needs, as in the examples above.
 
 ### SSH backend
 
@@ -178,7 +179,7 @@ SFAPI_KEY_PATH=~/.superfacility/<your_key_dir>
 
 # Slurm defaults surfaced by hpc_user_info (all blank unless set; blank = omitted)
 NERSC_ACCOUNT=mXXXX
-NERSC_PARTITION=regular            # Perlmutter: regular / debug. Anvil: shared / wholenode. Blank = none.
+NERSC_PARTITION=                   # Anvil: shared / wholenode. Perlmutter: blank (regular / debug / shared are QoS there).
 NERSC_CONSTRAINT=cpu               # Perlmutter: cpu / gpu. Leave blank on Anvil.
 # NERSC_QOS=                       # only if your account requires one
 # SFAPI_SYSTEM=perlmutter          # default
@@ -261,4 +262,5 @@ process — which is what the sciencehands agent does in production.
 
 `tests/test_hpc_mcp_server.py` covers the pieces that need no cluster (the
 `find` refusal, blank Slurm defaults, `HPC_CMD_TIMEOUT`, and the `timeout`
-wrapper): `python3 -m pytest tests/test_hpc_mcp_server.py -q`.
+wrapper): `python -m pytest tests/test_hpc_mcp_server.py -q`, run in the ScienceHands environment as the
+repository README's *Running the offline tests* section shows.

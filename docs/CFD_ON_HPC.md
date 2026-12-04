@@ -26,8 +26,8 @@ Perlmutter) → results posted back to the issue.
 |---|---|---|
 | **coadvisor** agent-server container | orchestrator/router | watches the repo, routes each issue to a per-issue cosolver |
 | **cosolver** agent-server container | per-issue coordinator | spawns the cfd_worker and **posts results to GitHub**; the **cfd_worker runs *inside* this container** as a delegated sub-agent |
-| **FoamAgent** container (`:7860`) | OpenFOAM case generation | a **separate** service with its own Bedrock brain + embeddings |
-| **litellm** (host process, `:4000`) | LLM gateway → AWS Bedrock | used by **all** agents; it is a host process, not a container |
+| **FoamAgent** container (`:7860`) | OpenFOAM case generation | a **separate** service; its LLM calls go through litellm, and it has its own embeddings |
+| **litellm** (host process, `:4000`) | LLM gateway → AWS Bedrock | used by **all** agents and by FoamAgent; it is a host process, not a container |
 | **NERSC Perlmutter** | the HPC cluster | where the parallel OpenFOAM jobs actually run, reached via SFAPI |
 
 **Step-by-step (numbers match the diagram):**
@@ -54,35 +54,29 @@ authors OpenFOAM case files from a natural-language description. We run it as a 
 container exposing an **MCP (Model Context Protocol) HTTP server**.
 
 - Image: `leoyue123/foamagent:latest` (published Foam-Agent 2.0), or a locally built twin (`foamagent:local`).
-- It uses **AWS Bedrock** (Claude) for reasoning + **Qwen** open-source embeddings — **no OpenAI key needed**.
+- It reasons with the model the agents use (Claude on AWS Bedrock), reached through the litellm proxy over its
+  OpenAI-compatible path, and uses **Qwen** open-source embeddings: no OpenAI account, and no AWS credentials in the
+  container.
 
 > ⚠️ **External / illustrative.** The image name, the module path (`src.mcp.fastmcp_server`),
-> and the env-var names below belong to the **external FoamAgent project** and are **not defined
+> and the env-var names in its run command belong to the **external FoamAgent project** and are **not defined
 > in this repo** — confirm them against FoamAgent itself. The only thing this repo pins is the
 > *client* wiring: the cfd_worker reaches FoamAgent at `http://172.17.0.1:7860/mcp` over HTTP
-> (`sciencehands/agents/config/cosolver/default.yaml`).
+> (`agent_teams/cfd/configs/cfd.yaml` in this repo, installed as `sciencehands/agents/config/cosolver/cfd.yaml`).
 
-**Run it as an MCP server on `:7860`:**
-```bash
-docker run -d --name foamagent -p 7860:7860 \
-  -e FOAMAGENT_MODEL_PROVIDER=bedrock \
-  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-5-5 \
-  -e AWS_ACCESS_KEY_ID=... -e AWS_SECRET_ACCESS_KEY=... -e AWS_SESSION_TOKEN=... \
-  -e AWS_DEFAULT_REGION=us-west-2 \
-  foamagent:local \
-  python -m src.mcp.fastmcp_server --transport http
-```
+**Run it as an MCP server on `:7860`:** the command is Step 3 of `docs/operating_runbook.md`. Its LLM calls go
+through the litellm proxy, so the container holds no AWS credentials and needs no restart when they expire: only
+litellm does (the runbook's Golden rules).
+
 FoamAgent exposes several MCP tools (defined by the external project). **This pipeline uses only
 `foam_agent_plan` + `foam_agent_input_writer`** (case generation), and the cfd_worker prompt also
 references `review` / `apply_fixes` to repair a case if a run fails. OpenFOAM actually runs
 *on Perlmutter*, in parallel — **not** inside the FoamAgent container.
 
-> Note: FoamAgent captures AWS credentials at container start; if they expire, restart the
-> container with fresh creds.
-
 
 **How ScienceHands accesses it.** The `cfd_worker` subagent declares FoamAgent directly as
-an HTTP MCP server in `sciencehands/agents/config/cosolver/cfd_scientist.yaml`:
+an HTTP MCP server in the team's role config (`agent_teams/cfd/configs/cfd.yaml`, installed as
+`sciencehands/agents/config/cosolver/cfd.yaml`):
 ```yaml
 foam_agent_http: &foam_agent_http
   url: "http://172.17.0.1:7860/mcp"   # host's FoamAgent container, reached from inside the agent container
@@ -104,20 +98,27 @@ are in skill `cfd-foamagent` (Steps 1 and 3) and skill `cfd-error-triage` (§CON
 
 ## 4. Running the full pipeline
 
+The full procedure, with every prerequisite, the start order, shutdown and troubleshooting, is
+`docs/operating_runbook.md`. In short:
+
 **Prerequisites**
-1. **litellm** proxy on `:4000` (→ Bedrock): `litellm --config litellm/config.yaml --port 4000`
+1. **litellm** proxy on `:4000` (→ Bedrock), started as in Step 2 of `docs/operating_runbook.md` (the proxy is its
+   own install, not the engine environment's `litellm` command; on native Linux Docker it takes `--host 172.17.0.1`)
 2. **FoamAgent** container on `:7860` (see §3)
 3. **NERSC SFAPI key** at `.superfacility/perlmutter_key/` (`clientid.txt` + `priv_key.pem`)
-4. **Agent-server image** built: `docker build -f docker/Dockerfile -t <your-name>/agent-server:local .` (lower case),
-   and used: `export SCIENCEHANDS_AGENT_SERVER_IMAGE=<your-name>/agent-server:local` (else the engine runs its default image)
+4. **Agent-server image**: the engine's own, pulled or built as its `docs/getting-started.md` says (section
+   *Agent-server image*). The CFD team needs no image of its own: its HPC server comes with the team install.
+5. The **GitHub App** set up and the **CFD team** installed (`SCIENCEHANDS_TEAM=SH_CFD_TEAM_0_BA`): the runbook's
+   Prerequisites.
 
 **Launch the daemon**
 ```bash
-bash scripts/run_app.sh --repo <owner>/<demo-repo> --agent-role coadvisor --clear-sessions
+sciencehands start --repo <owner>/<demo-repo> --agent-role coadvisor --clear-sessions
 ```
-Then open a GitHub issue on the demo repo describing a CFD case, e.g.
-*"2D lid-driven cavity, Re=100, run in parallel on Perlmutter."*
-The pipeline picks it up and posts the results back to the issue.
+Then open a GitHub issue on the demo repo whose description mentions `@sciencehands` and describes a CFD case, e.g.
+*"@sciencehands 2D lid-driven cavity, Re=100, run in parallel on Perlmutter."*
+The pipeline picks it up; the lead first asks whether to proceed (on your issue, or on a tracking issue the coadvisor
+links in its reply), and posts the results there when done.
 
 ---
 

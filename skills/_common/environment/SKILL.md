@@ -77,7 +77,12 @@ Run these in order and record each answer. Skipping step 1 makes every later dia
    `--user` writes to `$HOME`, shared by every job that account runs — one study silently changes another's
    environment and neither is reproducible. A per-study venv affects nobody and is disposable. In a container
    the environment is already private and ephemeral, so install directly — but still pin, because the record
-   outlives the container.
+   outlives the container. Install with the container's default `python3` (or into a venv in your workspace), never
+   into the agent server's own environment, `/agent-server/.venv`: the server that runs you imports from it, and a
+   package changed there can end your session. `python3 -c "import sys; print(sys.prefix)"` says which one you are
+   on: `/agent-server/.venv` is the server's; the default prints another prefix (`/usr/local` in the current image).
+   With the default, `pip` installs under your home folder, because your user cannot write to the system one: fine in
+   a container (the `--user` rule is about clusters).
 3. **(Cluster) Resolve ONCE, at stage time. Never inside a job-array task.** Even where compute nodes reach the
    network, N tasks means N downloads, a race on shared `site-packages`, and a release landing mid-campaign
    gives task 1 and task N different versions — a confound inside your own data.
@@ -85,6 +90,11 @@ Run these in order and record each answer. Skipping step 1 makes every later dia
    small files on a parallel filesystem; the file-count quota is a real campaign killer.
 5. **Pin every version**, and write what was actually resolved into the manifest. "Installed the latest" is
    not a record.
+
+**No run manifest?** A task outside a study (a question, a short script) has nowhere to declare or resolve: PROBE
+and PROVISION still apply, with your own work folder in place of the study's directory and your report in place of
+the manifest; DECLARE and RESOLVE do not. Write the interpreter and the version of each package you relied on in
+your report.
 
 ---
 

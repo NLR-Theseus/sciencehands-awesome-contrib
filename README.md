@@ -263,6 +263,24 @@ means the **test-set misclassification fraction**, also printed as a percentage.
 Remote inputs/results remain in the unique `$SCRATCH/sciencehands-mnist/` run
 directory for diagnosis. Treat traces as private and do not commit them.
 
+## Running the offline tests
+
+The tests under `tests/` need no LLM, no cluster and no Docker (the live MNIST test above runs only with
+`RUN_HPC_MNIST=1`). Besides the ScienceHands environment they use seven packages it does not install: numpy, scipy,
+matplotlib, pandas, scikit-learn, SALib and cma. Run them from the copy of this repository inside ScienceHands
+(`third_party/sciencehands-awesome-contrib`, not a checkout beside it as for the live test above), where they also
+find the engine's files; `../..` is then the ScienceHands checkout:
+
+```bash
+cd /path/to/sciencehands/third_party/sciencehands-awesome-contrib
+uv run --project ../.. --locked \
+  --with numpy --with scipy --with matplotlib --with pandas --with scikit-learn --with SALib --with cma \
+  python -m pytest tests -q
+```
+
+`uv run --with` adds the seven packages for this one command; the ScienceHands environment and its lock file stay
+as they are. Without them, the tests that run the CFD libraries fail with `ModuleNotFoundError`.
+
 ---
 
 ## Notes on the catalog helper

@@ -96,6 +96,10 @@ skills:
   # The lead's task board and the push check (board.py).
   - source: _common/task-board
     target: cosolver/task-board
+  # The lead runs library commands itself (records, the judge checks) and needs a working Python for them, in its
+  # container or on the cluster; its prompt already names this skill.
+  - source: _common/environment
+    target: cosolver/environment
   # A result someone else scores (an official or hidden scorer): the lead records the evaluation anchor and owns
   # the submissions, so it needs the benchmark rule the deliverable gate's EVALANCHOR points at.
   - source: _common/benchmark-evaluation
