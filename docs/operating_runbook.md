@@ -85,11 +85,23 @@ curl -s http://172.17.0.1:4000/v1/chat/completions -H "Authorization: Bearer $LI
 ## Step 3 — FoamAgent MCP (Terminal B) — routed THROUGH litellm (canonical since 2026-08-29)
 FoamAgent's LLM goes through the litellm proxy (Step 2), NOT Bedrock-direct. Consequence: **FoamAgent
 needs NO AWS creds and never needs a cred-expiry restart** — only litellm holds the creds (Golden rules).
-Requires litellm to be up first. If restarting: `docker rm -f foamagent` first. Then:
+Requires litellm to be up first. FoamAgent gets a model name of its own in `litellm/config.yaml`, so you can change its
+model or settings without touching the agents' (add it before Step 2, or restart litellm after):
+```yaml
+  - model_name: foamagent-llm
+    litellm_params:
+      model: bedrock/us.anthropic.claude-sonnet-5-5
+      aws_region_name: us-west-2
+      drop_params: true
+      additional_drop_params: ["temperature", "top_p", "tool_choice", "parallel_tool_calls"]
+      stop: ["</content>"]
+```
+The last two lines are for this model; another model can go there with settings of its own (**Choosing FoamAgent's
+model**, below). If restarting: `docker rm -f foamagent` first. Then:
 ```
 docker run -d --name foamagent -p 7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
   -e FOAMAGENT_MODEL_PROVIDER=openai \
-  -e FOAMAGENT_MODEL_VERSION=us.anthropic.claude-sonnet-5-5 \
+  -e FOAMAGENT_MODEL_VERSION=foamagent-llm \
   -e OPENAI_API_KEY="${LITELLM_MASTER_KEY:?set it first (Step 2)}" \
   -e OPENAI_BASE_URL=http://172.17.0.1:4000 \
   -e OPENAI_API_BASE=http://172.17.0.1:4000 \
@@ -97,16 +109,40 @@ docker run -d --name foamagent -p 7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
   sh -c "cd /home/openfoam/Foam-Agent && python -m src.mcp.fastmcp_server --transport http --host 0.0.0.0 --port 7860"
 docker logs foamagent | tail -15    # want "Uvicorn running on http://0.0.0.0:7860"
 ss -ltnp 2>/dev/null | grep 7860 || echo "7860 not up yet"
-# end-to-end LLM check (container -> litellm -> Bedrock -> Sonnet), should print Pong!:
-docker exec foamagent sh -c '/opt/conda/envs/FoamAgent/bin/python -c "
+# end-to-end LLM check (container -> litellm -> the model), should print "structured output OK" and some commands:
+docker exec -i foamagent /opt/conda/envs/FoamAgent/bin/python - <<'EOF'
 import os
+from pydantic import BaseModel
 from langchain.chat_models import init_chat_model
-print(init_chat_model(os.environ[\"FOAMAGENT_MODEL_VERSION\"], model_provider=\"openai\", temperature=0).invoke(\"reply with exactly: Pong!\").content)"'
+class Commands(BaseModel):
+    commands: list[str]
+llm = init_chat_model(os.environ["FOAMAGENT_MODEL_VERSION"], model_provider="openai", temperature=0)
+r = llm.with_structured_output(Commands).invoke(
+    "Return only the list of OpenFOAM commands that run a lid-driven cavity case with icoFoam, no extra text.")
+print("structured output OK:" if r else "NO structured output, the model answered in plain text:", r)
+EOF
 ```
+**Choosing FoamAgent's model.** FoamAgent can use any model your proxy serves, as long as it can return structured
+output. FoamAgent asks for that by forcing a tool call, and some models or routes do not accept it: hence the check
+above (a plain "Pong!" passes even when FoamAgent cannot plan a case). If it fails, the error usually says why. What
+we have seen so far, on one small case:
+- `tool_choice … not supported for this model` (Sonnet 5.5 on Bedrock): drop `tool_choice` and `parallel_tool_calls`
+  together, as in the entry above; dropping only the first gives another error. This model also tends to end a file
+  with a stray `</content>` line, which OpenFOAM cannot read; the `stop` line prevents that.
+- `Missing required parameter: 'tool_choice.name'` (a Codex model through LiteLLM 1.81): dropping it was not enough, as
+  the model then answered one step in plain text. A small LiteLLM hook (`async_pre_call_hook`) that sends `"required"`
+  in place of the forced tool's name worked.
+- Haiku 5.5 and Sonnet 4.5 on Bedrock took the forced call without `tool_choice` settings.
+
+For another model, start without dropping `tool_choice` and `parallel_tool_calls`; if the check fails, try these two
+workarounds. If neither helps, use one of the models above for FoamAgent only; the agents can stay on yours. The check
+covers the calls, not the files: any model can still write a wrong entry, which the worker's mesh check and dry run are
+there to catch.
+
 Notes:
 - `provider=openai` = Foam-Agent's OpenAI-compatible path (langchain `init_chat_model`), pointed at litellm
   via `OPENAI_BASE_URL`; `LITELLM_MASTER_KEY` is your proxy's master key (Step 2; the `:?` stops the command when the
-  variable is empty in this terminal); the model name is litellm's registered Sonnet-on-Bedrock entry. `172.17.0.1` =
+  variable is empty in this terminal); the model name is FoamAgent's own entry in litellm, above. `172.17.0.1` =
   the docker bridge to the host's :4000 on native Linux Docker. On Docker Desktop that address is
   `host.docker.internal`: change it here and in the team config's FoamAgent URL (`foam_agent_http` in
   `agent_teams/cfd/configs/cfd.yaml`; the architect's reachability check in skill `cfd-site-recon` names the same
@@ -115,8 +151,9 @@ Notes:
   gone, run `leoyue123/foamagent:latest` instead (~5-min first boot: it clones + builds), then
   `docker commit foamagent foamagent:local` to make future starts fast.
 - The `sh -c` (not `bash -c`) matters: the image entrypoint force-runs an interactive shell if arg 1 is `bash`.
-- (Legacy bedrock-direct mode: `FOAMAGENT_MODEL_PROVIDER=bedrock` + the `AWS_*` env passthrough — only if
-  litellm is unavailable; it re-introduces the cred-expiry restart problem.)
+- (Legacy bedrock-direct mode: `FOAMAGENT_MODEL_PROVIDER=bedrock`, a Bedrock model ID as `FOAMAGENT_MODEL_VERSION`
+  (`foamagent-llm` exists only in litellm) + the `AWS_*` env passthrough — only if litellm is unavailable; it
+  re-introduces the cred-expiry restart problem.)
 
 ## Step 4 — the daemon (Terminal C)
 If one is already running: kill its PIDs (`pgrep -af "app/app.py|run_app.sh"` → `kill -9 …`), then clear stray sessions: `docker ps -aq --filter name=agent-server | xargs -r docker rm -f` and
@@ -166,7 +203,7 @@ tmux ls -F '#S' 2>/dev/null | grep '^sh_' | xargs -r -n1 tmux kill-session -t   
 | Symptom | Cause → Fix |
 |---|---|
 | Agent "does nothing" / crashes fast; litellm log shows `security token expired` / 500 | AWS creds expired → refresh creds and **restart litellm** (Step 2); FoamAgent goes through it and needs no restart |
-| FoamAgent tool call fails / no case generated | the container is down, or its LLM call through litellm failed (expired creds at the proxy, a wrong master key, a model name the proxy does not serve) → `docker logs foamagent` shows which; fix the proxy side, or `docker rm -f foamagent` + restart (Step 3) |
+| FoamAgent tool call fails / no case generated | the container is down, or its LLM call through litellm failed (expired creds at the proxy, a wrong master key, a model name the proxy does not serve, a model that does not accept the forced tool call: Step 3, **Choosing FoamAgent's model**) → `docker logs foamagent` shows which; fix the proxy side, or `docker rm -f foamagent` + restart (Step 3) |
 | daemon logs `tmux gone — marking CRASHED` with no reason | read `runner.log` in the session dir (`~/.sciencehands_runs/…/runner.log`) — it captures the real traceback |
 | `slurm_status` returns UNKNOWN | `sacct` accounting lag → the agent falls back to `scontrol show job <id>` (already in the prompt) |
 | `Trying to use the dummy Pstream library` (or `libmpi.so.40` not found) in `log.<solver>` | the build's MPI library was not picked up → the job script must carry the site's `env_lines` (`docs/HPC_SITES.md`; its `env_lines_note` names the other causes). On Perlmutter `echo $FOAM_MPI` must print `mpi-system`; if not, a personal `~/.OpenFOAM/10/prefs.sh` is being read (Prerequisites) |
@@ -200,8 +237,8 @@ tmux ls -F '#S' 2>/dev/null | grep '^sh_' | xargs -r -n1 tmux kill-session -t   
   container") is `http://172.17.0.1:4000/`, the address Step 2 binds; the engine's guide shows the Docker Desktop
   one, `http://host.docker.internal:4000/`. The CFD team config
   (`agent_teams/cfd/configs/cfd.yaml`) asks for `us.anthropic.claude-sonnet-5-5` (agents) and
-  `us.anthropic.claude-haiku-5-5` (condenser), and FoamAgent (Step 3) for `us.anthropic.claude-sonnet-5-5`: each must
-  be a `model_name` in it (the engine's example config has neither). Our working entries for these 5.x models also set
+  `us.anthropic.claude-haiku-5-5` (condenser), and FoamAgent for `foamagent-llm` (its entry is in Step 3): each must
+  be a `model_name` in it (the engine's example config has none of them). Our working entries for the first two also set
   `drop_params: true` and `additional_drop_params: ["temperature", "top_p"]`; if a call fails on those parameters,
   add the same. The engine's own coadvisor config (`sciencehands/agents/config/coadvisor/default.yaml`) names
   `litellm_proxy/gpt-5.4` and `gpt-5-mini` upstream: register those too, or point its model lines at the names above.
