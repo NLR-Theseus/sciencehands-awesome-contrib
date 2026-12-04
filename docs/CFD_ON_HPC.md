@@ -117,8 +117,9 @@ sciencehands start --repo <owner>/<demo-repo> --agent-role coadvisor --clear-ses
 ```
 Then open a GitHub issue on the demo repo whose description mentions `@sciencehands` and describes a CFD case, e.g.
 *"@sciencehands 2D lid-driven cavity, Re=100, run in parallel on Perlmutter."*
-The pipeline picks it up; the lead first asks whether to proceed (on your issue, or on a tracking issue the coadvisor
-links in its reply), and posts the results there when done.
+The pipeline picks it up; the lead may first ask whether to proceed (on your issue, or on a tracking issue the coadvisor
+links in its reply), and posts the results there when done. How to brief it: "Writing the task issue" in
+`docs/operating_runbook.md`.
 
 ---
 

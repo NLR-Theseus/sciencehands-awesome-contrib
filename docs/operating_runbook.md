@@ -93,11 +93,14 @@ model or settings without touching the agents' (add it before Step 2, or restart
       model: bedrock/us.anthropic.claude-sonnet-5-5
       aws_region_name: us-west-2
       drop_params: true
+      max_tokens: 32000
       additional_drop_params: ["temperature", "top_p", "tool_choice", "parallel_tool_calls"]
       stop: ["</content>"]
 ```
-The last two lines are for this model; another model can go there with settings of its own (**Choosing FoamAgent's
-model**, below). If restarting: `docker rm -f foamagent` first. Then:
+`max_tokens` leaves room for long files: without it litellm cut each answer at 4,096 tokens (Sonnet 5.5 and Haiku 5.5
+on Bedrock). Raise it if a mesh file or a repair still comes out cut short; lower it if your model allows less. The last
+two lines are for this model; another model can go there with settings of its own (**Choosing FoamAgent's model**,
+below). If restarting: `docker rm -f foamagent` first. Then:
 ```
 docker run -d --name foamagent -p 7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
   -e FOAMAGENT_MODEL_PROVIDER=openai \
@@ -136,8 +139,8 @@ we have seen so far, on one small case:
 
 For another model, start without dropping `tool_choice` and `parallel_tool_calls`; if the check fails, try these two
 workarounds. If neither helps, use one of the models above for FoamAgent only; the agents can stay on yours. The check
-covers the calls, not the files: any model can still write a wrong entry, which the worker's mesh check and dry run are
-there to catch.
+covers the calls, not the files: any model can still write a wrong entry. The team's own checks are there to catch that,
+such as the mesh check, a dry run and the checks on the finished run.
 
 Notes:
 - `provider=openai` = Foam-Agent's OpenAI-compatible path (langchain `init_chat_model`), pointed at litellm
@@ -177,9 +180,9 @@ Open a GitHub issue on `<owner>/<run repo>` (as `<you>`) with `@sciencehands`
 and the problem in plain English, e.g.:
 > `@sciencehands` Set up and run 2D incompressible laminar lid-driven cavity flow on Perlmutter, in parallel, and report the results.
 
-The lead first asks whether to proceed, on the issue it works on (yours, or a tracking issue the coadvisor opens and
-links in its reply): answer there. What to put in the task, and how your comments are picked up: **Writing the task
-issue**, below.
+The lead replies on the issue it works on (yours, or a tracking issue the coadvisor opens and links in its reply). It
+may ask there whether to proceed, or start right away when the task already says what it needs; answer or steer it
+there. What to put in the task, and how your comments are picked up: **Writing the task issue**, below.
 
 Watch it:
 ```
@@ -259,16 +262,24 @@ tmux ls -F '#S' 2>/dev/null | grep '^sh_' | xargs -r -n1 tmux kill-session -t   
   Pstream: rename or remove the personal file (deleting only its `WM_MPLIB` line is not enough; checked 2026-11-18). Another site: its own build, in its `docs/HPC_SITES.md` row.
 
 ## Writing the task issue
+Brief the team as you would a colleague: what you want, what is fixed, what you leave to them, and where you would like
+to be asked. Much of how a run goes follows from this text. Only the `@sciencehands` mention is needed; the other points
+are hints, most of them from our own runs, not a form to fill in, so use the ones that matter for your task.
 - Put `@sciencehands` in the issue's description (a mention only in the title is not seen), with the task in plain
   words (Step 5). The coadvisor hands it to the CFD lead and says in its reply which issue the lead works on: your own
-  (as in our test run) or a tracking issue it opened for the task. The lead first asks there whether to proceed and
-  for any guidance: that is the moment to settle open points together (its plan, your limits). Answer on that issue,
-  with `@sciencehands` anywhere in your comment: without the mention a comment is picked up only when the issue
-  carries the `sciencehands` label.
+  (as in our test runs) or a tracking issue it opened for the task. The lead may first ask there whether to proceed and
+  for any guidance, a good moment to settle open points together (its plan, your limits); when the task looked complete
+  to it, it has also started right away. Answer on that issue, with `@sciencehands` anywhere in your comment: without
+  the mention a comment is picked up only when the issue carries the `sciencehands` label.
+- If it matters to you how you work together, say so: where you want to be asked ("show me the plan and wait for my OK
+  before the first job"), or who should do what ("the architect plans, the judge reviews the result"). In one small run
+  that named no roles, a single worker did everything; in a larger one that named them, they all took part.
 - State the limits in the task: jobs and wall time on the cluster, the folder it may write to, the total time. Write
   the limits you mean: in our test run the lead took them literally.
 - Say what to do when a job fails: stop and report, or correct the set-up and resubmit once. Our test task did not
-  say, and the lead stopped after the first failed job and waited for us, though the fix was one word.
+  say, and the lead stopped after the first failed job and waited for us, though the fix was one word. The lead plans
+  around the retries you allow: with few of them it may leave out the separate dry run to save them, as it once did.
+  That can be fine; if you want the dry run anyway, say so.
 - A later comment (a changed limit, a go-ahead) does not interrupt the lead. In our test run the coadvisor relayed
   it and said so on the issue, and the lead acted on it when its current step ended.
 
@@ -277,3 +288,6 @@ An example with all three parts (the task, the limits, what to do on a failure);
 > vertical centerline. Limits: at most 10 minutes of wall time per job, write only under your scratch folder, stop
 > after 60 minutes in total and report where you are. If a job fails on a set-up error, correct it and resubmit once;
 > if it fails again, stop and report.
+
+To work more closely together, add for example: "Show me the mesh and the plan before the first job and wait for my
+answer." To leave more to the team: "Choose the mesh and the time step yourself, and tell me what you chose and why."
