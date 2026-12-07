@@ -47,17 +47,19 @@ perlmutter:
   cpu_parallel:
     launcher: "srun -n {n} {solver} -parallel"
     mpi: cray-mpich
-    of_source: "source /global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10/etc/bashrc"
-    of_source_note: "this team's build, readable by members of project m4789 (its README.txt is beside it); another
-      allocation uses the path its task gives"
+    of_source: must_verify
+    of_source_note: "a project's own OpenFOAM-10 build, readable by the project's members (e.g. in its community file
+      system, /global/cfs/cdirs/<project>/...; a README beside it may hold job scripts). The task gives the path:
+      source <path>/etc/bashrc. No path in the task: ask"
     env_lines:
       - module load PrgEnv-gnu cray-mpich/8.1.30
-      - source /global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10/etc/bashrc
-    env_lines_note: "both lines are needed (tested in this order; checked 2026-11-18 that the order itself does not
-      matter). The build's etc/prefs.sh selects its Cray-MPICH Pstream, but a personal ~/.OpenFOAM/10/prefs.sh replaces
-      it (OpenFOAM reads only the first prefs.sh it finds): then a parallel run FATALs on a serial dummy Pstream or a
-      missing libmpi.so.40. echo $FOAM_MPI must print mpi-system; if it does not, ask the person to rename their
-      prefs.sh (their file, not yours)"
+      - must_verify
+    env_lines_note: "the second line is the of_source line, source <the task's build>/etc/bashrc. Both lines are needed
+      (tested in this order; checked 2026-11-18 that the order itself does not matter). A build's etc/prefs.sh can
+      select its Cray-MPICH Pstream (the build this row was tested with does), but a personal ~/.OpenFOAM/10/prefs.sh
+      replaces it (OpenFOAM reads only the first prefs.sh it finds): then a parallel run FATALs on a serial dummy
+      Pstream or a missing libmpi.so.40. echo $FOAM_MPI must print mpi-system; if it does not, ask the person to
+      rename their prefs.sh (their file, not yours)"
     sbatch_extra: "-C cpu, as hpc_user_info returns it (the constraint)"
     cores_per_node: 128
     cpus_per_task: 2
@@ -69,7 +71,7 @@ perlmutter:
     billing: "shared is charged only for the fraction of the node used (cores x walltime, with --mem as a second
       dimension); regular and debug charge a whole 128-core node whatever --ntasks or --mem says"
   gpu_train: {constraint: gpu, gpus: "--gpus-per-node={n}", env_lines: ["module load pytorch"], launcher: srun,
-              scratch: "$PSCRATCH", account: "the task's GPU account (e.g. m4789)"}
+              scratch: "$PSCRATCH", account: "the task's GPU account"}
   cpu_train: {constraint: cpu, threads: "as many as the cores", launcher: none}
   train_note: "the gpu_train and cpu_train blocks are references: verify them live"
   never: ["module load openfoam/<any>", "srun --mpi=pmix"]

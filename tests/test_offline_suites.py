@@ -372,7 +372,7 @@ class SpecialistClusterAccess(unittest.TestCase):
                              ["inputs.cases", "inputs.split"])
 
     def test_shared_hpc_skills_name_allocation_ids_only_as_examples(self):
-        allocation_id = re.compile(r"\b(?:m\d{4}|[a-z]{2,4}\d{5,6})\b")   # shapes like m4789 or abc123456
+        allocation_id = re.compile(r"\b(?:m\d{4}|[a-z]{2,4}\d{5,6})\b")   # shapes like mNNNN or abcNNNNNN
         for s in ("hpc-run", "hpc-site-profile", "hpc-scale-up"):
             for n, line in enumerate((SK / "_common" / s / "SKILL.md").read_text().splitlines(), 1):
                 if allocation_id.search(line):

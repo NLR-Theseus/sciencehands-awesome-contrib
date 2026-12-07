@@ -6,8 +6,8 @@ over them, a model learned and embedded in the solver. Never train or validate o
 
 **Verified base cases (start here, do not rebuild).** 27 stock-SST OpenFOAM-10 cases, run from scratch and verified
 (shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): use the paths the issue names (a workstation copy was laid out as
-`<challenge root>/cases/{train,validation,test,guardrail}_base_cases/<name>/`; the verified shared copy for members of
-NERSC project m4789, `/global/cfs/cdirs/m4789/theseus_application/closure_challenge`, uses
+`<challenge root>/cases/{train,validation,test,guardrail}_base_cases/<name>/`; the verified shared copy on Perlmutter,
+at the path the issue names, uses
 `base_cases/{train,validation,guardrail}/<name>/` and has no test cases). Each case: `0/ constant/
 system/`, the converged run (`<time>/` with U p k omega nut C wallShearStress), `shipped/<time>/` (dataset solution,
 also the warm-start state; hills carry `bijDelta`, `kDeficit`, `Pk`), `reference/0/{U_LES,k_LES,tauij_LES,C}`,

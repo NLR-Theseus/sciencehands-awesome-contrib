@@ -178,7 +178,8 @@ Wait for `Self login: <app>[bot]` → `polling…` (no traceback).
 ## Step 5 — run a simulation
 Open a GitHub issue on `<owner>/<run repo>` (as `<you>`) with `@sciencehands`
 and the problem in plain English, e.g.:
-> `@sciencehands` Set up and run 2D incompressible laminar lid-driven cavity flow on Perlmutter, in parallel, and report the results.
+> `@sciencehands` Set up and run 2D incompressible laminar lid-driven cavity flow on Perlmutter, in parallel, with the
+> OpenFOAM-10 build at `<path to your project's build>`, and report the results.
 
 The lead replies on the issue it works on (yours, or a tracking issue the coadvisor opens and links in its reply). It
 may ask there whether to proceed, or start right away when the task already says what it needs; answer or steer it
@@ -255,10 +256,12 @@ tmux ls -F '#S' 2>/dev/null | grep '^sh_' | xargs -r -n1 tmux kill-session -t   
   server as `{mcp_root}/third_party/hpc/mcp_server.py`, from the `thes_mcp/` the team install fills. Older engines,
   v1.9.0-alpha included, leave the placeholder as it is, and the HPC server does not start; with those, use this
   repo at commit `698e269`, which launches the copy baked into the agent image.
-- On Perlmutter: the shared OpenFOAM-10 build at `/global/cfs/cdirs/m4789/theseus_application/OpenFOAM-10`
-  (readable by members of project m4789; its `etc/prefs.sh` selects the Cray-MPICH Pstream; job scripts and
-  troubleshooting in the `README.txt` beside it). A personal `~/.OpenFOAM/10/prefs.sh` replaces the build's (OpenFOAM
-  reads only the first `prefs.sh` it finds, the user's first), and runs then fail with `libmpi.so.40` or the dummy
+- On Perlmutter: a project's own OpenFOAM-10 build, readable by the project's members (e.g. in its community file
+  system, `/global/cfs/cdirs/<project>/…`). Name its path in the task text: the site table leaves it `must_verify`,
+  and its rule 4 tells the agents to ask when the task does not give it. Such a build's `etc/prefs.sh` can select the
+  Cray-MPICH Pstream; job scripts and troubleshooting may sit in a README beside it. A personal
+  `~/.OpenFOAM/10/prefs.sh` replaces the build's (OpenFOAM reads only the first `prefs.sh` it finds, the user's
+  first), and runs then fail with `libmpi.so.40` or the dummy
   Pstream: rename or remove the personal file (deleting only its `WM_MPLIB` line is not enough; checked 2026-11-18). Another site: its own build, in its `docs/HPC_SITES.md` row.
 
 ## Writing the task issue
@@ -274,6 +277,8 @@ are hints, most of them from our own runs, not a form to fill in, so use the one
 - If it matters to you how you work together, say so: where you want to be asked ("show me the plan and wait for my OK
   before the first job"), or who should do what ("the architect plans, the judge reviews the result"). In one small run
   that named no roles, a single worker did everything; in a larger one that named them, they all took part.
+- Name the OpenFOAM-10 build to use on the cluster, e.g. "Use the OpenFOAM-10 build at `<path>`". The site table
+  leaves that path open for Perlmutter, so without it the agents ask first.
 - State the limits in the task: jobs and wall time on the cluster, the folder it may write to, the total time. Write
   the limits you mean: in our test run the lead took them literally.
 - Say what to do when a job fails: stop and report, or correct the set-up and resubmit once. Our test task did not
@@ -285,9 +290,9 @@ are hints, most of them from our own runs, not a form to fill in, so use the one
 
 An example with all three parts (the task, the limits, what to do on a failure); the numbers are yours to choose:
 > `@sciencehands` Run 2D lid-driven cavity flow at Re = 100 on Perlmutter and report the minimum u-velocity on the
-> vertical centerline. Limits: at most 10 minutes of wall time per job, write only under your scratch folder, stop
-> after 60 minutes in total and report where you are. If a job fails on a set-up error, correct it and resubmit once;
-> if it fails again, stop and report.
+> vertical centerline. Use the OpenFOAM-10 build at `<path to your project's build>`. Limits: at most 10 minutes of
+> wall time per job, write only under your scratch folder, stop after 60 minutes in total and report where you are.
+> If a job fails on a set-up error, correct it and resubmit once; if it fails again, stop and report.
 
 To work more closely together, add for example: "Show me the mesh and the plan before the first job and wait for my
 answer." To leave more to the team: "Choose the mesh and the time step yourself, and tell me what you chose and why."

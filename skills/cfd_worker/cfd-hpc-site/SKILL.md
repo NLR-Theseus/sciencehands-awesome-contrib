@@ -24,7 +24,8 @@ Perlmutter" while running on Anvil). Correct execution AND correct wording both 
 
 ## THE OTHER ONE RULE — OpenFOAM 10, always (NEVER a system module)
 Every site runs **source-built OpenFOAM 10**, and OF-10 is what FoamAgent and every case assume. Use ONLY the
-site's VERIFIED OF-10 source (its row's `of_source` in `HPC_SITES.md`). **NEVER `module load
+site's VERIFIED OF-10 source (its row's `of_source` in `HPC_SITES.md`; where that is `must_verify`, the build the
+task or the plan names, checked as the table's rule 4 says). **NEVER `module load
 openfoam/<anything>`** — a system module (e.g. `openfoam/8`) is the WRONG OpenFOAM: its dict syntax + solver
 behaviour differ from OF-10 → physically-invalid results (the zero-lift run came from `module load
 openfoam/8` despite this skill forbidding it). Enforcement is mechanical: **`gate.sh ofcheck <case>`** FAILs a
