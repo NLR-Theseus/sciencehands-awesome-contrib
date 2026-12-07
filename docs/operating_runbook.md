@@ -102,7 +102,7 @@ on Bedrock). Raise it if a mesh file or a repair still comes out cut short; lowe
 two lines are for this model; another model can go there with settings of its own (**Choosing FoamAgent's model**,
 below). If restarting: `docker rm -f foamagent` first. Then:
 ```
-docker run -d --name foamagent -p 7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
+docker run -d --name foamagent -p 172.17.0.1:7860:7860 -e FOAMAGENT_SKIP_UPDATE=1 \
   -e FOAMAGENT_MODEL_PROVIDER=openai \
   -e FOAMAGENT_MODEL_VERSION=foamagent-llm \
   -e OPENAI_API_KEY="${LITELLM_MASTER_KEY:?set it first (Step 2)}" \
@@ -150,6 +150,9 @@ Notes:
   `host.docker.internal`: change it here and in the team config's FoamAgent URL (`foam_agent_http` in
   `agent_teams/cfd/configs/cfd.yaml`; the architect's reachability check in skill `cfd-site-recon` names the same
   address), then reinstall the team (Prerequisites). This team has not been run on Docker Desktop.
+- `-p 172.17.0.1:7860:7860` publishes FoamAgent on the docker bridge only, like the proxy in Step 2: the agents'
+  containers reach it at `http://172.17.0.1:7860/mcp`, other machines do not (its MCP asks for no key). On Docker
+  Desktop that address is not on the host: leave it out (`-p 7860:7860`), as for the proxy.
 - Use **`foamagent:local`** (a snapshot with Foam-Agent already cloned + conda built → fast start). If it's
   gone, run `leoyue123/foamagent:latest` instead (~5-min first boot: it clones + builds), then
   `docker commit foamagent foamagent:local` to make future starts fast.
