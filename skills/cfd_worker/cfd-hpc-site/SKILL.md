@@ -39,7 +39,7 @@ Call `hpc_hpc_user_info`. It returns `scratch`, `account`, `partition`, `constra
 |---|---|---|
 | `/pscratch/...`  · `*.nersc.gov` / `perlmutter` | **perlmutter** | **NERSC Perlmutter** |
 | `/anvil/scratch/...`  · `*.anvil.rcac.purdue.edu` | **anvil** | **Purdue Anvil** |
-| `/kfs*/... ` or `/scratch/...`  · `*.hpc.nrel.gov` / `kestrel` | **kestrel** | **NREL Kestrel** |
+| `/kfs*/... ` or `/scratch/...`  · `*.hpc.nlr.gov` / `kestrel` | **kestrel** | **NLR Kestrel** |
 
 If the scratch prefix matches none of these, STOP and report NEEDS_INFO ("unknown HPC site: <scratch>
 — add its profile to cfd-hpc-site") rather than guessing a recipe.
@@ -77,7 +77,7 @@ facts, not in the tool. Use the ACTIVE site's row.
   `-C cpu`/`--constraint`, `-q`/`--qos`, or a Perlmutter account.
 - **`numberOfSubdomains` MUST equal `-np N`.**  **backend:** SSH.
 
-### kestrel (NREL) — TEMPLATE, UNVERIFIED (fill in + mark VERIFIED on first successful run)
+### kestrel (NLR) — TEMPLATE, UNVERIFIED (fill in + mark VERIFIED on first successful run)
 - **launcher:** likely `srun -n <N> <solver> -parallel` (Slurm). CONFIRM the MPI (cray-mpich vs OpenMPI) before trusting.
 - **env / OF-source:** UNKNOWN — determine the OpenFOAM-10 source line + any module loads from the site
   on first use; do NOT copy Perlmutter's or Anvil's blindly.

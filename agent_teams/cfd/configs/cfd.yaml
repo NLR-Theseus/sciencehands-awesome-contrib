@@ -70,22 +70,8 @@ hpc_docker: &hpc_docker
   command: bash
   args:
     - -lc
-    # WORKAROUND: {package_root} resolves to the bind-mount of the sciencehands
-    # PACKAGE dir (/workspace/sciencehands_overlay), but the installer places MCP
-    # servers with mcp_root: "sibling" — thes_mcp/ lands BESIDE sciencehands/, so
-    # {package_root}/thes_mcp/... does not exist in the container. The subprocess
-    # died instantly, create_mcp_tools failed, and because agent _initialize
-    # collects it via future.result() the whole sub-agent aborted: cfd_architect /
-    # cfd_analyst / cfd_judge (hpc is their ONLY MCP) could not spawn at all,
-    # while cfd_worker started silently with ZERO hpc tools because its healthy
-    # foam_agent server masked the failure. /tmp/sciencehands is the image's baked
-    # copy of the repo (docker/Dockerfile: COPY . /tmp/sciencehands), verified
-    # byte-identical to the installed server. NOTE: this path is BAKED, not
-    # bind-mounted — editing the HPC MCP now needs an image rebuild to take.
-    # Revert to {package_root} once the engine mounts the parent or installs
-    # thes_mcp inside the package dir.
     - >-
-      cd /workspace && /agent-server/.venv/bin/python -u /tmp/sciencehands/thes_mcp/third_party/hpc/mcp_server.py
+      cd /workspace && /agent-server/.venv/bin/python -u {mcp_root}/third_party/hpc/mcp_server.py
   timeout: 60
 
 hpc_no_docker: &hpc_no_docker
@@ -95,7 +81,7 @@ hpc_no_docker: &hpc_no_docker
     - >-
       export PROJECT_ROOT="{project_root}"
       && cd "{project_root}"
-      && .venv/bin/python -u {package_root}/thes_mcp/third_party/hpc/mcp_server.py
+      && .venv/bin/python -u {mcp_root}/third_party/hpc/mcp_server.py
   timeout: 60
 
 foam_agent_http: &foam_agent_http

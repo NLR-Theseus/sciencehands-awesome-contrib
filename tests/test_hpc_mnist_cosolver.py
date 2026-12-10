@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = ROOT / "tests" / "fixtures" / "mnist_gpu.py"
 IDENTITY = "computational_scientist_agent"
 CONTAINER_PACKAGE = Path("/workspace/sciencehands_overlay")
+# Where ScienceHands mounts the checkout's thes_mcp/ beside the package overlay;
+# {mcp_root} resolves to it.
+CONTAINER_MCP = Path("/workspace/sciencehands_mcp_overlay")
 SYSTEM_PROMPT = """You are a ScienceHands cosolver in a standalone HPC integration test.
 {% include identity_class_prompt_filename %}
 The human has authorized this test. There is no GitHub issue or team intake
@@ -58,7 +61,7 @@ def make_builder(workspace: Path):
     for server in manifest["mcp_servers"]:
         shutil.copytree(
             ROOT / "mcp" / server["source"],
-            host_root / "thes_mcp" / server["target"],
+            workspace / "agent_thes_mcp" / server["target"],
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
     shutil.copyfile(__file__, host_root / "hpc_test.py")
@@ -104,6 +107,7 @@ def docker_volumes(workspace: Path, secrets: Path, wrapper_dir: Path) -> list[st
     volumes = [
         f"{workspace}:{container_workspace(workspace)}",
         f"{workspace / 'agent_package'}:{CONTAINER_PACKAGE}",
+        f"{workspace / 'agent_thes_mcp'}:{CONTAINER_MCP}:ro",
         f"{secrets}:/run/secrets/host.env:ro",
         f"{wrapper}:/run/secrets/secrets.env:ro",
         f"{key}:/run/secrets/sfapi:ro",
@@ -540,12 +544,12 @@ class HPCMNISTOfflineTests(unittest.TestCase):
             self.assertEqual(
                 config["mcpServers"]["hpc"],
                 {**original["hpc_docker"], "args": [
-                    arg.replace("{package_root}", str(CONTAINER_PACKAGE))
+                    arg.replace("{mcp_root}", str(CONTAINER_MCP))
                     for arg in original["hpc_docker"]["args"]
                 ]},
             )
             self.assertIn("/run/secrets/secrets.env", command)
-            self.assertIn(str(CONTAINER_PACKAGE / "thes_mcp/third_party/hpc/mcp_server.py"), command)
+            self.assertIn(str(CONTAINER_MCP / "third_party/hpc/mcp_server.py"), command)
             agent = builder.create(LLM(
                 model="litellm_proxy/gpt-5-mini", api_key=SecretStr("offline-test-key")
             ))

@@ -6,15 +6,18 @@ agents. Two backends behind the same eight tool names:
 - `HPC_BACKEND=sfapi` (default) — NERSC Perlmutter via the
   [Superfacility API](https://docs.nersc.gov/services/sfapi/) (`sfapi_client`).
 - `HPC_BACKEND=ssh` — plain SSH + SFTP (paramiko) to any Slurm login node
-  (e.g. Purdue Anvil, NREL Kestrel).
+  (e.g. Purdue Anvil, NLR Kestrel).
 
 Lets a sciencehands agent submit jobs, write input files, and poll job state
 without dropping into a shell.
 
-> **Deployment note.** This server is copied into the installed tree
-> (`thes_mcp/third_party/hpc/`) by `scripts/unpack_sciencehands.py` and is
-> **baked into the agent image**. Changes here only take effect after the
-> image is rebuilt (`bash docker/build.sh`) — restarting the agent is not enough.
+> **Deployment note.** This server is copied into the checkout's
+> `thes_mcp/third_party/hpc/` by `scripts/unpack_sciencehands.py`, beside
+> `sciencehands/`. Team configs launch it as
+> `{mcp_root}/third_party/hpc/mcp_server.py`. When ScienceHands runs from a
+> checkout, it mounts that `thes_mcp/` into the agent container, so after
+> editing the server here, reinstall the team and restart the agent; no image
+> rebuild is needed.
 
 ## Authentication
 
@@ -101,7 +104,7 @@ Set the path to your organization’s root/intermediate PEM bundle in
 
 ```bash
 # Example: corporate proxy / TLS-inspection CA bundle
-export CORPORATE_SSL_PATH="/Users/$USER/Workspace/NLR-Theseus/cfd-on-hpc/thes_mcp/third_party/hpc/corporate-ca.pem"
+export CORPORATE_SSL_PATH="/path/to/corporate-ca.pem"
 ```
 
 When `CORPORATE_SSL_PATH` is present, the server merges that certificate bundle
