@@ -4,6 +4,12 @@ A curated collection of reusable ScienceHands skills and contributed multi-agent
 
 This repository packages reusable skill trees under `skills/` and team overlays under `agent_teams/`. The helper installer can either flatten skills for direct client discovery or materialize a selected team into a ScienceHands source checkout.
 
+[`add-your-agent/`](add-your-agent/SKILL.md) is a standalone authoring skill for
+creating a new team from the highest numbered default variation (or a chosen
+variation) and adding a custom cosolver. It is not part of the `skills/`
+catalog unpacked by `unpack.sh`; configure your agent client to discover it
+separately.
+
 ---
 
 ## What is in this repo?
@@ -119,6 +125,7 @@ configs are installed under their own filenames alongside the built-in
 ```text
 sciencehands-awesome-contrib/
 ├── README.md
+├── add-your-agent/                      # team and identity authoring skill
 ├── skill-search/                        # helper catalog discovery skill
 ├── skills/
 │   ├── _common/                         # shared skills
