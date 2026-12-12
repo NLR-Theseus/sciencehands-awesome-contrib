@@ -1,8 +1,8 @@
 role: cosolver
 
 shared: &shared
-  model: litellm_proxy/gpt-5.4
-  condenser_model: litellm_proxy/gpt-5-mini
+  #model: litellm_proxy/gpt-5.4
+  #condenser_model: litellm_proxy/gpt-5-mini
   condenser_prompt: cosolver_summarizing_prompt.aa.j2
   system_prompt:
     filename: system_prompt.aa.j2

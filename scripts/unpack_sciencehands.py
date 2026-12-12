@@ -10,7 +10,7 @@ installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
 alongside the built-in ``default.yaml`` — nothing is renamed or backed up.
 ``mcp_servers`` entries copy a standalone MCP server implementation (e.g.
 ``mcp/hpc``) into the installed tree's ``thes_mcp/`` namespace, invoked by
-command templates via the ``{package_root}`` placeholder rather than as a
+command templates via the ``{mcp_root}`` placeholder rather than as a
 Python import — sidesteps needing the copied code to be pip-installable.
 A small ``_active_team.json`` manifest records which team/variation/role
 config is currently installed. In Developer overlay mode, ScienceHands reads
