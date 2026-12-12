@@ -234,8 +234,9 @@ tmux ls -F '#S' 2>/dev/null | grep '^sh_' | xargs -r -n1 tmux kill-session -t   
   first set-up Enter accepts `init`'s suggestions, partition `debug` and constraint `gpu`, which do not fit CPU runs.
   Example, OpenFOAM on Perlmutter (what we ran with): `-` for the partition (its queue names are QoS values), `cpu`
   for the constraint, `shared` for the QoS (billed by the part of a node used; at most half a node, 64 ranks). The
-  QoS is only a default: the agents take each job's from the site's row in `docs/HPC_SITES.md` (`debug` for a dry
-  run, `shared` up to half a node, `regular` for full nodes). Wrong values already saved? Run `sciencehands init`
+  QoS is only a default: a queue the task names for a kind of job comes first (premium only that way), else the
+  agents take each job's from the site's row in `docs/HPC_SITES.md` (`debug` for a dry run, `shared` up to half a
+  node, `regular` for full nodes). Wrong values already saved? Run `sciencehands init`
   again and answer the same way.
 - `.superfacility/perlmutter_key/` with a valid SFAPI key (regenerate every ~2 days)
 - `foamagent:local` Docker image (or `leoyue123/foamagent:latest` to bootstrap it)

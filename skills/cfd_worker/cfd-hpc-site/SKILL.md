@@ -37,14 +37,20 @@ Call `hpc_hpc_user_info`. It returns `scratch`, `account`, `partition`, `constra
 `username` for the authenticated cluster. Map the **scratch prefix** (and/or the login hostname) to a site with the
 `detect` keys of the rows in **`HPC_SITES.md`** (in this skill's directory); use that row's `name` verbatim in
 narration. If no row matches, STOP and report NEEDS_INFO ("unknown HPC site: <scratch> — its row is missing from
-HPC_SITES.md") rather than guessing a recipe.
+HPC_SITES.md") rather than guessing a recipe. The first job on this site in a run, and any job that fails before
+the solver starts or ends early: skill `hpc-health` (its PREFLIGHT and TRIAGE).
 
 ## STEP 2 — TAKE these from `hpc_hpc_user_info` VERBATIM (never from this file, never invented)
 `scratch`, `account`, `partition`, `constraint`, `qos`. Write EXACTLY the #SBATCH directives it returns
 and **do not add directives it did not return** (the tool already reflects this site + allocation from
 `secrets.env`). This file never overrides the account/partition — those are allocation facts. The queue (`qos`)
-is the tool's too, except a change the active site's row in `HPC_SITES.md` allows (its `queues`: `dry_run`,
-`sub_node`, `full_node`); a site whose row allows none keeps exactly what the tool returned.
+is the one exception: for this kind of job, the queue your brief names (a person's or the task's choice, relayed),
+else the row's line for it where the active site's row in `HPC_SITES.md` gives `queues` (`dry_run`, `sub_node`,
+`full_node`), which replaces the tool's, else the tool's line. A row that forbids a queue change (`queues: none`,
+or its `never` lists the queue flag) keeps the tool's line; a queue your brief names for such a site is a question
+for your lead (NEEDS_INFO), not a line to add. Where the row's `queues` are `must_verify`, check a named queue once
+(`sacctmgr show qos <name>`) before you use it. A queue that costs more than the row's (premium, for example) is
+never yours to pick: it comes only from your brief.
 
 ## STEP 3 — TAKE these from the ACTIVE site's row in `HPC_SITES.md` (what `hpc_hpc_user_info` does NOT know)
 The launcher, MPI stack, module/OpenFOAM-source lines and the parallel-Pstream fix are cluster-build facts, not in
@@ -60,7 +66,7 @@ use it.
 ```bash
 #!/bin/bash
 #SBATCH <the EXACT #SBATCH lines hpc_hpc_user_info returned for this site>
-#SBATCH <the row's queue line cfd-efficient-parallel picked, where the row gives one: it replaces the tool's>
+#SBATCH <the queue line for this kind of job, by STEP 2; omit it where the row gives no queues>
 #SBATCH -N 1
 #SBATCH --ntasks=<N>
 #SBATCH -c <cpus_per_task of the active row>

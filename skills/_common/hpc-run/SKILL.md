@@ -61,7 +61,8 @@ what shape (arrays, all GPUs of a node, several nodes, checkpointing): skill `hp
 - **A job you launch is yours until it terminates.** For work longer than one allocation, make it
   self-continuing (requeue on pre-emption, resubmit-on-exit, or chained jobs) so it advances unattended.
   Then **verify the exit state** — TIMEOUT / CANCELLED / FAILED are outcomes to resume or repair, never to
-  report as done. "Submitted" is not a deliverable; the result is.
+  report as done. "Submitted" is not a deliverable; the result is. A job that
+  failed before its program started: skill `hpc-health`, where installed.
 - **Record provenance** — job id + the exact script + the retrieved paths — in your manifest's
   `plan.environment.jobs` (skill `environment`, DECLARE: an ML or tuning study), and the job id in `progress.log`.
 - If `hpc-site-profile` reports the site un-reachable (stale SFAPI key, dead SSH), STOP and surface it — do not

@@ -61,7 +61,7 @@ def _contrib_revision() -> dict:
 SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"],
                         # the one site table, beside every skill that resolves the active cluster
                         **{name: [REPO_ROOT / "docs" / "HPC_SITES.md"]
-                           for name in ("cfd-hpc-site", "cfd-site-recon", "hpc-site-profile")}}
+                           for name in ("cfd-hpc-site", "cfd-site-recon", "hpc-site-profile", "hpc-health")}}
 
 
 def _copy_companion_docs(skill_name: str, destination: Path) -> None:

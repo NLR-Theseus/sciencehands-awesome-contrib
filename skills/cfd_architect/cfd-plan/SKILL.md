@@ -77,8 +77,8 @@ a physics anchor. A `must_ask` that pauses the run beats a confident wrong numbe
    reference's DEFINITION and Re/Ma. → the per-entry fields of the top-level `acceptance` array.
 9. **Anticipated failure modes** (skill `cfd-case-knowledge`). This case's likely gotchas + the fix, cited. →
    `plan.known_risks`.
-10. **Sizing + deliverable spec.** cells/ranks(~10k/rank)/wall-time/queue; the exact plots/format/comparison/
-    conclusion. → `plan.sizing`, `plan.deliverable_spec`.
+10. **Sizing + deliverable spec.** cells/ranks(~10k/rank)/wall-time/queue (per kind of job, in the order of
+    `HPC_SITES.md` rule 2); the exact plots/format/comparison/conclusion. → `plan.sizing`, `plan.deliverable_spec`.
 11. **Assemble steps + acceptance criteria, then EMIT + SELF-GATE (do not skip).** Size each step so the
     lead can hand it to workers as tasks of about 20–60 minutes (with its expected outputs and success criteria):
     split a larger one,

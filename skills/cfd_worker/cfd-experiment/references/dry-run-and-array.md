@@ -55,7 +55,7 @@ One array task per case, each inside its own case dir. A parallel run is reconst
 #SBATCH --ntasks=<numberOfSubdomains>
 #SBATCH --time=<max_time_limit>
 #SBATCH <the lines hpc_hpc_user_info returned>
-#SBATCH <the queue line cfd-efficient-parallel picked, where the row gives one>
+#SBATCH <the queue line for this kind of job, by cfd-hpc-site STEP 2; omit where the row gives no queues>
 #SBATCH -c <cpus_per_task of the active row>
 <env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
 CASE_DIRS=( <path0> <path1> ... )        # absolute paths, one per spec, index == array task id

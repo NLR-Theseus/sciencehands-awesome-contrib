@@ -186,9 +186,27 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                                   "--sciencehands-root", str(target), "--mode", "copy")
             self.assertEqual(completed.returncode, 0, completed.stderr)
             for skill in ("cfd_worker/cfd-hpc-site", "cfd_architect/cfd-site-recon", "ml_scientist/hpc-site-profile",
-                          "optimizer/hpc-site-profile"):
+                          "optimizer/hpc-site-profile", "cosolver/hpc-health", "cfd_worker/hpc-health",
+                          "ml_scientist/hpc-health", "optimizer/hpc-health"):
                 with self.subTest(skill=skill):
                     self.assertEqual((target / "skills" / skill / "HPC_SITES.md").read_bytes(), table)
+
+    def test_hpc_health_installs_for_the_roles_that_run_cluster_jobs(self) -> None:
+        """hpc-health (preflight before a first cluster job, triage of a failed one) reaches the lead, the CFD worker
+        and the ML and tuning agents, with its references; the analyst and judge packs do not carry it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for pack in ("cosolver", "cfd_worker", "ml_scientist", "optimizer"):
+                with self.subTest(pack=pack):
+                    skill = target / "skills" / pack / "hpc-health"
+                    self.assertTrue((skill / "SKILL.md").is_file())
+                    self.assertTrue((skill / "references" / "problems.md").is_file())
+            for pack in ("cfd_analyst", "cfd_judge", "cfd_architect"):
+                with self.subTest(pack=pack):
+                    self.assertFalse((target / "skills" / pack / "hpc-health").exists())
 
     def test_split_skills_install_with_their_references(self) -> None:
         """A skill split into a core and `references/` installs whole wherever it goes (the judge's copy of

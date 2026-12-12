@@ -232,7 +232,7 @@ the serial dummy Pstream; the row's `env_lines_note` says which line):
 ```bash
 #!/bin/bash
 #SBATCH <the lines hpc_hpc_user_info returned>
-#SBATCH <dry_run queue>       # only where the row's queues allow a change; else omit (the tool's qos stands)
+#SBATCH <dry_run queue>       # by cfd-hpc-site STEP 2; omit where the row gives no queues (the tool's qos stands)
 #SBATCH -N 1
 #SBATCH --ntasks=<N>
 #SBATCH -t 00:15:00

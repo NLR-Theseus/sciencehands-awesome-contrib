@@ -14,6 +14,10 @@ version: 1.0.0
 ---
 # cfd-error-triage — fix the ONE wrong element, never swap the physics
 
+**First: did the job reach the solver?** A job that never started it (no solver log; a scheduler, module or
+environment error before it) is skill `hpc-health` (TRIAGE), outside this skill's repair budget
+and record. A solver that starts and fails, however quickly (a FATAL in its log), stays here.
+
 ## THE ONE DISCIPLINE (this is the point of the skill)
 When a solve FATALs or comes out wrong, there is exactly one correct move: **identify the single wrong
 element and fix THAT element** (its placement, its syntax, a missing sibling entry) — leaving the intended

@@ -69,7 +69,7 @@ skill_packs:
     # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-ml-lib and
     # cfd-campaign-lib: the identity prompt names ml_lib and requires campaign_lib (read records); a library that is
     # not listed is a library the agent cannot find.
-    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib, benchmark-evaluation]
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, hpc-health, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib, benchmark-evaluation]
   - source: optimizer
     target: optimizer
     domain: opt
@@ -78,7 +78,7 @@ skill_packs:
     # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-tuning-lib and
     # cfd-campaign-lib: the identity prompt names tuning_lib and requires campaign_lib (read records); tuning_lib
     # imports its sibling cfd-campaign-lib.
-    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, hpc-health, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
   # No plan_verifier pack: no CFD role reads it (the default team's plan_verifier_agent keeps skills/plan_verifier).
 
 # Individual skills to copy from the repo's shared skills/ tree (source) into
@@ -100,6 +100,13 @@ skills:
   # container or on the cluster; its prompt already names this skill.
   - source: _common/environment
     target: cosolver/environment
+  # The preflight before a first job on a cluster and the triage order for a failed one. The lead submits jobs and
+  # receives every failed-job report; the worker stages and collects them. An `hpc-*` shared skill, which the prefix
+  # rule keeps out of the cfd packs, so it is named here for the two roles that run cluster jobs.
+  - source: _common/hpc-health
+    target: cosolver/hpc-health
+  - source: _common/hpc-health
+    target: cfd_worker/hpc-health
   # A result someone else scores (an official or hidden scorer): the lead records the evaluation anchor and owns
   # the submissions, so it needs the benchmark rule the deliverable gate's EVALANCHOR points at.
   - source: _common/benchmark-evaluation

@@ -26,7 +26,8 @@ prompt wins where this summary differs; the rules most relevant here:
 - **Never over-request, and use the queue that bills per core.** Request exactly `N` cores (+ modest
   memory), NOT a whole node unless `N` fills one (`N` reaches `cores_per_node` of the active row). When the site has
   a queue that bills per core, that is the row's `sub_node` queue (read its `billing`; skill `cfd-hpc-site` →
-  `HPC_SITES.md`): every case within that queue's size limit (the row's `sub_node_max_ranks`) goes there. **Never pay for a whole node for a case that does not fill
+  `HPC_SITES.md`): every case within that queue's size limit (the row's `sub_node_max_ranks`) goes there, unless your
+  brief names its queue (`cfd-hpc-site` STEP 2). **Never pick a whole-node queue yourself for a case that does not fill
   one** — a queue the row bills by the whole node charges all `cores_per_node` cores for a 2-core job, whatever
   `--ntasks`/`--mem` says. Over-allocation is a defect to report, not a default.
 - **Size on the REAL mesh, never a fabricated one.** If the mesh is not the intended geometry (cell
@@ -56,13 +57,15 @@ node** (`cores_per_node` cores) on the others regardless of `--ntasks`/`--mem` �
 whole-node queue still burns a full node. That is exactly the T1 over-allocation this skill exists to
 prevent. Setting a modest `N` + modest `--mem` only saves budget **on a queue that bills per core**: read the
 active row's `billing` and `queues`, and use its `sub_node` queue for every right-sized run below one node,
-its `full_node` queue only when `N` fills a node.
+its `full_node` queue only when `N` fills a node (unless your brief names the queue: `cfd-hpc-site` STEP 2).
 
 > **Site facts come from the active row, never from another site:** the queue lines (`queues`: `dry_run`,
 > `sub_node`, `full_node`; each value is the `#SBATCH` line), `sub_node_max_ranks`, `cores_per_node`,
 > `cpus_per_task` and `billing` are read from the active site's row (skill `cfd-hpc-site` → `HPC_SITES.md`), or
-> from `plan.environment` where the architect recorded a value it verified. A queue changes only where the row's
-> `queues` gives a line; otherwise the tool's partition and qos lines stand. A `must_verify` queue, limit or
+> from `plan.environment` where the architect recorded a value it verified. The queue follows the one order in
+> skill `cfd-hpc-site` STEP 2 (your brief's queue for this kind of job, else the row's line; a row without `queues`
+> keeps the tool's); the partition stays the tool's. Every `<sub_node queue>` and `<full_node queue>` below is the
+> row's line, the default when your brief names no queue for that kind of job. A `must_verify` queue, limit or
 > billing is not known: probe it first (`sinfo -o '%P %c %D'`, `scontrol show partition`); only if the probe
 > cannot settle it, keep the tool's lines and say so in the report, and never move a sub-node case to a
 > whole-node queue "to be safe". The **sizing heuristic itself**
@@ -101,7 +104,7 @@ Return, into your text report (or the running skill's report):
 - `mode` — `serial` | `parallel`.
 - `N` — `numberOfSubdomains == --ntasks ==` the launcher's `-n`/`-np` N (1 for serial).
 - `cells_per_rank` — `nCells / N` (the achieved balance, for the log line).
-- the `#SBATCH` request: the queue (`<sub_node queue>` where the row allows a change), `--ntasks=N`, node
+- the `#SBATCH` request: the queue (by `cfd-hpc-site` STEP 2; by default `<sub_node queue>`), `--ntasks=N`, node
   count, cores, and modest `--mem` — cite that it is **N cores on a queue that bills per core (the row's
   `billing`), not a whole node**.
 - the staged `system/decomposeParDict` (scotch, `numberOfSubdomains N`) — for parallel mode only.
@@ -191,8 +194,8 @@ Give the running skill (`cfd-experiment` / `cfd-foamagent`) the exact header. Re
 whole node unless `N` fills one. Where the row's `billing` charges `cores × walltime` (with `--mem` as a
 possible second dimension), a modest `N` + modest `--mem` is what actually saves budget; on a queue the row
 bills by the whole node, the same request would still be billed all `cores_per_node` cores. (The account,
-partition, constraint and qos are the lines `hpc_hpc_user_info` returned, verbatim; the queue changes only
-where the row's `queues` allows; the launcher is the row's — skill `cfd-hpc-site` → `HPC_SITES.md`. The `N`
+partition and constraint are the lines `hpc_hpc_user_info` returned, verbatim; the queue follows `cfd-hpc-site`
+STEP 2; the launcher is the row's — skill `cfd-hpc-site` → `HPC_SITES.md`. The `N`
 sizing below is site-agnostic.)
 
 **Parallel (N cores on the per-core queue, single node when N ≤ `cores_per_node`):**
@@ -200,9 +203,10 @@ sizing below is site-agnostic.)
 ```bash
 #!/bin/bash
 #SBATCH <the lines hpc_hpc_user_info returned>   # account/partition/constraint/qos, verbatim; add none
-#SBATCH <sub_node queue>       # the row's per-core queue line, ONLY where its `queues` gives one (it replaces
-                               # the tool's queue line; else omit this line). NEVER a whole-node queue while
-                               # N <= sub_node_max_ranks: it bills the full node whatever --ntasks/--mem says
+#SBATCH <sub_node queue>       # by cfd-hpc-site STEP 2: your brief's queue for this job kind, else the row's
+                               # per-core line (omit where the row gives no queues). NEVER pick a whole-node
+                               # queue yourself while N <= sub_node_max_ranks: it bills the full node whatever
+                               # --ntasks/--mem says
 #SBATCH -N 1                   # single node while N <= cores_per_node; ceil(N/cores_per_node) only above
 #SBATCH --ntasks=<N>           # == numberOfSubdomains == the launcher's -n/-np N  (identity invariant)
 #SBATCH -c <cpus_per_task>     # the active row's `cpus_per_task`: one physical core per task (must_verify:
@@ -228,7 +232,7 @@ or cores: here they coincide by construction.
 ```bash
 #!/bin/bash
 #SBATCH <the lines hpc_hpc_user_info returned>
-#SBATCH <sub_node queue>       # 1 core billed per core, not a whole node (only where the row allows a change)
+#SBATCH <sub_node queue>       # 1 core billed per core, not a whole node (by cfd-hpc-site STEP 2)
 #SBATCH -N 1
 #SBATCH --ntasks=1
 #SBATCH -c <cpus_per_task>     # 1 task = 1 physical core (the row's `cpus_per_task`)
@@ -244,8 +248,9 @@ Do NOT request a whole node "to be safe," and do NOT put a right-sized sub-node 
 bills by the whole node (the row's `billing` names them) — it pays for all `cores_per_node` cores.
 Requesting `--ntasks=<N>` on the per-core `<sub_node queue>` is what keeps a small case cheap and fast;
 over-allocation both wastes the budget and can *slow* scheduling. **Before you hand the header off, check
-its queue line:** within the row's `sub_node_max_ranks` it is the row's `sub_node` queue (or the tool's lines
-where the row gives none), never its `full_node` queue.
+its queue line:** the queue your brief names for this kind of job, kept as named; else, within the row's
+`sub_node_max_ranks`, the row's `sub_node` queue (the tool's lines where the row gives none), never a
+`full_node` queue you picked yourself.
 
 ### Step 5 — The site's environment (reference; the running skill applies it)
 
@@ -291,8 +296,9 @@ the row bills by the whole node burns one full node **per task**). The optimal r
 
 > **Size each case → cases of one footprint (a sweep; models compared on one mesh) go in ONE Slurm array
 > (`cfd-experiment`), one job id → cases of different footprints get one right-sized job each, submitted together
-> → let the scheduler pack them → collect when ALL have converged.** The queue per footprint is the active row's
-> (`cfd-hpc-site`): its `sub_node` queue below one node, its `full_node` queue only for full nodes.
+> → let the scheduler pack them → collect when ALL have converged.** The queue per footprint follows `cfd-hpc-site`
+> STEP 2: your brief's queue, else the row's `sub_node` queue below one node and its `full_node` queue only for full
+> nodes.
 
 The load-bearing fact: **a queue that bills per core already bin-packs for you** — the scheduler co-schedules
 many sub-node jobs on the same node and bills **per core** (the row's `billing` says whether its `sub_node`

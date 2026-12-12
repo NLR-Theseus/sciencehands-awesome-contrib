@@ -128,7 +128,9 @@ in the same task.
   (its other rows check the finished study: the lead's, at the end).
 - **F1:** `runcheck` names the stage that failed → `cfd-error-triage` (the one discipline; the FoamAgent consult
   with the full trio on a case FoamAgent authored, else the tutorial-grep method; the repair budget;
-  `foamagent_repair.json`) → `repaircheck` before you report `failed`.
+  `foamagent_repair.json`) → `repaircheck` before you report `failed`. A job that never reached the solver (a
+  scheduler, module or environment error) is not a failed case: `hpc-health` TRIAGE, and if the same failure
+  survives two fixes, `NEEDS_INFO` to your lead with the evidence (no FoamAgent consult, no repair record).
 - **F2:** the health rows (`cfd-campaign-lib`), then `cfd-error-triage`.
 - **G1:** `cfd-ml-lib` for an ML dataset; the hand-off file format is `cfd-study-record`'s.
 

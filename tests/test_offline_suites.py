@@ -373,7 +373,7 @@ class SpecialistClusterAccess(unittest.TestCase):
 
     def test_shared_hpc_skills_name_allocation_ids_only_as_examples(self):
         allocation_id = re.compile(r"\b(?:m\d{4}|[a-z]{2,4}\d{5,6})\b")   # shapes like mNNNN or abcNNNNNN
-        for s in ("hpc-run", "hpc-site-profile", "hpc-scale-up"):
+        for s in ("hpc-run", "hpc-site-profile", "hpc-scale-up", "hpc-health"):
             for n, line in enumerate((SK / "_common" / s / "SKILL.md").read_text().splitlines(), 1):
                 if allocation_id.search(line):
                     with self.subTest(skill=s, line=n):
@@ -2637,8 +2637,62 @@ class MediumFindingsOfTheReview(unittest.TestCase):
 
     def test_one_queue_rule_and_one_array_rule(self):
         site = self._text(self.WORKER / "cfd-hpc-site/SKILL.md")
-        self.assertIn("The queue (`qos`) is the tool's too, except a change the active site's row in "
-                      "`HPC_SITES.md` allows", site)
+        # One queue order, stated in the worker skill and in the site table: per kind of job, the person's or the
+        # task's choice, else the row's line where the row gives `queues`, else the tool's (a long run once stalled
+        # when these texts disagreed on premium).
+        self.assertIn("for this kind of job, the queue your brief names (a person's or the task's choice, relayed), "
+                      "else the row's line for it where the active site's row in `HPC_SITES.md` gives `queues`", site)
+        table = " ".join((REPO / "docs" / "HPC_SITES.md").read_text().split())
+        self.assertIn("The queue is the exception: for each kind of job, the person's or the task's choice for it, "
+                      "else the row's line for it where the row gives `queues`, else the tool's queue line.", table)
+        # The four texts that say when a named queue is a question use one test, a row that FORBIDS a change. The
+        # old "a row without `queues`" test made Kestrel's must_verify row a question in two texts and not in two.
+        profile = self._text(SK / "_common/hpc-site-profile/SKILL.md")
+        health = self._text(SK / "_common/hpc-health/SKILL.md")
+        for name, text in (("HPC_SITES.md", table), ("cfd-hpc-site", site), ("hpc-site-profile", profile),
+                           ("hpc-health", health)):
+            with self.subTest(rule=name):
+                self.assertIn("forbids a queue change (`queues: none`, or its `never` lists the queue flag)", text)
+                self.assertNotIn("without `queues` keeps", text)
+        # The other worker texts defer to that one order instead of stating their own, and no row-only rule or
+        # check is left that would turn a queue the brief names (premium, say) back into the row's line.
+        old = ("queue changes only where", "only where the row's queues allow a change",
+               "only where the row allows a change", "the queue line cfd-efficient-parallel picked",
+               "it is the row's `sub_node` queue (or the tool's lines where the row gives none)",
+               "The queue per footprint is the active row's")
+        for name in ("cfd-efficient-parallel/SKILL.md", "cfd-code-modify/SKILL.md",
+                     "cfd-experiment/references/dry-run-and-array.md"):
+            with self.subTest(text=name):
+                text = self._text(self.WORKER / name)
+                self.assertIn("cfd-hpc-site STEP 2", text.replace("`", ""))
+                for phrase in old:
+                    self.assertNotIn(phrase, text)
+        self.assertIn("**Before you hand the header off, check its queue line:** the queue your brief names for this "
+                      "kind of job, kept as named;", self._text(self.WORKER / "cfd-efficient-parallel/SKILL.md"))
+        # Every other text that states the order states the same one: the named queue first, then the default.
+        prompt = " ".join((REPO / "agent_teams/cfd/prompts/cfd_worker_system_prompt.aa.j2").read_text().split())
+        self.assertIn("(the queue only as `cfd-hpc-site` STEP 2 orders it;", prompt)
+        self.assertIn("in the order of `HPC_SITES.md` rule 2", self._text(SK / "cfd_architect/cfd-plan/SKILL.md"))
+        self.assertIn("a `gpu_train` or `cpu_train` job keeps the tool's queue line unless the person or the task "
+                      "names one", table)
+        self.assertIn("**Queue precedence:** the queue the person or the task names for this job kind, else the "
+                      "tool's", profile)
+        # The queue question never stalls production: it waits for the answer only as long as the tests take.
+        for phrase in ("the queue is the one the task or the person names for it, else the default: the row's line "
+                       "where the row gives one, else the tool's",
+                       "Nothing waits on the answer longer than the tests take",
+                       "When the task names the queues, or says to proceed without approvals, nothing is asked or "
+                       "posted", "A sub-agent takes the queue its brief names, else the default"):
+            self.assertIn(phrase, health)
+        # A job that never reached the solver is a setup problem, not a failed case: NEEDS_INFO after two fixes, no
+        # FoamAgent consult or repair record (the repaircheck gate covers solver failures only).
+        workflow = self._text(self.WORKER / "cfd-worker-workflow/SKILL.md")
+        self.assertIn("is a setup problem, not a failed case", health)
+        self.assertIn("is not a failed case: `hpc-health` TRIAGE, and if the same failure survives two fixes, "
+                      "`NEEDS_INFO` to your lead", workflow)
+        self.assertNotIn("counted in the same budget", workflow)
+        self.assertIn("A job that never reached the solver is `hpc-health`'s (no consult, no repair record; NEEDS_INFO "
+                      "after two failed fixes)", prompt)
         self.assertNotIn("as a tiny `-q debug` sbatch", self._text(self.WORKER / "cfd-experiment/SKILL.md"))
         packing = self._text(self.WORKER / "cfd-efficient-parallel/SKILL.md")
         self.assertIn("cases of one footprint (a sweep; models compared on one mesh) go in ONE Slurm "
@@ -2824,6 +2878,7 @@ class WorkerRouter(unittest.TestCase):
         have = {p.parent.name for p in self.W.rglob("SKILL.md")}
         have |= {p.parent.name for p in (SK / "_common").rglob("SKILL.md") if not p.parent.name.startswith("hpc-")}
         have |= {"work-breakdown"}                                         # the lead's, named as the lead's
+        have |= {"hpc-health"}                       # an hpc-* skill the team config installs in the worker pack
         named = set(re.findall(r"`((?:cfd|hpc|benchmark)-[a-z-]+|work-breakdown)`", self.ROUTER.read_text()))
         self.assertTrue(named)
         self.assertEqual(named - have, set())

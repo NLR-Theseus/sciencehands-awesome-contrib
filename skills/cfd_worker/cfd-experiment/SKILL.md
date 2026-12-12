@@ -61,7 +61,8 @@ files. A compiled library is activated case-relatively, `libs ("customModels/<Cl
 
 ### Step 3 — Stage on the cluster + verify binaries
 1. Stage every case with `hpc_hpc_write_file` (never local tools).
-2. `command -v` the solver, `decomposePar`, the site's launcher and any converter, via `hpc_slurm_command`.
+2. `command -v` the solver, `decomposePar`, the site's launcher and any converter, via `hpc_slurm_command`. A site,
+   build or recipe new to this run: `hpc-health` PREFLIGHT 1-5 first (step 6: the dry run below).
 3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count
    (`endTime = startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL
    `numberOfSubdomains` through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches

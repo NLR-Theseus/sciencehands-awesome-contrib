@@ -51,6 +51,10 @@ mistake in a container costs you a re-install; a mistake on a cluster can change
 3. **Every job request within the cap.** Wall time, nodes and GPUs stay within the task's cap, or the plan's where it
    is tighter; a request above it breaks the cap even when the job ends early.
 
+Before the first job on a cluster, and for a job there that failed, ended early or waits too long: skill `hpc-health`,
+where installed. When the task names no queue, say in the plan you show the person which queue you will use and one
+alternative, so they can correct it in the same reply.
+
 ---
 
 ## PROBE — the order is the content

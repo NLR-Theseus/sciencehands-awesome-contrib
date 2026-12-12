@@ -28,7 +28,11 @@ execution AND correct wording both come from here.
    `slurm_command`. The backend is **SFAPI** (NERSC systems) or **SSH** (any other Slurm site, e.g. Anvil or
    Kestrel), from `HPC_BACKEND`. **Account precedence:** the account the task names for this job kind (e.g. a GPU
    account) overrides `hpc_user_info`'s default — write it as `#SBATCH -A <task account>` and record both; use the
-   default only when the task names none. A different SYSTEM than the task names is stop-and-ask.
+   default only when the task names none. **Queue precedence:** the queue the person or the task names for this job
+   kind, else the tool's (`hpc_user_info`'s). The row's `queues` are its `cpu_parallel` block's, never yours, and
+   `gpu_train` / `cpu_train` give no queue line; a row that forbids a queue change (`queues: none`, or its `never`
+   lists the queue flag) makes a named queue a question. A costlier queue (premium, for example) comes only from the
+   person or the task (skill `hpc-health`, PREFLIGHT 2). A different SYSTEM than the task names is stop-and-ask.
 2. **Pick the JOB KIND** — **gpu-train** (ML / optimization training: N GPUs, on one or more nodes) or
    **cpu-train** (ML / search on CPU nodes: threads, no MPI — e.g. when the task has no GPU hours). Different
    partitions, modules, and launchers; how big and in what shape: skill `hpc-scale-up`. A row's **cpu-parallel**

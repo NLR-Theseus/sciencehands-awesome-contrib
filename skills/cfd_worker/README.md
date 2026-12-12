@@ -12,6 +12,6 @@ This file restates none of the worker's rules, so it cannot drift from them. The
 - skill `cfd-study-record` and `docs/STUDY_RECORD_SPEC.md`: the study record;
 - skill `cfd-hpc-site`: the active site.
 
-The installed pack also holds every `_common` skill except the `hpc-*` ones, and `gate.sh`, the CFD gate
-(`scripts/unpack_sciencehands.py`). Each skill's description says when to use it, and the skill listing in the
-agent's prompt is the index, so no table of skills is kept here.
+The installed pack also holds every `_common` skill except the `hpc-*` ones (the team config adds `hpc-health`),
+and `gate.sh`, the CFD gate (`scripts/unpack_sciencehands.py`). Each skill's description says when to use it, and
+the skill listing in the agent's prompt is the index, so no table of skills is kept here.
