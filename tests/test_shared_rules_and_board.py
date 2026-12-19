@@ -105,7 +105,7 @@ class SubagentReturnIsOneText(unittest.TestCase):
 
     def test_no_retired_hand_off_block(self):
         for f in [*sorted((REPO / "agent_teams").rglob("*.j2")), *sorted((REPO / "skills").rglob("*.md")),
-                  *sorted((REPO / "docs").rglob("*.md"))]:
+                  *sorted((REPO / "docs" / "shared-source-of-truth").rglob("*.md"))]:
             with self.subTest(file=str(f.relative_to(REPO))):
                 self.assertNotRegex(f.read_text(), r"<<<(?:END )?(?:STATE|JUDGE)>>>")
 
@@ -142,7 +142,7 @@ class BoardTool(unittest.TestCase):
 
     def test_every_named_command_exists(self):
         """Every `board.py <command>` in a prompt, a skill or the spec is a command the tool has."""
-        files = (PROMPTS + [REPO / "docs" / "STUDY_RECORD_SPEC.md"] + list((REPO / "skills").rglob("SKILL.md"))
+        files = (PROMPTS + [REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"] + list((REPO / "skills").rglob("SKILL.md"))
                  + list((REPO / "skills").rglob("references/*.md")))
         for f in files:
             for cmd in re.findall(r"board\.py\s+([a-z][a-z-]*)", f.read_text()):

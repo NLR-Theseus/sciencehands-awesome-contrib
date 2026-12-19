@@ -38,7 +38,7 @@ TYPICAL USE (one generation)
     rows   = harvest_generation(man, extract_fn)
     obj    = aggregate(rows, objective_spec)
 
-STUDY RECORD (docs/STUDY_RECORD_SPEC.md) -- the artifacts are the protocol
+STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) -- the artifacts are the protocol
     db_append(db, row)                    # §4 row, validated, append-only
     incumbent(rows, fidelity)             # THE best: feasible DB minimum at that fidelity
     x0_from_db(rows, screen_fidelity)     # the optimizer starts from the DB incumbent
@@ -786,7 +786,7 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
             "failure_rate": n_failed / max(n_total, 1)}
 
 
-# ============================================================================= STUDY RECORD (docs/STUDY_RECORD_SPEC.md)
+# ============================================================================= STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md)
 # The artifacts ARE the protocol. Every function below produces or consumes one of the typed
 # files in the study record: results_db.jsonl (§4), STATE.json (§2), verdicts/ (§3),
 # phases/ (§7), and the stop rules / bounds protocol of contracts/design.contract.json (§6).
@@ -4692,7 +4692,7 @@ def _selftest():
         check("a valid suite still stages", gm["n_tasks"] == 1 and
               "#SBATCH --array=0-0" in Path(gm["array_script"]).read_text(), gm["n_tasks"])
 
-    # ============================ STUDY RECORD (docs/STUDY_RECORD_SPEC.md) ============================
+    # ============================ STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) ============================
     P7 = {"Cb1": 0.1355, "Cb2": 0.622, "Cv1": 7.1, "sigmaNut": 0.6667, "Cw2": 0.3, "Cw3": 2.0, "Cs": 0.3}
 
     def mkrow(eid, obj, *, phase="optimize", gen=0, fid="coarse", params=None, status=None, feasible=None):

@@ -78,7 +78,7 @@ run "$D" campaigncheck run_manifest.json; expect_row CAMPDBMIN FAIL; expect_row 
 run "$D" deliverable run_manifest.json report.md; expect_row VERDICTS FAIL; expect_row JUDGECHECKS FAIL; expect_row IDENTCLAIM FAIL; expect_row REPORTCAMP FAIL; expect_rc 1
 
 echo
-echo "================ study_corrected (per docs/STUDY_RECORD_SPEC.md) ================"
+echo "================ study_corrected (per docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) ================"
 C="$TMP/study_corrected"
 run "$C" plancheck run_manifest.json;     expect_row TOOLS PASS; expect_row CAMPCONTRACT PASS; expect_row CAMPSTOPFID PASS; expect_row HANDOFFSEQ PASS; expect_rc 0
 run "$C" campaigncheck run_manifest.json; expect_row CAMPDBMIN PASS; expect_row CAMPBOUNDS PASS; expect_row CAMPPHASES PASS; expect_row CAMPLOCKBOX PASS; expect_rc 0

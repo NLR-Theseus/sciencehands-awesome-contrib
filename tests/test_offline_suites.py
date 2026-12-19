@@ -263,7 +263,7 @@ class SpecialistClusterAccess(unittest.TestCase):
                  *sorted((self.TEAM / "identity_classes").glob("parameter_tuning_agent.*.j2")),
                  self.TEAM / "configs" / "machine_learning_agent.yaml", self.TEAM / "configs" / "parameter_tuning_agent.yaml",
                  *sorted((SK / "ml_scientist").rglob("*.md")), *sorted((SK / "optimizer").rglob("*.md")),
-                 *sorted((SK / "_common").glob("hpc-*/SKILL.md")), REPO / "docs" / "STUDY_RECORD_SPEC.md"]
+                 *sorted((SK / "_common").glob("hpc-*/SKILL.md")), REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"]
         for f in files:
             with self.subTest(file=str(f.relative_to(REPO))):
                 self.assertEqual(self.STALE.findall(" ".join(f.read_text().split())), [])
@@ -1481,7 +1481,8 @@ class MarkdownTablesIntact(unittest.TestCase):
     DELIM = re.compile(r"\|\s*:?-{3,}:?\s*\|")
 
     def test_no_table_is_squashed_into_a_paragraph(self):
-        files = [*SK.rglob("*.md"), *(REPO / "agent_teams").rglob("*.j2"), *(REPO / "docs").glob("*.md")]
+        files = [*SK.rglob("*.md"), *(REPO / "agent_teams").rglob("*.j2"),
+                 *(REPO / "docs" / "shared-source-of-truth").rglob("*.md")]
         for f in sorted(x for x in files if "fixtures" not in x.parts):
             bad = [i for i, line in enumerate(f.read_text(errors="replace").splitlines(), 1)
                    if self.DELIM.search(line) and not line.lstrip().startswith("|")]
@@ -1907,7 +1908,7 @@ class StudyRecordSkillIsTheSpec(unittest.TestCase):
     pass an approval point. It also said the architect creates STATE.json and "one phase per delegation"; the spec
     says the lead creates STATE at INTAKE, only the lead writes it, and one task goes per delegation."""
 
-    SPEC = REPO / "docs" / "STUDY_RECORD_SPEC.md"
+    SPEC = REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"
     SKILL = SK / "_common" / "cfd" / "cfd-study-record" / "SKILL.md"
 
     @staticmethod
@@ -2561,7 +2562,7 @@ class LowFindingsOfTheReview(unittest.TestCase):
         self.assertNotIn("running `echo $SCRATCH`", text)
 
     def test_promote_contract_is_named_as_a_manifest_writer(self):
-        spec = " ".join((REPO / "docs/STUDY_RECORD_SPEC.md").read_text().split())
+        spec = " ".join((REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md").read_text().split())
         self.assertIn("only through `campaign_lib.py`'s locked writers (`manifest-merge`, and "
                       "`promote-contract`", spec)
         lead = " ".join((REPO / "agent_teams/cfd/identity_classes/cfd_scientist_agent.ba.j2").read_text().split())
@@ -2569,7 +2570,7 @@ class LowFindingsOfTheReview(unittest.TestCase):
                       "contract)", lead)
 
     def test_state_fields_advance_state_leaves_out_are_optional_notes(self):
-        spec = " ".join((REPO / "docs/STUDY_RECORD_SPEC.md").read_text().split())
+        spec = " ".join((REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md").read_text().split())
         self.assertIn("`issue`, `shape`, `artifacts` and the lists in `open` are optional notes for the lead's "
                       "next turn, which no gate or library reads", spec)
         self.assertIn("those are optional notes for your next turn, read by no gate or tool",
@@ -2642,7 +2643,7 @@ class MediumFindingsOfTheReview(unittest.TestCase):
         # when these texts disagreed on premium).
         self.assertIn("for this kind of job, the queue your brief names (a person's or the task's choice, relayed), "
                       "else the row's line for it where the active site's row in `HPC_SITES.md` gives `queues`", site)
-        table = " ".join((REPO / "docs" / "HPC_SITES.md").read_text().split())
+        table = " ".join((REPO / "docs" / "shared-source-of-truth" / "HPC_SITES.md").read_text().split())
         self.assertIn("The queue is the exception: for each kind of job, the person's or the task's choice for it, "
                       "else the row's line for it where the row gives `queues`, else the tool's queue line.", table)
         # The four texts that say when a named queue is a question use one test, a row that FORBIDS a change. The
@@ -2736,7 +2737,7 @@ class MediumFindingsOfTheReview(unittest.TestCase):
         for p in sorted((REPO / "agent_teams/cfd/identity_classes").glob("*_agent.*.j2")):
             with self.subTest(prompt=p.name):
                 self.assertNotIn("go-ahead on its own issue", self._text(p))
-        spec = self._text(REPO / "docs/STUDY_RECORD_SPEC.md")
+        spec = self._text(REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md")
         self.assertNotIn("the helper waits for that owner's go-ahead", spec)
         self.assertIn("the helper's issue opens after that confirmation and the helper waits for nothing more", spec)
 

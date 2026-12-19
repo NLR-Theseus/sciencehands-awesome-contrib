@@ -177,9 +177,9 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                     self.assertEqual(installed_files, source_files, pack)
 
     def test_the_site_table_sits_beside_every_site_skill(self) -> None:
-        """docs/HPC_SITES.md is the one site table; the installer copies it beside each skill that resolves the active
+        """docs/shared-source-of-truth/HPC_SITES.md is the one site table; the installer copies it beside each skill that resolves the active
         cluster, inside a pack (the worker's, the architect's) as well as a shared skill (ML and tuning)."""
-        table = (REPO_ROOT / "docs" / "HPC_SITES.md").read_bytes()
+        table = (REPO_ROOT / "docs" / "shared-source-of-truth" / "HPC_SITES.md").read_bytes()
         with tempfile.TemporaryDirectory() as tmp:
             target = self._target(Path(tmp))
             completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",

@@ -119,7 +119,7 @@ skills:
   # installer refuses an identity whose skills_dir is not installed.
   - source: literature-search
     target: literature-search
-  # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
+  # The study-record contract (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) is auto-included in
   # every cfd-domain pack via _common/; the opt/ml packs receive only the shared
   # skills their common_skills list names (above), so it is installed for them here:
   # the parameter_tuning_agent and machine_learning_agent identities consult

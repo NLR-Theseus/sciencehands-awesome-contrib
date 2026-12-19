@@ -580,7 +580,9 @@ def _section_hits(where):
     m = re.fullmatch(r"([a-z0-9-]+|STUDY_RECORD_SPEC\.md)(?: §(.+))?", where.strip())
     if not m:
         return 0
-    files = [REPO / "docs" / m.group(1)] if m.group(1).endswith(".md") else _skills().get(m.group(1), [])
+    files = ([REPO / "docs" / "shared-source-of-truth" / m.group(1)]
+             if m.group(1).endswith(".md")
+             else _skills().get(m.group(1), []))
     if not m.group(2):
         return min(len(files), 1)
     head = re.compile(r"^#{2,4}\s+\**(?:§\s*)?" + re.escape(m.group(2)) + r"(?![A-Za-z0-9]|\.\d)", re.M)

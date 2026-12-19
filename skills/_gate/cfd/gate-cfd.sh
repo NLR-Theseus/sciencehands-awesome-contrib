@@ -34,7 +34,7 @@
 #   gate.sh campaigncheck <manifest.json> --running   # WHILE the campaign runs: campaign_lib.campaign_health rows HEALTH* (records, anchor, held-out, failures, bounds, fidelity) (lead/worker/judge)
 #   gate.sh deliverable <manifest.json> [posted_text] # compare-vs-reference deliverable completeness + VERDICTS/JUDGECHECKS from verdicts/ + SKILLREAD (a WARN: the read records are self-reported) (analyst self-runs; cosolver re-runs)
 #   gate.sh reportcheck <deliverable_text> <manifest.json>  # POSTED write-up vs manifest: each results table `gate.sh render` prints, pasted, equals what render prints now (TABLE; the #100/#107 confabulation net; no number outside them is read) + IDENTCLAIM vs identifiability_verdict.json + REPORTCAMP: a campaign's rendered result block vs the record
-#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM REPORTCAMP) read the files docs/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
+#   Study-record rows (TOOLS CAMPCONTRACT MESHFID CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES MESHFINAL VERDICTS JUDGECHECKS IDENTCLAIM REPORTCAMP) read the files docs/shared-source-of-truth/STUDY_RECORD_SPEC.md names NEXT TO THE MANIFEST; a gate that cannot find a file says so — STATE.json is for agents, gates read the artifacts.
 #   gate.sh repaircheck <case_dir> [manifest.json]    # ENFORCE the FoamAgent-consult: a blocked/failed solve must carry foamagent_repair.json proving review was consulted w/ the full trio BEFORE escalating (provenance-aware) (worker self-runs; judge re-runs)
 #   gate.sh render     <manifest.json>                # GENERATE the results tables (reattachment/convergence/reference; a campaign's result block) FROM the manifest — numbers looked up, never hand-typed (Phase 2 anti-confabulation)
 #
@@ -722,7 +722,7 @@ elif isinstance(camp,dict):
     else: emit("CAMPANCHOR", _ancok,
          f"anchor on {_avals} tol_frac={_atol}" if _ancok
          else "anchor needs at least one known quantity value, a positive tol_frac, and a source — without it the evaluator cannot be verified, only believed")
-# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §8) =======================
+# ======================= STUDY RECORD rows (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md §8) =======================
 # CONDITIONAL: a plan with no campaign block and no handoffs/ is asked nothing new except TOOLS,
 # and TOOLS is a WARN when plan.environment.tools is simply absent. Files are read NEXT TO THE
 # MANIFEST (STUDY_ROOT), or under plan.environment.study_root when that is an existing directory.
@@ -1054,7 +1054,7 @@ else:
     _bo=(c.get("best") or {}).get("objective")
     if isinstance(_rf.get("floor"),(int,float)) and isinstance(_bo,(int,float)) and not isinstance(_bo,bool) and _bo<_rf["floor"]:
         warn("CAMPREFFLOOR", f"the best objective {_bo:.6g} is below the reference's own floor {_rf['floor']:.6g}: the result sits inside the reference's uncertainty, where an improvement is not resolved")
-# ======================= STUDY RECORD rows (docs/STUDY_RECORD_SPEC.md §4, §7, §8) =======================
+# ======================= STUDY RECORD rows (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md §4, §7, §8) =======================
 # The results_db.jsonl NEXT TO THE MANIFEST (or campaign_result.results_db when it is a §4 file) is the
 # only source of "best". These rows read it directly; without a §4 DB they WARN and point at the migration.
 _base=os.path.dirname(os.path.abspath(sys.argv[1]))
@@ -2427,7 +2427,7 @@ def _lim_heading(text):
         off += len(ln)
     return None
 rows = []
-# ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/STUDY_RECORD_SPEC.md §3, §8) =======================
+# ======================= STUDY RECORD rows: VERDICTS + JUDGECHECKS (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md §3, §8) =======================
 # A review that lives only in a chat reply is not a verdict. verdicts/<role>_verdict.json next to the manifest
 # must exist for analyst + judge, be produced by the SUB-AGENT (producer_kind != cosolver), and carry the sha256
 # of the CURRENT manifest (a stale verdict is not a verdict). On a campaign the judge must have re-derived the DB

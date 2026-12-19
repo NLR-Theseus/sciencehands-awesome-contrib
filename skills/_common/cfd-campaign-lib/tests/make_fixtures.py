@@ -11,7 +11,7 @@ study_defective  reproduces issue #208 as the study record would have shown it:
     design consult requested before the baseline was measured; no staged tools recorded;
   * the report claims all 7 coefficients jointly identifiable while the verdict modelled 5;
   * the report's campaign numbers are hand-typed (no block rendered by `gate.sh render`).
-study_corrected  is the same study done per docs/STUDY_RECORD_SPEC.md; its report carries the Campaign result
+study_corrected  is the same study done per docs/shared-source-of-truth/STUDY_RECORD_SPEC.md; its report carries the Campaign result
 block `gate.sh render` prints from the record, so the gate it is generated with must be the one tested.
 
 Expected: gate-cfd.sh plancheck/campaigncheck/deliverable FAIL the defective twin on CAMPSTOPFID,

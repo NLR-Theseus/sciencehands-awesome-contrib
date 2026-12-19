@@ -4,7 +4,7 @@
 
 Cluster facts (launcher, MPI, OpenFOAM source, environment lines, queues, billing) lived in four tables and inline in
 a dozen skills, mostly written for one site; on another cluster a worker copied the wrong recipe. They are now one
-table, docs/HPC_SITES.md, installed beside the three site skills. Allocation facts (account, partition, qos,
+table, docs/shared-source-of-truth/HPC_SITES.md, installed beside the three site skills. Allocation facts (account, partition, qos,
 scratch) never live there: they come from the hpc tool at run time.
 """
 from __future__ import annotations
@@ -14,13 +14,13 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-TABLE = REPO / "docs" / "HPC_SITES.md"
+TABLE = REPO / "docs" / "shared-source-of-truth" / "HPC_SITES.md"
 SITE_SKILLS = ("cfd_worker/cfd-hpc-site", "cfd_architect/cfd-site-recon", "_common/hpc-site-profile")
 # A site recipe literal: a project path, a pinned module version, an account flag, a site's queue as a rule.
 RECIPE = re.compile(r"m4756|/global/cfs|cray-mpich/[0-9]|PrgEnv-|-A m[0-9]{4}|-q (?:shared|regular|debug)\b|"
                     r"--qos[= ](?:shared|regular|debug)\b|mpi-system|-C cpu\b|/pscratch/|/anvil/scratch|"
                     r"auto-sources? (?:OF|OpenFOAM)")
-# Where a recipe literal is legitimate: the table itself (docs/, not scanned), a case's own provenance, and the
+# Where a recipe literal is legitimate: the table itself (docs/shared-source-of-truth/, not scanned), a case's own provenance, and the
 # generic scheduler references.
 EXEMPT = ("_common/cfd/cfd-examples/cases/", "_common/hpc-skills/")
 # Every top-level skill folder is either this repository's own or upstream's (the default team's); a new folder
@@ -127,7 +127,7 @@ class OnlyTheTableHoldsRecipes(unittest.TestCase):
                 if RECIPE.search(line):
                     with self.subTest(file=rel, line=n):
                         self.fail(f"{rel}:{n} hard-codes a site recipe ({RECIPE.search(line).group(0)!r}): "
-                                  "name the key of the active row in docs/HPC_SITES.md instead")
+                                  "name the key of the active row in docs/shared-source-of-truth/HPC_SITES.md instead")
 
 
 if __name__ == "__main__":

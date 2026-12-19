@@ -9,7 +9,7 @@ This file restates none of the worker's rules, so it cannot drift from them. The
   returns work;
 - skill `cfd-worker-workflow`: the task router (each family's steps, the skill that owns each step, the gate that
   closes it) and the checklist before done;
-- skill `cfd-study-record` and `docs/STUDY_RECORD_SPEC.md`: the study record;
+- skill `cfd-study-record` and `docs/shared-source-of-truth/STUDY_RECORD_SPEC.md`: the study record;
 - skill `cfd-hpc-site`: the active site.
 
 The installed pack also holds every `_common` skill except the `hpc-*` ones (the team config adds `hpc-health`),

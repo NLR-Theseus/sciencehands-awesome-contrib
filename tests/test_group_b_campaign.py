@@ -25,7 +25,7 @@ TUNING = SK / "_common/cfd/cfd-tuning-lib/tuning_lib.py"
 CAMPAIGN = SK / "_common/cfd-campaign-lib/campaign_lib.py"
 GATE_CFD = SK / "_gate/cfd/gate-cfd.sh"
 GATE_ML = SK / "_gate/gate-ml.sh"
-SPEC = REPO / "docs/STUDY_RECORD_SPEC.md"
+SPEC = REPO / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"
 
 
 def _run(args, cwd=None, env=None):

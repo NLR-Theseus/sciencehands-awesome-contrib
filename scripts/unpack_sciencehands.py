@@ -56,11 +56,11 @@ def _contrib_revision() -> dict:
         pass
     return {"commit": None, "dirty": None}
 # Repo documents a skill cites as its authority, copied INTO that skill's directory at install time. Only skills/,
-# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/STUDY_RECORD_SPEC.md` deferred to a file no
-# agent could open. The single source stays in docs/; the installed copy rides along with every copy of the skill.
-SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"],
+# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/shared-source-of-truth/STUDY_RECORD_SPEC.md` deferred to a file no
+# agent could open. The single source stays in docs/shared-source-of-truth/; the installed copy rides along with every copy of the skill.
+SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"],
                         # the one site table, beside every skill that resolves the active cluster
-                        **{name: [REPO_ROOT / "docs" / "HPC_SITES.md"]
+                        **{name: [REPO_ROOT / "docs" / "shared-source-of-truth" / "HPC_SITES.md"]
                            for name in ("cfd-hpc-site", "cfd-site-recon", "hpc-site-profile", "hpc-health")}}
 
 
