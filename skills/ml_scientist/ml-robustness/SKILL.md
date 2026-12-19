@@ -9,7 +9,7 @@ description: >
   measure, calibrated predictive uncertainty and its empirical coverage, input perturbation stress tests,
   and a failure catalogue that says whether the model fails loudly or quietly. Cheap relative to the search
   that produced the model, and the difference between a number and a result. Domain-agnostic.
-triggers: ["/ml-robustness", "how confident", "error bars", "seed variance", "sensitivity", "extrapolation", "out of distribution", "uncertainty", "calibration", "conformal", "learning curve", "where does it fail"]
+triggers: ["/ml-robustness", "how confident", "error bars", "seed variance", "extrapolation", "out of distribution", "conformal", "learning curve", "where does it fail"]
 version: 1.2.0
 ---
 # ml-robustness — a single number is an anecdote; this is what turns it into a result
@@ -24,8 +24,12 @@ Refit the candidate with **≥3 seeds** (initialisation, data-order, and any sto
 spread is not a gap.** Rankings inside the spread are noise, and choosing the "best" of them is choosing
 noise. If seeds are expensive, use fewer and say so — but never report a single-seed number as if it had no
 variance.
-Where the split itself is a choice (which groups fell in validation), repeat the split too: spread across
-splits is usually larger than spread across seeds, and it is the one that matters for generalisation claims.
+Where the split itself is a choice (which groups fell in validation), repeat the split too: spread across splits is
+usually larger than spread across seeds, and it is the one that matters for generalisation claims. Resample the
+unit the split uses: whole cases or trajectories when there are many. When the data is one or a few long series, or
+one large field, the unit is a contiguous block inside them: resample whole blocks (a moving- or stationary-block
+bootstrap) at least as long as the correlation length (estimate it from the autocorrelation and state it), never
+single time steps or grid points, whose near-copies shrink the interval.
 
 **DEFINE THE SPREAD, do not leave it to the reader.** "Spread" means the **sample standard deviation across
 the repeats**, reported **with min and max beside it** — `mean ± sd [min, max]`, with n stated. An sd over

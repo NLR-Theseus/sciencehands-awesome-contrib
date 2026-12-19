@@ -144,7 +144,7 @@
       "claimed": [
         5
       ],
-      "detail": "no identifiability claim exceeds what the verdict modelled",
+      "detail": "no identifiability claim exceeds what the verdict jointly modelled",
       "found": 5,
       "name": "ident_claims",
       "status": "PASS"
@@ -212,10 +212,10 @@
       "optimize_gen01_result.json": "c824f92a8ed116c385b54cf2002cc9d3c89dc668c3f45dac4f1e796940ddd816",
       "screen_result.json": "40b79cc04bf33245d4f20e4a681a14c916e2c9173ad6c6a68ea38e5aecc57317"
     },
-    "report": "ad7ed1ad571f2ad74362fd0209733e7297937d2ee0884dd6a3cb326cf15323f3",
+    "report": "1c8fc86c320089e7746122cffc336c645628f459b512a047727a036fb6089fa7",
     "results_db": "45f2e9ed2dff2fddda33c83738d6e90e86d892b8a44b53677d2e680b13d5dee6"
   },
-  "inputs_sha256": "ad0ad2cbc2f38000c71c9ec7c075f09e6f119074163275e29db7b8c6b838b506",
+  "inputs_sha256": "d3746200bab9016573cd3aea429c3ce78321c95ca48e6a31f8fe5bf825e4575b",
   "is_campaign": true,
   "limitations_detected": [
     {
@@ -223,8 +223,8 @@
       "detail": "row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box \u2014 a limitation to disclose unless the bound is physical"
     }
   ],
-  "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected/run_manifest.json",
-  "produced_at": "2026-10-09T18:11:16Z",
+  "manifest": "run_manifest.json",
+  "produced_at": "2026-11-10T20:33:02Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
   "science_inputs": {
@@ -233,11 +233,11 @@
     "identifiability": "fe0b7426dff93ef7d32a0d1aa30a12dc4cef4e28c84e91f2f9112a675f7bfa51",
     "lockbox": "0c275896479fa9b86388994095e4a3c80c655efe26a430c5868860d19cc87b8a",
     "manifest_claims": "f6fa0addd05b4c49f1f1d5809c58a5ee402c990460dc8eab87a8b1e408b6ccdf",
-    "report": "ad7ed1ad571f2ad74362fd0209733e7297937d2ee0884dd6a3cb326cf15323f3",
+    "report": "1c8fc86c320089e7746122cffc336c645628f459b512a047727a036fb6089fa7",
     "results_db": "45f2e9ed2dff2fddda33c83738d6e90e86d892b8a44b53677d2e680b13d5dee6"
   },
-  "science_inputs_sha256": "11bc9b6c5ad09eefde0bf0e078389d9b3efa9201e8a533fdb0c287cbe613ed56",
-  "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_corrected",
+  "science_inputs_sha256": "1c3b8145736b74227a9f2ab6b044cdd090ad1738a0f0dfb9de1c9601583f2686",
+  "study_root": ".",
   "summary": {
     "FAIL": 0,
     "PASS": 8,

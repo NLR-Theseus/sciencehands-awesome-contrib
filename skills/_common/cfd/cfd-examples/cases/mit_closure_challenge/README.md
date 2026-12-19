@@ -5,8 +5,10 @@ test case (8 test cases, mean score; stock SST 0.1036; leaderboard 0.058–0.078
 over them, a model learned and embedded in the solver. Never train or validate on the 8 test cases (lockbox).
 
 **Verified base cases (start here, do not rebuild).** 27 stock-SST OpenFOAM-10 cases, run from scratch and verified
-(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): workstation `/work/MITTCL/cases/{train,validation,
-test,guardrail}_base_cases/<name>/`; cluster copy: the project-space path the issue names. Each case: `0/ constant/
+(shipped fields reproduced to relL2 ≤ 9e-6; test baseline 0.103634): use the paths the issue names (a workstation copy was laid out as
+`<challenge root>/cases/{train,validation,test,guardrail}_base_cases/<name>/`; the verified shared copy on Perlmutter,
+at the path the issue names, uses
+`base_cases/{train,validation,guardrail}/<name>/` and has no test cases). Each case: `0/ constant/
 system/`, the converged run (`<time>/` with U p k omega nut C wallShearStress), `shipped/<time>/` (dataset solution,
 also the warm-start state; hills carry `bijDelta`, `kDeficit`, `Pk`), `reference/0/{U_LES,k_LES,tauij_LES,C}`,
 `evaluation_points.csv` on test cases. `manifest.json` and `split.json` name every path. Report: `VERIFICATION_REPORT.md`.
@@ -25,7 +27,7 @@ in `constant/`); SA→SST guardrails need `limitedLinear 1` on k/omega; `postPro
 solver form `simpleFoam -postProcess`. Coded sources compile at run time (`dynamicCode/`): a compiler is needed where the
 solver runs, or build a library once.
 
-**Model implementation starting points (September 2026, issue sciencehands_cfd_runs#120, audited by the operator):**
+**Model implementation starting points (September 2026, an internal run (issue #120), audited by the operator):**
 `yang_fvOptions_template.foam` — Yang's 40-coefficient anisotropy correction as a `coded` momentum source: the eight bounded
 features x0..x7, Pope basis T1..T3, wall dyad from `wallDist::n()`, P/ε gate, trace enforcement, ‖b‖≤0.7 cap,
 `−∇·(2k b)` source, source telemetry; `COEFF_INSERT_POINT` is where the campaign writes the coefficients. Tested on
@@ -38,8 +40,9 @@ the zero-coefficient degeneracy anchor. `warm_start_proxy.md` — the September 
 `flatPlate` (SST Cf(x=2) 0.00318, 7.7 % below the dataset's SA run, 14 % below Schlichting; stock-SST reference, not an
 absolute threshold). Both are SST conversions of the dataset's SA cases.
 
-**Lockbox.** Test contacts allowed: the baseline check (done) and the final submission; `lockbox_init(max_contacts=2,
-test_cases=<8 names>, allowed_phases=["baseline_check","final"])`.
+**Lockbox.** Test contacts allowed: the baseline check (done) and the final submission; `campaign_lib.py
+lockbox-init <study> 2 --test-cases <the 8 names, comma-separated> --allowed-phases baseline_check,final` (add
+`submission`, and a contact to the budget, if a score also goes to the organizers).
 
 **Search set (12):** hills alpha_05_7071_{2024,4048}, alpha_10_9000_{2024,4048}, alpha_15_10929_{2024,4048}; ducts
 AR_1/3/5/10_Ret_180; CBFS, PH_Breuer. Validation (5): alpha_05_10071_{2024,4048}, alpha_15_7929_{2024,4048}, AR_7_Ret_180.

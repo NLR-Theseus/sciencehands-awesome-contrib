@@ -28,9 +28,9 @@ every gate on Anvil. Change only what a task requires, and record the delta.
   `crestUb` surfaceFieldValue area-average of U at x = 0.01, residual monitor for the dual convergence gate.
 
 ## Validated by (provenance)
-Source: GitHub `rabipathak9/sciencehands-cfd-demo`, branch `sciencehands/issue-208-build-brand-periodic`
-(PR #212, open at template-creation time), commit `0d105429c1d5f11753e912de5ba9f88c4f13b3c1`,
-path `cases/pehill_issue208_sa_calib/` (dicts under `case_dicts/`, `run_manifest.json`, `results/`).
+Source (provenance only; the template carries everything it needs): the study `pehill_issue208_sa_calib` of a
+ScienceHands validation run on Anvil, at commit `0d105429c1d5f11753e912de5ba9f88c4f13b3c1` of a run repository that
+is not public. Its jobs and results are below.
 
 | resolution | blockMesh | cells | Slurm job (Anvil) | ranks | wall time | iterations to `residualControl` (p 1e-5) | gates |
 |---|---|---|---|---|---|---|---|
@@ -56,7 +56,7 @@ Two earlier dry-run fixes are also baked in: the `yPsi` solver block required by
 
 ## Expected stock-SA results (regression fixtures — re-fetch the reference, never grade against these)
 Reference: KKW DNS (Krank, Kronbichler & Wall 2018, DOI 10.1007/s10494-018-9941-3), bottom-wall c_f = τ_w/(½ρu_b²),
-x/H = 0 at the crest, Cf = 0 crossings — see `reference/KKW_DNS_Re5600_cf.md` for the repo path (not copied here).
+x/H = 0 at the crest, Cf = 0 crossings — see `reference/KKW_DNS_Re5600_cf.md` for where to fetch it (not copied here).
 
 | quantity | stock SA fine (20k) | stock SA coarse (9.8k) | KKW DNS |
 |---|---|---|---|
@@ -124,7 +124,8 @@ system/controlDict fvSchemes fvSolution decomposeParDict fvConstraints
 scripts/gen_blockmesh.py       regenerates both blockMeshDicts (#codeStream hill contour)
 scripts/hill_geom.py           hill polynomial + the Abar/(Ly-H) = 1.38693 forcing derivation (numpy)
 scripts/run_slurm.sh           Slurm template with @@ACCOUNT@@ @@PARTITION@@ @@NTASKS@@ @@CASE@@
-reference/KKW_DNS_Re5600_cf.md pointer to the DNS file (repo path, DOI, normalization) -- data NOT copied
+reference/KKW_DNS_Re5600_cf.md pointer to the DNS file (public download, DOI, normalization) -- data NOT copied
 ```
-Not included (see the source case): `grading_solve.py` (scipy y-ratio solve), `compute_rmse.py`, result CSVs,
-logs, the campaign phase directories.
+Not included (they stayed with the validation run, whose repository is not public): `grading_solve.py` (scipy
+y-ratio solve), `compute_rmse.py`, result CSVs, logs, the campaign phase directories. The RMSE method is in
+`reference/KKW_DNS_Re5600_cf.md`.

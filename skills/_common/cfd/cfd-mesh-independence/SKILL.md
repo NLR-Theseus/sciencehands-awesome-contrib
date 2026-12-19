@@ -9,15 +9,16 @@ description: >
   get quality + y+, plus one finer spot-check when the optimized quantity is not what the source validated.
   Reports the QoI-vs-resolution trend and a verdict; a value still drifting with refinement is reported as
   mesh-dependent, never as converged.
-triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough", "production mesh", "refinement ratio"]
+triggers: ["/cfd-mesh-independence", "mesh independence", "grid independence", "grid convergence", "mesh refinement study", "spatial convergence", "GCI", "resolution study", "is the mesh fine enough", "refinement ratio"]
 version: 2.0.0
 ---
 # cfd-mesh-independence — one production mesh, chosen by evidence
 
 ## Why this exists
 Three different questions get called "converged":
-- **Temporal**: did the iteration settle? → `cfd-convergence`.
-- **Single-mesh quality**: is THIS mesh well formed (non-orthogonality, skewness, y+)? → `cfd-mesh-quality`.
+- **Temporal**: did the iteration settle? → the worker's `cfd-convergence`.
+- **Single-mesh quality**: is THIS mesh well formed (non-orthogonality, skewness, y+)? → the worker's
+  `cfd-mesh-quality`.
 - **Spatial (this skill)**: does the answer still change with resolution? Only more than one mesh can say.
 
 A run can pass the first two and still report a mesh-dependent number: separated-flow quantities such as
@@ -27,12 +28,13 @@ only a physical QoI can miss that the quantity being OPTIMIZED moves more than t
 ## The workflow (every CFD task; the architect plans it, the worker runs it, the gates check it)
 1. **Mesh source, in this order:** the mesh supplied with the task → a trusted source → recreated from the
    literature's mesh statistics (cell or node counts, first-cell height, stretching, block layout) → built from
-   scratch only as a last resort, never blindly (`cfd-initial-mesh` does the acquisition).
+   scratch only as a last resort, never blindly (the worker's `cfd-initial-mesh` does the acquisition).
    **Trusted sources:** a mesh supplied with the task (still check its statistics), NASA TMR, ERCOFTAC, the
    meshes used in JFM papers, the meshes used in AIAA papers, curated databases (e.g. the para-database, the
    closure-challenge sets).
-2. **Every mesh, trusted or not:** quality (`gate.sh meshcheck <case>`) and y+ (`gate.sh yplus <case>
-   <wall_treatment>`) on OUR setup: this study's solver, boundary conditions and wall treatment, not the source's.
+2. **Every mesh, trusted or not:** quality (`gate.sh meshcheck <case> --domain-volume <m3>`, 2D: `--domain-area <m2>`)
+   and y+ (`gate.sh yplus <case> <wall_treatment>`) on OUR setup: this study's solver, boundary conditions and wall
+   treatment, not the source's.
 3. **A mesh that is not trusted → the refinement loop:**
    - Refine by a ratio **r >= 1.3 per direction** (about 1.7x the cells in 2-D, 2.2x in 3-D). "Slightly finer"
      shows nothing; the gate FAILs a smaller ratio.
@@ -48,7 +50,7 @@ only a physical QoI can miss that the quantity being OPTIMIZED moves more than t
    **A trusted mesh skips the loop.** If the study optimizes a quantity the source did not validate, run ONE
    finer spot-check at the same ratio and treat the pair as a study. If the source validated that quantity,
    write why in `mesh.spot_check_waived`. If the spot-check DISAGREES, the trusted mesh is not fine enough for THIS
-   quantity: keep its geometry and topology (it stays locked; `cfd-initial-mesh`) and refine it further; the COARSER
+   quantity: keep its geometry and topology (it stays locked; the worker's `cfd-initial-mesh`) and refine it further; the COARSER
    mesh of the new passing pair becomes production (step 4). Never swap the source for a self-built mesh.
 4. **Production mesh = the COARSER mesh of the passing pair.** Record it as `mesh.production` and use ONLY it for
    every later run: baseline, screen, optimizer, sweep. The other meshes are retired. A campaign is then
@@ -68,13 +70,21 @@ self-built (fail-safe).
 Near-wall resolution must match the wall treatment: wall-RESOLVED (`nutLowReWallFunction`,
 `nutUSpaldingWallFunction`) needs **y+ ~1**; wall-FUNCTION (`nutkWallFunction`) needs **y+ ~30-300**. y+ comes from
 the solution (`yPlus` function object or `wallShearStress`), so check it after a short solve. A y+ wrong for the
-wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cfd-postprocess` for extraction).
+wall treatment corrupts Cf and reattachment even on a good-quality mesh (extraction: the worker's `cfd-postprocess`).
 
 ## Running each level
 1. Same geometry, boundary conditions and physics on every level; only the resolution changes. Prefer meshes from
-   one generator family. Never swap the physics between levels (`cfd-error-triage`).
-2. Run each level to iteration convergence (`gate.sh converged`) at a valid operating point
-   (`gate.sh operatingpoint`). An unconverged level makes the comparison meaningless.
+   one generator family. Never swap the physics between levels (the worker's `cfd-error-triage`). Each level gets
+   its own case dir: copy only `0/`, `system/` and `constant/` without `polyMesh`, so no old mesh, log or result
+   comes along (the run scripts skip `blockMesh` when a mesh is there; `meshcheck` ignores a `log.checkMesh` from an
+   earlier mesh and runs checkMesh itself, or FAILs `MESHLOG` where checkMesh is not on PATH), or give it that
+   level's converted grid. Then `gate.sh meshcheck <case> <min_cells> --domain-volume <m3>` (2D:
+   `--domain-area <m2>`), with min_cells above the previous level's count, FAILs a level still on the old mesh (and one
+   that misses part of the domain).
+2. Run each level to iteration convergence (`gate.sh converged` on the named QoI table, the worker's
+   `cfd-convergence` Step 6) at a valid operating point
+   (`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>`). An unconverged level makes the
+   comparison meaningless.
 3. Extract every tracked quantity with the same library routine (`cfd-postprocess-lib`), never by hand per mesh.
 4. Per quantity: `gate.sh meshindep <tol%> <q_level1> <q_level2> [<q_level3>]`.
 5. Report the trend, not only the final number: a table of cells, each quantity, and % change from the previous
@@ -95,15 +105,17 @@ wall treatment corrupts Cf and reattachment even on a good-quality mesh (see `cf
 (The names, cell counts and zeros are placeholders.) Level names are the fidelity names the contract and
 results_db use. The `qoi` keys are the names in `plan.numerics_strategy.mesh_plan.tracked_quantities`; the optimized
 quantity's name there is binding: the contract's `objective.quantity` must use it (gate MESHQTY, `contract-check`).
-The whole study is ONE delegation, state MESH_SETTLED, before the baseline is declared: submit the levels as one
-array and wait for it in the delegation (bounded wait). If production is not the mesh VALIDATE used, point
+The whole study is ONE phase, state MESH_SETTLED, before the baseline is declared: submit the levels as one
+array; wait for it in the delegation (bounded wait) when the worker's hard rule 2 allows, else hand it off with its job
+id; a collect delegation then finishes the study. If production is not the mesh VALIDATE used, point
 `models.<m>.case_dir` at the production case and re-run `gate.sh case` / `qoicheck` there. **A suite** (several flows,
 each with its own mesh) records one block per flow: `"mesh": {"cases": {"<case id>": {<a block as above>}, ...}}`;
 `gate.sh meshdepth` checks each case on its own: every mesh gets quality and y+; only a case NOT on a trusted
 mesh runs the refinement study. The suite's fidelities are named `production` (every case on its production mesh)
 and, when any case has its own study, `finer` (those cases on their finer mesh: the final check), in the contract
-and results_db. A suite on trusted meshes (e.g. the MIT closure sets) has no finer mesh and no final check; when a
-calibration needs no finer spot-check, one `"spot_check_waived": "<why>"` beside `cases` covers every case.
+and results_db. A suite on trusted meshes (e.g. the MIT closure sets) whose spot-check is waived has no finer mesh
+and no final check; when a calibration needs no finer spot-check, one `"spot_check_waived": "<why>"` beside `cases`
+covers every case. A case whose spot-check ran records its finer level, so the final check runs there too.
 A suite's design consult carries `inputs.mesh` = `{"production": "production", "cases": {<case id>: {"production":
 <mesh>}}}`, every case listed; a case with its own study adds `"finer": <mesh>, "change_pct": {<quantity>: <%>}`,
 and then the block has `"finer": "finer", "tolerance_pct": t`.

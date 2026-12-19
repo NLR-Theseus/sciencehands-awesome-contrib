@@ -1,23 +1,23 @@
 ---
 name: cfd-tuning-lib
 description: >
-  The ONE tested library for the parameter_tuning specialist's search machinery, CALLED by the specialist
-  and the cfd_worker, never re-authored. `tuning_lib.py` ships: screen_design (SALib Morris trajectories +
-  scipy Latin hypercube + the nominal anchor), identifiability (Morris mu*/sigma verdict per parameter and
-  a local-quadratic Hessian for joint aliasing, with an UNDERDETERMINATION GUARD that reports
-  "underdetermined" instead of fitting more coefficients than points), CMA-ES ask/tell with pickled state
-  whose resume reproduces the ask sequence, batch_size (popsize rounded up to the array width), stop_check
-  (target_met with fidelity+basis, budget, stall with restarts, feasibility_collapse), bound_report, and
-  the schema-1 design.contract.json writer/validator. JSON-in/JSON-out CLI; no LLM inside any loop;
+  Use this when the parameter_tuning specialist or a cfd_worker designs a screen, judges identifiability, runs or
+  resumes CMA-ES, or applies stop rules and bound checks: the ONE tested library for that search machinery — CALL it,
+  never re-author it. `tuning_lib.py` ships: screen_design (SALib Morris trajectories + scipy Latin hypercube + the
+  nominal anchor), identifiability (Morris mu*/sigma verdict per parameter and a local-quadratic Hessian for joint
+  aliasing, with an UNDERDETERMINATION GUARD that reports "underdetermined" instead of fitting more coefficients than
+  points), CMA-ES ask/tell with pickled state whose resume reproduces the ask sequence, batch_size (popsize rounded up
+  to the array width), stop_check (target_met with fidelity+basis, budget, stall with restarts, feasibility_collapse),
+  bound_report, and the schema-1 design.contract.json writer/validator. JSON-in/JSON-out CLI; no LLM inside any loop;
   deterministic for a seed; selftest with planted known answers.
-triggers: ["/cfd-tuning-lib", "tuning_lib", "identifiability screen", "morris screen", "cma-es", "ask tell", "popsize", "design contract"]
+triggers: ["/cfd-tuning-lib", "tuning_lib", "ask tell", "popsize"]
 version: 1.0.0
 ---
 # cfd-tuning-lib — the specialist configures it, the worker calls it, nobody re-writes it
 
 > **Usage card: `USAGE.md` in this directory** lists every command, every function with its exact signature, and what each writes. Read it instead of the `.py` source; it is generated from the code, so it is never out of date.
 
-On the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
+In an earlier run the tuning specialist wrote six scripts by hand (screen design, screen analysis, CMA-ES
 propose, CMA-ES update, two smoke tests). They worked once. This library is those scripts with planted-answer
 tests, so that every campaign runs the SAME loop and two campaigns stay comparable. `campaign_lib` owns the
 cases and the results DB; `tuning_lib` owns the search decisions that turn DB rows into the next generation.
@@ -30,6 +30,9 @@ cases and the results DB; `tuning_lib` owns the search decisions that turn DB ro
 | **cfd_worker** (one driver stretch per delegation) | `screen` once; then `drive-script` + submit (the driver job loops `ask` → one array via `campaign_lib.run_generation` → `tell`, which runs `stop_check`) | results_db rows, `phases/optimize_genNN_result.json`, the CMA-ES state + sidecar |
 | **cfd_analyst / cfd_judge** | `stop` (re-derive the stop rule from the DB), `bounds`, read the verdict's `jointly_modelled_count` | verdict caveats (`IDENTCLAIM`, `CAMPBOUNDS`, `stop_rederived`) |
 
+**The trace is the results DB.** An `opt_manifest`'s `trace_path` names `results_db.jsonl` when this library ran the
+search (opt-search-loop §1 maps its fields to `opt_trace.jsonl`'s).
+
 **The incumbent rule.** "Best" is ALWAYS `campaign_lib.incumbent` over the WHOLE results_db at the stated
 fidelity — screen rows and the anchor included. The optimizer's internal best (`incumbent_obj` in the state
 sidecar) is bookkeeping for stall detection. `x0` for CMA-ES is the DB incumbent after the screen, never the
@@ -37,9 +40,9 @@ nominal, unless `--x0 nominal` is passed on purpose. `stop_check` and `bound_rep
 
 ## The exact calls (bash, from the study root; `tools/tuning_lib.py` is the staged copy)
 ```bash
-T=tools/tuning_lib.py; C=contracts/design.contract.json; DB=results_db.jsonl; S=cmaes_state.pkl
+T=tools/tuning_lib.py; C=contracts/design.contract.json; DB=results_db.jsonl; S=optimizer/cmaes_state.pkl   # drive's path too
 
-python3 $T contract-check $C --baseline handoffs/h-001.request.json      # thresholds vs basis, within 1 %
+python3 $T contract-check $C --baseline handoffs/h-001.request.json      # thresholds vs basis, within 1 %; >= 2 Morris trajectories
 python3 $T screen   --contract $C --out phaseA_screen/design.json       # anchor_nominal + screen_morris_NN + screen_lhs_NN
 #   -> stage the cases with campaign_lib (mode "explicit"), run, db_append one row per eval_id (failed: objective null)
 python3 $T identify --contract $C --db $DB --out identifiability_verdict.json
@@ -52,8 +55,22 @@ python3 $T bounds   --contract $C --db $DB                                      
 # the normal path for the generations: ONE driver job per stretch (ask/run/tell/stop/phase files as code)
 python3 $T drive-script . --site run_manifest.json --time 02:00:00 --out optimizer/drive.sh \
         --contract $C --evaluator tools/evaluator.py --verdict identifiability_verdict.json --baseline handoffs/h-001.request.json
-#   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, next)
-python3 $T confirm  . --contract $C --evaluator tools/evaluator.py --phase final_check --fidelity <finer mesh>
+#   -> submit optimizer/drive.sh; read optimizer/drive_report.json (status, generations, stop, health, next);
+#      `halted` = a FAIL row in `health` (campaign_lib.campaign_health) to fix before the next stretch
+#   a suite with validation/guardrail cases (contract `validation`, `top_k`): drive checks the nominal and the best
+#   points at the target fidelity on the roles it names
+# after a stop: the order is USAGE.md "After a stop"; optimizer/drive_report.json `next` prints it for this study
+#   when identify-local asks for more points around the optimum: identify-local . --contract $C --design-out
+#   optimizer/local_design.json, then run-points . --contract $C --evaluator tools/evaluator.py --design
+#   optimizer/local_design.json --phase local (never --phase screen), then identify-local again
+#   a search run by hand (ask/tell) with its state elsewhere: campaign-result . --contract $C --state <that state>
+#   no Slurm on this host (a sandbox, never a login node): add --local and the batch commands run their tasks here
+#   stages / imported results (spec §6): campaign_lib.py import-piece <study> <name> --kind stage|study|published|provided
+#   --source <path|doi|url> --by <you> --params '<json>' [--values '<json>'] [--files a,b]; re-evaluate the
+#   parameters once here, after the stage's design review: write <name>_check.json = [{"eval_id": "<name>_check",
+#   "params": {...}}], then python3 $T run-points . --contract $C --evaluator tools/evaluator.py --design
+#   <name>_check.json --phase <name>_check --fidelity <this study's fidelity matching the import's, usually the target>; then
+#   campaign_lib.py verify-import . <name> --by <you> --eval-id <name>_check
 ```
 `ask` is idempotent while a generation is pending: a worker that crashed after submitting gets the SAME
 candidates back on resume. `tell` refuses a generation with a missing candidate row; record failures as
@@ -67,8 +84,8 @@ import sys; sys.path.insert(0, "tools"); import tuning_lib as tl, campaign_lib a
 state = tl.cmaes_init(contract, x0_params=tl.incumbent(rows, "coarse")["params"],
                       bounds={n: contract["parameters"][n]["bounds"] for n in free},
                       popsize=tl.batch_size(len(free), array_width=4), seed=contract["screen"]["seed"])
-cands = tl.cmaes_ask(state); tl.save_state(state, "cmaes_state.pkl")      # ... run, cl.db_append rows ...
-state = tl.load_state("cmaes_state.pkl"); tl.cmaes_tell(state, cl.read_db(db))
+cands = tl.cmaes_ask(state); tl.save_state(state, "optimizer/cmaes_state.pkl")      # ... run, cl.db_append rows ...
+state = tl.load_state("optimizer/cmaes_state.pkl"); tl.cmaes_tell(state, cl.read_db(db))
 verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline)
 ```
 
@@ -76,7 +93,10 @@ verdict = tl.stop_check(contract, cl.read_db(db), state=state, baseline=baseline
 `numpy`, `SALib`, `scipy`, `cma` — imported lazily, so `--help` and the selftest scaffolding work without them.
 `ensure_deps` runs `python -m pip install --quiet SALib scipy cma` ONCE on ImportError and re-imports; if a
 package is still missing it raises a `TuningError` naming it. Versions are recorded in the state sidecar and
-in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment`.
+in `identifiability_verdict.json` (`library_version`). Pin them in the manifest's `plan.environment.packages`
+(`[{"package": "SALib", "version": "<pin>"}, ...]`, the import name) and record what ran with `campaign_lib.py
+resolve_env` (skill `environment`): a `run_manifest.json`'s, which the CFD gate checks (row ENVRESOLVED), or an
+`opt_manifest.json`'s, which `optcheck` does not check.
 
 ## The underdetermination guard (why `identify` may refuse to give numbers)
 A quadratic-plus-pairwise-interaction model in m active variables has 1 + 2m + m(m-1)/2 coefficients, and a
@@ -99,12 +119,19 @@ claim at most `jointly_modelled_count` jointly-identified parameters (reportchec
   reported unavailable and the joint model uses every parameter (and will usually hit the guard).
 * **Bounds are never violated**: CMA-ES runs in normalized [0, 1] with pycma's box transform; candidates
   are clipped on the way out. `bound_report` flags rows within `near_bound_frac` of a bound, best first.
+* **`identify-local` checks its own fit**: when the local quadratic misses its points (residual RMS) or the centre
+  by more than 3 x delta (10 x when delta is the spread of only two evaluations of the centre), delta being the
+  tolerance its ranges are defined by, it gives no ranges: `status: "not_determined"` with the reason
+  (`fit_residual_rms`, `fit_centre_misfit` in `optimizer/local_identifiability.json`), which `campaign-result`
+  carries. Within 10 x delta the misfit is more likely noise: evaluate the centre again (3 or more in all) or give
+  `--delta` with its source. Beyond it the objective is not quadratic there: evaluate more points closer to the
+  centre and run it again with a smaller `--radius-frac`. Or report the uncertainty as not determined.
 * **Delegation**: `incumbent`, `db_append`, `stop_check`, `bound_report` delegate to `campaign_lib` when the
   installed copy has them; otherwise the built-in implementation with the same semantics runs.
 
 ## Verify
 ```
-python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 76 known-answer cases
+python3 tuning_lib.py selftest        # expect: PASS selftest: tuning_lib 297 known-answer cases
 python3 -m pytest tests/              # the same suite plus lazy-import and CLI checks
 ```
 Planted answers: two flat parameters come back NOT IDENTIFIABLE; a pair aliased as a sum is isolated by the
@@ -117,6 +144,7 @@ generations — measured 4e-3 worst case in 2-D — so the planted criterion is 
 
 ## Related
 `cfd-campaign-lib` (staging, arrays, harvest, results_db — the rows this library consumes) ·
-`opt-problem-triage` (the identifiability ladder this implements rungs 2–3 of) · `opt-method-select` (why
-CMA-ES, the popsize rule, restart policy) · `opt-search-loop` (stop rules, failure-rate alarms) ·
+the tuning agent's `opt-problem-triage` (the identifiability ladder this implements rungs 2–3 of),
+`opt-method-select` (why CMA-ES, the popsize rule, restart policy) and `opt-search-loop` (stop rules, failure-rate
+alarms) ·
 `STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) §4 results_db, §6 contract, §7 phase results, §8 gates

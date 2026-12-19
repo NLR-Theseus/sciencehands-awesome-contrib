@@ -1,15 +1,15 @@
 ---
 name: ml-tree-search
 description: >
-  The search loop of the ML Scientist agent, sized by the problem card: a journal of solution nodes on
-  disk and four operators over them — Draft a deliberately simple candidate, Debug a broken one from its
-  real error, Analyze which component actually carries the score, and Improve exactly one thing. Greedy is
-  the default policy because operator quality dominates policy cleverness; richer policies are earned, not
-  assumed. Covers seeding candidates from the literature, cheap-probe-before-full-fit, per-node progress
-  instrumentation, scoped memory (siblings for exploring, ancestors for debugging), complexity control,
-  bounded debug retries with structured escalation, hard budget caps, and honest stop rules. A one-node
-  tree is the correct shape for an implementation task. Domain-agnostic.
-triggers: ["/ml-tree-search", "run the ML search", "train the model", "draft debug improve", "search loop", "journal", "ablation", "which change helped", "how many drafts", "stop the search"]
+  Use this when the ML Scientist runs its model search (drafting, debugging and improving candidates until a stop
+  rule): the search loop, sized by the problem card: a journal of solution nodes on disk and four operators over them
+  — Draft a deliberately simple candidate, Debug a broken one from its real error, Analyze which component actually
+  carries the score, and Improve exactly one thing. Greedy is the default policy because operator quality dominates
+  policy cleverness; richer policies are earned, not assumed. Covers seeding candidates from the literature,
+  cheap-probe-before-full-fit, per-node progress instrumentation, scoped memory (siblings for exploring, ancestors for
+  debugging), complexity control, bounded debug retries with structured escalation, hard budget caps, and honest stop
+  rules. A one-node tree is the correct shape for an implementation task. Domain-agnostic.
+triggers: ["/ml-tree-search", "run the ML search", "train the model", "draft debug improve", "search loop", "ablation", "which change helped", "how many drafts", "stop the search"]
 version: 2.0.0
 ---
 # ml-tree-search — a journal of nodes, four operators, and a budget you cannot exceed
@@ -90,8 +90,8 @@ a violation of it — it is the correct reading. Record which path each node too
   a run you cannot diagnose and cannot honestly report on.
 - **The search prints its own progress**: after every node, one line —
   `node <id> op=<op> metric=<value> best=<value>@<node> nodes=<n>/<cap> compute=<h>/<cap> elapsed=<t>`.
-- Emit an interim report at natural milestones (first working draft, new best, budget half-spent). Report and
-  keep going: these are FYI, not permission requests.
+- Record the natural milestones (first working draft, new best, budget half-spent) as lines in `progress.log`
+  and keep going: they are recorded, not posted, and never a request for permission.
 
 ## 7 — Complexity control and the selection trap
 - **Complexity is earned.** Add capacity, terms, or ensembling only after an Analyze attributes the gap to

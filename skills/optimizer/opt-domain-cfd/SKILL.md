@@ -1,15 +1,14 @@
 ---
 name: opt-domain-cfd
 description: >
-  The CFD domain pack for the Optimizer agent — an OPTIONAL, pre-filled domain contract (see
-  opt-domain-ingest) demonstrating how one science plugs into the general method: calibrating the
-  coefficients of a turbulence closure. Supplies the parametrization and what its coefficients are, cited
-  bounds and the baseline coefficient set as the initial point, the offline objective against high-fidelity
-  reference fields, the in-solver deliverable gate, realizability and solver stability as constraints
-  including their hidden-constraint behaviour, the multi-flow tuning versus held-out condition split, the
-  method note for this dimensionality, and the OpenFOAM embedding hand-off to cfd_worker. Worked-example
-  numbers are labelled and must be re-verified. Pluggable: a materials or kinetics pack is a sibling file;
-  the general skills never change.
+  Use this when the Optimizer calibrates the coefficients of a turbulence closure: the CFD domain pack, an OPTIONAL,
+  pre-filled domain contract (see opt-domain-ingest) showing how one science plugs into the general method. Supplies
+  the parametrization and what its coefficients are, cited bounds and the baseline coefficient set as the initial
+  point, the offline objective against high-fidelity reference fields, the in-solver deliverable gate, realizability
+  and solver stability as constraints including their hidden-constraint behaviour, the multi-flow tuning versus
+  held-out condition split, the method note for this dimensionality, and the OpenFOAM embedding hand-off to the
+  simulation owner. Worked-example numbers are labelled and must be re-verified. Pluggable: a materials or kinetics
+  pack is a sibling file; the general skills never change.
 triggers: ["/opt-domain-cfd", "closure calibration", "tensor basis coefficients", "RANS coefficients", "calibrate turbulence model", "eddy viscosity", "anisotropy fit", "realizability", "embed coefficients in OpenFOAM"]
 version: 2.0.0
 ---
@@ -43,7 +42,9 @@ the free-variable count is small, and **trust-region surrogate** methods when th
 the offline objective is made differentiable, a **gradient method** is by far the cheapest route for the
 offline stage. Seed at the baseline coefficients; screen sensitivity first — in practice a minority of the
 coefficients carry most of the objective, and fixing the rest at their cited values is the cheapest possible
-dimension reduction (`opt-problem-triage` §C).
+dimension reduction (`opt-problem-triage` §C). A search whose evaluations run the solver is the simulation owner's
+campaign, run through `tuning_lib`: design it in that library's form (a Morris + LHS screen, then CMA-ES) and record
+the method this note would pick as a rejected alternative, with why (`opt-problem-triage`, CONSULT (ii)).
 
 ## The a-priori → a-posteriori pitfall, spelled out for closures
 Coefficients that minimize the offline error routinely do not minimize the in-solver error:
@@ -59,9 +60,12 @@ So the in-solver result decides, and coefficients that win offline but worsen or
 FAILED deliverable, reported honestly with the diagnosis. This is the optimizer's "converged ≠ correct".
 
 ## Embedding — a hand-off, not your job to run
-The coefficients are embedded and run by **cfd_worker** (its skill `cfd-custom-turbulence-model` owns
-authoring, compiling, coupling and the verify ladder); `cfd_analyst` compares against the reference and
-`cfd_judge` reviews. Your `coupling_recipe` (`opt-results-package` §5) must give: the complete coefficient
+You never embed or run the coefficients; the simulation owner (`cfd_scientist_agent`) does. Its worker embeds
+them (skill `cfd-custom-turbulence-model`: authoring, compiling, coupling, the verify ladder), its analyst
+compares the result with the reference, and its judge reviews it. Consulted, or implementing a piece, your
+recipe goes in your answer and the owner runs it; owning the task, you request the runs from the simulation
+owner as an `implement` piece (`opt-evaluate`, B-in-system). Your `coupling_recipe` (`opt-results-package` §5)
+must give: the complete coefficient
 set including the ones left at baseline, the exact expansion/model form they belong to (which basis, which
 invariant definitions and their SIGN conventions — an invariant defined with the opposite sign flips every
 coefficient that multiplies it), where each value goes in the case, the realizability guard to apply per

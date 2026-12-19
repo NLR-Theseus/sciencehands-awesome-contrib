@@ -48,6 +48,7 @@ class ScienceHandsUnpackTests(unittest.TestCase):
             "scientific-writing": "Write a scientific report from these results.",
             "statistical-analysis": "Compare groups and report effect sizes.",
             "statistical-power": "Calculate the minimum detectable effect.",
+            "work-breakdown": "Split the work into worker tasks.",
         }
         paths = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
         self.assertEqual({path.parent.name for path in paths}, set(examples))
@@ -143,6 +144,15 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                 self.assertEqual(judge["mcpServers"]["odr"], role["default"]["mcpServers"]["odr"])   # the lead's server
                 self.assertTrue((prompt_root / "identity_classes" / "literature_agent.aa.j2").is_file())
 
+    def test_the_cfd_install_has_no_plan_verifier_pack(self) -> None:
+        # No CFD role reads the plan_verifier pack; the default team's plan_verifier_agent keeps it (tested below).
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            done = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA", "--sciencehands-root", str(target))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue((target / "skills" / "cfd_architect" / "cfd-plan" / "SKILL.md").is_file())
+            self.assertFalse((target / "skills" / "plan_verifier").exists())
+
     def test_cfd_variations_install_shared_hpc_skill_in_specialist_packs(self) -> None:
         source = REPO_ROOT / "skills" / "_common" / "hpc-run"
         source_files = {
@@ -165,6 +175,94 @@ class ScienceHandsUnpackTests(unittest.TestCase):
                         for path in installed.rglob("*") if path.is_file()
                     }
                     self.assertEqual(installed_files, source_files, pack)
+
+    def test_the_site_table_sits_beside_every_site_skill(self) -> None:
+        """docs/shared-source-of-truth/HPC_SITES.md is the one site table; the installer copies it beside each skill that resolves the active
+        cluster, inside a pack (the worker's, the architect's) as well as a shared skill (ML and tuning)."""
+        table = (REPO_ROOT / "docs" / "shared-source-of-truth" / "HPC_SITES.md").read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for skill in ("cfd_worker/cfd-hpc-site", "cfd_architect/cfd-site-recon", "ml_scientist/hpc-site-profile",
+                          "optimizer/hpc-site-profile", "cosolver/hpc-health", "cfd_worker/hpc-health",
+                          "ml_scientist/hpc-health", "optimizer/hpc-health"):
+                with self.subTest(skill=skill):
+                    self.assertEqual((target / "skills" / skill / "HPC_SITES.md").read_bytes(), table)
+
+    def test_hpc_health_installs_for_the_roles_that_run_cluster_jobs(self) -> None:
+        """hpc-health (preflight before a first cluster job, triage of a failed one) reaches the lead, the CFD worker
+        and the ML and tuning agents, with its references; the analyst and judge packs do not carry it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for pack in ("cosolver", "cfd_worker", "ml_scientist", "optimizer"):
+                with self.subTest(pack=pack):
+                    skill = target / "skills" / pack / "hpc-health"
+                    self.assertTrue((skill / "SKILL.md").is_file())
+                    self.assertTrue((skill / "references" / "problems.md").is_file())
+            for pack in ("cfd_analyst", "cfd_judge", "cfd_architect"):
+                with self.subTest(pack=pack):
+                    self.assertFalse((target / "skills" / pack / "hpc-health").exists())
+
+    def test_split_skills_install_with_their_references(self) -> None:
+        """A skill split into a core and `references/` installs whole wherever it goes (the judge's copy of
+        cfd-reference-data included): the core points at files that must be beside it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for source, installed in (("cfd_worker/cfd-case-setup", "cfd_worker/cfd-case-setup"),
+                                      ("cfd_worker/cfd-experiment", "cfd_worker/cfd-experiment"),
+                                      ("cfd_worker/cfd-initial-mesh", "cfd_worker/cfd-initial-mesh"),
+                                      ("cfd_worker/cfd-convergence", "cfd_worker/cfd-convergence"),
+                                      ("cfd_analyst/cfd-reference-data", "cfd_analyst/cfd-reference-data"),
+                                      ("cfd_analyst/cfd-reference-data", "cfd_judge/cfd-reference-data")):
+                with self.subTest(installed=installed):
+                    src = sorted((REPO_ROOT / "skills" / source / "references").glob("*.md"))
+                    self.assertTrue(src)
+                    dst = target / "skills" / installed / "references"
+                    self.assertEqual({p.name: p.read_bytes() for p in dst.glob("*.md")},
+                                     {p.name: p.read_bytes() for p in src})
+
+    def test_every_role_with_the_shared_rules_has_the_board(self) -> None:
+        """The shared rules name `board.py` (in the task-board skill) for every role that carries them, the task
+        judge included (its push check before it pushes its review branch)."""
+        source = REPO_ROOT / "skills" / "_common" / "task-board"
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run("--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                                  "--sciencehands-root", str(target), "--mode", "copy")
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            for pack in ("cosolver", "cfd_worker", "cfd_analyst", "cfd_architect", "cfd_judge", "ml_scientist",
+                         "optimizer", "task_judge"):
+                with self.subTest(pack=pack):
+                    for name in ("SKILL.md", "board.py"):
+                        self.assertEqual((target / "skills" / pack / "task-board" / name).read_bytes(),
+                                         (source / name).read_bytes(), name)
+
+    def test_scheduler_references_reach_only_packs_that_name_them(self) -> None:
+        # _common/hpc-skills/ holds slurm, pbs, aurora, frontier under plain names; the prefix rule alone gave them
+        # to every cfd pack, beside (and contradicting) cfd-hpc-site.
+        refs = {d.name for d in (REPO_ROOT / "skills" / "_common" / "hpc-skills").iterdir() if (d / "SKILL.md").is_file()}
+        self.assertEqual(refs, {"aurora", "frontier", "pbs", "slurm"})
+        with tempfile.TemporaryDirectory() as tmp:
+            target = self._target(Path(tmp))
+            completed = self._run(
+                "--team", "cfd", "--variation", "SH_CFD_TEAM_0_BA",
+                "--sciencehands-root", str(target), "--mode", "copy",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            leaked = sorted(str(p.relative_to(target)) for p in (target / "skills").glob("*/*") if p.name in refs)
+            self.assertEqual(leaked, [])
+        unpack = _load_unpack_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            unpack._copy_common_skills("cfd", Path(tmp), ["slurm"])
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["slurm"])
 
     def test_subagent_prompts_name_tools_for_their_server_count(self) -> None:
         # With one MCP server a sub-agent's tools keep their bare names; with two or more, fastmcp prefixes each with its
@@ -471,7 +569,8 @@ class ScienceHandsUnpackTests(unittest.TestCase):
 
             self.assertEqual(completed.returncode, 0, completed.stderr)
             active_team = json.loads((target / ACTIVE_TEAM_FILE).read_text(encoding="utf-8"))
-            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0")
+            # The first declared variation is the default; the team lists the one to install (not a retired one) first.
+            self.assertEqual(active_team["variation_id"], "SH_CFD_TEAM_0_BA")
 
     def test_restore_removes_the_overlay_and_leaves_default_untouched(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -1,20 +1,20 @@
 ---
 name: ml-method-select
 description: >
-  Choose the MODEL CLASS and how its scientific constraints are imposed, for the ML Scientist agent. Walks
-  a capability ladder from the trivial baseline through linear and sparse/symbolic forms, kernel and GP
-  models, tree ensembles, small structured networks, and only then large architectures — climbing a rung
-  only when evidence says the current one is beaten. Covers matching capacity to sample count, imposing
-  symmetry and admissibility BY CONSTRUCTION rather than by penalty or clipping, choosing a loss that
-  matches the metric and the noise, deployment cost when the model runs inside an expensive outer loop,
-  and picking a form that can carry uncertainty or be inspected when the deliverable demands it. Emits a
-  cited method decision; never invents an architecture the literature does not support. Domain-agnostic.
+  Use this when the ML Scientist chooses the MODEL CLASS and how its scientific constraints are imposed. Walks a
+  capability ladder from the trivial baseline through linear and sparse/symbolic forms, kernel and GP models, tree
+  ensembles, small structured networks, and only then large architectures — climbing a rung only when evidence says
+  the current one is beaten. Covers matching capacity to sample count, imposing symmetry and admissibility BY
+  CONSTRUCTION rather than by penalty or clipping, choosing a loss that matches the metric and the noise, deployment
+  cost when the model runs inside an expensive outer loop, and picking a form that can carry uncertainty or be
+  inspected when the deliverable demands it. Emits a cited method decision; never invents an architecture the
+  literature does not support. Domain-agnostic.
 triggers: ["/ml-method-select", "which model", "which architecture", "model class", "how much capacity", "impose constraints", "invariance", "which loss", "small data"]
 version: 1.2.0
 ---
 # ml-method-select — the smallest form that can express the science, constrained by construction
 
-> **If the task SPECIFIED the model form, this ladder does not apply to that choice.** Build what was
+> **If the model form is SPECIFIED (task, comment, plan: `ml-spec-ledger` §3), the ladder does not apply to it.** Build what was
 > specified (`ml-spec-ledger` §3). The ladder then still earns its keep as a source of *reference* rows — the
 > trivial baseline and one simpler model, clearly labelled as extras — so the specified choice can be judged
 > against something. Climbing the ladder is for deciding what is unspecified, never for overruling a decision
@@ -97,7 +97,7 @@ If the model will be called inside an expensive outer loop (a simulation step, a
 control loop), then per-call cost, numerical stability, smoothness, and — if the outer loop needs gradients —
 differentiability outrank a marginal offline accuracy gain. A compact algebraic or sparse form that the
 downstream system can absorb is frequently the *better* deliverable than a larger model with a better offline
-score. Record the per-call cost and the interface the downstream worker must implement.
+score. Record the per-call cost and the interface the downstream system must implement.
 
 ## 6 — Uncertainty and interpretability, if the deliverable needs them
 - Needs calibrated uncertainty → GP / quantile regression / deep ensemble / a conformal wrapper over any

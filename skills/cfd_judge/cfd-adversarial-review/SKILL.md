@@ -30,15 +30,26 @@ previous verdict stands unless you record a `change_reason`. Not staged? Upload 
 the `cfd-campaign-lib` skill directory (the listing gives its path) and say so.
 
 ## Step 2 — gates, scoped
-`gate.sh deliverable <manifest> report.md` (chains reportcheck); campaigns: `gate.sh campaigncheck`. Wall-curve
+`gate.sh deliverable <manifest> report.md` (chains reportcheck, which checks only the tables `gate.sh render` prints,
+pasted: check yourself that every number the prose states equals the same number in those tables, and list any that
+differs as a finding); campaigns: `gate.sh campaigncheck`. Wall-curve
 quantities: `gate.sh judge <manifest> <csvs>` and `gate.sh refcheck <ref> <Re> <model csv>`; `gate.sh reconcile <manifest>`
 where the task has normalisation anchors (a WARN there you confirm or explain, in either direction). Per-case physics
-gates (converged, residualfloor, operatingpoint, meshcheck, yplus, meshdepth, repaircheck) on the anchor cases and
-the cases behind the incumbent only. A gate FAIL is evidence; a WARN is a caveat or a question.
+gates (converged, residualfloor, operatingpoint with the plan's `--re --uref --lref`, meshcheck with its
+`--domain-volume` (2D: `--domain-area`), yplus, meshdepth, repaircheck) on the anchor cases and
+the cases behind the incumbent only. A gate FAIL is evidence, except the deliverable rows VERDICTS, JUDGECHECKS,
+DESIGNREVIEW and TEAMAPPROVAL (the verdicts you are writing and the lead's approvals at POST); a WARN is a caveat or
+a question. POSTED must PASS: its FAIL means the report was not found and nothing in it was checked, so stop and
+ask the lead for it (your prompt's STEP 2).
 
 ## Step 3 — independent recompute of the metric
-**A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | reattach | profile | reynolds |
-seriescheck | sensitivity`): re-extract from the worker's RAW output, not the analyst's CSV; compare with the report.
+**A primitive exists** (`postprocess_lib.py extract_cf | extract_cp | derive_cf | wall_table | reattach | profile |
+reynolds | seriescheck | sensitivity`; calls in the `cfd-postprocess-lib` skill's `USAGE.md`): re-extract from the RAW
+output (the worker's, or the published reference file), not the analyst's CSV; compare with the report. Give H
+whenever the result meets an x/H series, so a recomputed reattachment is in the worker's coordinate:
+`python3 <tools>/postprocess_lib.py extract_cf <wall sample> <Ubar> cf.csv <H>` (Cp: `extract_cp <sample> <Ubar>
+<p_ref> cp.csv <H>`), the velocity being the `U_ref` the worker measured (the `--uref` in the args of
+`<case>/verdict_operatingpoint.json`); it prints `reatt=` and every crossing.
 For a DERIVED reference run `sensitivity`: a MAGNITUDE-SENSITIVE verdict makes the magnitude provisional and the
 location trustworthy; a ranking on that magnitude must be re-framed, and the caveat posted.
 **No primitive exists — the novel-quantity protocol.** The library will always lag the tasks (velocity error at
@@ -52,7 +63,7 @@ values; (6) nominate the script in the run card as a candidate library primitive
 prose and report the number.
 
 ## Step 4 — the plot (skill cfd-plot-review)
-`hpc_download_file` the PNG, `file_editor(command="view", ...)`. Rubric R1–R7: quantity/axis/wall; every model and the
+`hpc_hpc_download_file` the PNG, `file_editor(command="view", ...)`. Rubric R1–R7: quantity/axis/wall; every model and the
 valid reference as distinct series; sign and shape; one magnitude band (the SA-40x net); reference of the same family;
 markers at real crossings; legible and sourced. Then read peak, bands and crossings off the image and compare with
 your recomputed values: a plot showing what the CSV lacks was drawn from another array → contradicted claim.
@@ -73,8 +84,8 @@ scalar, what is missing. Use your own knowledge freely for methodology and plaus
 never the verdict. Fill caveats even on PASS; an empty caveats list on a nontrivial comparison means you did not look.
 
 ## Two review points
-**Design review** (MODE A, before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
-(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review** (MODE B): the steps
+**Design review** (before a campaign spends): plan + contract + mesh plan against the ORIGINAL issue
+(`issue.md`). Output `verdicts/design_review.json`, PASS or REVISE with findings. **Final review**: the steps
 above, then the credibility checklist, the verdict on two axes, and the referee report. A judge that sees the
 design only after the budget is spent can report its flaws but cannot prevent them.
 
@@ -94,7 +105,7 @@ REVISE only on a finding with evidence (a gate FAIL, an issue sentence the desig
 ## The credibility checklist (final review) — what each item needs, and what it becomes
 | Item | Evidence | Outcome when it fails |
 |---|---|---|
-| Iterative convergence | `gate.sh converged` + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
+| Iterative convergence | `gate.sh converged` (on the named QoI table) + `residualfloor` on the anchor and the cases behind the result | FAIL (gate row) |
 | Mesh independence of the reported QoI AND the optimized quantity | `gate.sh meshdepth` (MESHQTY, MESHPROD), `campaigncheck` MESHFINAL | FAIL when absent for a self-built mesh (a trusted mesh inherits its source's study: cited source + quality + y+); LIMITATION when the mesh effect at the result exceeds min(tolerance, claim / 10) |
 | Near-wall resolution and mesh quality | `gate.sh yplus`, `meshcheck` | FAIL (gate row) |
 | Reference comparability and its uncertainty | `refcheck`, re-fetch (`cfd-literature-crosscheck`) | FAIL (REFVALUE) when not comparable; LIMITATION when reference spread exceeds the claimed gain |
@@ -129,4 +140,4 @@ Never PASS over a FAILed check. Same `inputs_sha256`, same verdict, unless `chan
 ## Output
 `verdicts/judge_verdict.json` per spec §3 (claims, questions, caveats, recomputed, previous, inputs_sha256);
 `verdicts/run_card.json` (never the manifest: editing it would stale your own verdict); a three-sentence final message
-with the `<<<JUDGE>>>` pointer block. You judge; you do not produce, fix, post, or commit.
+naming the verdict file (your prompt's STEP 10). You judge; you do not produce, fix, post, or commit.

@@ -1,23 +1,23 @@
 ---
 name: ml-results-package
 description: >
-  Turn a trained candidate into a deliverable another agent can use, for the ML Scientist agent. Defines
-  the artifact layout on scratch, the complete ml_manifest.json (contract, problem card, data card,
-  candidates, chosen model, robustness, coupling recipe, current_state), the provenance rule that every
-  reported number resolves to a captured run, the model card a downstream consumer needs, the coupling
-  recipe contract when the deliverable must run inside a real system, the TUNING HAND-OFF block that carries
-  decision variables, the measured evaluation cost and the SPLIT across to the optimizer agent in its own
-  machine-checkable shape, running gate.sh mlcheck yourself and
-  fixing every FAIL before returning, committing work products out of purge-eligible scratch, and the final
-  text report — what it must quote, the honest-unavailable path, and the state markers the cosolver reads.
-  Domain-agnostic; the report never contains a number the manifest cannot source.
+  Use this when the ML Scientist turns a trained candidate into a deliverable another agent can use. Defines the
+  artifact layout on scratch, the complete ml_manifest.json (contract, problem card, data card, candidates, chosen
+  model, robustness, coupling recipe, current_state), the provenance rule that every reported number resolves to a
+  captured run, the model card a downstream consumer needs, the coupling recipe contract when the deliverable must run
+  inside a real system, the TUNING HAND-OFF block that carries decision variables, the measured evaluation cost and
+  the SPLIT across to `parameter_tuning_agent` in its own machine-checkable shape, running gate.sh mlcheck yourself
+  and fixing every FAIL before you report, committing work products out of purge-eligible scratch, and the report —
+  what it must quote, the honest-unavailable path, and the one status your result carries. Domain-agnostic; the report
+  never contains a number the manifest cannot source.
 triggers: ["/ml-results-package", "hand off to the optimizer", "tuning handoff", "ml_manifest", "mlcheck", "package the result", "coupling recipe", "model card", "how do I report", "final report", "commit the model", "state marker"]
 version: 1.5.0
 ---
 # ml-results-package — the deliverable is the manifest plus the artifacts, not the prose
 
-Your work reaches the rest of the system through exactly two channels: the artifacts on disk with their
-manifest, and your final text message. Anything not in one of those did not happen.
+Your work reaches the rest of the system through exactly two channels: the committed artifacts with their
+manifest, and what you post (your pull request, the handoff response for a piece, a comment on your issue). Your
+reply text reaches no one. Anything not in one of those did not happen.
 
 ## 1 — Artifact layout (one study, one directory)
 ```
@@ -25,6 +25,7 @@ $SCRATCH/<study>/
   ml_manifest.json          # the single source of truth
   skills_read.json          # every skill you opened (campaign_lib.py record_skill_read --role machine_learning_agent)
   provenance/overlay.json   # a copy of the installed OVERLAY_MANIFEST.json (skills root, two levels above a SKILL.md)
+  tools/gate.sh             # the staged gate, on the cluster only (§6); never committed
   journal/                  # one record + code + run_log per node
   data/                     # acquired inputs (or symlinks), test_ids.json, derived files
   models/                   # serialized artifacts; the chosen one clearly named
@@ -35,11 +36,13 @@ $SCRATCH/<study>/
 ## 2 — `ml_manifest.json` — the complete block
 ```
 { "study": "<name>", "current_state": "<phase + what a fresh instance should do next>",
-  "skills_required": ["machine_learning_agent:<skill>", ...],   # the step skills this mode follows; mlcheck FAILS one never recorded as opened
+  "skills_required": ["machine_learning_agent:<skill>", ...],   # the step skills this mode follows; mlcheck WARNS on one never recorded as opened
   "spec":         { ...from the spec ledger; ledger, frozen, given_vs_chosen, deviations... },
   "domain":       { ...contract from ml-domain-ingest... },
   "problem_card": { ...from ml-problem-triage... },
-  "method":       { ...decision + rejected rungs from ml-method-select... },
+  "plan":         { "environment": {...} },   # site profile, packages, jobs (skill environment, DECLARE); no gate row checks it
+  "method":       { ...decision + rejected rungs from ml-method-select...,
+                    "implementation": {"method": "library|module|self_coded", ...} },   # skill environment; mlcheck ENVSELFCODED
   "data":         { ...data card from ml-data-discipline... },
   "tuning":       { ...from ml-tune-hyperparameters; performed:false + reason if none... },
   "training":     { ...from ml-train-loop; optimizer, dual-gate convergence, status... },
@@ -56,13 +59,23 @@ $SCRATCH/<study>/
   "unavailable": false }
 ```
 Update `current_state` at every phase transition. It is what lets a fresh instance resume without re-deriving
-context, and what a reviewer reads first.
+context, and what a reviewer reads first. Write every path in the manifest absolute or relative to the study
+folder (the manifest's own): `mlcheck` resolves it there, wherever it is run from.
+
+**Save as you go.** Write `ml_manifest.json` and `report.md` to disk first, with what you have, before composing
+the rest; add each block or section as you finish it and commit after each piece. After a condensation, read both
+files (and `progress.log`) before you act: they, not your memory, say what is done.
 
 ## 3 — The provenance rule
 Every number in the manifest and in the report resolves to a **captured run** on disk: a path that exists,
 containing that number. This includes baselines, controls, ablations, robustness spreads, and any figure's
-underlying values. A number you cannot point at does not go in — the node is buggy, or the entry is
-`unresolved`. Never re-type a remembered number; read it from the log.
+underlying values; the one exception is a published value, cited with its source and labelled `published` (§8).
+A number you cannot point at does not go in — the node is buggy, or the entry is
+`unresolved`. Never re-type a remembered number; read it from the log. `mlcheck` FAILs a deliverable value it cannot
+find among the numbers of its `run_log`, compared at the coarser of the two printed precisions with at least 3
+significant figures in both: write the manifest value with 3 or more (0.21 is not 0.2063). Scientific notation, a
+percentage (`92.34%` for 0.9234), thousands separators (`12,345.6`) and a Unicode minus are read; a decimal comma is
+not (`2,063` reads as 2063), so print a decimal point.
 **Never invent RESULTS; freely invent EXPERIMENTS.** Running another probe is always allowed; asserting an
 untested conclusion never is.
 
@@ -100,7 +113,7 @@ accuracy_by_region: {<region>: {metric, n}}, sampled_box, error_propagation: {do
 finalists_confirmed: {n, agreement}}`.
 
 ## 5 — The COUPLING RECIPE (required when the deliverable gate is in-system)
-Precise enough that the downstream worker never has to ask you a question:
+Precise enough that the simulation owner never has to ask you a question:
 1. **Interface** — inputs (names, units, frame, ordering), outputs (same), the serialization format and the
    exact library/version needed to load it.
 2. **Placement** — where the model's output enters the system, whether it ADDS to or REPLACES an existing
@@ -111,14 +124,14 @@ Precise enough that the downstream worker never has to ask you a question:
 5. **Activation control** — if the effect should be introduced gradually or scaled, the parameter, its range,
    and its default. Say plainly whether that parameter is a numerical aid or part of the deployed model.
 6. **Expected signature** — what the QoI should do if it is wired correctly, and the specific symptom of the
-   most likely mis-wiring, so the worker recognises it in the first minutes rather than the last hour.
-7. **A minimal self-check** the worker can run before spending real compute.
+   most likely mis-wiring, so the simulation owner recognises it in the first minutes rather than the last hour.
+7. **A minimal self-check** the simulation owner can run before spending real compute.
 
-## 5b — The TUNING HANDOFF (required when an optimizer will calibrate what you built)
-When the FORM is yours and the VALUES are to be fitted by the `optimizer` agent, the hand-off is a **block in
-the manifest, not a sentence in the report**. Prose hand-offs are re-derived, and re-derivation is where the
-bounds change, the split is forgotten, and the two agents end up calibrating different things. Emit
-`handoff.to_optimizer`:
+## 5b — The TUNING HANDOFF (required when `parameter_tuning_agent` will calibrate what you built)
+When the FORM is yours and the VALUES are to be fitted by `parameter_tuning_agent`, the hand-off is a **block in
+the manifest, not a sentence in the report** (your `handoff-request --inputs` points to it). Prose hand-offs are
+re-derived, and re-derivation is where the bounds change, the split is forgotten, and the two agents end up
+calibrating different things. Emit `handoff.to_optimizer`:
 ```
 handoff: { to_optimizer: {
     decision_variables: [{name, type: "continuous|integer|ordinal|categorical", bounds: [lo,hi],
@@ -138,15 +151,15 @@ handoff: { to_optimizer: {
 
 Four rules make it worth writing:
 - **`decision_variables` uses the optimizer's own shape, exactly** — `{name, type, bounds, transform, unit,
-  source}` verbatim from `opt-domain-ingest` §1, plus `status`. That is the field its gate reads for the
-  bounds check. A different shape is not a stylistic difference — it silently disables
+  source}`, written as the tuning agent's `opt-domain-ingest` §1 defines it, plus `status`. That is the field
+  its gate reads for the bounds check. A different shape is not a stylistic difference — it silently disables
   a check on the other side.
 - **Carry the SPLIT across.** This is the leak the hand-off exists to prevent: the optimizer, starting fresh,
   will happily tune on the partition your deliverable metric was claimed on, and the chained result is then
   selection on the test set with two agents' names on it. Name the selection split and the deliverable split
   explicitly, and say which the optimizer may use.
 - **State the cost you MEASURED**, not an estimate — as a positive number of seconds, not prose. The
-  optimizer sizes its entire budget from that one number (`opt-method-select` §5); an optimistic figure
+  optimizer sizes its entire budget from that one number; an optimistic figure
   becomes an unfinishable campaign, and "a few seconds" cannot be arithmetic.
 - **Say what is frozen.** Without it, scope quietly widens — the optimizer starts tuning the features or the
   architecture you had already selected, and the comparison that justified them no longer holds.
@@ -155,10 +168,20 @@ If you cannot fill `decision_variables` in that shape, the hand-off is not ready
 rather than handing over prose and letting the other agent guess.
 
 ## 6 — Run the gate YOURSELF, then fix the FAILs
-First **STAGE the gate next to the manifest**: copy `gate.sh` from your skills directory
-(`skills/ml_scientist/gate.sh`) to `$SCRATCH/gate.sh` — the cosolver independently re-runs
-`bash $SCRATCH/gate.sh mlcheck <manifest>` after you return, and an unstaged gate breaks that
-verification. Then `bash gate.sh mlcheck <ml_manifest.json>` before you return. It checks structure and provenance only —
+**Run it; never read it** (shared rule 3): read its FAIL and WARN rows and the verdict it writes. What each row
+checks, field by field, with the gate's own message, is `FIELDS.md` in this skill's directory (generated from the
+gate): search it for a few words of the row; what each manifest block needs is in §2 and the skills it names.
+Your gate is `<skills root>/ml_scientist/gate.sh` (the skills root is two levels above this SKILL.md). A study in
+your sandbox runs it there: `bash <skills root>/ml_scientist/gate.sh mlcheck <study>/ml_manifest.json`. When your
+study runs on the cluster, **STAGE the gate in the study**: upload it to `<scratch>/<study>/tools/gate.sh` with
+`hpc_hpc_upload_file`, `<scratch>` being the absolute scratch path from `hpc_hpc_user_info` (a file tool never
+expands `$SCRATCH`). Never at `<scratch>/gate.sh`: the team's agents share one cluster account, and another agent's
+gate there replaces yours. Before each gate run, upload the files the gate reads beside the manifest the same way:
+your latest `skills_read.json` (the gate warns on a declared skill without it) and, for an in-system result
+(`aposteriori: done`), the owner's manifest and verdict you fetched, at the path your manifest names (`ml-evaluate`,
+B-in-system). Then run `hpc_slurm_command("bash $SCRATCH/<study>/tools/gate.sh mlcheck
+$SCRATCH/<study>/ml_manifest.json")`. Run the gate before you report: the verdict it writes beside the manifest,
+`ml_verdict.json`, is the one that counts (§7 commits it). It checks structure and provenance only —
 declared budget not exceeded, every metric with an existing log, the selection split distinct from the
 deliverable split, a `validity` entry per declared constraint, a coupling recipe when one is required, real
 data-card entries. A FAIL is a fix-list, not an opinion. **Never report success with a FAIL row standing**,
@@ -166,16 +189,22 @@ and never claim a gate you did not execute — attach the verdict path. `gate.sh
 own known-answer check; run it once per study so the verifier's verdicts are themselves verified.
 
 ## 7 — SCRATCH IS NOT STORAGE
-Before declaring a phase complete, commit the work products to the branch: the model artifact (or a pointer
-plus its checksum if it is too large), the training/eval code, the manifest, the report, and the extracted
-numbers. Scratch is purge-eligible; a deliverable that exists only there is not a deliverable. Commit messages
-carry work, never status chatter.
+Before declaring a phase complete, commit the work products to the branch: the model artifact (or, when it is
+too large to commit, `chosen_model.model_path` naming where it is kept and `chosen_model.model_sha256` beside it;
+it then stays out of `artifacts`, every entry of which must exist in the commit), the training/eval code, the manifest with the `ml_verdict.json` your gate
+wrote for it (both unchanged since that run, downloaded with `hpc_hpc_download_file` when the gate ran on the
+cluster: a requester's gate refuses a verdict whose manifest changed after it), `skills_read.json`, `approvals.json`
+and `handoffs/` when you have them, the simulation owner's manifest and verdict you fetched for an in-system
+result (at the path your manifest names), the report, and the extracted numbers. Scratch is purge-eligible; a
+deliverable that exists only there is not a deliverable. Commit messages carry work, never status chatter.
 
-## 8 — The final report (what it must contain)
+## 8 — The report (what it must contain)
+It is `report.md`, generated from the manifest and committed with it; your pull request's summary points to it.
 Concise, and every number sourced:
 1. the problem card in one line — class, tier, why;
 2. what was searched — nodes tried, what the Analyze attributed, what was rejected and why;
-3. the deliverable metric **with** its split, sample count, baseline, and seed spread;
+3. the deliverable metric **with** its split, sample count, baseline, and seed spread; each baseline number
+   labelled "published (<source>)" (a cited value, §3) or "ours, on <split>" (its run log);
 4. the tier-B result — the in-system outcome or `pending` with the coupling recipe path, or the locked
    held-out score with how many times it was scored;
 5. the validity and robustness verdicts, including the extrapolation status;
@@ -184,15 +213,19 @@ Concise, and every number sourced:
 8. paths: manifest, model, journal, gate verdict.
 Quote the actual gate row and the metric's min/max — numbers that cannot be typed without having looked.
 
-## 9 — Honest unavailability and state markers
+## 9 — Honest unavailability and the result's status
 If the task cannot be completed — no usable ground truth, a dead tool, compute unavailable, an ambiguity that
 no cheap experiment resolves — write `ml_manifest.json` with `unavailable: true`, a `gap` field naming
-the specific thing that is missing, and `unblocked_by` saying what would resolve it, then RETURN. The gate PASSES an honest unavailable manifest: a declared gap is a correct
-outcome and a fabricated completion is not.
-End every turn with a final text message carrying a `<<<STATE>>>` block:
-`model_ready` (model + manifest paths) | `NEEDS_INFO` (the one-word-answerable question) |
-`BLOCKED` (the blocker + the three refuted hypotheses) | `unavailable` (manifest path + one-line reason).
-A turn that ends on a tool call reaches the cosolver as nothing at all, and the work is lost.
+the specific thing that is missing, and `unblocked_by` saying what would resolve it, and report that. The gate
+PASSES an honest unavailable manifest: a declared gap is a correct outcome and a fabricated completion is not.
+Your result carries one status, stated in the report: `model_ready` (model + manifest paths) | `NEEDS_INFO` (the
+one-word-answerable question, asked on your issue as your prompt says) | `BLOCKED` (the blocker + the three refuted hypotheses) |
+`unavailable` (manifest path + one-line reason). For a piece, `campaign_lib.py handoff-response --status` carries
+it: `answered` for `model_ready` (`--manifest` with your manifest's path in your pull request, and `--outputs`),
+`NEEDS_INFO` with `--missing`, `blocked` for `BLOCKED`, and `unavailable` itself, with `--manifest` (the same path)
+and `--note` (the gap in one line). `unavailable` is a finished, honest result, not a stall: never send it as
+`blocked`. Your reply text reaches no one: when a person's message started the turn, close it with one short
+comment on your issue.
 
 ## 10 — Role memory
 Write role-memory lessons ONLY at issue close, derived from the final manifest and verdict, each with an
@@ -203,8 +236,8 @@ every successor (`cfd-revise-from-feedback` §memory hygiene).
 **RUN THE SHIPPED GATE VERBATIM — never author your own.** Writing your own gate/check script is
 validation-by-replica: it checks what you remember, not what the gate enforces, and its verdict is
 VOID (observed live: a self-written '37-point' gate PASSED a manifest the shipped gate FAILs on
-provenance and an empty spec ledger). The only verdict that counts is `ml_verdict.json`, written by the staged
-`gate.sh mlcheck`. Quote its PASS/FAIL rows in your report. The cosolver independently re-runs the same
+provenance and an empty spec ledger). The only verdict that counts is `ml_verdict.json`, written by the shipped
+`gate.sh mlcheck`. Quote its PASS/FAIL rows in your report. Whoever checks your result re-runs the same
 shipped gate — a home-made verdict will be caught there.
 
 

@@ -27,6 +27,12 @@ identity_classes:
   literature_agent:
     config: configs/literature_agent.yaml
     prompt: identity_classes/literature_agent.aa.j2
+  # Independent judge of any identity's work on a task (any field, any team); unrelated to the CFD lead's cfd_judge
+  # sub-agent. Field-independent: its skills are skills/task_judge (installed one by one under `skills:` below); only
+  # its config's HPC server block is team-specific. Another team adds it by copying both files unchanged.
+  task_judge_agent:
+    config: configs/task_judge_agent.yaml
+    prompt: identity_classes/task_judge_agent.aa.j2
 
 # Subagent system prompts referenced by cfd.yaml's cosolver_subagents. Always
 # installed, regardless of which variation is selected.
@@ -49,11 +55,9 @@ skill_packs:
     target: cfd_judge
     domain: cfd
     # The judge gets only the shared skills it uses (prompt mass: the default copies every _common skill,
-    # including the ML/tuning/examples/physics packs the judge never reads).
-    common_skills: [casebook, environment, cfd-study-record, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence]
-  - source: cfd_literature
-    target: cfd_literature
-    domain: cfd
+    # including the ML/tuning/physics packs the judge never reads). cfd-examples: the cfd-reference-data copied in
+    # below points into its references and the hill template's reference pointer.
+    common_skills: [casebook, environment, cfd-study-record, task-board, cfd-campaign-lib, cfd-postprocess-lib, cfd-run-manifest, cfd-revise-from-feedback, cfd-mesh-independence, benchmark-evaluation, cfd-examples]
   - source: cfd_worker
     target: cfd_worker
     domain: cfd
@@ -62,38 +66,64 @@ skill_packs:
     domain: ml
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill. cfd-ml-lib and cfd-campaign-lib: the identity prompt names ml_lib and
-    # requires campaign_lib (read records); a library that is not listed is a library the agent cannot find.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib]
+    # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-ml-lib and
+    # cfd-campaign-lib: the identity prompt names ml_lib and requires campaign_lib (read records); a library that is
+    # not listed is a library the agent cannot find.
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, hpc-health, cfd-revise-from-feedback, cfd-ml-lib, cfd-campaign-lib, benchmark-evaluation]
   - source: optimizer
     target: optimizer
     domain: opt
     # `environment` is domain-general: these identities hit missing packages in the agent CONTAINER (no module
     # system) exactly as the cfd packs hit them on a cluster. Named explicitly because the prefix rule cannot
-    # express a domain-general shared skill. cfd-tuning-lib and cfd-campaign-lib: the identity prompt names tuning_lib
-    # and requires campaign_lib (read records); tuning_lib imports its sibling cfd-campaign-lib.
-    common_skills: [casebook, environment, hpc-run, hpc-site-profile, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib]
-  - source: plan_verifier
-    target: plan_verifier
-    domain: cfd
+    # express a domain-general shared skill (task-board: board.py, the push check, any domain). cfd-tuning-lib and
+    # cfd-campaign-lib: the identity prompt names tuning_lib and requires campaign_lib (read records); tuning_lib
+    # imports its sibling cfd-campaign-lib.
+    common_skills: [casebook, environment, task-board, hpc-run, hpc-site-profile, hpc-scale-up, hpc-health, cfd-revise-from-feedback, cfd-tuning-lib, cfd-campaign-lib, benchmark-evaluation]
+  # No plan_verifier pack: no CFD role reads it (the default team's plan_verifier_agent keeps skills/plan_verifier).
 
 # Individual skills to copy from the repo's shared skills/ tree (source) into
 # the installed ScienceHands skills/ tree (target). Always installed.
 skills:
   - source: exploratory-data-analysis
     target: cosolver/exploratory-data-analysis
-  # The lead cosolver uses skills/cosolver (not a cfd pack), so the always-on study-record skill
-  # (STATE.json turn rule, file schemas, how to locate STUDY_ROOT) must be registered for it explicitly.
+  # The lead cosolver uses skills/cosolver (not a cfd pack), so the study-record skill (listed, opened when needed)
+  # (the layout, where each file's schema is, how to locate STUDY_ROOT) must be registered for it explicitly.
   - source: _common/cfd/cfd-study-record
     target: cosolver/cfd-study-record
   # The lead records its own skill reads and runs the judge runner before delegating; both need campaign_lib listed.
   - source: _common/cfd-campaign-lib
     target: cosolver/cfd-campaign-lib
-  # The study-record contract (docs/STUDY_RECORD_SPEC.md) is auto-included in
-  # every cfd-domain pack via _common/, but the opt/ml packs receive only the
-  # hpc-* and *-revise-from-feedback common skills; the parameter_tuning_agent
-  # and machine_learning_agent identities consult through handoffs/ + contracts/,
-  # so they need the schemas too.
+  # The lead's task board and the push check (board.py).
+  - source: _common/task-board
+    target: cosolver/task-board
+  # The lead runs library commands itself (records, the judge checks) and needs a working Python for them, in its
+  # container or on the cluster; its prompt already names this skill.
+  - source: _common/environment
+    target: cosolver/environment
+  # The preflight before a first job on a cluster and the triage order for a failed one. The lead submits jobs and
+  # receives every failed-job report; the worker stages and collects them. An `hpc-*` shared skill, which the prefix
+  # rule keeps out of the cfd packs, so it is named here for the two roles that run cluster jobs.
+  - source: _common/hpc-health
+    target: cosolver/hpc-health
+  - source: _common/hpc-health
+    target: cfd_worker/hpc-health
+  # A result someone else scores (an official or hidden scorer): the lead records the evaluation anchor and owns
+  # the submissions, so it needs the benchmark rule the deliverable gate's EVALANCHOR points at.
+  - source: _common/benchmark-evaluation
+    target: cosolver/benchmark-evaluation
+  # How the lead splits worker work into tasks (work orders, waves, the worker pool and its lanes, tasks.md). Only
+  # the lead delegates, so it lives at the top level of skills/ (a _common skill would reach every cfd pack).
+  - source: work-breakdown
+    target: cosolver/work-breakdown
+  # The literature agent is the default team's, unchanged; its config names skills/literature-search, and the
+  # installer refuses an identity whose skills_dir is not installed.
+  - source: literature-search
+    target: literature-search
+  # The study-record contract (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) is auto-included in
+  # every cfd-domain pack via _common/; the opt/ml packs receive only the shared
+  # skills their common_skills list names (above), so it is installed for them here:
+  # the parameter_tuning_agent and machine_learning_agent identities consult
+  # through handoffs/ + contracts/ and need the schemas too.
   # The judge must SEE the plot (rubric), know the quantity registry and the stats patterns; these live in the
   # analyst pack and were referenced by the judge prompt without being installed for it.
   - source: cfd_analyst/cfd-plot-review
@@ -106,6 +136,34 @@ skills:
     target: optimizer/cfd-study-record
   - source: _common/cfd/cfd-study-record
     target: ml_scientist/cfd-study-record
+  # The task judge's own skills. Installed one by one, not as a skill pack: a pack needs a domain (cfd, ml or opt) and
+  # then brings that domain's gate and _common skills, which a field-independent judge must not carry.
+  - source: task_judge/judge-review
+    target: task_judge/judge-review
+  - source: task_judge/judge-requirements
+    target: task_judge/judge-requirements
+  - source: task_judge/judge-evidence
+    target: task_judge/judge-evidence
+  - source: task_judge/judge-recheck
+    target: task_judge/judge-recheck
+  - source: task_judge/judge-failure-hunt
+    target: task_judge/judge-failure-hunt
+  - source: task_judge/judge-verdict
+    target: task_judge/judge-verdict
+  - source: task_judge/judge-record-map
+    target: task_judge/judge-record-map
+  - source: task_judge/judge-team-work
+    target: task_judge/judge-team-work
+  - source: task_judge/judge-quantitative
+    target: task_judge/judge-quantitative
+  # Domain-general: missing packages for the judge's re-checks. The judge installs only in its own sandbox, never on
+  # the cluster (its prompt). benchmark-evaluation is NOT installed here: it is written for owners and its steps
+  # write records; the judge reads the owner's installed copy (judge-record-map, references/ml.md) instead.
+  - source: _common/environment
+    target: task_judge/environment
+  # The push check (board.py commit-check) before the judge pushes its review branch.
+  - source: _common/task-board
+    target: task_judge/task-board
 
 # Standalone MCP server implementations to copy from the repo's shared mcp/
 # tree (source) into the installed ScienceHands thes_mcp/ tree (target). Invoked
@@ -119,26 +177,18 @@ mcp_servers:
 # team's identity classes get installed, and may override a subset of an
 # identity's fields (skills_dir, enabled, prompt, mcpServers).
 variations:
-  SH_CFD_TEAM_0:
-    description: >
-      Full CFD team: all five identity classes enabled, no overrides.
-    identities:
-      - cfd_scientist_agent
-      - machine_learning_agent
-      - parameter_tuning_agent
-      - data_analysis_agent
-      - literature_agent
   SH_CFD_TEAM_0_BA:
     description: >
-      The B arm of the aa/ba prompt comparison: SH_CFD_TEAM_0 with the restructured (.ba) identity prompts for the
-      lead and both specialists. Everything else (sub-agent prompts, skills, configs) is identical, so the identity
-      prompt is the only varying factor. Install this variation to run the B arm; never hand-edit a config's prompt.
+      The CFD team to install (the default: listed first, so an install without --variation gets it): every
+      identity class, with the restructured (.ba) identity prompts for the lead and both specialists, the ones the
+      sub-agent prompts and skills follow. Never hand-edit a config's prompt.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent
       - parameter_tuning_agent
       - data_analysis_agent
       - literature_agent
+      - task_judge_agent
     overrides:
       cfd_scientist_agent:
         prompt: identity_classes/cfd_scientist_agent.ba.j2
@@ -146,16 +196,31 @@ variations:
         prompt: identity_classes/machine_learning_agent.ba.j2
       parameter_tuning_agent:
         prompt: identity_classes/parameter_tuning_agent.ba.j2
+  SH_CFD_TEAM_0:
+    description: >
+      Full CFD team: all identity classes enabled (five working identities and the task judge), no overrides.
+      RETIRED for now (2026-10-24): the shared
+      worker prompt and skills follow the task-based work breakdown (skill work-breakdown), which only the .ba lead
+      knows; install SH_CFD_TEAM_0_BA.
+    identities:
+      - cfd_scientist_agent
+      - machine_learning_agent
+      - parameter_tuning_agent
+      - data_analysis_agent
+      - literature_agent
+      - task_judge_agent
   SH_CFD_TEAM_1:
     description: >
       Lean CFD team: parameter tuning is disabled, and the machine-learning
       agent uses the optimizer skill pack instead of ml_scientist (demonstrates
       both the "disable an identity" and "swap an identity's skills_dir"
-      override kinds).
+      override kinds). RETIRED for now (2026-11-09), like SH_CFD_TEAM_0: it installs the .aa lead, which does not
+      know the task-based work breakdown the shared worker prompt and skills follow; install SH_CFD_TEAM_0_BA.
     identities:
       - cfd_scientist_agent
       - machine_learning_agent
       - data_analysis_agent
+      - task_judge_agent
     overrides:
       machine_learning_agent:
         skills_dir: skills/optimizer

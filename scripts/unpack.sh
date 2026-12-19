@@ -15,7 +15,7 @@
 #
 # Options:
 #   --team NAME         Install one agent_teams/NAME contribution into ScienceHands.
-#   --variation ID       Variation id to install (e.g. SH_CFD_TEAM_0). Defaults
+#   --variation ID       Variation id to install (e.g. SH_CFD_TEAM_0_BA). Defaults
 #                        to the team's first declared variation when omitted;
 #                        may be passed without --team to search all teams.
 #   --sciencehands-root PATH

@@ -16,10 +16,20 @@ _common/casebook
 # writing" a study-record file "and record the read". Its spec ships beside it (installer SKILL_COMPANION_DOCS).
 _common/cfd-study-record
 
-# 62 KB. The worker prompt names it and says verbatim: "It is LISTED, not injected: OPEN it at the start of
-# the task ... Do not assume you already have it." That sentence replaced a false "always-on" claim.
+# The worker's task router (about 9 KB). The worker prompt names it and says verbatim: "It is LISTED, not
+# injected: OPEN it at the start of the task ... Do not assume you already have it." That sentence replaced a false
+# "always-on" claim.
 cfd_worker/cfd-worker-workflow
 
 # Per-site batch glue, consulted after the active site is DETECTED at runtime. The worker prompt requires
 # following it before writing any batch script.
 cfd_worker/cfd-hpc-site
+
+# The one exception to the rule above: the general scheduler/site references in _common/hpc-skills/, written
+# without triggers. The installer gives them only to a pack that names one in `common_skills`, and no pack does,
+# so no agent sees them and no prompt can claim they are in context. A pack that opts in must point its prompt
+# at the one it names.
+_common/aurora
+_common/frontier
+_common/pbs
+_common/slurm

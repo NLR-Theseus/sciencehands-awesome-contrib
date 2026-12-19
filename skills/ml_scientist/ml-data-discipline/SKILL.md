@@ -11,7 +11,7 @@ description: >
   that measures how far the held-out partition is shifted from the training one. Records a data card
   in ml_manifest.json so the split and its transforms are auditable. Domain-agnostic. On few independence
   units the deliverable estimate is grouped/nested CV per §3b, not a single lockbox.
-triggers: ["/ml-data-discipline", "data leakage", "train test split", "held out", "cross validation", "is my split valid", "preprocessing", "normalization", "duplicates", "data inventory", "baseline", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
+triggers: ["/ml-data-discipline", "data leakage", "train test split", "cross validation", "is my split valid", "duplicates", "data inventory", "surrogate training data", "space filling design", "latin hypercube", "adaptive sampling", "distribution shift", "adversarial validation"]
 version: 1.5.0
 ---
 # ml-data-discipline — the split IS the experiment; everything else is bookkeeping
@@ -57,7 +57,7 @@ region you never sampled; the model simply interpolates confidently through it.
   coverage per point in more than two or three dimensions; a one-variable-at-a-time sweep explores a cross
   and sees no interaction at all. Use a **space-filling design** — Latin hypercube or low-discrepancy — over
   the input domain, in the transformed space where each variable is natural. This is the same design the
-  optimizer uses before an adaptive method (`opt-method-select` §2).
+  tuning agent uses before an adaptive method.
 - **Cover the APPLICATION domain, not the convenient one.** The design's bounds are a commitment: everything
   outside them is extrapolation for the life of the surrogate, and a surrogate extrapolates silently and
   smoothly. Record the sampled box, and record it again in the model card.
@@ -102,14 +102,19 @@ split at all, say that plainly — a small-group dataset limits what any result 
 ## 3 — LOCK the test partition (the lockbox rule)
 - Choose the test partition ONCE, from the split design, **before** any model is fit; write its identifiers
   to disk (`test_ids.json`) and never regenerate it from a seed you might change.
-- **Name both partitions explicitly** in the data card: `selection_split` (what the search optimizes against)
-  and `deliverable_split` (what the reported result is claimed on). They must be different, and the gate
-  checks that they are — it is the one structural guard against reporting the number you tuned on.
+- **Name both partitions explicitly** in the data card: `selection_split` (what the search optimizes against;
+  `none` only when nothing was ever selected; a model from an earlier turn or another maker names the split it was
+  selected on there) and `deliverable_split` (what the reported result is claimed
+  on). They must be different, and the gate checks that they are — it is the one structural guard against
+  reporting the number you tuned on; a deliverable split named with no `selection_split` FAILs.
 - **Select on train/validation. Freeze. Then score test — once.** Test exists to estimate what you would
   get on new data; every extra look spends that estimate. Repeated peeking is how a search overfits the
   test set as surely as the training set.
-- If you must re-score test after a change, say so explicitly in the manifest (`test_scored_n_times`) and
-  treat the number as optimistic. Silence here is the dishonest move, not the re-scoring.
+- If you must re-score test after a change, ask the person first. With their go-ahead, `campaign_lib.py
+  lockbox-extend <study_root> --link <their comment> --by <you>` records it and raises the budget by one; then record
+  the look like the first (`lockbox-record`; lockbox.json's `contacts` are the count, which `mlcheck` holds to
+  `max_contacts`), say so explicitly in the manifest, and treat the number as optimistic. Silence here is the dishonest move, not the re-scoring. Never edit or delete
+  `lockbox.json`: a locked partition with no lockbox.json beside the manifest is a gate WARN.
 - The lockbox is separate from the deliverable gate: if the contract requires an in-system result, THAT is
   the gate and the locked test set is only the last offline checkpoint before it.
 
@@ -155,6 +160,7 @@ folds rather than files — say so explicitly:
 | single split | `val` | `test` (the locked partition) |
 | k-fold, no tuning | `cv_train_folds` | `cv_held_fold` |
 | nested CV | `inner_cv` | `outer_cv` |
+| MODE E (evaluate-only: no search now) | the split the model was selected on before; `none` only if nothing ever was | `test` |
 They must still name different things, for exactly the same reason as with files: the estimate you report
 cannot come from the data you selected on. Record `protocol`, `k` and `folds_path` alongside them.
 
@@ -186,13 +192,14 @@ to use, and the target-transform bias that survives a perfect split, are `ml-fea
 Record `leakage_checks` as one entry per mode: `pass | fail+fix | not_applicable+reason`. "Not assessed" is
 an admissible entry only with a stated reason; it is never left blank.
 
-## 6 — Three cheap controls that catch most of §5 (run them; they cost minutes)
+## 6 — Four cheap controls that catch most of §5 (run them; they cost minutes)
 - **Trivial baseline.** Score the dumbest defensible predictor (mean / median / majority class / persistence
   / the existing physical or empirical model). Report it beside every model score, always. A model that does
   not clearly beat it is not a result — and a *huge* margin over it is a leakage suspect, not a triumph.
-- **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the
-  split structure**. It must collapse to chance. If it does not, the pipeline is reading the answer from
-  somewhere — find the leak before trusting anything else.
+- **Shuffled-target control.** Refit the identical pipeline with the target randomly permuted **within the split
+  structure**. It must collapse to chance (or record `{"status": "not_applicable", "reason"}` when there is no
+  target to shuffle, e.g. an unsupervised task). If it does not, the pipeline is reading the answer from somewhere
+  — find the leak before trusting anything else.
 - **Adversarial validation** (run it whenever the partitions are supposed to differ — split by group, time,
   site, subject, campaign, or any held-out regime). Label train rows 0 and held-out rows 1, fit a cheap
   classifier on the FEATURES ONLY, and score it by cross-validation. Interpret the AUC, do not threshold it:
@@ -207,7 +214,15 @@ an admissible entry only with a stated reason; it is never left blank.
   The cost is a few minutes, it needs no labels, and it converts "I hope the split generalizes" into a
   measured statement. Record `adversarial_validation: {auc, top_features, run_log}` — or
   `{"status":"not_applicable","reason":...}` when the split is a plain random one and no shift is claimed.
-All three go in the manifest with their run logs. They are the ML analogue of a known-answer test.
+- **Causality** (time-ordered data: a temporal split, a forecast). Every feature at prediction time t must be
+  computable from data up to t: no centred windows, no smoothing or normalization statistics over the whole series,
+  no lag of the target that peeks ahead. Prove it with the **truncation test**: for a sample of prediction times,
+  recompute the features from the series cut at t and compare them with the features the pipeline used; any
+  difference is a leak from the future. Record `causality: {n_points, max_abs_diff, run_log}`: zero, or within a
+  tolerance you record with its reason when the features are computed in reduced precision (`tol`, `tol_reason`;
+  the gate fails a difference above it, or any difference with none), or `{"status":"not_applicable","reason":...}`
+  for data with no time order. All four go in the manifest with their run logs, or as a recorded `not_applicable`
+  with its reason. They are the ML analogue of a known-answer test.
 
 ## 7 — Determinism and provenance
 Fix and record seeds for every stochastic component (framework, numeric library, language RNG, accelerator
@@ -228,7 +243,8 @@ data: { sources:[{path, checksum|null, rows, citation, licence}],
         upstream_transforms: ["<applied before you received the data; null if raw>"],
         readiness: {features_present: true|false, units_reconciled: true|false,
                     unit_count_matches_contract: true|false, parse_failures: <n>},
-        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log},
+        controls: {trivial_baseline: {value, run_log}, shuffled_target: {value, run_log} | {status: "not_applicable", reason},
+                  causality: {n_points, max_abs_diff, tol, tol_reason, run_log} | {status: "not_applicable", reason},
                    adversarial_validation: {auc, top_features, run_log} | {status:"not_applicable", reason}},
         seeds: [...], environment: {libraries, hardware},
         domain_coverage: "train covers application domain? yes | no -> EXTRAPOLATION" }

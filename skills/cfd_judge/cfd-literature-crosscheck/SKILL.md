@@ -1,16 +1,15 @@
 ---
 name: cfd-literature-crosscheck
 description: >
-  The judge's defense against a plausible-but-wrong deliverable that passed every internal gate: is the
-  REFERENCE the right one AND comparable to the models like-with-like (same quantity, Re, geometry/case,
-  coordinate, sign, and QoI measurement DEFINITION)? Benchmark-agnostic method: (1) PROVENANCE — know
-  what the reference IS from its exact source, not a label; (2) VERIFY BY RE-FETCH, NOT RECALL —
+  Use this when you are the judge and a deliverable has passed every internal gate: the defense against a
+  plausible-but-wrong result — is the REFERENCE the right one AND comparable to the models like-with-like (same
+  quantity, Re, geometry/case, coordinate, sign, and QoI measurement DEFINITION)? Benchmark-agnostic method: (1)
+  PROVENANCE — know what the reference IS from its exact source, not a label; (2) VERIFY BY RE-FETCH, NOT RECALL —
   re-fetch the SAME source the reference claims (curl on the login node) and recompute the QoI with
-  cfd-postprocess-lib, the SAME method the models used, then compare; (3) a SMELL TEST from your own
-  knowledge only POINTS to what to verify, it never decides — different datasets and QoI definitions
-  legitimately disagree, so a recalled "expected value" is not evidence; (4) REFERENCE SENSITIVITY — if
-  the "best model" flips under a plausible alternative reference, the conclusion is fragile → caveat.
-  Applies to hill, airfoil, BFS, hump, channel — any benchmark; NEVER hardcode a case's numbers.
+  cfd-postprocess-lib, the models' SAME method, then compare; (3) a SMELL TEST from your own knowledge only POINTS to
+  what to verify, never decides — datasets and QoI definitions legitimately differ, so a recalled "expected value" is
+  not evidence; (4) REFERENCE SENSITIVITY — if the "best model" flips under a plausible alternative reference, the
+  conclusion is fragile → caveat. Any benchmark (hill, airfoil, BFS, hump, channel); NEVER hardcode a case's numbers.
 triggers: ["/cfd-literature-crosscheck", "cross-check the literature", "is the reference right", "reference disagrees", "published value", "literature value", "wrong reference", "mislabelled reference", "reference sensitivity", "like-with-like"]
 version: 1.0.0
 ---
@@ -35,8 +34,9 @@ models must match on EVERY one. A mismatch on any axis ⇒ not comparable ⇒ bl
 ### 2. VERIFY BY RE-FETCH, NOT RECALL (the decider)
 For a benchmark with public machine-readable data:
 1. RE-FETCH the SAME source the reference claims — `curl -fsSL <url> | …` on the login node via
-   `slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
-2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, so it lands comparably.
+   `hpc_slurm_command` (the mechanism the pipeline downloads with). Stream it; you need not keep the file.
+2. RECOMPUTE the QoI with `cfd-postprocess-lib` — the SAME routine/method the models used, with H when it meets an
+   x/H series (`cfd-adversarial-review` Step 3), so it lands comparably.
 3. COMPARE your re-fetched + recomputed value to the reference the pipeline used. A material mismatch ⇒
    the pipeline's reference is wrong / mismatched ⇒ blocker `REFVALUE`.
 
@@ -58,9 +58,9 @@ conclusion FLIPS under a plausible alternative same-Re / same-geometry reference
 spread exceeds the gap between models — the conclusion is FRAGILE and MUST be stated as a caveat. An
 unqualified "model X is best" on a within-reference-spread margin is over-claiming.
 
-**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report; or a `literature.json` dossier). When a result CONTRADICTS the plan's
-grounded anchor, consult the dossier: its `references` give alternative same-Re / same-geometry sources to
-RE-FETCH and recompute (§2), and its `expected_values` / `failure_modes` give a cited cross-check. If alternative
+**SENSITIVITY via the literature review** (`literature/review.md`, the `literature_agent`'s report). When a result CONTRADICTS the plan's
+grounded anchor, consult the review: the sources it cites give alternative same-Re / same-geometry references to
+RE-FETCH and recompute (§2), and its reported values and failure modes give a cited cross-check. If alternative
 sources AGREE with the anchor, the result is the more suspect; if they DISAGREE, the anchor itself is fragile →
 **caveat**. The review itself is the `literature_agent`'s; you re-fetch + recompute.
 
@@ -75,17 +75,24 @@ as a failed search. Save its text under a heading for this review in
 a check is re-fetched from the cited source (§2), or it stays a question. If the call errors or finds nothing, do
 not retry — the gap is a question in the verdict. Never a second search in the same review, and never a search
 in place of reading the review.
-Absent a dossier, rely on provenance + the sensitivity caveat exactly as today.
+Absent a review, rely on provenance + the sensitivity caveat exactly as today.
 
 ## AUTHORITATIVE-SOURCE REGISTRY — record WHERE to re-fetch, matched to the run's case; NOT expected numbers
-- **periodic hill** (Xiao para-database, Re=5600; alpha/height/extent parameterized) — DNS mean fields
-  under `raw.githubusercontent.com/xiaoh/para-database-for-PIML/.../mean_files.dat`; MATCH alpha + extent
-  to the run's mesh, recompute reattachment (`derive_cf`) the SAME way as the models.
+- **periodic hill** (Re=5600) — for Cf, Cp and reattachment, the KKW DNS bottom-wall c_f file (Krank, Kronbichler &
+  Wall 2018; dataset DOI 10.14459/2018mp1415670, an HTML landing page; the data is the zip at
+  `https://dataserv.ub.tum.de/index.php/s/m1415670/download` →
+  `m1415670/KKW_DNS_Periodic_Hill_Re5600.zip` →
+  `KKW_DNS_Periodic_Hill_Re5600/KKW_DNS_Periodic_Hill_Re5600_cf_cp_bottom.dat`, read with
+  `postprocess_lib.py wall_table`): its Cf = 0 crossing against the models' Cf = 0 crossing. For mean
+  profiles, Reynolds stresses and the parameterized hills (alpha/height/extent), the Xiao para-database DNS mean
+  fields under `raw.githubusercontent.com/xiaoh/para-database-for-PIML/.../mean_files.dat`, alpha + extent MATCHED to
+  the run's mesh. A Cf derived from those mean fields (`derive_cf`) came out ≈10% short of the published
+  reattachment: a check of the pipeline, not the reference.
 - **airfoil / wall-mounted hump / bumps** → NASA-TMR (`tmbwg.github.io/turbmodels` — moved from `turbmodels.larc.nasa.gov` ~Feb 2026; old URL redirects).
 - **channel / backward-/curved-facing step / other** → the case's canonical DNS/LES/experiment (ERCOFTAC, JHTDB, …).
 - *(Add each new benchmark's authoritative source as a URL + how to match the case — NEVER as an expected value.)*
 
-## REPORTING (into your `<<<JUDGE>>>` verdict)
+## REPORTING (into your verdict file)
 - Reference not comparable / re-fetch disagrees materially ⇒ blocker
   `{"check":"REFVALUE","found":"<your re-fetched value + its provenance>","claimed":"<pipeline reference>",
   "fix_owner":"cfd_analyst","fix":"re-acquire the reference from the correct source, matched to the run's

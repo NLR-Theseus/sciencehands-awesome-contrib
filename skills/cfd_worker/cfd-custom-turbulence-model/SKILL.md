@@ -1,16 +1,15 @@
 ---
 name: cfd-custom-turbulence-model
 description: >
-  AUTHOR, COMPILE, VALIDATE and RUN a custom OpenFOAM turbulence model (or any custom OF library) as a
-  runtime-loadable .so — e.g. tensor-basis b^Delta, field-inversion beta, modified nut/production,
-  custom RAS/LES/DES/DDES. RULE: codedSource/fvModels add SOURCE TERMS but CANNOT change the
-  constitutive stress or nut — those need a compiled model. DECISION RULE: if the change fits the base
-  model's virtual hooks (correctNut/Pk/kSource/omegaSource/divDevSigma/dTilda) DERIVE and override
-  hooks only — never correct(); copy the full source only beyond hook granularity. Covers both build
-  traps, the EXACT shift-projection for realizability, REQUIRED in-model instrumentation, the verify
-  ladder (test-validity, activity, reported-stress), serial-probe debug cadence, and both SpaRTA
-  worked examples. Loading is just controlDict libs.
-triggers: ["/cfd-custom-turbulence-model", "custom turbulence model", "compile turbulence model", "compile openfoam", "wmake libso", "spartaKOmegaSST", "tensor basis closure", "b delta correction", "data-driven RANS", "field inversion", "custom DES", "custom DDES", "custom LES", "makeRASModel", "makeLESModel", "undefined symbol", "symbol lookup error", "NoRepository", "libs controlDict", "modify Reynolds stress", "custom nut", "a-priori validation", "realizability", "model collapse", "wall shear collapse", "a-posteriori coupling", "eigenvalue projection", "wall shear zero"]
+  Use this when a turbulence model's stress or nut must change, or a closure is embedded (tensor-basis b^Delta,
+  field-inversion beta, modified nut/production, custom RAS/LES/DES/DDES, any custom OF library): AUTHOR, COMPILE,
+  VALIDATE and RUN it as a runtime-loadable .so. RULE: codedSource/fvModels add SOURCE TERMS but CANNOT change the
+  constitutive stress or nut — those need a compiled model. DECISION RULE: if the change fits the base model's virtual
+  hooks (correctNut/Pk/kSource/omegaSource/divDevSigma/dTilda) DERIVE and override hooks only — never correct(); copy
+  the full source only beyond hook granularity. Covers both build traps, the EXACT shift-projection for realizability,
+  REQUIRED in-model instrumentation, the verify ladder (test-validity, activity, reported-stress), serial-probe debug
+  cadence, and both SpaRTA worked examples. Loading is just controlDict libs.
+triggers: ["/cfd-custom-turbulence-model", "custom turbulence model", "compile turbulence model", "compile openfoam", "wmake libso", "spartaKOmegaSST", "tensor basis closure", "b delta correction", "data-driven RANS", "field inversion", "custom DDES", "custom LES", "makeRASModel", "makeLESModel", "undefined symbol", "symbol lookup error", "NoRepository", "libs controlDict", "modify Reynolds stress", "custom nut", "a-priori validation", "realizability", "model collapse", "wall shear collapse", "a-posteriori coupling", "eigenvalue projection", "wall shear zero"]
 version: 1.3.0
 ---
 # cfd-custom-turbulence-model — author, compile, VALIDATE, and run a deployable custom closure
@@ -139,11 +138,11 @@ Before accepting any validation as PASS, state:
 (iii) the evidence the tested thing was **ACTIVE** during the test.
 A validation that can pass while the thing validated is absent or inactive is void.
 
-## 8. DEBUG CADENCE — probe serially, queue only what's proven
-While debugging model/case (<~2-min runs): run **directly, serial**, detached
-(`nohup sh -c "simpleFoam > log 2>&1; touch done.flag" &` — never a blocking synchronous call), and read
-the instrumentation lines. Reserve `sbatch`/parallel for production runs. The observed cost difference
-is ~1 min vs 15–40 min per experiment for identical information.
+## 8. DEBUG CADENCE
+A sub-minute debugging probe may run on the login node: the recipe is `../cfd-hpc-site/SKILL.md` DEBUG CADENCE. It never
+replaces the PARALLEL **dry-run gate** (`../cfd-experiment/SKILL.md`, Procedure Step 3). Here, `grep` the log for the
+section-3 instrumentation lines too (applied ξ, λ_min/λ_max, max|correction|): they print every ~100 iterations, so
+the tail can miss them.
 
 ## Worked examples (both from live deployments of SpaRTA M⁽¹⁾ on the periodic hill)
 - **Wall-shear collapse (Cf→1e-11..1e-30):** unrealizable b^Δ (component b_zz=−0.807 < −1/3 slipping

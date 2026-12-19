@@ -110,7 +110,7 @@ CHECK     one definition, one source. Until they are generated together, check_f
 ```
 SYMPTOM   many resubmissions, the wall limit exhausted, no result
 CAUSE     blind retry churn — each attempt "fixed" something that was not the failing input.
-CHECK     a repair must change the INPUT that failed. At >=5 cumulative distinct attempts, stop and ask
+CHECK     a repair must change the INPUT that failed. At 3 cumulative distinct attempts without success, stop and ask
           rather than resubmit. Count attempts across takeovers, not per session.      (ref #56, #159)
 
 SYMPTOM   a FATAL went away after the QoI function object was removed
@@ -247,7 +247,7 @@ CHECK     report held-out quantities beside the objective; if one matters, put i
 ```
 SYMPTOM   ModuleNotFoundError for a package you believe is installed
 CAUSE     a different interpreter is running than the one the package was installed into
-CHECK     python3 -V and its path FIRST; cfd-environment probe step 1
+CHECK     python3 -V and its path FIRST; the environment skill, PROBE step 1
 
 SYMPTOM   the resolver cannot find any compatible version of a package
 CAUSE     the interpreter is too old for current wheels — a site's default python is often years behind its
@@ -269,7 +269,7 @@ CHECK     compare environment_resolved against plan.environment — the gate doe
 
 SYMPTOM   pip writes into $HOME and a later study behaves differently
 CAUSE     `pip install --user` is shared by every job that account runs
-CHECK     never --user; a venv inside the study's own directory
+CHECK     on a cluster never --user; a venv inside the study's own directory
 ```
 
 ## Agents, skills and cost
@@ -296,7 +296,7 @@ CHECK     is the model string present in the SDK's prompt-cache table? Both coun
 SYMPTOM   a leaf specialist is made the OWNER of a task that requires running a solver
 CAUSE     the request used the specialist's vocabulary ("optimize", "calibrate", "learn") and nothing in the
           catalogue said that class cannot execute.
-CHECK     a class with no delegate tool and no HPC tools cannot own an execution task. Ask what has to be
+CHECK     a class with no delegate tool and no simulation environment cannot own a solver task. Ask what has to be
           EXECUTED to produce the answer.                                            (ref #205, #216)
 
 SYMPTOM   a detector's own test suite passes while the detector is broken

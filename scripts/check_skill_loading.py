@@ -102,8 +102,8 @@ def fired_by(brief: str, packs: dict) -> dict:
 
 
 # Packs where a case reference is CORRECT: the examples library and the casebook exist to hold specific
-# cases, and a `references/` directory holds fixtures quoted verbatim. Everywhere else the general surface
-# stays case-free — the MECHANISM is generic knowledge and stays; only the case number goes.
+# cases. Everywhere else the general surface stays case-free, a skill's `references/` included (it holds rule
+# text moved out of the SKILL.md) — the MECHANISM is generic knowledge and stays; only the case number goes.
 CITATION_EXEMPT = ("_common/cfd/cfd-examples/", "_common/cfd/casebook/")
 _CITATION = re.compile(
     r"(?:\bissues?[\s_/-]*#?\s*\d{2,4}\b"            # issue #208 · issue-208 · issue_208 · issues/208
@@ -149,9 +149,9 @@ def citation_problems(root: Path = SKILLS, identifiers: list = None) -> list:
     found = []
     for md in sorted(root.rglob("*.md")):
         rel = md.relative_to(root).as_posix()
-        # references/ and tests/fixtures/ hold reproductions of real runs on purpose (a fixture of the #208 defect IS
-        # that case); everything else is the general surface.
-        if rel.split("/")[0] in EXCLUDED or "references" in md.relative_to(root).parts or "fixtures" in md.relative_to(root).parts:
+        # tests/fixtures/ hold reproductions of real runs on purpose (a fixture of the #208 defect IS that case);
+        # everything else is the general surface.
+        if rel.split("/")[0] in EXCLUDED or "fixtures" in md.relative_to(root).parts:
             continue
         if any(rel.startswith(x) for x in CITATION_EXEMPT):
             continue

@@ -1,25 +1,24 @@
 ---
 name: ml-structure-discovery
 description: >
-  Discover the model FORM rather than fit a known one, for the ML Scientist agent — sparse regression over a
-  candidate library, symbolic regression, and dictionary methods, where the deliverable is an expression a
-  human will read and a system will run. Covers checking that the form is really the unknown, constructing
-  the library as the scientific decision it is (dimensional consistency, required invariances built in,
-  column conditioning), reading the sparsity path as a complexity-versus-error Pareto curve instead of
-  taking one cross-validated pick, stability selection across resamples so a term counts only if it keeps
-  being chosen, diagnosing the collinearity that makes several different expressions fit equally well, and
-  the standing rule that a discovered equation is validated by USING it — substituted into the system and
-  run — never by its fit quality. Domain-agnostic.
+  Use this when the ML Scientist must discover the model FORM rather than fit a known one — sparse regression over a
+  candidate library, symbolic regression, and dictionary methods, where the deliverable is an expression a human will
+  read and a system will run. Covers checking that the form is really the unknown, constructing the library as the
+  scientific decision it is (dimensional consistency, required invariances built in, column conditioning), reading the
+  sparsity path as a complexity-versus-error Pareto curve instead of taking one cross-validated pick, stability
+  selection across resamples so a term counts only if it keeps being chosen, diagnosing the collinearity that makes
+  several different expressions fit equally well, and the standing rule that a discovered equation is validated by
+  USING it — substituted into the system and run — never by its fit quality. Domain-agnostic.
 triggers: ["/ml-structure-discovery", "discover the equation", "symbolic regression", "sparse regression", "SINDy", "candidate library", "find the form", "governing equation", "which terms", "stability selection", "sparsity path", "parsimony", "interpretable model"]
 version: 1.0.0
 ---
 # ml-structure-discovery — the deliverable is an expression, and an expression is validated by being used
 
-**Scope.** The model FORM is the unknown. If the form is known and its coefficients are not, that is a
-calibration — hand it to the `optimizer` agent (`ml-problem-triage` §D). If you want accurate predictions and
-do not need the expression itself, that is the ordinary ladder in `ml-method-select`, where interpretability
-is a selection criterion rather than the goal. Discovery costs far more than either, and its output has to be
-defended as science, not merely as accuracy.
+**Scope.** The model FORM is the unknown. If the form is known and its coefficients are not, that is a calibration
+— `parameter_tuning_agent`'s (`ml-problem-triage` §D). If you want accurate predictions and do not need the
+expression itself, that is the ordinary ladder in `ml-method-select`, where interpretability is a selection
+criterion rather than the goal. Discovery costs far more than either, and its output has to be defended as science,
+not merely as accuracy.
 
 ## 1 — Confirm the form is really what is missing
 Three readings of "find a model for this", and they lead to different agents:

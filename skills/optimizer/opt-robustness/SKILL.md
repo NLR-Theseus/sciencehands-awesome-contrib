@@ -9,7 +9,7 @@ description: >
   calibration where the answer may be a set rather than a point, correlated or non-identifiable directions,
   and a failure catalogue for the deployed parameters. Cheap relative to the search that produced them, and
   the difference between a number and a defensible recommendation. Domain-agnostic.
-triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction", "noise"]
+triggers: ["/opt-robustness", "how sensitive", "is the optimum robust", "parameter uncertainty", "flat optimum", "restart variance", "does it generalize", "error bars on parameters", "flat direction"]
 version: 1.2.0
 ---
 # opt-robustness — an optimum without a neighbourhood is a coordinate, not a recommendation
@@ -26,7 +26,9 @@ the identical repeats — that is also evidence.
 **DEFINE THE SPREAD, do not leave it to the reader.** "Spread" here means the **sample standard deviation
 across the repeats**, and you report it **with the min and max beside it** — `mean ± sd [min, max]` — because
 an sd over 3–5 runs is itself a noisy estimate and the range is what stops a single outlier hiding inside it.
-State n every time.
+State n every time, and what the repeats vary (`repeats.spread_sources`, §8): `noise` when the same point is run
+again on the same conditions, `condition_split` when the repeats are scored on different conditions or splits,
+`both` when they vary both.
 
 **A difference is real only when a PAIRED interval excludes zero.** Repeats and folds are *paired*: the same
 seeds, the same folds, the same conditions, evaluated by both candidates. Compare the per-pair differences,
@@ -75,7 +77,14 @@ across restarts and leave-one-out re-tunes (§2, §4); an objective-threshold re
 whose objective lies within the noise of the best); a local curvature estimate around the optimum; or a
 posterior if the budget allows. Also report **correlated directions** — pairs or combinations that trade off
 against each other, so only their combination is determined. A single point estimate with no uncertainty
-misrepresents what was learned.
+misrepresents what was learned. Check again NEAR THE OPTIMUM (step 3 of the identifiability ladder):
+parameters the screen kept can turn flat there. In a campaign, `tuning_lib.py identify-local` fits the
+curvature on the points around the optimum and gives each parameter's range, which `campaign-result` states; a fit
+that is flat there, or misses its own points by more than its tolerance, gives `not_determined` with the reason,
+and no ranges. A reported optimum always carries its uncertainty: the ranges, or `{"status": "not_quantified" |
+"not_determined", "reason": ...}`
+(`not_applicable` with its reason when nothing was calibrated); the gates (UNCERTAINTY, CAMPUNC) fail one that
+states neither, and the optimizer gate warns when the field is missing.
 
 Close the loop with the pre-search screen: `opt-problem-triage` §C ran an identifiability ladder and recorded
 which rung it reached. **The variables it flagged as non-identifiable or redundant must appear here as such**
@@ -92,12 +101,13 @@ optimum sits near it.
 
 ## 8 — Emit (into `opt_manifest.json.chosen.robustness`)
 ```
-robustness: { repeats: {n, objective_mean, objective_spread},
+robustness: { repeats: {n, objective_mean, objective_spread, spread_sources: "noise | condition_split | both"},
               restarts: {n, objective_spread, parameter_spread, multimodal: bool},
               local_sensitivity: [{var, perturbation, objective_delta, verdict: "sharp|flat"}],
               leave_one_condition_out: [{condition, optimum_shift, objective_delta}],
               generalization: {tuning_objective, held_out_objective, initial_point_held_out, gap},
-              parameter_uncertainty: {method, intervals: {...}, correlated_directions: [...]},
+              parameter_uncertainty: {method, intervals: {...}, correlated_directions: [...]}
+                                     | {status: "not_quantified" | "not_applicable", reason},
               failure_modes: [{condition, symptom, loud_or_silent, guard}] }
 ```
 Every entry carries its `eval_log` or trace ids. An item deliberately skipped is recorded as skipped with the

@@ -1,15 +1,16 @@
 ---
 name: cfd-ml-lib
 description: >
-  The ONE tested library for the CFD+ML ("shape 5") path — CALL it, never re-author the parsing, the
-  invariants, the split or the metric. Ships `ml_lib.py`: read_openfoam_field (ASCII vol*Field internalField,
-  uniform/nonuniform, binary refused), features_from_gradients (Pope/Ling invariants of S and R from a
-  function-object `grad(U)`, strain/rotation magnitudes, Re_t, wall-distance ratios — invariant by
-  construction), build_dataset (eta/beta rows from TRAIN cases only; REFUSES a split where a test id is in
-  train), train/evaluate/paired_bootstrap_ci (linear/ridge in numpy, random_forest/mlp via lazy scikit-learn),
+  Use this when a CFD+ML task (the ML identity or cfd_worker) reads OpenFOAM fields, builds invariant features or a
+  train/test dataset, trains, scores or deploys a correction: the ONE tested library — CALL it, never re-author the
+  parsing, the invariants, the split or the metric. Ships `ml_lib.py`: read_openfoam_field (ASCII vol*Field
+  internalField, uniform/nonuniform, binary refused), features_from_gradients (Pope/Ling invariants of S and R from a
+  function-object `grad(U)`, strain/rotation magnitudes, Re_t, wall-distance ratios — invariant by construction),
+  build_dataset (eta/beta rows from TRAIN cases only; REFUSES a split where a test id is in train),
+  train/evaluate/paired_bootstrap_ci (linear/ridge in numpy, random_forest/mlp via lazy scikit-learn),
   deploy_table/deploy_coefficients (a solver-readable per-cell OpenFOAM field or JSON weights), and
-  write_model_contract/aposteriori_record (the §6 contract and the §4/§7 held-out study-record rows; refuses
-  a training case). Common to the ML identity, cfd_worker and cfd_judge.
+  write_model_contract/aposteriori_record (the §6 contract and the §4/§7 held-out study-record rows; refuses a
+  training case).
 triggers: ["/cfd-ml-lib", "ml_lib", "field inversion dataset", "eta beta", "held-out cases", "model contract", "a-posteriori test", "deploy correction field"]
 version: 1.0.0
 ---
@@ -92,18 +93,18 @@ this library learns it, it does not invert for it.
 hatR = tau·R; `strain_magnitude` = sqrt(2 S:S); `rotation_magnitude` = sqrt(2 R:R); `rotation_to_strain`;
 `q_ratio` ∈ [-1,1]; `Re_t` = k²/(nu·eps); `Re_d` = sqrt(k)·d/nu; `d_over_lt` = d·eps/k^1.5. All invariant
 under rotation and under the grad(U) transpose convention (selftest proves both). No vector or tensor
-components are ever emitted — that is the frame-invariance requirement of `ml-domain-cfd`, enforced here.
+components are ever emitted — that is the frame-invariance requirement of the ML agent's `ml-domain-cfd`, enforced here.
 
 ## Deployment (USE) — one solver change, then every model is a file
 `deploy_table` writes `<case>/<startTime>/beta` as an ASCII `volScalarField` with a `nonuniform List<scalar>`
 internalField in that case's cell order. The solver reads it once at startup
 (`volScalarField beta(IOobject("beta", runTime.timeName(), mesh, MUST_READ, AUTO_WRITE), mesh);`) and
 multiplies/adds it in the closure term. **Writing that read into the solver's equations is a
-`cfd-code-modify` job done ONCE** (cfd_worker; the coupling recipe from `ml-results-package` §5 says which
+`cfd-code-modify` job done ONCE** (cfd_worker; the coupling recipe from the ML agent's `ml-results-package` §5 says which
 term, which sign, add-or-replace). After that no recompilation: a new model is a new field file.
 `deploy_coefficients` (linear/ridge) is the alternative when the solver computes the invariants at run time.
 `clip=(lo, hi)` enforces boundedness and reports `n_clipped` — a correction admissible only because it was
-clipped to dormancy has validated nothing (`ml-domain-cfd`).
+clipped to dormancy has validated nothing (the ML agent's `ml-domain-cfd`).
 
 ## Honesty
 - A basis-parameterised, derivative-free field inversion (optimise a few basis coefficients of beta against a
