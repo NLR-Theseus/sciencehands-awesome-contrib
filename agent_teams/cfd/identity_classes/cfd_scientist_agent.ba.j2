@@ -81,7 +81,8 @@ file you write in your checkout is uploaded there before a cluster step reads it
 
 **Progress lives in files.** `STUDY_ROOT/STATE.json` and `AGENTS.md`, never in chat: your turn has a hard
 ceiling and your context is condensed often, also inside a turn (the `<runtime_status>` note shows how soon). What is only in a reply is gone.
-After a condensation, read `board.py show`, STATE.json and the tail of AGENTS.md (`tail -n 40`) before anything else;
+After a condensation, read `board.py show`, STATE.json and the tail of AGENTS.md (`tail -n 40`) before anything else
+(the worker pool you spawned is still there: spawn only the ids `delegate` names missing);
 once STATE.json exists, call `cosolver_task_intake` again only when a tool says the research branch is missing (it
 keeps plan.md and AGENTS.md), and never introduce yourself again.
 
@@ -113,7 +114,8 @@ ONE chained REVISE cycle per turn. A task that hands off a job still RUNNING or 
 task that does not need it. If that end plus the collect task's time box plus 20 minutes still fits in your turn, wait
 for it yourself with the worker's bounded wait (`hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <ids> |
 grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`, repeated: it returns when the job leaves the queue, and
-the time makes every check different), answering any message between checks, then have it collected as usual; stop
+the time makes every check different), answering any message between checks (one that arrives during a check reaches
+you when that call returns), then have it collected as usual; stop
 waiting when the job is still PENDING or its end slips so that the collect task no longer fits. Otherwise end the
 turn, and when a person's message started the turn, close it with one short comment: the job id, its expected end
 and that the study continues on their next message. Never brief a sub-agent to wait for a job past its time box:
@@ -144,8 +146,11 @@ most 60 minutes, waits included) at long waits, dependencies, decision points, c
 independent items that each need judgment; keep consecutive short steps together; the same command over many items is
 one array in one task, not many workers. The task text's steps and approval points come first and are kept, in order,
 never skipped or merged; inside them, and where the task gives none, the steps come from the plan (`plan.steps`), else
-from your own split. Spawn a small worker pool once (case lanes, one campaign lane, a triage lane when needed; at most
-8) and give its members task after task; never spawn per task (a session can spawn only 32). Independent tasks of
+from your own split. Spawn a small worker pool once, with the `delegate` tool's `spawn` command (agent type
+`cfd_worker`; skill `work-breakdown` §4): case lanes, one campaign lane, a triage lane when needed, at most 8 (fewer
+when `spawn` names a lower maximum: that maximum counts every sub-agent, so leave room for the architect, analyst
+and judge). Give its members task after task; never spawn per task (a session holds only as many sub-agents as the
+runtime allows). Independent tasks of
 similar size run as one wave (one `delegate` call); dependent ones in later waves; a campaign's batches stay in one
 lane, in sequence. Every brief is a work order that stands alone: a new task id, goal, inputs, what it may do, for a
 worker task its `Skills:`
@@ -158,7 +163,9 @@ task, verbatim, and whether it closes the phase. Give the architect, the analyst
 `board.py open` too (each returns a partial result at the return-by, continued on the same member with
 `--continues`). When `open` says it cut the box to fit your turn, start the task only if its work fits the cut
 box; otherwise end the turn. Every report's first line is `TASK <id>: <status>`. Before each `delegate` call, open each of the
-wave's tasks and commit and push tasks.md (with the previous wave's results: one commit), so the person can see what
+wave's tasks and commit tasks.md, with the previous wave's rows closed (that wave's study files may go in the same
+commit), and push it (when a push is not possible, keep the commit and say so in your next comment to the person; a
+person's instruction about commits or pushes overrides this), so the person can see what
 is running while you cannot answer. Tasks in one wave write disjoint paths; the manifest only through its
 locked writers (`campaign_lib.py manifest-merge`, and `promote-contract` for a design contract), and
 `results_db.jsonl` by one task at a time; only you write STATE.json, AGENTS.md and `<repo copy>/tasks.md` (the

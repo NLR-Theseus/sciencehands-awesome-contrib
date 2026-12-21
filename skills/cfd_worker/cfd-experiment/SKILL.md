@@ -8,7 +8,7 @@ description: >
   the named QoI, and returns a text report.
 triggers: ["/cfd-experiment", "run this case", "run this sweep", "run these variants", "parameter sweep", "enumerated points", "bounded sweep"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-experiment  (adapted for ScienceHands)
-version: 2.0.0
+version: 2.1.0
 ---
 
 # cfd-experiment
@@ -63,19 +63,25 @@ files. A compiled library is activated case-relatively, `libs ("customModels/<Cl
 1. Stage every case with `hpc_hpc_write_file` (never local tools).
 2. `command -v` the solver, `decomposePar`, the site's launcher and any converter, via `hpc_slurm_command`. A site,
    build or recipe new to this run: `hpc-health` PREFLIGHT 1-5 first (step 6: the dry run below).
-3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count
-   (`endTime = startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL
-   `numberOfSubdomains` through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches
-   setup FATALs (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC mismatch) and the parallel-path ones
-   (a malformed `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees. One case: dry-run
-   it. A sweep: one representative case (and any variant that changes a dictionary the dry-run exercises), as a tiny
-   sbatch on the row's dry-run queue, never inside the array. It must end with `End` and no `FOAM FATAL ERROR`,
-   `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. On a FATAL: the consult order of `cfd-error-triage` §CONSULT,
-   its fix applied yourself; then re-dry-run (the fix counts as one of the 3 hypotheses; a re-dry-run is not a
-   submission: `cfd-error-triage` §Rules). Never resubmit an unchanged case; never go to Step 4 over a FATAL. This is
+3. **DRY-RUN GATE — before ANY full solve; it covers the array.** A 1-step dry-run at the REAL rank count (`endTime =
+   startTime + deltaT`, restored before Step 4): `decomposePar` and one iteration at the REAL `numberOfSubdomains`
+   through the active site's launcher; at N = 1 (the serial floor), the solver alone. It catches setup FATALs
+   (bare-word `libs`, no `pRefCell`, a FO on a missing patch, a BC mismatch) and the parallel-path ones (a malformed
+   `decomposeParDict`, a cyclic in parallel, Pstream) that a serial run never sees. One case: dry-run it, as a tiny
+   sbatch or as the first step of its own production job (the script stops before the solve when the dry run fails;
+   weigh that a failed one there costs a submission). A sweep: one representative case (and any variant that changes
+   a dictionary the dry-run exercises), as a tiny sbatch on the row's dry-run queue, never inside the array. It must
+   reach an `End` line (a parallel run prints `Finalising parallel run` after it, so check for the line, not the last
+   line) with no `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. Your own extra checks are
+   welcome; keep them loose until you have seen a clean log of this solver (the dry run is where you see one).
+   Example: a clean run prints `floating point exception trapping` in its banner and time labels such as `1s`, `80s`
+   or `119.999999999993s`. The reference script's verdict line is a safe start; if a check of yours fails a run that
+   looks clean, suspect the check first. On a FATAL: the consult order of `cfd-error-triage` §CONSULT, its fix
+   applied yourself; then re-dry-run (the fix counts as one of the 3 hypotheses; a re-dry-run is not a submission:
+   `cfd-error-triage` §Rules). Never resubmit an unchanged case; never go to Step 4 over a FATAL. This is
    `cfd-case-setup`'s completeness gate (its §12). The script: `references/dry-run-and-array.md`.
 
-### Step 4 — Submit (single job or ONE Slurm array) — ONLY after the Step 3 dry-run PASSED
+### Step 4 — Submit (single job or ONE Slurm array) — ONLY after the Step 3 dry-run PASSED (in one job: first)
 Submitting over a failed or missing dry-run is a bug (a setup FATAL once hit a full array and churned 16
 resubmits). Each case runs `decomposePar`, then the solver under the active site's launcher (`cfd-hpc-site`), with
 `numberOfSubdomains == N == --ntasks` (N = 1: the solver alone); never `runParallel` (an unsourced function that

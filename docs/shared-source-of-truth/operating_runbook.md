@@ -63,9 +63,9 @@ aws sts get-caller-identity        # want Account/Arn, no "expired"
 
 ## Step 2 — litellm (Terminal A)
 If already up: `ss -ltnp | grep :4000` → `kill -9 <pid>` (it holds old creds). The proxy is a tool of its own,
-installed once as the engine's `docs/getting-started.md` says. Start it in a terminal where the engine's environment
-is NOT active: that environment has a `litellm` command too, without the proxy's packages, and it stops with
-`No module named 'apscheduler'`.
+installed once as the engine's `docs/installation.md` says (*Start the LiteLLM proxy*). Start it in a terminal where
+the engine's environment is NOT active: that environment has a `litellm` command too, without the proxy's packages,
+and it stops with `No module named 'apscheduler'`.
 ```
 cd /path/to/your/sciencehands
 litellm --config litellm/config.yaml --port 4000 --host 172.17.0.1

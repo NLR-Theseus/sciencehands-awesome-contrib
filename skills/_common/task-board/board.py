@@ -322,7 +322,8 @@ def cmd_open(path, tid, member, box, phase=None, goal=None, depends=None, done_c
     out = [f"TASK {tid} (lane {member}" + (f", phase {phase}" if phase else "") + ")",
            f"Time box:    return by {fmt_utc(due)} ({given} min from {fmt_utc(now)})"]
     out += ([f"NOTE: {note}"] if note else []) + warns
-    out.append(f"{path}: {tid} running (return by {fmt_utc(due)}); commit and push it before `delegate`")
+    out.append(f"{path}: {tid} running (return by {fmt_utc(due)}); "
+               "commit it (and push it where you can) before `delegate`")
     out += standing(lines, "Instructions from people (quote, verbatim, each one this task touches in the brief):")
     return "\n".join(out)
 

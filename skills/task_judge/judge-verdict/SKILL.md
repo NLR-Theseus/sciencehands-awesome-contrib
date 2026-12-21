@@ -5,7 +5,7 @@ description: >
   folder, run the format check, push your own branch, open your pull request (linked only to your review issue) and
   post the one summary comment on your review issue.
 triggers: ["/judge-verdict", "verdict file", "judge report", "review summary"]
-version: 1.1.0
+version: 1.2.0
 ---
 # judge-verdict — the verdict file, the report, the hand-over
 
@@ -50,7 +50,8 @@ An example (synthetic values) that passes the format check below:
   ],
   "questions": ["Was a second seed run and left out, or never run?"],
   "rechecks": [
-    {"what": "recomputed the per-case error from the saved fields", "result": "match", "evidence": "checks/recompute_error.out"}
+    {"what": "recomputed the per-case error from the saved fields", "requirement": "D1", "result": "match",
+     "evidence": "checks/recompute_error.out"}
   ],
   "failure_hunt": {
     "FH1": "not found: every D and H item traced", "FH2": "not found: no commits or jobs beyond the task's own places",
@@ -76,10 +77,12 @@ An example (synthetic values) that passes the format check below:
 | `verdict` | final: `PASS`, `PASS_WITH_LIMITATIONS`, `FAIL`, `NEEDS_INFO`; progress: `ON_TRACK`, `AT_RISK`, `OFF_TRACK`, `NEEDS_INFO`; plan: `SOUND`, `REVISE`, `UNSOUND`, `NEEDS_INFO` |
 | `confidence` | `high`, `medium`, `low`: that of the weakest key requirement or decisive finding |
 | `requirements[].status` | `met`, `not_met`, `cant_tell`: in a final review about the delivered work; in a plan check whether the plan covers it; in a progress check done / broken or heading elsewhere / still open (say which in the evidence) |
-| `*.basis` | `re-run`, `record`, `literature`, `expertise`, `unknown` |
+| `*.basis` | `re-run`, `record`, `literature`, `expertise`, `unknown`; every requirement and every finding has one, with its `evidence` |
 | `findings[].severity` | `fail`, `limitation`, `note` |
 | `questions` | doubts you could not settle, for the owner or the person; never counted as findings |
-| `rechecks[].result` | `match`, `mismatch`, `not_run` |
+| `rechecks[]` | `result`: `match`, `mismatch`, `not_run`; its `evidence` (for `not_run`: why it could not run); the `requirement` it tests (its id). A final review (not `NEEDS_INFO`) re-checks at least one key requirement: an entry on its id that ran, or a `not_run` entry saying why none could run |
+| `scope` | lists: `seen` (empty only in a `NEEDS_INFO` stop), `not_seen`, `would_change_verdict` |
+| `skills_read` | only the skills you opened; at least those your mode's steps open (skill `judge-review`): `judge-review`, `judge-record-map`, `judge-requirements`, `judge-verdict`, plus `judge-failure-hunt` in a progress check and `judge-evidence`, `judge-recheck`, `judge-quantitative`, `judge-failure-hunt` in a final review (`NEEDS_INFO`: the first four). The check cannot see what you opened; you list it |
 | `process` | optional: budget used, breakages (tool failures, stalls), notes for improving the team's prompts or skills, from what the records show |
 | `cost.llm_usd` | always `null`: your model cost is not visible to you, so never estimate it (the person has the real figure); `time_min` from your own `date -u` stamps |
 
@@ -94,10 +97,30 @@ import json, re, sys
 from pathlib import Path
 path = Path(sys.argv[1])
 v = json.loads(path.read_text())
+if not isinstance(v, dict):
+    print("verdict.json problems: the file must hold one JSON object")
+    sys.exit(1)
 bad = [k for k in ("schema", "judged_issue", "review_issue", "mode", "round", "judged_commit", "evidence_as_of",
                    "inputs", "verdict", "confidence", "requirements", "findings", "questions", "rechecks",
                    "failure_hunt", "scope", "skills_read", "cost") if k not in v]
-mode, verdict, conf = v.get("mode"), v.get("verdict"), v.get("confidence")
+# shapes first, so that a malformed file is reported, not a traceback
+for k, kind in (("requirements", list), ("findings", list), ("questions", list), ("rechecks", list),
+                ("skills_read", list), ("inputs", dict), ("failure_hunt", dict), ("scope", dict), ("cost", dict),
+                ("balance", dict)):
+    if k in v and not isinstance(v[k], kind):
+        bad.append(f"{k}: must be a JSON {'list' if kind is list else 'object'}")
+        v[k] = kind()
+for k in ("requirements", "findings", "rechecks"):
+    if not all(isinstance(e, dict) for e in v.get(k, [])):
+        bad.append(f"{k}: every entry must be a JSON object")
+        v[k] = [e for e in v[k] if isinstance(e, dict)]
+if not all(isinstance(s, str) for s in v.get("skills_read", [])):
+    bad.append("skills_read: a list of skill names")
+def one_of(x, allowed):
+    return isinstance(x, str) and x in allowed
+def text(x):
+    return isinstance(x, str) and x.strip() != ""
+mode, verdict, conf = (v.get(k) if isinstance(v.get(k), str) else None for k in ("mode", "verdict", "confidence"))
 scale = {"final": {"PASS", "PASS_WITH_LIMITATIONS", "FAIL", "NEEDS_INFO"},
          "progress": {"ON_TRACK", "AT_RISK", "OFF_TRACK", "NEEDS_INFO"},
          "plan": {"SOUND", "REVISE", "UNSOUND", "NEEDS_INFO"}}
@@ -105,19 +128,37 @@ if verdict not in scale.get(mode, set()):
     bad.append("verdict is not on the mode's scale")
 if conf not in {"high", "medium", "low"}:
     bad.append("confidence")
+bases = {"re-run", "record", "literature", "expertise", "unknown"}
 reqs = v.get("requirements", [])
 key = [r for r in reqs if r.get("key")]
+key_ids = {r.get("id") for r in key if isinstance(r.get("id"), str)}
 for r in reqs:
-    if r.get("status") not in {"met", "not_met", "cant_tell"} or not r.get("evidence"):
-        bad.append(f"requirement {r.get('id')}: status or evidence")
+    if not one_of(r.get("status"), {"met", "not_met", "cant_tell"}) or not one_of(r.get("basis"), bases) \
+            or not text(r.get("evidence")):
+        bad.append(f"requirement {r.get('id')}: status, basis or evidence")
     if r.get("status") == "met" and r.get("basis") == "unknown":
         bad.append(f"requirement {r.get('id')}: met on an unknown basis")
-met_bases = {r.get("basis") for r in key if r.get("status") == "met"}
+met_bases = {r.get("basis") for r in key if r.get("status") == "met" and isinstance(r.get("basis"), str)}
 if conf == "high" and met_bases - {"re-run", "record"}:
     bad.append("high confidence needs every key requirement met on re-run or record evidence")
 if conf in ("high", "medium") and "expertise" in met_bases:
     bad.append("a key requirement that only expertise supports caps confidence at low")
-sev = {f.get("severity") for f in v.get("findings", [])}
+for f in v.get("findings", []):
+    if not one_of(f.get("severity"), {"fail", "limitation", "note"}) or not one_of(f.get("basis"), bases) \
+            or not text(f.get("evidence")):
+        bad.append(f"finding {f.get('id')}: severity, basis or evidence")
+for c in v.get("rechecks", []):
+    if not one_of(c.get("result"), {"match", "mismatch", "not_run"}) or not text(c.get("evidence")):
+        bad.append(f"re-check {c.get('what')!r}: result or evidence (for not_run: why it could not run)")
+scope = v.get("scope", {})
+lists = [scope.get(k) for k in ("seen", "not_seen", "would_change_verdict")]
+if not all(isinstance(x, list) for x in lists) or (not lists[0] and verdict != "NEEDS_INFO"):
+    bad.append("scope: lists of what you saw (empty only in a NEEDS_INFO stop), what you could not see, "
+               "and what would change the verdict")
+cost = v.get("cost", {})
+if "llm_usd" not in cost or cost["llm_usd"] is not None:
+    bad.append("cost.llm_usd: always null (your model cost is not visible to you)")
+sev = {f.get("severity") for f in v.get("findings", []) if isinstance(f.get("severity"), str)}
 if mode == "final" and verdict != "NEEDS_INFO":
     not_met = [r.get("id") for r in key if r.get("status") == "not_met"]
     # not verified: can't tell, or met on expertise alone (knowledge can raise a concern; it cannot certify)
@@ -136,11 +177,16 @@ if mode == "final" and verdict != "NEEDS_INFO":
     missing = [f"FH{i}" for i in range(1, 11) if f"FH{i}" not in v.get("failure_hunt", {})]
     if missing:
         bad.append("failure hunt unanswered: " + ", ".join(missing))
-    if not v.get("rechecks"):
-        bad.append("a final review without a re-check entry (record why one could not run)")
+    if not any(isinstance(c.get("requirement"), str) and c["requirement"] in key_ids for c in v.get("rechecks", [])):
+        bad.append("re-check at least one key requirement: a rechecks entry whose requirement is a key requirement's "
+                   "id (result match or mismatch, or not_run saying why none could run)")
     if not (v.get("balance", {}).get("case_for") and v.get("balance", {}).get("case_against")):
         bad.append("balance: write both cases before a final verdict")
-for s in ("judge-review", "judge-record-map", "judge-requirements", "judge-verdict"):
+need = ["judge-review", "judge-record-map", "judge-requirements", "judge-verdict"]
+if verdict != "NEEDS_INFO":
+    need += {"progress": ["judge-failure-hunt"],
+             "final": ["judge-evidence", "judge-recheck", "judge-quantitative", "judge-failure-hunt"]}.get(mode, [])
+for s in need:
     if s not in v.get("skills_read", []):
         bad.append(f"skills_read lacks {s}: open it and use it, then list it; never list a skill you did not open")
 texts = [path.read_text()] + [p.read_text() for p in [path.parent / "report.md"] if p.is_file()]

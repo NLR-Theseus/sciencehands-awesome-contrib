@@ -125,6 +125,23 @@ class DryRunScript(_Scripts):
         self.assertIn(f"decomposePar -force @{self.case}", calls)
         self.assertIn(f"mpirun -np 2 simpleFoam -parallel @{self.case}", calls)
 
+    def _solver_prints(self, *lines):
+        body = 'echo "simpleFoam $* @$PWD" >> "$CALLS"; ' + "; ".join(f"echo {l!r}" for l in lines)
+        (self.bin / "simpleFoam").write_text("#!/bin/bash\n" + body + "\n")
+
+    def test_a3_parallel_passes_when_finalising_follows_end(self):
+        self._solver_prints("sigFpe : Enabling floating point exception trapping (FOAM_SIGFPE).",   # a clean banner
+                            "Time = 119.999999999993s", "", "End", "", "Finalising parallel run")   # End is not the last line
+        rc, out, _ = self.run_script(self.script(2))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("DRY-RUN PASS", out)
+
+    def test_a3_a_log_without_end_fails(self):
+        self._solver_prints("Time = 1")                                            # killed before End
+        rc, out, _ = self.run_script(self.script(2))
+        self.assertEqual(rc, 6, out)
+        self.assertIn("DRY-RUN FAIL", out)
+
     def test_a4_the_libs_check_reads_the_case_not_the_submit_dir(self):
         self.libs("(fieldFunctionObjects)")                    # the bare word that FATALs
         rc, out, calls = self.run_script(self.script(2))

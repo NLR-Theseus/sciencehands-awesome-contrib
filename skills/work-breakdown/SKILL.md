@@ -7,7 +7,7 @@ description: >
   with lanes, disjoint outputs, the task board (tasks.md), waiting, failures and early returns, and closing a phase.
   Any domain: this file is the method; references/cfd.md is the CFD task catalogue with worked compositions.
 triggers: ["/work-breakdown", "work breakdown", "break the work", "split the work", "worker tasks", "work order", "worker pool", "parallel workers", "task board", "tasks.md", "delegate to workers"]
-version: 1.0.0
+version: 1.1.0
 ---
 # work-breakdown — one task per worker, cut at the right places
 
@@ -55,7 +55,7 @@ Produce:     <files under STUDY_ROOT, exactly>; as it goes: notes/<id>.md and pr
              (the library commands add their own lines, tagged `-`)
 Done-check:  <the gate row or command you will run on those files>
 Instructions: <each instruction from a person that bears on the task, verbatim, as `board.py open` lists them>
-Time box:    <the line `board.py open` printed>; budget ~150 tool calls
+Time box:    <the line `board.py open` printed>
 Report:      first line `TASK <id>: <status>`, in the status words its prompt lists (a worker: done|partial|failed|
              handed-off; any role: NEEDS_INFO, the question you relay);
              then outputs, job ids (with the expected end when handed off), suggested next tasks — about 15 lines
@@ -67,6 +67,10 @@ skills this task's steps need and no others (`cfd-worker-workflow` and `cfd-stud
 opens them itself). A skill already injected for this member is not injected again, even if named again: write
 `open skill <name>` in that brief instead. A path or a bare word in the brief that contains a skill's trigger
 injects that skill too.
+A task that builds on an earlier phase names it in `Inputs:`, and that phase's `phases/<phase>_result.json` exists
+before you delegate (a CFD worker's `require-phase` stops without it): a phase you close yourself, such as the plan
+after its check, you record as you close it (`campaign_lib.py phase-result <STUDY_ROOT> <phase> --json '{"producer":
+"<you>", ...}'`).
 Write each brief so it stands alone: a reused worker's memory of earlier tasks is summarized and may be stale; the
 files are the authority. Take the TASK and time-box lines from `board.py open` (in the `task-board` skill
 directory): `board.py open <tasks.md> <id> --member <member id> --box <min> --time-left <seconds>
@@ -92,15 +96,25 @@ wait timeout remaining"; without the note, `--turn-start <your turn's start>`), 
 
 ## 4. The worker pool and its lanes
 
-`delegate` keeps every spawned sub-agent for the whole session, with its conversation, and a session can spawn only
-a limited number (32 in this image). So spawn a **small fixed pool once** (`spawn` with ids you choose, agent type
-the team's worker) and give its members task after task; never spawn per task.
+`delegate` keeps every spawned sub-agent for the whole session, with its conversation, and a session can hold only
+a limited number of sub-agents, counting every role it spawns (the runtime sets the limit; a `spawn` past it is
+refused and names the maximum). So spawn a **small fixed pool once** and give its members task after task; never
+spawn per task. `spawn` and `delegate` are the two commands of the `delegate` tool, for example:
+```
+{"command": "spawn", "ids": ["w_cases_a", "w_cases_b"], "agent_types": ["<team worker>", "<team worker>"]}
+{"command": "delegate", "tasks": {"w_cases_a": "<work order>", "w_cases_b": "<work order>"}}
+```
+The first spawns the pool under ids you choose, each with the team's worker agent type (a CFD lead: `cfd_worker`);
+each later `delegate` call is one wave (§3).
 
 Give each pool member a **lane** — a family of work it keeps across tasks, so its context helps: a case lane for a
 group of cases, a verification lane, one campaign lane, a triage lane when failures come. Default: 3–5 case lanes
-while cases are being checked or built, one campaign lane, at most 8 in all. Record each member's id in tasks.md
-(the lane column). After an agent-server restart the pool is gone (`delegate` then names the missing ids): spawn
-them again under the same ids and continue from tasks.md and the files.
+while cases are being checked or built, one campaign lane, at most 8 in all (fewer when `spawn` names a lower
+maximum: leave room for the other sub-agents you will spawn). Record each member's id in tasks.md (the lane column)
+and, as you spawn, in your own log, since a member has no row before its first task. A condensation leaves the pool
+in place: delegate to those ids, and spawn again only the ids `delegate` names missing. After an agent-server restart
+the pool is gone (`delegate` then names the missing ids): spawn them again under the same ids and continue from
+tasks.md and the files.
 
 ## 5. The task board
 
@@ -124,10 +138,12 @@ through `board.py`, holds three things:
   `failed` or `handed-off (job <id>)`.
 
 `board.py show <tasks.md>` prints the instructions, the open questions and the tasks not done: run it at the start of
-every turn. Before each `delegate` call, open the wave's tasks and commit and push tasks.md (with the previous wave's
-results: one commit). It is how the person sees the plan and where it stands without asking; `progress.log` (one line
-per finished piece, appended by workers and by the library commands, on the cluster) shows the pieces of a task still
-running.
+every turn. Before each `delegate` call, open the wave's tasks and commit tasks.md, with the previous wave's rows
+closed (that wave's study files may go in the same commit), and push it. When a push is not possible (a read-only
+remote, a sandbox), keep the commit and say so in your next comment to the person; a person's instruction about
+commits or pushes overrides this. The board is how the person sees the plan and where it stands without asking;
+`progress.log` (one line per finished piece, appended by workers and by the library commands, on the cluster) shows
+the pieces of a task still running.
 
 ## 6. After each wave
 
@@ -160,9 +176,11 @@ running.
   (`handed-off`, with its expected end) and a later task collects it. You wait for a handed-off job yourself only when
   its expected end plus the collect task's box plus 20 minutes fits in your turn, with a bounded wait on the queue
   that returns when the job ends and prints the time (on Slurm: `timeout 240 bash -c 'while squeue -h -j <ids> | grep
-  -q .; do sleep 60; done'; date -u`, repeated), answering any message between checks; stop waiting while it is still
-  pending or when its end slips past that. Never brief a sub-agent to wait past its time box: nobody could reach you.
-  Otherwise end the turn: the study waits for the person's next message (nothing wakes a session when a job ends).
+  -q .; do sleep 60; done'; date -u`, repeated). Each check is one tool call of at most 4 minutes; a message that
+  arrives during one reaches you when that call returns, so answer it before the next check. Stop waiting while the
+  job is still pending or when its end slips past that. Never brief a sub-agent to wait past its time box: nobody
+  could reach you. Otherwise end the turn: the study waits for the person's next message (nothing wakes a session
+  when a job ends).
 - Name in the brief the task that **closes the phase**: it writes the phase's result file and runs the phase's gate
   (a phase with per-case files, such as BUILD, closes case by case: each case lane writes its own; a CFD baseline
   task writes `phases/baseline_result.json`, references/cfd.md B2). Advance STATE.json only after that task's

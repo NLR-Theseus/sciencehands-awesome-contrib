@@ -31,10 +31,13 @@ if [ "$N" -gt 1 ]; then
 else
   <solver> 2>&1 | tee log.dryrun | grep -iE "FOAM FATAL|nan|inf|End"    # serial: no decomposePar, no -parallel
 fi
+# the verdict: an End line (not the last line: a parallel run prints "Finalising parallel run" after it), no FATAL
+grep -qx 'End' log.dryrun && ! grep -qE 'FOAM FATAL|MPI_Abort' log.dryrun && ! grep -qwiE 'nan|inf' log.dryrun \
+  && echo "DRY-RUN PASS" || { echo "DRY-RUN FAIL"; tail -20 log.dryrun; exit 6; }
 ```
 
-Want `End` and no `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. Then restore `endTime` in
-`system/controlDict` before Step 4.
+Want an `End` line and no `FOAM FATAL ERROR`, `FOAM FATAL IO ERROR`, `MPI_Abort`, `nan` or `inf`. A parallel run prints
+`Finalising parallel run` after `End`, so the script's last line tests for the line, not for the last line. Then restore `endTime` in `system/controlDict` before Step 4.
 
 If one case runs the dry run and the solve in the same sbatch (the solve only after the dry run passed), weigh that
 a failed dry run there costs a whole submission, which matters when a person has limited the resubmits. Between the

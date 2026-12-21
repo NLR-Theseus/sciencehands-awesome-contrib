@@ -5,7 +5,7 @@ description: >
   close tasks with return-by times from the clock, record people's instructions and open questions. Any role, any
   domain; it runs in your sandbox, never on the cluster.
 triggers: ["/task-board", "board.py", "commit-check"]
-version: 1.0.0
+version: 1.0.1
 ---
 # task-board — the task board and the commit check (`board.py`), for every role
 

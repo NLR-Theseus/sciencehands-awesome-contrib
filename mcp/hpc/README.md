@@ -270,5 +270,5 @@ process — which is what the sciencehands agent does in production.
 
 `tests/test_hpc_mcp_server.py` covers the pieces that need no cluster (the
 `find` refusal, blank Slurm defaults, `HPC_CMD_TIMEOUT`, and the `timeout`
-wrapper): `python -m pytest tests/test_hpc_mcp_server.py -q`, run in the ScienceHands environment as the
-repository README's *Running the offline tests* section shows.
+wrapper): `python -m pytest tests/test_hpc_mcp_server.py -q`, run in the ScienceHands environment as
+*Running the offline tests* in `docs/HPC.md` shows.

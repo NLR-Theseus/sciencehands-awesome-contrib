@@ -1,6 +1,6 @@
 ## Live HPC MNIST skill test
 
-[`tests/test_hpc_mnist_cosolver.py`](tests/test_hpc_mnist_cosolver.py) exercises a
+[`tests/test_hpc_mnist_cosolver.py`](../tests/test_hpc_mnist_cosolver.py) exercises a
 ScienceHands **cosolver** with the contributed `computational_scientist_agent`
 identity, the current `launch-hpc-job` skill, and this checkout's HPC MCP server. It runs
 in a **DockerWorkspace**, in a fresh bind-mounted workspace, with a standalone
@@ -49,7 +49,7 @@ It maps `NERSC_PARTITION=debug` to an empty partition, because Perlmutter debug 
 a **QoS**, not a partition. Other partition values and the account are preserved.
 No original secrets file or identity MCP command is modified.
 
-The supplied [PyTorch payload](tests/fixtures/mnist_gpu.py) trains a small CNN
+The supplied [PyTorch payload](../tests/fixtures/mnist_gpu.py) trains a small CNN
 on all 60,000 MNIST training images for **60-120 seconds** of real GPU training,
 then evaluates all 10,000 test images. Data downloading, module startup, queue
 time, and agent turns are additional. The agent requests one node, one task,

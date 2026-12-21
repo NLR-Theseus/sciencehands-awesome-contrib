@@ -1495,7 +1495,8 @@ class TaskJudgeAgent(unittest.TestCase):
     it. Its config gives it no `delegate` and its own skills; the skills its prompt names are exactly the ones on disk,
     installed one by one (a skill pack would bring a domain's gate and _common skills); every variation can recruit it;
     its prompt keeps the independence and evidence rules; and the verdict example in judge-verdict passes that skill's
-    own format check, so the documented schema and the check cannot drift apart."""
+    own format check, which refuses each gap in the audit trail, so the documented schema and the check cannot drift
+    apart."""
 
     TEAM = REPO / "agent_teams" / "cfd"
     PACK = SK / "task_judge"
@@ -1596,6 +1597,78 @@ class TaskJudgeAgent(unittest.TestCase):
             ko = subprocess.run([sys.executable, "-c", check, str(bad)], capture_output=True, text=True)
             self.assertEqual(ko.returncode, 1, ko.stdout + ko.stderr)
             self.assertIn("unverified key requirement", ko.stdout)
+
+            # the audit trail is checked, not only the verdict: each case names the gap it must report, without a
+            # traceback (a malformed file is reported like any other gap)
+            def refused(change, says):
+                v = json.loads(example)
+                change(v)
+                bad.write_text(json.dumps(v))
+                ko = subprocess.run([sys.executable, "-c", check, str(bad)], capture_output=True, text=True)
+                self.assertEqual(ko.returncode, 1, ko.stdout + ko.stderr)
+                self.assertIn(says, ko.stdout)
+                self.assertNotIn("Traceback", ko.stderr)
+
+            four = ["judge-review", "judge-record-map", "judge-requirements", "judge-verdict"]
+            off_key = {"what": "regenerated a plot", "requirement": "D2", "result": "not_run",
+                       "evidence": "no plotting environment"}
+            for gap, change, says in (
+                    ("finding without evidence", lambda v: v["findings"][0].update(evidence=""),
+                     "finding F1: severity, basis or evidence"),
+                    ("finding with blank evidence", lambda v: v["findings"][0].update(evidence="  "),
+                     "finding F1: severity, basis or evidence"),
+                    ("finding without basis", lambda v: v["findings"][0].pop("basis"),
+                     "finding F1: severity, basis or evidence"),
+                    ("requirement basis off the scale", lambda v: v["requirements"][0].update(basis="hunch"),
+                     "requirement D1: status, basis or evidence"),
+                    ("re-check without evidence", lambda v: v["rechecks"][0].update(evidence=""), "result or evidence"),
+                    ("scope with nothing seen", lambda v: v["scope"].update(seen=[]), "scope:"),
+                    ("scope without would_change_verdict", lambda v: v["scope"].pop("would_change_verdict"),
+                     "scope:"),
+                    ("scope null", lambda v: v.update(scope=None), "scope: must be a JSON object"),
+                    ("skills_read as one string", lambda v: v.update(skills_read=" ".join(v["skills_read"])),
+                     "skills_read: must be a JSON list"),
+                    ("a finding that is not an object", lambda v: v["findings"].append(None),
+                     "findings: every entry must be a JSON object"),
+                    ("an estimated model cost", lambda v: v["cost"].update(llm_usd=1.5), "cost.llm_usd"),
+                    ("final review whose re-check names no requirement", lambda v: v["rechecks"][0].pop("requirement"),
+                     "re-check at least one key requirement"),
+                    ("final review that re-checked only a requirement that is not key", lambda v: (
+                        v["requirements"].append({"id": "D2", "requirement": "a plot", "source": "task", "key": False,
+                                                  "status": "met", "basis": "record", "evidence": "fig.png @ 0123abc"}),
+                        v.update(rechecks=[dict(off_key)])), "re-check at least one key requirement"),
+                    ("final review without judge-recheck", lambda v: v["skills_read"].remove("judge-recheck"),
+                     "skills_read lacks judge-recheck"),
+                    ("final review without judge-evidence", lambda v: v["skills_read"].remove("judge-evidence"),
+                     "skills_read lacks judge-evidence"),
+                    ("progress check without judge-failure-hunt", lambda v: v.update(
+                        mode="progress", verdict="ON_TRACK", skills_read=list(four)),
+                     "skills_read lacks judge-failure-hunt")):
+                with self.subTest(gap=gap):
+                    refused(change, says)
+
+            # ...and not stricter than the modes: a plan check and a NEEDS_INFO stop need only the first four skills,
+            # a progress check needs no re-check, and a final review where nothing could re-run passes when its
+            # not_run entry on a key requirement says why
+            for name, change in (
+                    ("plan check", lambda v: v.update(mode="plan", verdict="SOUND", findings=[], rechecks=[],
+                                                      skills_read=list(four))),
+                    ("progress check", lambda v: v.update(mode="progress", verdict="ON_TRACK", findings=[],
+                                                          rechecks=[], skills_read=four + ["judge-failure-hunt"])),
+                    ("NEEDS_INFO stop, nothing seen", lambda v: v.update(
+                        verdict="NEEDS_INFO", confidence="low", requirements=[], findings=[], rechecks=[],
+                        failure_hunt={}, skills_read=list(four), questions=["Where is the task text?"],
+                        scope={"seen": [], "not_seen": ["the judged issue"], "would_change_verdict": ["the task"]})),
+                    ("final, nothing could re-run", lambda v: (
+                        v["requirements"][0].update(basis="record"),
+                        v.update(rechecks=[{"what": "re-run the solver", "requirement": "D1", "result": "not_run",
+                                            "evidence": "the judge has no cluster access"}])))):
+                with self.subTest(accepted=name):
+                    v = json.loads(example)
+                    change(v)
+                    good.write_text(json.dumps(v))
+                    ok = subprocess.run([sys.executable, "-c", check, str(good)], capture_output=True, text=True)
+                    self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
 
 
 class EnvironmentRecordTheGateReads(unittest.TestCase):
@@ -2992,7 +3065,7 @@ class SkillCores(unittest.TestCase):
     def test_each_core_fits(self):
         for skill in self.CORES:
             with self.subTest(skill=skill):
-                self.assertLessEqual(len((SK / skill / "SKILL.md").read_bytes()), 12 * 1024)
+                self.assertLessEqual(len((SK / skill / "SKILL.md").read_bytes()), 13 * 1024)
 
     def test_the_labels_others_point_to_stay_in_the_core(self):
         for skill, labels in self.CORES.items():

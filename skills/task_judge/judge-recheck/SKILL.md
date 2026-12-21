@@ -5,7 +5,7 @@ description: >
   outputs, re-run the team's own check or the official scorer on a copy, or test an output against what the task
   requires, in your own space and within the request's caps.
 triggers: ["/judge-recheck", "re-check a result", "recompute", "independent check"]
-version: 1.1.0
+version: 1.2.0
 ---
 # judge-recheck — establish it yourself
 
@@ -45,8 +45,11 @@ For claims that rest on a comparison, a spread or a resolution, use skill `judge
 
 ## Reading the result
 
-- **Match**: the finding's basis is `re-run`; quote both numbers.
+- **Match**: the basis of what you tested (the requirement, or a finding) is `re-run`; quote both numbers.
 - **Mismatch**: find out which side is wrong before writing it up, your script or theirs; re-derive by a second route
   if it is cheap. A confirmed mismatch on a key result is a FAIL candidate.
 - **Could not run**: say why (raw outputs missing, environment missing, cap too small) and fall back to `record`
   evidence with lower confidence.
+- **Record each re-check** in `rechecks` (skill `judge-verdict`): what you re-ran, the `requirement` it tests (its
+  id), the result and its evidence. A final review re-checks at least one key requirement, or records why none could
+  run.

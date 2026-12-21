@@ -106,7 +106,7 @@ The full procedure, with every prerequisite, the start order, shutdown and troub
    own install, not the engine environment's `litellm` command; on native Linux Docker it takes `--host 172.17.0.1`)
 2. **FoamAgent** container on `:7860` (see §3)
 3. **NERSC SFAPI key** at `.superfacility/perlmutter_key/` (`clientid.txt` + `priv_key.pem`)
-4. **Agent-server image**: the engine's own, pulled or built as its `docs/getting-started.md` says (section
+4. **Agent-server image**: the engine's own, pulled or built as its `docs/app.md` says (section
    *Agent-server image*). The CFD team needs no image of its own: its HPC server comes with the team install.
 5. The **GitHub App** set up and the **CFD team** installed (`SCIENCEHANDS_TEAM=SH_CFD_TEAM_0_BA`): the runbook's
    Prerequisites.
