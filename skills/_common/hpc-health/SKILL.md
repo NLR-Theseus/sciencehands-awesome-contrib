@@ -8,7 +8,7 @@ description: >
   with one check each; how to share the cluster with other people; and what to ask a person. Any domain, any
   Slurm site: the site's own facts stay in its site table. An error inside the program itself (a solver FATAL, a
   NaN) belongs to that program's triage skill.
-triggers: ["/hpc-health", "sacct", "squeue", "scontrol", "qos", "preflight", "NODE_FAIL", "OUT_OF_MEMORY", "job failed", "new cluster"]
+triggers: ["/hpc-health", "sacct", "scontrol", "qos", "preflight", "NODE_FAIL", "OUT_OF_MEMORY", "job failed", "new cluster"]
 version: 1.0.0
 ---
 # hpc-health — catch cluster problems cheaply, and read a failure before changing anything
