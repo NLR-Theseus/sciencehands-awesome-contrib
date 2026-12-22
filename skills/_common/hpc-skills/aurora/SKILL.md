@@ -14,6 +14,10 @@ metadata:
   system: aurora
   facility: alcf
   scheduler: pbs
+triggers:
+  - "Aurora"
+  - "ALCF Aurora"
+  - "Ponte Vecchio"
 allowed-tools: Bash(qsub *) Bash(qstat *) Bash(qdel *) Bash(qhold *) Bash(qrls *) Bash(qalter *) Bash(pbsnodes *) Bash(module *) Read Write
 ---
 
