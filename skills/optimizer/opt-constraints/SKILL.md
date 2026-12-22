@@ -1,15 +1,15 @@
 ---
 name: opt-constraints
 description: >
-  Constraint and feasibility handling for the Optimizer agent. Separates the four kinds that need different
-  treatment — bounds, explicit inequalities you can evaluate, equalities, and hidden constraints where an
-  evaluation simply fails — and gives the handling ladder: reparametrize so the constraint cannot be
-  violated, else repair, else use a constrained method, else penalize as a last resort with the penalty
-  reported separately from the objective. Covers feasibility-rate tracking, what an optimum sitting exactly
-  on a bound means and how to respond, why an infeasible optimum is not an optimum, equality handling by
-  elimination, and the per-evaluation feasibility record the manifest and gate require. Domain-agnostic;
-  the constraint names come from the domain contract.
-triggers: ["/opt-constraints", "constraint", "infeasible", "bounds", "penalty", "feasibility", "optimum on the bound", "evaluation failed", "reparametrize", "equality constraint"]
+  Use this when the Optimizer meets bounds, constraints or evaluations that fail: constraint and feasibility handling.
+  Separates the four kinds that need different treatment — bounds, explicit inequalities you can evaluate, equalities,
+  and hidden constraints where an evaluation simply fails — and gives the handling ladder: reparametrize so the
+  constraint cannot be violated, else repair, else use a constrained method, else penalize as a last resort with the
+  penalty reported separately from the objective. Covers feasibility-rate tracking, what an optimum sitting exactly on
+  a bound means and how to respond, why an infeasible optimum is not an optimum, equality handling by elimination, and
+  the per-evaluation feasibility record the manifest and gate require. Domain-agnostic; the constraint names come from
+  the domain contract.
+triggers: ["/opt-constraints", "infeasible", "penalty", "feasibility", "optimum on the bound", "evaluation failed", "reparametrize", "equality constraint"]
 version: 1.0.0
 ---
 # opt-constraints — an infeasible optimum is not an optimum
@@ -43,8 +43,12 @@ accident.
    boundary where good solutions usually live.
 
 ## 3 — Feasibility is a tracked quantity
-Every trace row carries `feasible` and the constraint values. Report the **feasibility rate** over the run and
-its trend. Interpretation:
+Every trace row carries `feasible` and the constraint values. With the campaign driver, the scorer marks a
+violated constraint in `score.json` (`"feasible": false` beside the objective, which it keeps); the row is
+never ranked as the best, and CMA-ES is told the driver's fixed penalty for it, 1.10 x the generation's worst
+feasible objective (recorded in its history): a declared choice. A problem that needs another scale puts the
+constraint into the scorer's objective with its own declared penalty (§2). Report the **feasibility rate**
+over the run and its trend. Interpretation:
 - Rate near zero → the bounds, the parametrization, or the constraint definition is wrong. Fix that before
   blaming the optimizer; a search that cannot find feasible points is not searching.
 - Rate falling as the search proceeds → the optimum is being approached from inside toward a constraint

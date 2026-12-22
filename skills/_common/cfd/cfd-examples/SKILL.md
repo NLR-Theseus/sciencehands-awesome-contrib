@@ -1,12 +1,11 @@
 ---
 name: cfd-examples
 description: >
-  A growing LIBRARY of worked, adaptable CFD example scripts + case setups, organized by task
-  (plotting, mesh conversion, case setup) and case-family (airfoil, periodic hill, NASA hump, backstep).
-  When a task needs a plot, a mesh conversion, a case setup, or a reference comparison, FIND THE NEAREST
-  worked example here and ADAPT it — do not author from scratch. This is the "retrieve the nearest validated
-  case and minimally perturb it" mechanism (the field's #1 generalization lever): the general skills + gates
-  decide WHAT/WHY (case-free); these examples show HOW, concretely. Copy the closest one, change only what the
+  Use this when a task needs a plot, a mesh conversion, a case setup or a reference comparison: FIND THE NEAREST
+  worked example in this growing LIBRARY of adaptable CFD example scripts + case setups (by task, and by case family:
+  airfoil, periodic hill, NASA hump, backstep) and ADAPT it — do not author from scratch. This is the "retrieve the
+  nearest validated case and minimally perturb it" mechanism (the field's #1 generalization lever): the general skills
+  + gates decide WHAT/WHY (case-free); these examples show HOW, concretely. Copy the closest one, change only what the
   task requires, keep the rest, and note the deltas. Also holds VALIDATED CASE TEMPLATES
   (`cases/<case>/instantiate.py`) that turn a from-scratch build into an instantiation.
 triggers: ["/cfd-examples", "example script", "how do I plot", "worked example", "nearest example", "adapt an example", "plot recipe", "conversion recipe", "case template"]
@@ -50,6 +49,8 @@ DIAGNOSING.
   `instantiate.py` are **validated templates** (see below). Currently:
   - `periodic_hill_re5600_sa/` — 2D periodic hill, Re_H=5600, Spalart–Allmaras, OF-10, cyclic +
     `meanVelocityForce`, fine 20k / coarse 9.8k cells. VALIDATED on Anvil (jobs 21023317 / 21023449, all gates PASS).
+  - `naca0012/` — NACA 0012 at Re=6e6, α=10°: the public TMR grid a validated run converted (where to get it, how
+    it was converted), its patches, validation and operating point. Not a template.
 - **`references/`** — how each benchmark's reference data is read + which column is which (Ladson Cp/Cl-Cd,
   Krank/DNS periodic hill, NASA-TMR hump), so comparisons are like-with-like. Also the per-case **regression
   fixtures** (the concrete validated numbers our runs produced, in ONE place so they stop drifting across

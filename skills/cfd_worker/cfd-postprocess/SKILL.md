@@ -9,9 +9,9 @@ description: >
   identity everywhere else, and use ONE declared normalization shared with the reference. Core
   quantities: Cf (skin friction), Cp (pressure coeff), y+ (mesh QC), Cd/Cl/Cm (forceCoeffs);
   documented extensions: pressure-drop/K, Nu/wallHeatFlux, wall U-profiles. Turns wallShearStress
-  into a signed Cf(x), locates separation/reattachment as Cf=0 crossings, and hands cfd-stats a
-  clean CSV. The cosolver delegates this when a task needs Cf/Cp/y+/forces extracted or plotted.
-triggers: ["/cfd-postprocess", "extract cf", "skin friction", "pressure coefficient", "cp plot", "cf plot", "wall shear stress", "y+", "yplus", "force coefficients", "cd cl", "reattachment", "separation point", "wall quantity", "postprocess"]
+  into a signed Cf(x), locates separation/reattachment as Cf=0 crossings, and hands the analyst's
+  cfd-stats a clean CSV. The cosolver delegates this when a task needs Cf/Cp/y+/forces extracted or plotted.
+triggers: ["/cfd-postprocess", "extract cf", "skin friction", "pressure coefficient", "cp plot", "cf plot", "wall shear stress", "force coefficients", "cd cl", "separation point", "wall quantity"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist  (adapted for ScienceHands; new for the post-processing gap)
 version: 1.0.0
 ---
@@ -47,7 +47,8 @@ fix: reading the wall **boundary** field with the same tangent projection gave s
 reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts is a finding, not an expectation).
 
 **The rules (both mechanical now):**
-1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv]` —
+1. **NEVER author the Cf extraction.** Run `postprocess_lib.py extract_cf <wall.xy> <Ubar> [out.csv [H]]` (H: the
+   length the reference normalizes x by; without it the CSV declares x in metres, not x/H) —
    it reads columns by header, applies the tangent + into-domain sign flip, and sorts by x. If you find
    yourself parsing `polyMesh/faces`/`points` or reading `internalField` by hand, **STOP** — that is the
    That bug.
@@ -60,31 +61,14 @@ reattachments (clean Cf = 0 crossings; whether a model over- or under-predicts i
 
 ## Operating rules (cfd_worker)
 
-- **Issue-driven, never autonomous.** Extract only the QoI the delegated task names. Under-specified
-  (no reference velocity, no patch, ambiguous QoI) → return **NEEDS_INFO**, never guess.
-- **Report, don't publish.** Return the CSV path(s) + a short text summary (QoI, sign convention
-  used, separation/reattachment if asked, self-check verdict) to the cosolver. Do NOT post to
-  GitHub, do NOT auto-chain into cfd-viz/cfd-stats — the cosolver orchestrates.
-- **Run where the data is.** All extraction runs on Perlmutter via the NERSC MCP
-  (`hpc_slurm_command` on a login node; `<solver> -postProcess` for FO-that-need-the-model).
-  Never hand-write NERSC files with local `file_editor`/`terminal`.
-- **Never invent data.** Cite the real field path. If a field/patch is missing or degenerate, say so
-  (status failed) — never a fabricated number. A wrong-but-well-formed number is the failure mode
-  this skill exists to prevent.
-
-## When to use this skill
-
-The cosolver delegates here when a task needs a **wall/surface QoI extracted or plotted** from a
-finished run: "plot Cf at the lower wall", "compare Cp vs x/c", "report y+", "get Cd/Cl",
-"find the reattachment length". It is the step **between the solve and** the cfd_analyst's
-cfd-reference-data (which acquires+normalizes the *reference*), cfd-stats (which *scores*
-CFD-vs-reference), and cfd-viz (diagnostic figures) — all owned by the cfd_analyst and delegated by
-the cosolver. This skill produces the **CFD-side** signed QoI curve/scalar.
+- Under-specified (no reference velocity, no patch, ambiguous QoI) → **NEEDS_INFO**, never guess.
+- Return the CSV path(s) with the QoI, the sign convention used, separation/reattachment if asked, and the
+  self-check verdict.
 
 ## Inputs (from the delegated task)
 
-- **Case dir(s)** on `$SCRATCH` and the **latest converged time** (confirm convergence first via
-  cfd-convergence/cfd-stats — a QoI off an unconverged run is meaningless).
+- **Case dir(s)** on `$SCRATCH` and the **latest converged time** (confirm convergence first with
+  `cfd-convergence`'s two gates; cfd-stats is the cfd_analyst's — a QoI off an unconverged run is meaningless).
 - **QoI**: Cf | Cp | y+ | Cd/Cl/Cm | ΔP/K | Nu | U-profile.
 - **Patch** (e.g. `bottomWall`/`lowerWall`) and, for coefficients, the **reference scales**:
   `Ubar` (bulk/freestream — MATCH the reference's definition), `rho` (or kinematic-consistent), and
@@ -121,32 +105,18 @@ after the fact). `wallShearStress`/`yPlus` **need the turbulence model** → run
 find turbulence model"). The wall patch MUST be `type wall` in `constant/polyMesh/boundary` or the
 FO silently skips it.
 
-**A2. Sample the patch to a raw `.xy` at face centres** with the `surfaces` FO (OF-10 has **NO `csv`
-surfaceFormat** for surfaces — use `raw`; `interpolate false` gives per-face boundary values +
-face-centre coords for free):
+**A2. Sample the patch to a raw `.xy` at face centres** with the `surfaces` FO. The sampler is
+`cfd-case-setup` A6.1's block (`../cfd-case-setup/references/qoi-function-objects.md`: `writeControl timeStep`,
+`writeInterval` about 50), with your patch name and fields (add `p`, `yPlus` as needed); never a block of your own.
+OF-10 has **NO `csv` surfaceFormat** for surfaces — use `raw`; `interpolate false` gives per-face boundary values +
+face-centre coords; `interpolationScheme cell;` is a required key even then. Output:
+`postProcessing/<sampler>/<time>/<patch>.xy`, columns `x y z <field components…>`; `postprocess_lib` sorts the rows
+by x (the parallel patch merge does not preserve serial/monotone order).
 
-```
-functions
-{
-    wallSample
-    {
-        type            surfaces;
-        libs            ("libsampling.so");
-        writeControl    writeTime;
-        surfaceFormat   raw;                 // -> postProcessing/wallSample/<time>/<patch>.xy
-        interpolate     false;               // face-centre coords + per-face boundary values
-        interpolationScheme cell;            // required key, ignored when interpolate=false
-        fields          (p wallShearStress); // add yPlus etc. as needed
-        surfaces ( bottomWall { type patch; patches (bottomWall); interpolate false; } );
-    }
-}
-```
-Output columns: `x y z <field components…>`. **Always SORT rows by x** — the parallel patch merge
-does not preserve serial/monotone order.
-
-**A3. Reduce in the wall frame in Python** (steps per quantity in Section B). Emit a CSV with a
-header block that **states the normalization + sign convention used** (so the number is auditable
-and cfd-stats/cfd-viz can trust it), then run the Section D self-check.
+**A3. Reduce with `postprocess_lib`, never in your own Python** (rule 1 above; `extract_cf`, `extract_cp`, and
+`reattach-series` for a reattachment history). Section B says what it computes, so you can read its output, not
+re-implement it. Its CSV header **states the normalization + sign convention used** (so the number is auditable and
+the analyst's cfd-stats/cfd-viz can trust it); then run the Section D self-check.
 
 ---
 
@@ -172,9 +142,10 @@ it — it marks separation & reattachment). Cf<0 *everywhere including clearly a
 **convention artifact** → you projected on −flowDir or dropped the leading minus; fix it. **Never
 `mag`** — it destroys the sign and the separation/reattachment information.
 
-**Derived metrics:** separation `x_sep` = first `+→−` crossing; reattachment `x_reatt` = the `−→+`
-crossing that ends the main bubble (interpolate the zero between bracketing faces; ignore tiny
-secondary crossings near the next hill foot). Report as x/H with the declared origin.
+**Derived metrics:** separation `x_sep` = first `+→−` crossing; reattachment `x_reatt` is what
+`postprocess_lib`'s `main_reattachment` returns: from the deepest Cf minimum (the primary bubble), the first `−→+`
+crossing downstream, the zero interpolated between the bracketing faces (its `sep_hint` argument is ignored);
+`all_crossings` lists every crossing, for the audit. Report as x/H with the declared origin.
 
 ### B2 — Cp (pressure coefficient) — NO sign reconciliation (identity)
 
@@ -251,7 +222,11 @@ forceCoeffs1
   invalid (needs ρ0/Cp0/Pr/Prt or a purpose-built utility).
 - **Wall U-profile / U+ vs y+** (boundary-layer validation): line-sample along a wall-normal ray
   (`sets`/`graphUniform`, `setFormat csv`) — different machinery (a *set*, not a surface). Inner-scale
-  with `u_tau = sqrt(|τ_w|)` (kinematic) only for U+ vs y+ plots.
+  with `u_tau = sqrt(|τ_w|)` (kinematic) only for U+ vs y+ plots. For any line profile in OF-10: inside a `sets`
+  function object the line set types are `lineUniform`, `lineFace`, `lineCell` and `lineCellFace` (the old names
+  `uniform`, `face`, `midPoint` and `midPointAndFace` stop the solver at start-up), and each set is written to one
+  file holding every sampled field, `postProcessing/<function>/<time>/<set>.csv` (`<set>.xy` with `setFormat raw`):
+  the file name carries the set's name and no field name.
 
 ---
 
@@ -269,8 +244,8 @@ cosolver) and hold for any QoI/geometry:
 3. **Units coherent.** Confirm kinematic-vs-Pa from the written field dimensions; Cf/Cp come out
    **dimensionless**; ρ is not double-counted.
 4. **Cross-consistency (two-path smell test).** Where a metric is derivable two ways (reattachment
-   from the Cf=0 crossing vs. a near-wall reversed-U region), they should agree loosely (~50%, cf.
-   cfd-stats Pattern 4); gross disagreement ⇒ one path is blind — reject, don't average.
+   from the Cf=0 crossing vs. a near-wall reversed-U region), they should agree loosely (~50%, cf. the
+   cfd_analyst's cfd-stats Pattern 4); gross disagreement ⇒ one path is blind — reject, don't average.
 
 **NOT this skill's job** (delegate): the **case-specific expected-shape / expected-value** check
 (a case-specific expected reattachment/shape — references for the same case legitimately disagree,
@@ -302,10 +277,6 @@ keywords/output were confirmed by a Perlmutter run before this skill was trusted
 
 ## Anti-hallucination + honesty rules (verbatim — non-negotiable)
 
-- **Never invent data.** Cite the real field path / FO output. If a field/patch is missing or the
-  self-check FAILs, report failure honestly — never a fabricated or "looks-right" number.
-- **Honest status.** A degenerate/all-zero series, a missing patch, or a sign that contradicts the
-  declared convention is NOT success — report it.
 - **Sign convention is DECLARED, not silent.** Every emitted QoI CSV states the OF convention, the
   analysis convention, and the exact reconciliation applied.
 

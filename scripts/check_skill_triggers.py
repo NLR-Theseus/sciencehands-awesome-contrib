@@ -10,8 +10,11 @@ Each ``skills/<pack>/*/SKILL.md`` is checked together with the shared
   ``unpack_sciencehands._copy_common_skills`` installs today, which skips the
   ``hpc-*`` skills for cfd packs — the superset keeps the cfd keyword space
   collision-free if that rule ever widens);
-* ``ml``/``opt`` packs are checked against the ``hpc-*`` skills and
-  ``*-revise-from-feedback``, exactly as the installer includes them.
+* ``ml``/``opt`` packs are checked against the shared skills their
+  ``common_skills`` list names, or, with no list, the ``hpc-*`` skills and
+  ``*-revise-from-feedback``, exactly as the installer includes them;
+* every pack also gets the skills team_config's ``skills:`` installs into it,
+  and a pack made only of such entries (the lead's ``cosolver``) is checked too.
 
 Pack domains are read from ``agent_teams/*/team_config.yaml`` (``skill_packs``);
 a pack not declared there is treated as ``cfd`` when its name starts with
@@ -71,6 +74,26 @@ def _pack_domains() -> dict[str, str]:
     return domains
 
 
+def _pack_installs() -> dict[str, tuple[set[str] | None, list[Path]]]:
+    """{pack: (its common_skills names or None, the skill dirs `skills:` installs into it)} from team_config."""
+    out: dict[str, tuple[set[str] | None, list[Path]]] = {}
+    if yaml is None or not TEAMS_ROOT.is_dir():
+        return out
+    for manifest_path in TEAMS_ROOT.glob("*/team_config.yaml"):
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+        for pack in manifest.get("skill_packs", []) or []:
+            if isinstance(pack, dict) and pack.get("source") and pack.get("common_skills") is not None:
+                listed, extra = out.get(str(pack["source"]), (None, []))
+                out[str(pack["source"])] = ((listed or set()) | set(pack["common_skills"]), extra)
+        for entry in manifest.get("skills", []) or []:
+            if isinstance(entry, dict) and "/" in str(entry.get("target", "")):
+                pack, source = str(entry["target"]).split("/", 1)[0], SKILLS_ROOT / str(entry.get("source", ""))
+                if (source / "SKILL.md").is_file():
+                    listed, extra = out.get(pack, (None, []))
+                    out[pack] = (listed, extra + [source])
+    return out
+
+
 def _guess_domain(pack: str) -> str:
     if pack.startswith("ml_"):
         return "ml"
@@ -79,17 +102,20 @@ def _guess_domain(pack: str) -> str:
     return "cfd"
 
 
-def _common_included(domain: str, name: str) -> bool:
+def _common_included(domain: str, name: str, listed: set[str] | None = None) -> bool:
     if domain == "cfd":
         return True  # every _common skill counts as part of every cfd pack
+    if domain in {"ml", "opt"} and listed is not None:
+        return name in listed  # the pack's common_skills list, as the installer reads it
     if domain in {"ml", "opt"}:
         # Keep in sync with unpack_sciencehands._copy_common_skills.
         return name.startswith("hpc-") or name.endswith("-revise-from-feedback")
     return False
 
 
-def _skill_dirs_for_pack(pack_dir: Path, domain: str) -> list[Path]:
-    dirs = [d for d in sorted(pack_dir.iterdir()) if d.is_dir() and (d / "SKILL.md").is_file()]
+def _skill_dirs_for_pack(pack_dir: Path, domain: str, listed: set[str] | None = None,
+                         extra: list[Path] = ()) -> list[Path]:
+    dirs = [d for d in sorted(pack_dir.iterdir()) if d.is_dir() and (d / "SKILL.md").is_file()] if pack_dir.is_dir() else []
     common_root = SKILLS_ROOT / "_common"
     if common_root.is_dir():
         # a shared skill sits directly under _common or in a team sub-folder of it (_common/cfd/), as the installer finds it
@@ -97,15 +123,16 @@ def _skill_dirs_for_pack(pack_dir: Path, domain: str) -> list[Path]:
             if not entry.is_dir():
                 continue
             for d in [entry] if (entry / "SKILL.md").is_file() else sorted(entry.iterdir()):
-                if d.is_dir() and (d / "SKILL.md").is_file() and _common_included(domain, d.name):
+                if d.is_dir() and (d / "SKILL.md").is_file() and _common_included(domain, d.name, listed):
                     dirs.append(d)
-    return dirs
+    return dirs + [d for d in extra if d not in dirs]
 
 
-def check_pack(pack_dir: Path, domain: str, excluded: set[str] = frozenset()) -> dict[str, list[str]]:
+def check_pack(pack_dir: Path, domain: str, excluded: set[str] = frozenset(), listed: set[str] | None = None,
+               extra: list[Path] = ()) -> dict[str, list[str]]:
     """Return {trigger: [skill labels...]} for triggers owned by more than one skill."""
     owners: dict[str, list[str]] = {}
-    for skill_dir in _skill_dirs_for_pack(pack_dir, domain):
+    for skill_dir in _skill_dirs_for_pack(pack_dir, domain, listed, extra):
         label = skill_dir.relative_to(SKILLS_ROOT).as_posix()
         if label in excluded:
             continue
@@ -134,15 +161,17 @@ def main() -> int:
     if excluded:
         print(f"excluding: {', '.join(sorted(excluded))}")
 
-    domains = _pack_domains()
+    domains, installs = _pack_domains(), _pack_installs()
     packs = [
         d for d in sorted(SKILLS_ROOT.iterdir())
         if d.is_dir() and d.name not in EXCLUDED_DIRS and any(d.glob("*/SKILL.md"))
     ]
+    # a pack installed only from `skills:` entries has no source directory; it gets those skills and no _common ones
+    packs += [SKILLS_ROOT / name for name in sorted(set(installs) - {d.name for d in packs}) if installs[name][1]]
     total = 0
     for pack_dir in packs:
-        domain = domains.get(pack_dir.name) or _guess_domain(pack_dir.name)
-        collisions = check_pack(pack_dir, domain, excluded)
+        domain = domains.get(pack_dir.name) or ("listed" if not pack_dir.is_dir() else _guess_domain(pack_dir.name))
+        collisions = check_pack(pack_dir, domain, excluded, *installs.get(pack_dir.name, (None, [])))
         status = "OK" if not collisions else f"{len(collisions)} collision(s)"
         print(f"[{pack_dir.name}] domain={domain}: {status}")
         for trigger in sorted(collisions):

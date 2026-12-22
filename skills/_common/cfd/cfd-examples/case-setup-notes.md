@@ -1,7 +1,9 @@
 # GUIDANCE, NOT DICTATION — verified per-case-family setup + plotting notes
 
 **Read this first.** These are **worked gotchas extracted and VERIFIED from our own validated OpenFOAM-10 SA
-cases** (`/work/dataset/*_SA_v10`, each a converged case with its `system/` + `constant/` + `0/` + `ref/`). They
+cases** (a local case library, not shipped with this repo, laid out as `<case library>/<case>_SA_v10/`, each a
+converged case with its `system/` + `constant/` + `0/` + `ref/`; case paths below such as `naca0012/0/U` are short
+for `naca0012_SA_v10/0/U` in it). They
 exist so that when you hit a *similar* case you can recognise a known trap instead of rediscovering it the hard
 way. They are **inspiration + a checklist to VERIFY against**, never a script to copy blindly:
 
@@ -56,14 +58,19 @@ way. They are **inspiration + a checklist to VERIFY against**, never a script to
 
 ## B. External aerodynamics / airfoils — NACA 0012, NACA 4412, S809
 
-- **⚠️ Angle of attack is encoded in the FREESTREAM VELOCITY VECTOR, and the PLANE is case-specific.** This is
-  the exact trap that produced CL≈0 on issue #31.
-  - **NACA cases → X-Z plane:** `naca0012/0/U` `internalField uniform (51.121 0 9.012)` = (U·cosα, 0, U·sinα),
-    α=10° (also `naca4412`, `naca4412_TEsep`). The mesh is built in X-Z, so the AoA lives in **Uz**, not Uy.
-  - **S809 cases → X-Y plane:** `s809/0/U` `internalField uniform (29.6933 4.2789 0)` = (U·cosα, U·sinα, 0), α=8.2°.
-  - Put the angle in the **wrong plane** (e.g. Uy for an X-Z mesh) and the effective α is ≈0 → **CL≈0 and the Cp
-    suction peak comes out ~16× too weak.** Determine the plane from the mesh / the case's own `0/U`, and if a run
-    gives near-zero lift at nonzero α, suspect the plane first.
+- **⚠️ Angle of attack is encoded in the FREESTREAM VELOCITY VECTOR, and the PLANE comes from the MESH, not the
+  case name or an earlier run.** This is the exact trap that produced CL≈0 on issue #31.
+  - **Find the plane first:** in `checkMesh`'s `Overall domain bounding box`, the thin direction is the span (the
+    `empty` front/back patches face it); the other two axes are the flow plane, chord along x.
+  - **X-Y mesh (span in z):** `U = (U∞·cosα, U∞·sinα, 0)`, `liftDir (−sinα, cosα, 0)`, `dragDir (cosα, sinα, 0)`.
+    Examples: `s809/0/U` `(29.6933 4.2789 0)` at α=8.2°; any TMR `.p2dfmt` converted with `plot3dToFoam -2D` (it
+    extrudes in z), e.g. `cases/naca0012/` → `(51.121 9.012 0)` at α=10°.
+  - **X-Z mesh (span in y):** `U = (U∞·cosα, 0, U∞·sinα)`, `liftDir (−sinα, 0, cosα)`, `dragDir (cosα, 0, sinα)`.
+    Examples: `naca0012/0/U` `(51.121 0 9.012)` at α=10° (also `naca4412`, `naca4412_TEsep`); a TMR 3D `.p3dfmt`
+    with one cell in y (its `.nmf` names those faces `symmetry_y_*`).
+  - **Check before the run:** U has no component along the span, and lift points to +y (X-Y) or +z (X-Z) at α > 0.
+    Put the angle in the **wrong plane** and the effective α is ≈0 → **CL≈0 and the Cp suction peak comes out ~16×
+    too weak.** If a run gives near-zero lift at nonzero α, suspect the plane first.
 - **`liftDir`/`dragDir` must be ROTATED to the freestream AND in the same plane.** Verified-correct example
   (`s809/system/controlDict`): `liftDir (-0.1426 0.9898 0)` = (−sinα, cosα, 0), `dragDir (0.9898 0.1426 0)` =
   (cosα, sinα, 0). **Counter-example (a real bug to learn from):** `naca4412_TEsep/system/controlDict` uses

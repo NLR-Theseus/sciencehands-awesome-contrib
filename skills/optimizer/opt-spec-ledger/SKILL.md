@@ -10,8 +10,8 @@ description: >
   anything it would otherwise re-derive, labels every setting GIVEN or CHOSEN, and defines the deviation
   protocol — run the specified method, state a concern with evidence, never substitute silently. A
   specification binds method choices but can never waive an integrity rule.
-triggers: ["/opt-spec-ledger", "requirements ledger", "the task said", "use these settings", "use CMA-ES", "given bounds", "fixed variables", "did I follow the spec", "given vs chosen", "deviation", "precedence", "specified method"]
-version: 1.1.0
+triggers: ["/opt-spec-ledger", "requirements ledger", "the task said", "who leads", "team roster", "approval point", "use these settings", "use CMA-ES", "given bounds", "fixed variables", "did I follow the spec", "given vs chosen", "precedence", "specified method"]
+version: 1.2.0
 ---
 # opt-spec-ledger — the task's words are the contract; your defaults fill only what it left open
 
@@ -19,7 +19,10 @@ Your method table exists to fill SILENCE, not to overrule an instruction. An age
 different optimizer than the one it was told to use is unsteerable, and its convergence report is
 unverifiable. This skill makes you directable.
 
-## 1 — Build the LEDGER FIRST, verbatim, and echo it in your first message
+## 1 — Build the LEDGER FIRST, verbatim, and record it
+Before anything else, extract every explicitly specified item into `opt_manifest.json.spec` (§8). The ledger is
+recorded, not posted; your report carries it.
+
 | item | what the task/plan said — **VERBATIM** | source | how it is realized | artifact | status |
 |---|---|---|---|---|---|
 | free variables | e.g. "optimize the free coefficients of the given parametrization" | prompt | the variable list | `domain.decision_variables` | met |
@@ -36,13 +39,31 @@ unverifiable. This skill makes you directable.
 and you write "an evolution strategy", nothing can later detect that you ran something else. Your
 interpretation belongs in the *realization* column, where it is reviewable.
 
+**The team is part of the spec.** When the task says who is on its team, who leads, who does which part, who
+the human owners are, how to approach the work, or where someone must approve before it goes on, each of those
+is a row too, quoted verbatim: `team.lead`, `team.role.<identity class>`, `team.owner`, `team.approach`,
+`team.approval.<point>`. They are realized by following them: a role row's artifact is the handoff or issue
+that carried the role out, an approval row's is the link to the owner's go-ahead comment, also recorded with
+`campaign_lib.py record-approval <study> <point> --link <url> --by <you>` (`approvals.json` in your study;
+`--skipped <why>` instead when the guarded step never ran). Before a step an
+approval point guards, post what is to be approved on your issue, tagging that owner, and wait for the
+go-ahead; never start the step on silence. A role the task gives you that you cannot do (e.g. running a solver
+yourself) is reported to the owner at once with what you propose (e.g. asking the team's simulation owner for
+those runs) and recorded `not_met` with its deviation until the owner decides; never quietly handed to someone
+else. Reach a person the team names on your issue, tagging them, and an agent through the coadvisor; a class
+the team names that the coadvisor cannot reach is a question for the coadvisor and the owner, never a silent
+fallback to a default.
+
 ## 2 — PRECEDENCE when sources disagree (record the level per row)
 1. **An explicit instruction in the task/issue, or a human review comment.**
-2. **The architect's plan / plan_verifier's `method_contract`.**
-3. **`literature.json`** — cited bounds, priors, known-good sets.
+2. **The plan you work to** — your own recorded plan when you own the task; the requester's plan or contract
+   when you are consulted or implementing a piece; a plan verifier's `method_contract` when one was grounded.
+3. **The literature review** (`literature/review.md`) — cited bounds, priors, known-good
+   sets.
 4. **Your own default** — the `opt-method-select` table, the standard settings.
 Higher always wins; lower never silently overrides higher. A material conflict between 1 and 2 → follow 1,
-flag it, and say the plan needs updating rather than patching the science yourself.
+flag it, and get the plan updated by its owner: your own plan you update yourself, recording why; a
+requester's plan you never patch, you say in your answer what needs changing.
 
 ## 3 — A SPECIFIED item beats your method table (this section cancels your defaults)
 - **Method specified → run it**, even where your table would have chosen differently. You may ADD your table's

@@ -28,5 +28,5 @@ block face (`farfield_riem`→inlet, `back_pressure`→outlet, `viscous_solid`�
 walls.** Do not assume a wall's coordinate. On the TMR step the floor is the `viscous_solid` face of blocks 3–4 and
 the mesh extends below y=0; a `topoSet` box placed at y=0 caught 17,727 faces, internal ones among them, and `createPatch` failed
 (#141), which was misread as a wall "merged" into a block interface. Keep each box tight around its boundary and
-check that `defaultFaces` ends up empty. Then verify: `bash gate.sh meshcheck <case> <min_cells> <expected,patches>` (cells vs expected,
-0 illegal, named patches present, not a lone defaultFaces).
+check that `defaultFaces` ends up empty. Then verify: `bash gate.sh meshcheck <case> <min_cells> <expected,patches> --domain-volume <m3>` (a 2D grid: `--domain-area <m2>`) (cells vs expected,
+0 illegal, named patches present, not a lone defaultFaces, total volume or 2D area vs the plan's).

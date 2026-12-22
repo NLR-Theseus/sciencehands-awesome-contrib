@@ -1,8 +1,15 @@
 ---
 name: cfd-campaign-lib
 description: >
-  The ONE tested library for running MANY cases as a CAMPAIGN, and for the study record that gates it (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design, stage_generation (a VALIDATED base case per parameter set, runtime-read coeff dict, ONE sbatch array from a caller-supplied site header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization, explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append, incumbent (THE definition of best: the feasible DB minimum at a fidelity), stop_check, bound_report, phase files, STATE.json, verdicts, migrate_legacy_db. Generations run as code (tuning_lib drive), never a turn per case. Shared by cfd_worker, cfd_architect, cfd_analyst, cfd_judge.
-triggers: ["/cfd-campaign-lib", "campaign_lib", "results_db", "incumbent", "stop_check", "bound_report", "phase_result", "STATE.json"]
+  Use this when a CFD study runs MANY cases as a CAMPAIGN, or any agent reads or writes the study record that gates it
+  (results_db, phase files, STATE.json, verdicts): the ONE tested library
+  (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory). campaign_lib.py: expand_design, stage_generation (a
+  VALIDATED base case per parameter set, runtime-read coeff dict, ONE sbatch array from a caller-supplied site
+  header), harvest_generation (a failed case stays failed), aggregate (DECLARED objective: sourced normalization,
+  explicit failure_policy), validate_anchor (the evaluator gate), suite variants, and the results_db: db_append,
+  incumbent (THE definition of best: the feasible DB minimum at a fidelity), stop_check, bound_report, phase files,
+  STATE.json, verdicts, migrate_legacy_db. Generations run as code (tuning_lib drive), never a turn per case.
+triggers: ["/cfd-campaign-lib", "campaign_lib", "stop_check", "bound_report", "phase_result"]
 version: 1.1.0
 ---
 # cfd-campaign-lib — call the tested campaign loop; do NOT re-author it per task
@@ -34,11 +41,11 @@ array-script, harvest or objective code. Two campaigns that re-derived their own
    coefficients are compiled into source you pay a `wmake` per evaluation, which dominates every other cost at
    campaign scale and will quietly make the campaign infeasible.
 3. **The sbatch header comes from the ACTIVE site, never from this library.** Resolve account/partition/constraint
-   with `hpc_hpc_user_info` and pass them in. A Perlmutter-flavoured header on Anvil fails, and vice versa.
+   with `hpc_user_info` and pass them in. A Perlmutter-flavoured header on Anvil fails, and vice versa.
 4. **Every quantity needs a SOURCED normalization.** `aggregate` refuses otherwise. Summing residuals in
    different units silently optimises whichever has the biggest numbers — with a clean trace the whole way.
 5. **`failure_policy` is declared, never defaulted.** What a diverged case contributes to the objective is a
-   design decision (see `opt-objective-design`). At N=1 you would notice a failure; at N=1000 a sentinel the
+   design decision (the tuning agent's `opt-objective-design`). At N=1 you would notice a failure; at N=1000 a sentinel the
    search can exploit will steer it INTO the failure region, because a sentinel looks like a good score.
 6. **An unsubstituted parameter is an ERROR.** If a `@@name@@` token is never found, the case ran with the
    template's value — a wrong result that looks correct. The library raises; do not catch and continue.
@@ -49,14 +56,17 @@ array-script, harvest or objective code. Two campaigns that re-derived their own
    `processor*` and `dynamicCode` are NOT copied into the N cases — a 500 MB case × 1000 is 500 GB, and a stale
    time directory can be harvested as if it were this evaluation's output. Add more patterns with `stage_ignore=`.
 9. **The array script is relocatable.** It `cd`s to its own directory and refers to cases by bare name, so you can
-   stage the generation locally and upload the whole directory to `$SCRATCH` unchanged. Do not hand-edit paths
+   stage the generation locally and upload the whole directory unchanged, to the absolute scratch path from
+   `hpc_user_info` (the upload tool never expands `$SCRATCH`). Do not hand-edit paths
    into it.
 
 ## Where it lives, and how to import it
-`_copy_common_skills` installs this into every CFD pack, so from an agent's working directory:
+`_copy_common_skills` installs this into every CFD pack; the available-skills listing gives this skill's directory.
+On the cluster the study's copy is `<STUDY_ROOT>/tools/campaign_lib.py`. Import it from one of those two paths, never
+from a filesystem search (a search finds another study's copy, and misses the installed one from a work directory):
 ```python
-import sys, glob
-sys.path.insert(0, glob.glob('**/cfd-campaign-lib', recursive=True)[0])   # or the path you were given
+import sys
+sys.path.insert(0, "<the cfd-campaign-lib skill directory>")   # on the cluster: "<STUDY_ROOT>/tools"
 import campaign_lib as cl
 ```
 Do not copy the file into the case — a copied library drifts, and two campaigns run with different copies
@@ -65,7 +75,7 @@ are not comparable.
 ## What this library does NOT generate
 `expand_design` does **grid** and **explicit** only. A Morris trajectory design, an LHS, a Sobol sequence or a
 CMA-ES population are produced on the **optimizer side** and passed in as `mode: "explicit"`. That is
-deliberate: the search method is a scientific decision (`opt-method-select`), not a library default. A full
+deliberate: the search method is a scientific decision (the tuning agent's `opt-method-select`), not a library default. A full
 factorial grid over more than ~4 parameters is useless — 3^40 is not a design.
 
 ## Array size is a site limit, not a library limit
@@ -80,7 +90,7 @@ import campaign_lib as cl
 sets = cl.expand_design({"mode": "grid", "parameters": {"a1": [0.28, 0.31, 0.34]}})
 man  = cl.stage_generation(
     base_case, sets, root, generation=0,
-    sbatch_header=hdr,                 # from hpc_hpc_user_info — account/partition/...
+    sbatch_header=hdr,                 # from hpc_user_info — account/partition/...
     run_cmd="./Allrun",
     coeff_dict="constant/campaignCoeffs",      # runtime-read; preferred
     substitutions=["system/fvSolution"],       # @@name@@ tokens; for dict entries
@@ -92,11 +102,12 @@ Before the first generation, prove the ruler:
 anchor = cl.validate_anchor(extract_fn(known_case), {"xr": 7.665}, tol_frac=0.02)
 assert anchor["anchor_pass"], anchor["rows"]
 ```
-Then **you** (the agent, one turn) submit and poll:
-* `hpc_hpc_upload_file` / `hpc_hpc_write_file` if the tree is not already on the site
+Then **you** (the agent, one turn) submit and check once:
+* `hpc_upload_file` / `hpc_write_file` if the tree is not already on the site
 * `slurm_submit` on `man["array_script"]`
-* `slurm_status` to wait — note it reports the PARENT allocation, so confirm per-task completion from the
-  artifacts on disk, not from the job state alone
+* one `slurm_status` after the submit — it reports the PARENT allocation, so confirm per-task completion from the
+  artifacts on disk, not from the job state alone. Wait only as your prompt allows; otherwise record the job id
+  and end the turn: a later turn collects it
 
 Then back to the library:
 ```python
@@ -150,7 +161,8 @@ re-runs completed cases on every resume costs N× what it should and its results
 `aggregate` returns `failure_rate`. A rising failure rate across generations usually means the search has walked
 into a region where the solver cannot converge — the objective may still look like it is improving if your
 sentinel is generous. Treat a climbing failure rate as a reason to stop and re-examine the bounds, not as noise.
-See `opt-search-loop` for the two failure-rate alarms.
+Two alarms: a failure rate above zero at the start is a broken evaluator, not a baseline: STOP and fix it; a rate
+rising during the search is the search walking into an infeasible region: re-examine the bounds, and report it.
 
 ## The study record — the artifacts ARE the protocol (STUDY_RECORD_SPEC.md in the cfd-study-record skill directory)
 a screen row that beat the optimizer never entered the campaign's results, a stop threshold computed
@@ -170,8 +182,8 @@ cl.db_range(rows, "coarse")                  # {min, min_eval_id, max, n} for th
 `db_append` validates the §4 row (every key present and typed), is append-only, refuses a duplicate `eval_id`,
 refuses a `status: "failed"` row that carries an objective (a failed case is `objective: null, feasible: false` —
 never a made-up value) and refuses `feasible: true` with no objective. The optimizer's internal best is NOT the
-campaign's best: `campaign_result.best` must equal `incumbent(db, target_fidelity)` or `gate.sh campaigncheck
-CAMPDBMIN` fails.
+campaign's best: `campaign_result.best` must equal `incumbent(db, target_fidelity)` (with a contract `validation` block: the point
+the role cases chose, `validation_selection`) or `gate.sh campaigncheck CAMPDBMIN` fails.
 
 **§6 stop rules and bounds**
 ```python
@@ -197,7 +209,8 @@ st = cl.read_state(root)                    # None => INTAKE;  cl.write_state(ro
 v  = cl.verdict_valid(root/"verdicts/judge_verdict.json", root/"run_manifest.json", "judge",
                       require_checks=cl.JUDGE_CAMPAIGN_CHECKS)     # {"valid", "problems", "verdict"}
 ```
-A verdict counts only if `producer_kind` is not `cosolver` (for analyst/judge), `verdict ∈ {PASS,FAIL,REVISE}`,
+A verdict counts only if `producer_kind` is not `cosolver` (for analyst/judge), `verdict ∈ {PASS,PASS_WITH_LIMITATIONS,FAIL,REVISE}`
+(PASS_WITH_LIMITATIONS needs `limitations[]`),
 a `FAIL` carries blockers with a `fix_owner`, and `subject.manifest_sha256 == cl.sha256_file(manifest)` — a stale
 verdict is not a verdict.
 
@@ -224,9 +237,11 @@ genuinely differ, a DB where a screen row beats the optimizer incumbent, a stop 
 fidelity, a stale verdict and a cosolver-written judge verdict — a check that cannot fail is not a check.
 
 ## Related
-`opt-objective-design` (the six decisions that turn reference data into a scalar) · `opt-search-loop` (pre-flight
-probes, failure-rate alarms, resume) · `opt-problem-triage` (the identifiability ladder — screen BEFORE you spend)
-· `cfd-postprocess-lib` (the extractor `extract_fn` should call) · `hpc-run` (wall limit from MEASURED cost) · `cfd-tuning-lib`
+the tuning agent's `opt-objective-design` (the six decisions that turn reference data into a scalar),
+`opt-search-loop` (pre-flight probes, failure-rate alarms, resume) and `opt-problem-triage` (the identifiability
+ladder — screen BEFORE you spend) · `cfd-postprocess-lib` (the extractor `extract_fn` should call) · the ML and
+tuning agents' `hpc-run`, whose wall-limit rule is: size the limit to the MEASURED cost (units × measured per-unit
+cost + margin) · `cfd-tuning-lib`
 (screen design, identifiability, CMA-ES ask/tell — delegates incumbent/stop_check/bound_report to this library) ·
 `STUDY_RECORD_SPEC.md` (in the cfd-study-record skill directory) (the file contract these functions implement; `gate.sh` rows TOOLS CAMPCONTRACT
 CAMPSTOPFID HANDOFFSEQ CAMPDBMIN CAMPBOUNDS CAMPPHASES VERDICTS JUDGECHECKS IDENTCLAIM read the same files)

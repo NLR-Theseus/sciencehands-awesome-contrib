@@ -15,6 +15,7 @@ and every function a recipe names exists.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import inspect
 import re
@@ -45,23 +46,45 @@ LIBS = [
              "deterministic judge runner -> verdicts/judge_checks.json (exit 1 if its floor is FAIL)"),
             ("design-review-check <study_root>",
              "is verdicts/design_review.json a sub-agent's PASS on the current contract? exit 0 PASS, 3 absent, 1 FAIL"),
-            ("resolve_env <study_root> <run_manifest.json>", "provision / resolve plan.environment; exit 1 if anything is unavailable"),
+            ("resolve_env <the manifest's folder> <run_manifest.json>", "probe plan.environment.packages and write environment_resolved.json beside the manifest, where the gate's ENVRESOLVED reads it; installs nothing; exit 1 if anything is unavailable"),
             ("lockbox-record <study_root> --purpose <text> --by <role> --phase <phase> --cases <a,b>",
              "record a held-out contact BEFORE it happens"),
+            ("lockbox-extend <study_root> --link <the person's go-ahead> --by <you>",
+             "record the go-ahead for ONE more look at the held-out cases than the budget allows: the budget rises by one "
+             "and lockbox.json keeps the link; then lockbox-record the look (editing lockbox.json leaves no go-ahead)"),
             ("lockbox-status <study_root>", "print lockbox.json"),
+            ("record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>",
+             "record the go-ahead for an approval point the task named (plan.team.approvals[].id) in approvals.json, outside "
+             "the manifest; the deliverable gate's TEAMAPPROVAL checks every one before posting"),
+            ("lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <the user's comment> --by <you>",
+             "record the user's acceptance of rows that touched a held-out case: mid-run they stop halting the driver; "
+             "the end gate still reports them"),
+            ("import-piece <study_root> <name> --kind stage|study|published|provided --source <path|doi|url> --by <you> [--files a,b] [--params <json>] [--values <json>]",
+             "bring a result produced elsewhere in as phases/<name>_result.json (producer import), unverified"),
+            ("verify-import <study_root> <name> --by <you> (--eval-id <row> [--trace <file>] | --reproduced <json> --run-log <log>) [--tol-frac x] [--abs-tol y]",
+             "record the check that an imported piece holds in this study: a row (results_db.jsonl, opt_trace.jsonl or "
+             "trace.jsonl) matching every value it carries, or every value reproduced with its run log"),
+            ("campaign-health <study_root> [--contract <design.contract.json>] [--json]",
+             "the campaign's health while it runs (records, anchor, held-out, failures, bounds, fidelity, guardrail, "
+             "evaluator response); exit 1 on a FAIL row"),
             ("advance-state <study_root> <STATE> --by <you> [--generation <n>] [--next <text>] [--note <text>] [--cost-usd <x>] [--study-id <id>]",
-             "move STATE.json to a new state; entered_at from the clock (creates STATE.json with --study-id)"),
-            ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> [--from-issue <n>] [--tracking-issue <n>]",
-             "write the consult request; requested_at from the clock; a design consult is refused before the baseline phase exists"),
-            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked] [--contract <path>] [--pr <url>] [--missing <a,b>] [--note <text>]",
-             "write the response; answered_at from the clock"),
-            ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check"),
+             "move STATE.json to a state; entered_at from the clock, kept when the state and generation are unchanged "
+             "(creates STATE.json with --study-id)"),
+            ("handoff-request <study_root> <h-NNN> --from <you> --to <identity_class> --question <text> --inputs <inputs.json> --deliverable <path> --from-issue <n> [--kind design|advice|implement] [--tracking-issue <n>]",
+             "write the request; requested_at from the clock; kind design (default) = a contract to run from, advice = a complete written answer or a contract, implement = a self-contained piece the helper runs with its own tools (solver-free for a specialist); a design consult to the tuner is refused before the baseline phase exists; prints the commands that commit and push it (the helper reads it on your pushed branch)"),
+            ("handoff-response <study_root> <h-NNN> --by <you> [--status answered|NEEDS_INFO|declined|blocked|unavailable] [--contract <path>] [--note <text>] [--manifest <path>] [--outputs <a,b>] [--pr <url>] [--missing <a,b>] [--kind design|advice|implement] [--request-source <link>]",
+             "write the response; answered_at from the clock; answered names what it delivers: design → --contract, advice → --contract or --note linking the written answer, implement → --manifest and --outputs; unavailable (your finished result that the request cannot be met) → --manifest declaring the gap and --note giving it, never consumed; it carries your recorded skill reads (role = the request's --to) to the requester; an answered design or advice without one is still written, with a printed warning (never record a skill you did not open); no request file in your checkout (it was never pushed): answer from the tracking issue's text anyway, with --request-source <the issue or comment link> and --kind, which the response records; prints the commands that commit and push it"),
+            ("handoff-consumed <study_root> <h-NNN> --by <you>", "mark the request consumed once its contract passes its check (refused until the answered response is in your checkout); adds the skill reads its response carries to your skills_read.json (upload it again)"),
             ("record-phase <study_root> <phase> --producer <you> [--generation <n>] [--contract <design contract>] [--db <results_db.jsonl>] [--extra '<json>'|<file>]",
              "write phases/<phase>_result.json from the DB rows (counts, db_range, best, bounds_decision)"),
             ("phase-result <study_root> <phase> --json '<json>'|<file>",
              "write phases/<phase>_result.json for a phase with no DB rows of its own (e.g. baseline: producer, objective_<fid>, solve_s_<fid>, cores_per_case)"),
             ("require-phase <study_root> <phase>",
              "exit 2 unless phases/<phase>_result.json exists (the precondition check before a phase starts)"),
+            ("manifest-merge <run_manifest.json> <part.json|'{...}'>",
+             "merge your keys into the run manifest under a lock (objects key by key); prints any key it overwrote"),
+            ("promote-contract <run_manifest.json> <contracts/design.contract.json>",
+             "copy the design contract into plan.campaign under the lock (never retype it); keeps suite and split, drops and names any other earlier key"),
             ("lockbox-init <study_root> <max_contacts> --test-cases <a,b> [--allowed-phases final[,baseline_check]]",
              "create lockbox.json once: the held-out budget, the test case names, the phases allowed to touch them"),
         ],
@@ -70,6 +93,8 @@ LIBS = [
 - **Read the results DB / find the best row:** `read_db(db_path)` returns the rows; `incumbent(db_rows, fidelity)`
   returns the best feasible row at that fidelity. (`db_rows` is a parameter name here, not a function.)
 - **Append a result row:** `db_append(db_path, row)` (validated by `validate_db_row(row)`).
+- **Write your keys into the run manifest:** `manifest_merge(manifest, part)` (CLI `manifest-merge`), never a
+  read-modify-write of the whole file: tasks of one wave may write it at the same time.
 - **Never type a timestamp into the record.** State transitions: `advance_state(study_root, new_state, by=...)`
   (CLI `advance-state`). Phase files from the DB rows: `record_phase_from_db(study_root, phase, producer=...)`
   (CLI `record-phase`; pass the design contract to record the bounds decision). Consults:
@@ -80,14 +105,20 @@ LIBS = [
   harvests into the DB; the pieces are `stage_generation`, `write_array_script`, `submit_array`, `wait_array`,
   `harvest_generation`.
 - **Held-out data:** `lockbox_init(...)` once, then `lockbox_record(...)` before every contact.
-- **Before the judge:** `python3 campaign_lib.py judge-checks <study_root> --report report.md`.""",
+- **progress.log lines from the libraries:** `append_progress(study_root, who, piece, result, ref)` appends one
+  `<UTC time> | <who> | - | <piece> | <result> | <file or job id>` line (`job $SLURM_JOB_ID` added inside a job; never
+  raises). `run_generation` writes one per harvested batch; tuning_lib's drive (each generation, the stretch's end),
+  run-points, confirm, anchor-check, final-eval and campaign-result write theirs.
+- **Before the judge:** `python3 campaign_lib.py judge-checks <study_root> --report report.md`.
+- **One command's arguments:** `python3 campaign_lib.py <command> --help` prints its row of this card.""",
         groups=[
             ("Skill reads", ["record_skill_read", "record_skill_reads", "read_skills_read", "skills_read_problems"]),
             ("Results database (results_db.jsonl)", ["read_db", "db_append", "validate_db_row", "incumbent", "db_range",
                                                      "x0_from_db", "eval_basis", "migrate_legacy_db"]),
             ("State and phase records", ["advance_state", "record_phase_from_db", "read_state", "write_state",
                                          "write_phase_result", "phase_result_path", "require_phase", "record"]),
-            ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path"]),
+            ("The run manifest", ["manifest_merge", "promote_contract"]),
+            ("Consult handoffs", ["write_handoff_request", "write_handoff_response", "mark_handoff_consumed", "handoff_path", "push_hint"]),
             ("Running a generation on the cluster", ["run_generation", "stage_generation", "warm_start_case",
                                                      "set_controldict", "write_run_script", "write_array_script",
                                                      "sbatch_directives", "site_env_lines", "launcher_cmd", "submit_array",
@@ -110,36 +141,49 @@ LIBS = [
             ("selftest", "known-answer suite"),
             ("deps", "install SALib / scipy / cma once (pip) and print versions"),
             ("contract-check <contract.json> [--baseline <handoffs/h-NNN.request.json>]",
-             "validate a design contract (THE contract check; exit 2 on a problem)"),
-            ("screen --contract <contract.json> [--out <design.json>] [--id-prefix <p>]", "Morris + LHS design (+ anchor) from the contract; --id-prefix names a re-screen's points"),
+             "validate a design contract (THE contract check; exit 2 on a problem, e.g. a Morris screen of fewer than 2 "
+             "trajectories; `warnings` names a screen smaller than a full quadratic in all parameters)"),
+            ("screen --contract <contract.json> [--out <design.json>] [--id-prefix <p>]", "Morris + LHS design (+ anchor) from the contract; --id-prefix names a re-screen's points and draws them from a seed derived from the prefix"),
             ("identify --contract <contract.json> --db <results_db.jsonl> [--out <verdict.json>] [--phases <a,b>] [--id-prefix <p>]",
              "identifiability verdict from the screen rows"),
-            ("ask --contract <contract.json> --state <state.pkl> [--db <results_db.jsonl>] [--verdict <verdict.json>] [--array-width <n>]",
+            ("ask --contract <contract.json> --state <optimizer/cmaes_state.pkl> [--db <results_db.jsonl>] [--verdict <verdict.json>] [--array-width <n>]",
              "propose one CMA-ES generation (initialised from the DB incumbent when there is no state)"),
-            ("tell --db <results_db.jsonl> --state <state.pkl> [--contract <contract.json>] [--baseline <b.json>] [--array-width <n>]",
+            ("tell --db <results_db.jsonl> --state <optimizer/cmaes_state.pkl> [--contract <contract.json>] [--baseline <b.json>] [--array-width <n>]",
              "feed the pending generation back from the DB, then evaluate the stop rules"),
-            ("stop --contract <contract.json> --db <results_db.jsonl> [--state <state.pkl>] [--baseline <b.json>] [--out <o.json>]",
+            ("stop --contract <contract.json> --db <results_db.jsonl> [--state <optimizer/cmaes_state.pkl>] [--baseline <b.json>] [--out <o.json>]",
              "evaluate the stop rules against the DB"),
             ("bounds --contract <contract.json> --db <results_db.jsonl> [--out <o.json>]", "near-bound report over feasible rows"),
             ("confirm-due --contract <contract.json> --db <results_db.jsonl> [--cadence <n>]",
              "is a periodic target-fidelity confirmation due; an unchanged incumbent is not re-confirmed"),
             ("drive <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> [--verdict <v.json>] [--baseline <b.json>] "
-             "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>]",
+             "[--array-width <n>] [--max-generations <n>] [--deadline-min <m>] [--poll-s <s>] [--local]",
              "run generations as code on the cluster until a stop rule, the stretch limit or the deadline; writes "
-             "optimizer/drive_report.json"),
+             "optimizer/drive_report.json with `health` (campaign_lib.campaign_health); a FAIL row ends the stretch as halted"),
             ("confirm <study_root> --contract <contract.json> --evaluator <tools/evaluator.py> --phase confirm|final_check "
-             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>]",
-             "run the incumbent (+ runners-up) once at a fidelity; skips points already run there"),
-            ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>]",
+             "--fidelity <f> [--top-k <n>] [--from-fidelity <f0>] [--manifest <run_manifest.json>] [--rerun] [--local]",
+             "run the incumbent (+ runners-up) once at a fidelity; skips points already run there; returns `health` "
+             "(campaign_lib.campaign_health) after a batch, as drive does; `--rerun` (HEALTHRESPONSE's exit, once the "
+             "case is fixed) runs the points again and their rows supersede every earlier row at that fidelity"),
+            ("anchor-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>] [--local]",
              "run the nominal point once through the evaluator, compare with the contract's anchor (expected, tol_frac); records phases/anchor_result.json"),
-            ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>]",
+            ("final-eval <study_root> --contract <c> --evaluator <e> [--by <who>] [--deadline-min <m>] [--local]",
              "the held-out evaluation, once: records the lockbox contact first, runs the frozen parameters on the test cases (phase final); the evaluator's stage() takes roles and writes roles.json"),
-            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen] [--deadline-min <m>]",
-             "run a fixed design (the screen) as ONE array, resumably; repeat with --deadline-min 4 until status done"),
+            ("run-points <study_root> --contract <c> --evaluator <e> --design <design.json> [--phase screen|local] [--fidelity <f>] [--deadline-min <m>] [--local]",
+             "run a fixed design (the screen; the design identify-local writes around the optimum, as --phase local) as "
+             "ONE array, resumably; call again with --deadline-min 4 to continue"),
             ("abandon-batch <study_root> --reason <why>",
              "after `scancel`: mark the in-flight batch abandoned (refused while Slurm shows the job alive) so the study can go on"),
-            ("campaign-result <study_root> --contract <c>",
-             "write the manifest's campaign_result (best = incumbent at target, stop_reason, generations) from the files"),
+            ("identify-local <study_root> --contract <c> [--verdict <identifiability_verdict.json>] [--delta <d>] [--fidelity <f>] [--around <json>] [--accept-guardrail <link>] [--design-out <optimizer/local_design.json>]",
+             "step 3 of the identifiability ladder: the curvature near the optimum, a flat direction if any, and each "
+             "parameter's range; writes optimizer/local_identifiability.json, which campaign-result states; when it "
+             "asks for more points, --design-out writes them as a design for run-points --phase local"),
+            ("campaign-result <study_root> --contract <c> [--accept-guardrail <link>] [--uncertainty-gap <why>] [--state <optimizer/cmaes_state.pkl>]",
+             "write the manifest's campaign_result (best = incumbent at target, or the validation choice with contract "
+             "`validation`; stop_reason, generations) from the files"),
+            ("role-check <study_root> --contract <c> --evaluator <e> [--deadline-min <m>] [--local]",
+             "score the nominal parameters and each confirmed point once on the validation and guardrail cases (phase "
+             "validation, fidelity <target>@<role>); drive runs it after each confirmation; `incomplete` lists the "
+             "checks still due: run it again"),
             ("drive-script <study_root> --site <site.json|run_manifest.json> --time <HH:MM:SS> --out <drive.sh> "
              "--contract <c> --evaluator <e> [--python <py>] [--env-line <line>]... [drive options]",
              "write the one-task batch script that runs `drive`; its deadline is the wall time minus 10 minutes"),
@@ -154,24 +198,54 @@ LIBS = [
 - **Optimize (the normal path): ONE driver job per stretch.** The evaluator module (`tools/evaluator.py`:
   `evaluator.stage(study_root, eval_id, params, fidelity)`, `RUN_CMD`, `POST_CMD` or `evaluator.score(case_dir)`,
   optional `evaluator.array_kwargs(fidelity)`) is written once in the evaluator-build phase. Then `drive-script` writes the batch script,
-  submit it, wait for it, and read `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
-  `pending`, the generations, the confirmations, the stop and `next`). `drive` does ask -> one array -> harvest into
+  submit it, wait for it when it ends within your wait limit (a cfd_worker: its task's time box; else about
+  30 minutes; otherwise hand it off and read it once its job
+  has ended), and read
+  `optimizer/drive_report.json` (status `stopped` | `stretch_done` | `deadline` |
+  `pending` | `halted`, the generations, the confirmations, the stop, `health` and `next`). `health` is
+  `campaign_lib.campaign_health` after each generation: a FAIL row (unreadable records, no anchor, a held-out case
+  touched, one objective at a fidelity for parameter sets that differ at another fidelity or for 6+ sets: a case that
+  does not read the parameters, whose exit is `confirm --rerun` once the case is fixed) halts the stretch before
+  another evaluation; WARN rows (a record gap, rising failures, the incumbent at a bound, the target fidelity not
+  keeping the search's ranking, 2-5 parameter sets with one objective and no such evidence) are for the owner to act
+  on before the next stretch.
+  `drive` does ask -> one array -> harvest into
   the DB -> tell -> stop rules -> `phases/optimize_genNN_result.json`, and runs a due periodic confirmation between
   generations. Call it again to continue: an asked generation and a submitted array resume, never re-run. Pass `--verdict identifiability_verdict.json` (the screen's verdict) so the parameters it found non-identifiable stay fixed.
 - **The screen:** `anchor-check` first (a failed anchor stops everything after it); then `screen` writes the design;
-  `run-points --design <it> --phase screen` runs it as one array (repeat
-  with `--deadline-min 4` from a login-node command until `done`; nothing is resubmitted). Like `drive`, it refuses
+  `run-points --design <it> --phase screen` runs it as one array (each login-node call returns within
+  `--deadline-min 4`; a later task calls it again while the array runs; nothing is
+  resubmitted). Like `drive`, it refuses
   until the judge's design review (`verdicts/design_review.json`) passes on the current contract; a study that
-  predates the review passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
+  predates the review, or an owner study with no judge (a specialist owning a solver-free task, after posting the design on its issue for
+  its owner), passes `--allow-unreviewed-design` and says so in the report. A revised design is refused
   while the previous version's batch is still running, and a design whose point names already have results with other
   values is refused: a re-screen is `screen --id-prefix s2`, `run-points`, then `identify --id-prefix s2`.
 - **A batch you cancelled:** `scancel <job>`, then `abandon-batch <study_root> --reason "..."`; the next call re-runs
   its points. One batch at a time: drive, confirm and run-points all refuse to start over a batch in flight.
-- **After a stop:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper fidelity, and
-  `confirm --phase final_check --fidelity <finer mesh>` once whenever a mesh finer than production exists (both with
-  `--deadline-min 4`, repeated until `done`); then `campaign-result` writes the manifest's `campaign_result`.
+- **No Slurm on this host** (a sandbox or a workstation, never a cluster login node): with `--local`, drive, confirm,
+  run-points, anchor-check, role-check and final-eval run each task of their batch here, one after another. Without
+  it, a host with no `sbatch` refuses the batch. The call returns when the batch is done (`--deadline-min` does not
+  cut it short). Each task runs in its own process group: its `--time`, or stopping the command (`pkill`, SIGHUP,
+  Ctrl-C), stops the whole group, and the next call with `--local` runs the tasks left. One runner per study: it
+  holds `optimizer/local_jobs.lock`, and a second `--local` call is refused, naming it. After a runner was killed,
+  a task whose process group still runs is refused, naming the group (wait for it, or `kill -TERM -- -<pgid>`), and so
+  is `abandon-batch`. The job ids start with `local`; their states are in `optimizer/local_jobs.json`. A local batch is
+  resumed with `--local` only, a Slurm batch without it.
+- **After a stop, in order:** `confirm --phase confirm --fidelity <target>` when the stop was decided at a cheaper
+  fidelity; `role-check` when the contract names role cases (`validation`); `identify-local`; `campaign-result`,
+  which writes the manifest's `campaign_result`; `confirm --phase final_check --fidelity <finer mesh>` once
+  whenever a mesh finer than production exists, which runs that result; then `campaign-result` again (it records
+  the mesh effect). The batch commands take `--deadline-min 4` and are called again (a
+  later task, once a batch outlasts yours) until `done`. Points evaluated at the
+  target fidelity after `role-check` (e.g. the small design around the optimum: `identify-local --design-out
+  optimizer/local_design.json` writes it and `run-points --design optimizer/local_design.json --phase local` runs it,
+  never as the screen) can change the best points: run `role-check` again, then `identify-local` again (it centres on the
+  point the role cases choose), before `campaign-result`.
 - **By hand (debugging a driver run):** `ask` -> run the batch -> `tell` (which also checks the stop rules);
-  `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due.
+  `bounds` reports coefficients on a bound; `confirm-due` says when a periodic confirmation is due. Keep the state at
+  `optimizer/cmaes_state.pkl`, the path `drive` and `campaign-result` read; a state kept elsewhere is
+  `campaign-result --state <it>`.
 - **Parameters left out of the search** (non-identifiable or excluded) are fixed at their contract nominal by
   `cmaes_init`; pass `fixed=` only to hold them elsewhere on purpose.
 - **Reading rows here:** `db_rows(db_path)` reads the DB in this library (in campaign_lib the reader is `read_db`).""",
@@ -221,15 +295,23 @@ LIBS = [
         purpose="extracting and checking quantities of interest: wall Cf / Cp, derived Cf from mean fields, "
                 "reattachment, profiles, forces, stationarity, series checks and comparison plots.",
         cli=[
-            ("extract_cf <wall_shear_sample> [Ubar=1.0] [out.csv]", "Cf along a wall from a wallShearStress sample"),
-            ("extract_cp <wall_p_sample> [Ubar=1.0] [p_ref=0.0] [out.csv]", "Cp along a wall"),
+            ("extract_cf <wall_shear_sample> [Ubar=1.0] [out.csv [H]]",
+             "Cf along a wall from a wallShearStress sample; the CSV's coordinate is the sample's x, or x/H with H"),
+            ("extract_cp <wall_p_sample> [Ubar=1.0] [p_ref=0.0] [out.csv [H]]", "Cp along a wall (x, or x/H with H)"),
             ("derive_cf <meanfield> <Re> <Ubar> <out.csv>", "Cf derived from a DNS/LES mean field"),
+            ("wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]",
+             "a published wall table (e.g. a DNS c_f file) as a declared series, the numbers as shipped"),
             ("reattach <cf.csv> [sep=0.5]", "reattachment / zero crossings of a Cf series"),
+            ("reattach-series <case_dir> <patch> [out.dat]",
+             "`time x_r` per sampled time, the named QoI table for gate.sh converged"),
             ("sensitivity derive_cf <meanfield> <Re> <Ubar>", "how much the derived Cf depends on the near-wall stencil"),
             ("qoicheck <series.csv> [quantity=Cf]", "integrity check of one extracted series"),
             ("seriescheck <quantity> <a.csv> <b.csv> [...]", "conventions agree across series (header, normalisation)"),
             ("magnitude <a.csv> <b.csv> [...]", "magnitude advisory across curves"),
-            ("plot_comparison <manifest.json> [out.png]", "comparison plot from the manifest"),
+            ("plot_comparison <manifest.json> [out.png] [Cf|Cp]",
+             "comparison plot of the manifest's wall curves; the quantity defaults to the one the curves declare"),
+            ("plot_campaign <results_db.jsonl> [out.png]",
+             "a campaign's objective by generation (each feasible row, best so far) and failure rate, from the record"),
             ("plot_profiles <manifest.json> [out.png]", "profile plot from the manifest"),
             ("profile <field> <x_station> [col]", "sample a profile at one station"),
             ("reynolds <rms_field> <x_station> [component]", "Reynolds-stress profile at one station"),
@@ -237,24 +319,31 @@ LIBS = [
             ("stationary <forceCoeffs_dir|series.csv> [coeff_or_col=Cd] [tol]", "is an unsteady signal stationary"),
             ("selftest", "known-answer suite (no OpenFOAM, no cluster)"),
         ],
-        recipes="""- **Cf on a wall:** `python3 postprocess_lib.py extract_cf <sample> <Ubar> cf.csv`, then `qoicheck cf.csv Cf`.
+        recipes="""- **Cf on a wall:** `python3 postprocess_lib.py extract_cf <sample> <Ubar> cf.csv <H>` (H: the length the
+  reference normalizes x by), then `qoicheck cf.csv Cf`. Without H the CSV declares x in the sample's units, and
+  seriescheck will not join it to an x/H reference.
+- **A published wall file as the reference:** `wall_table <file> Cf <Re> ref.csv` (never a converter of your own).
 - **Compare curves fairly:** `seriescheck Cf model.csv reference.csv` before any RMSE.""",
         groups=[
             ("Wall quantities", ["extract_cf", "extract_cp", "derive_cf_from_meanfield", "derive_cp_from_meanfield",
-                                 "read_convention", "recipe_sensitivity"]),
+                                 "read_wall_table", "read_convention", "recipe_sensitivity"]),
             ("Derived quantities", ["all_crossings", "main_reattachment", "sample_profile", "extract_reynolds",
                                     "extract_forces", "forces_summary", "assess_stationarity"]),
             ("Checks", ["qoicheck", "seriescheck", "magnitude_advisory"]),
-            ("Output and plots", ["write_series_csv", "plot_comparison", "plot_profiles"]),
+            ("Output and plots", ["write_series_csv", "plot_comparison", "plot_profiles", "campaign_progress",
+                                  "plot_campaign"]),
         ],
         skip={"main"},
     ),
     dict(
         mod="case_lib", path=SK / "cfd_worker/cfd-case-setup/case_lib.py",
         purpose="what a case's mesh topology requires of its setup (read from constant/polyMesh/boundary).",
-        cli=[("selftest", "known-answer suite")],
-        recipes="- `topology_requirements(read_boundary(<case>/constant/polyMesh/boundary))` lists what the setup must provide "
-                "(e.g. a driving force for a streamwise-periodic domain).",
+        cli=[("topology <case_dir>", "what the mesh requires (pressure reference, driving force) and what the case lacks, "
+                                     "as JSON; exit 1 when something is missing"),
+             ("selftest", "known-answer suite")],
+        recipes="- `python3 case_lib.py topology <case_dir>` (Python: `topology_requirements(<case_dir>)`) lists what the "
+                "setup must provide (e.g. a driving force for a streamwise-periodic domain) and, in `problems`, what the "
+                "case does not have yet.",
         groups=[("Topology", ["read_boundary", "topology_requirements"])],
         skip={"main"},
     ),
@@ -264,21 +353,24 @@ LIBS = [
 RECORD_FILES = [
     ("STATE.json", "lead", "`campaign_lib.advance_state` (CLI `advance-state`); low level `write_state` / `read_state`", "§2"),
     ("skills_read.json", "every reader", "`campaign_lib.py record_skill_read ... --role <you>`", "§3.2"),
+    ("environment_resolved.json", "whoever executes", "`campaign_lib.py resolve_env <the manifest's folder> <manifest>`; gate row ENVRESOLVED", "skill `environment`"),
     ("results_db.jsonl", "worker (through the generation driver)", "`campaign_lib.db_append`, `read_db`, `validate_db_row`", "§4"),
     ("handoffs/h-NNN.request.json / .response.json", "lead / specialist",
      "`campaign_lib.write_handoff_request` / `write_handoff_response` / `mark_handoff_consumed` (CLI `handoff-*`)", "§5"),
     ("contracts/design.contract.json", "parameter_tuning_agent", "`tuning_lib.write_contract`; check `tuning_lib.py contract-check`", "§6"),
     ("contracts/model.contract.json", "machine_learning_agent", "`ml_lib.write_model_contract`; check `ml_lib.py contract-check`", "§6"),
-    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.record_phase_from_db` (CLI `record-phase`); consumer: `require_phase`", "§7"),
+    ("phases/<phase>_result.json", "the producing sub-agent", "`campaign_lib.record_phase_from_db` (CLI `record-phase`); a phase with no results-DB rows (the baseline, a "
+     "helper's piece): `write_phase_result` (CLI `phase-result`); consumer: `require_phase`", "§7"),
     ("lockbox.json", "lead", "`campaign_lib.lockbox_init` once, `lockbox-record` before each contact", "§3.1"),
     ("verdicts/judge_checks.json", "judge (runner)", "`campaign_lib.py judge-checks <study_root>`", "§3.1"),
-    ("verdicts/*_verdict.json", "analyst / judge / plan verifier", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
+    ("verdicts/*_verdict.json", "analyst / judge", "written per the §3 schema; checked by `verdict_evidence_problems`", "§3"),
     ("verdicts/design_review.json", "judge (design review)", "written per §3.1 before a campaign spends; checked by `design_review_problems`", "§3.1"),
     ("issue.md", "lead", "the issue text verbatim, saved at INTAKE; the judge judges against it", "§1"),
     ("provenance/overlay.json", "architect", "a copy of the installed skills/OVERLAY_MANIFEST.json (gate row OVERLAYPROV)", "architect prompt"),
 ]
 
-GATES = [("cfd/gate-cfd.sh", "CFD (lead, architect, worker, analyst, judge, plan verifier)"),
+GATES = [("cfd/gate-cfd.sh", "CFD: in the architect's, worker's, analyst's and judge's packs; the lead runs the study's "
+                            "copy on the cluster (`cd <STUDY_ROOT> && bash tools/gate.sh <mode> ...`)"),
          ("gate-ml.sh", "machine_learning_agent"), ("gate-opt.sh", "parameter_tuning_agent")]
 
 
@@ -323,7 +415,7 @@ def _clean(t):
 
 def _doc1(f):
     d = (f.__doc__ or "").strip()
-    return _clean(d.split("\n\n")[0])[:200] if d else "(no docstring)"
+    return _clean(d.split("\n\n")[0])[:200].rstrip() if d else "(no docstring)"
 
 
 def lib_card(cfg):
@@ -374,17 +466,168 @@ def _gate_cfd_modes(src):
     return out
 
 
-def _gate_conditions(src):
-    def grab(kind):
-        seen, res = set(), []
-        for mm in re.finditer(kind + r'\.append\(\s*f?"((?:[^"\\]|\\.)*)"', src):
-            t = mm.group(1).replace("{{", "\x01").replace("}}", "\x02")
-            t = re.sub(r"\{[^}]*\}", "…", t).replace("\x01", "{").replace("\x02", "}").replace('\\"', '"').replace("\\n", " ")
-            t = _clean(t)[:170]
-            if t and t not in seen:
-                seen.add(t); res.append(t)
-        return res
-    return grab("fails"), grab("warns")
+# --- The specialist gates' field cards ------------------------------------------------------------------------------
+# Each check in gate-ml.sh / gate-opt.sh sits under a `# FIELD <field(s)> | <checked when> | <where the rule is written>`
+# comment at the column of the statement below it. The tag binds the first statement after it, in its own block, that
+# emits a row (fails.append / warns.append), with that statement's body; a row belongs to the innermost tagged statement
+# around it. In a block that has tags, every statement that emits a row of its own has its own tag, so a check added
+# later never borrows its neighbour's. The card lists the rows under their tags with the gate's own messages, so an
+# agent reads the card, never the gate's source (shared rule 3). `--check` fails on a row with no tag, a tag that binds
+# no row or does not parse, and a citation (`<skill> §<section>`, or `STUDY_RECORD_SPEC.md §<n>`) that does not name
+# exactly one heading: every rule a gate checks is written in a skill or the spec. A shared-block citation of the other
+# specialist pack's skill is left out of this pack's card (its agents do not have that skill).
+FIELD_CARDS = {"gate-ml.sh": ("mlcheck", SK / "ml_scientist/ml-results-package/FIELDS.md"),
+               "gate-opt.sh": ("optcheck", SK / "optimizer/opt-results-package/FIELDS.md")}
+_FIELD_TAG = re.compile(r"^\s*# FIELD (.+?) \| (.+?) \| (.+?)\s*$")
+
+
+def _gate_py(src):
+    """The gate's embedded Python (its first `<<'PY'` heredoc) and the number of .sh lines before it."""
+    a = src.index("<<'PY'\n") + len("<<'PY'\n")
+    return src[a:src.index("\nPY\n", a)], src[:a].count("\n")
+
+
+def _gate_msg(node):
+    """What an append writes, as the agent reads it: literal text, an f-string's fields as <…>."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "<…>" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _gate_msg(node.left) + _gate_msg(node.right)
+    return "<…>"
+
+
+def _rows_in(node):
+    """The fails/warns appends inside `node`."""
+    return [c for c in ast.walk(node) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+            and c.func.attr == "append" and isinstance(c.func.value, ast.Name)
+            and c.func.value.id in ("fails", "warns") and c.args]
+
+
+def _sub_blocks(node):
+    """The statement lists directly inside `node`: body, orelse, finalbody, except handlers."""
+    return [v for f in ("body", "orelse", "finalbody", "handlers") if isinstance(v := getattr(node, f, None), list)
+            and v and isinstance(v[0], (ast.stmt, ast.excepthandler))]
+
+
+def _gate_fields(src):
+    """The gate's rows, [(tag or None, 'FAIL'|'WARN', message, .sh line)] in source order, and the problems with its
+    tags as [(.sh line, text)] (the rules are in the note above FIELD_CARDS)."""
+    py, before = _gate_py(src)
+    lines, tree = py.splitlines(), ast.parse(py)
+    tags = {i: m.groups() for i, line in enumerate(lines, 1) if (m := _FIELD_TAG.match(line))}
+    col = {i: len(lines[i - 1]) - len(lines[i - 1].lstrip()) for i in tags}
+    problems = [(before + i, "a `# FIELD` line that does not parse as `<field> | <when> | <where>`")
+                for i, line in enumerate(lines, 1) if line.lstrip().startswith("# FIELD") and i not in tags]
+    blocks = [b for n in ast.walk(tree) for b in _sub_blocks(n)]
+    stmts = [s for b in blocks for s in b]
+    bound = {}                                                   # id(statement) -> the tag that binds it
+    for t, tag in tags.items():
+        first = min((s for s in stmts if s.lineno > t), key=lambda s: s.lineno, default=None)
+        block = next((b for b in blocks if any(s is first for s in b)), [])
+        target = None
+        if first is not None and first.col_offset == col[t]:
+            for s in block[next(i for i, s in enumerate(block) if s is first):]:
+                if any(t < u < s.lineno and col[u] == col[t] for u in tags):
+                    break
+                if _rows_in(s):
+                    target = s
+                    break
+        if target is None:
+            problems.append((before + t, "the tag binds no row: no statement after it at its column, in its block and "
+                                         "before the next tag, emits one"))
+        else:
+            bound[id(target)] = tag
+    owner = {}                                                   # id(statement) -> its tag, its own or inherited
+
+    def visit(block, inherited):
+        tagged = any(id(s) in bound for s in block)
+        for s in block:
+            owner[id(s)] = bound.get(id(s), inherited)
+            nested = {id(c) for x in ast.walk(s) if x is not s and id(x) in bound for c in _rows_in(x)}
+            if tagged and id(s) not in bound and any(id(c) not in nested for c in _rows_in(s)):
+                problems.append((before + s.lineno, "this statement emits a row but has no `# FIELD` tag of its own, "
+                                                    "in a block that has tags"))
+            for b in _sub_blocks(s):
+                visit(b, owner[id(s)])
+    visit(tree.body, None)
+    rows = []
+    for c in _rows_in(tree):
+        home = max((s for s in stmts if s.lineno <= c.lineno and c.end_lineno <= s.end_lineno),
+                   key=lambda s: (s.lineno, s.col_offset))
+        tag, msg = owner.get(id(home)), _clean(_gate_msg(c.args[0]))
+        if tag is None:
+            problems.append((before + c.lineno, f"a row with no tag ({msg[:60]})"))
+        rows.append((tag, "FAIL" if c.func.value.id == "fails" else "WARN", msg, before + c.lineno))
+    return sorted(rows, key=lambda r: r[3]), sorted(problems)
+
+
+def _skills():
+    """{skill name: [its SKILL.md files]}, read once."""
+    if not _SKILLS:
+        for p in sorted(SK.rglob("SKILL.md")):
+            _SKILLS.setdefault(p.parent.name, []).append(p)
+    return _SKILLS
+
+
+_SKILLS = {}
+
+
+def _section_hits(where):
+    """How many headings a citation names: `<skill> §<section>` in that skill's SKILL.md, `STUDY_RECORD_SPEC.md §<n>`
+    in the spec (code blocks left out; `§2` is not `2.1`), a bare `<skill>` the skill itself (1)."""
+    m = re.fullmatch(r"([a-z0-9-]+|STUDY_RECORD_SPEC\.md)(?: §(.+))?", where.strip())
+    if not m:
+        return 0
+    files = ([REPO / "docs" / "shared-source-of-truth" / m.group(1)]
+             if m.group(1).endswith(".md")
+             else _skills().get(m.group(1), []))
+    if not m.group(2):
+        return min(len(files), 1)
+    head = re.compile(r"^#{2,4}\s+\**(?:§\s*)?" + re.escape(m.group(2)) + r"(?![A-Za-z0-9]|\.\d)", re.M)
+    return sum(len(head.findall(re.sub(r"^```.*?^```", "", p.read_text(), flags=re.M | re.S))) for p in files)
+
+
+def _cites(where, card):
+    """A tag's citations an agent of the card's pack can open: the other specialist pack's skills are left out."""
+    others = {c.parent.parent.name for _m, c in FIELD_CARDS.values()} - {card.parent.parent.name}
+    return [w for w in (x.strip() for x in where.split(";"))
+            if not any(p.relative_to(SK).parts[0] in others for p in _skills().get(w.split(" §")[0], []))]
+
+
+def field_card(gfile, src=None):
+    mode, card = FIELD_CARDS[gfile]
+    src = (SK / "_gate" / gfile).read_text() if src is None else src
+    out = [f"# `{mode}`: what the gate checks, field by field\n",
+           f"Generated by `scripts/cfd/gen_usage_cards.py` from `skills/_gate/{gfile}`; do not edit by hand. Run "
+           f"`bash <your pack>/gate.sh {mode} <manifest>`. For a FAIL or WARN row, search this card for a few words of "
+           "its message: the entry it is under names the field the row checks, when, and where the rule is written, so "
+           "you never read the gate's source (shared rule 3). A WARN never fails the gate. `<…>` is a value the gate "
+           "fills in; `STUDY_RECORD_SPEC.md` is in the `cfd-study-record` skill's directory.\n"]
+    own = sorted(set(re.findall(r'(?:echo |print\(f?)"(FAIL|WARN) ' + re.escape(mode) + r': ([^"{$]+)', src)))
+    if own:
+        out.append("About the manifest file itself: " + "; ".join(f"{k} `{m.strip(' :')}`" for k, m in own) + ".\n")
+    groups = {}
+    for tag, kind, msg, _line in _gate_fields(src)[0]:
+        groups.setdefault(tag, []).append(f"- {kind}: {msg}")
+    for tag, rows in groups.items():
+        field, when, where = tag or ("(untagged)", "", "")
+        out += [f"**{field}**: checked {when}; the rule: {'; '.join(_cites(where, card))}", *rows, ""]
+    return "\n".join(out)
+
+
+def field_card_problems(gfile, src=None):
+    _mode, card = FIELD_CARDS[gfile]
+    rows, problems = _gate_fields((SK / "_gate" / gfile).read_text() if src is None else src)
+    out = [f"skills/_gate/{gfile}:{line}: {text}" for line, text in problems]
+    for tag in dict.fromkeys(t for t, *_ in rows if t):
+        cites = _cites(tag[2], card)
+        if not cites:
+            out.append(f"skills/_gate/{gfile}: the tag for {tag[0][:50]!r} cites only the other pack's skills")
+        out += [f"skills/_gate/{gfile}: the tag for {tag[0][:50]!r} cites {w!r}, which names {n} headings (it must "
+                "name exactly one)" for w in cites if (n := _section_hits(w)) != 1]
+    return out
 
 
 def study_record_card():
@@ -393,8 +636,10 @@ def study_record_card():
            "## Record files: who writes each, and with which call\n", "| File | Written by | How | Spec |", "|---|---|---|---|"]
     out += [f"| `{f}` | {w} | {h} | {s} |" for f, w, h, s in RECORD_FILES]
     out += ["", "## Gates", "", "Every pack has its own `gate.sh` (a copy of one of the files below). Run `bash gate.sh <mode> ...`. "
-            "The last line is the verdict: `GATE PASS`, `GATE N/A`, `GATE INCONCLUSIVE` (exit 3, nothing verified) or "
-            "`GATE FAIL` (exit 1). Only `GATE PASS` is a pass."]
+            "The CFD gate's last line is the verdict: `GATE PASS`, `GATE N/A`, `GATE INCONCLUSIVE` (exit 3, nothing "
+            "verified) or `GATE FAIL` (exit 1); only `GATE PASS` is a pass. The ML and tuning gates print a `WARN <mode>:` "
+            "or `FAIL <mode>:` line per finding, then `PASS <mode>: ...` when nothing failed, and end with "
+            "`(verdict written to <file>)`; exit 0 is a pass, 1 a FAIL, 2 a manifest missing or not valid JSON."]
     for gfile, who in GATES:
         src = (SK / "_gate" / gfile).read_text()
         out += ["", f"### `{Path(gfile).name}` — {who}"]
@@ -404,15 +649,15 @@ def study_record_card():
                 a = a.replace("|", "\\|")
                 out.append(f"| `{mode}` | {a} | {', '.join(names) if names else '(see output)'} |")
         else:
-            mode = "mlcheck" if "ml" in gfile else "optcheck"
-            fails, warns = _gate_conditions(src)
-            out += ["", f"`bash gate.sh {mode} <manifest.json>` and `bash gate.sh selftest`. It FAILs when:", ""]
-            out += [f"- {t}" for t in fails]
-            out += ["", "It WARNs (does not fail) when:", ""] + [f"- {t}" for t in warns]
+            mode, card = FIELD_CARDS[gfile]
+            out += ["", f"`bash gate.sh {mode} <manifest.json>` and `bash gate.sh selftest`. Each row it can emit, field "
+                    f"by field, with the gate's own message: `{card.parent.name}/{card.name}` in the "
+                    f"`{card.parent.parent.name}` pack (generated from the gate)."]
     return "\n".join(out) + "\n"
 
 
-CARDS = [(cfg["path"].parent / "USAGE.md", cfg) for cfg in LIBS] + [(SK / "_common/cfd/cfd-study-record/USAGE.md", None)]
+CARDS = [(cfg["path"].parent / "USAGE.md", cfg) for cfg in LIBS] + [(SK / "_common/cfd/cfd-study-record/USAGE.md", None)] \
+    + [(card, {"field_gate": g}) for g, (_m, card) in FIELD_CARDS.items()]
 
 
 def build():
@@ -420,6 +665,8 @@ def build():
     for path, cfg in CARDS:
         if cfg is None:
             texts[path] = study_record_card(); continue
+        if "field_gate" in cfg:
+            texts[path] = field_card(cfg["field_gate"]); problems += field_card_problems(cfg["field_gate"]); continue
         text, m, fns = lib_card(cfg)
         texts[path] = text; modules[cfg["mod"]] = set(fns)
         src = cfg["path"].read_text()
@@ -428,6 +675,8 @@ def build():
             if not re.search(r"""["']""" + re.escape(word) + r"""["']""", src):
                 problems.append(f"{cfg['mod']}: listed command {word!r} is not in the dispatcher")
     for path, cfg in CARDS:
+        if cfg and "field_gate" in cfg:
+            continue
         body = cfg["recipes"] if cfg else "\n".join(h for _, _, h, _ in RECORD_FILES)
         own = cfg["mod"] if cfg else None
         for mod, fn in re.findall(r"`(?:(\w+)\.)?(\w+)\(", body):

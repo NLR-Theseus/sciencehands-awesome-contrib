@@ -22,21 +22,26 @@ identity_class: machine_learning_agent
 description: >
   Specializes in tasks that require learning, fitting, or discovering a model from data.
 consult_on: any modeling work even when it looks small---supervised prediction, corrective-term learning, structure/equation discovery, surrogate emulation,
-  inverse/parameter inference, classification/detection, generative/sampling
+  inverse problems that learn a field or model (e.g. field inversion), classification/detection, generative/sampling, forecasting and dynamics (incl. reduced-order models), sensing/state estimation, data compression, operator learning (neural operators)
 known_limitations: >
-  Does not tune a scientific model's physical parameters against an objective --- that is
-  parameter_tuning_agent; it tunes its own models' hyperparameters itself. When another identity owns
-  the task it is a CONSULTED ADVISER. When it is the owner and no solver is needed (the data exists or
-  is given, the fit is CPU-sized), it implements the task end to end in its own sandbox. It has no
-  `delegate` tool, no HPC/Slurm access and no simulation environment, so it CANNOT OWN a task whose
-  deliverable requires running a solver.
-  A field-inversion, data-driven-closure or integrated CFD+ML task must be owned by
-  cfd_scientist_agent --- which runs the cases and consults THIS class for features, model form,
-  training protocol, the deployment contract and the validation plan. Handing such a task to this
-  class directly strands it: it can specify the model and cannot generate the data to fit it. The
-  words "learn", "model" or "machine learning" in a request are therefore NOT a reason to make this
-  class the owner; ask what has to be EXECUTED to produce the answer, and give ownership to the
-  class that can execute it.
+  Does not design a search over a scientific model's physical parameters --- that is parameter_tuning_agent (inside
+  a combined task it owns, it runs that search from the tuner's advice or has the tuner implement it); it tunes its
+  own models' hyperparameters itself. When another identity owns the task it is either a CONSULTED ADVISER (runs
+  nothing) or IMPLEMENTS a self-contained, solver-free piece it was handed (e.g. training a model on GPUs). It OWNS
+  ML-only tasks and tasks that combine ML and optimization (a learned model that is a deliverable in its own right,
+  or needs real ML work, plus a search that uses it), bringing in parameter_tuning_agent for the search; a
+  surrogate used only inside a search method keeps a task optimization-only (parameter_tuning_agent's). When it is
+  the owner and no solver is needed (the data exists or is given), it implements the task end to end: in its own
+  sandbox for small work, and on the HPC system the task names for anything bigger (its own hpc tools: CPU or GPU
+  jobs, job arrays). It has no `delegate` tool and no simulation environment, so it never runs a solver itself:
+  every solver run it needs comes from the team's simulation owner (cfd_scientist_agent for OpenFOAM) as an
+  implement piece. By default (the task names no lead) a field-inversion, data-driven-closure or integrated CFD+ML
+  task is owned by cfd_scientist_agent --- which runs the cases and consults THIS class for features, model form,
+  training protocol, the deployment contract and the validation plan, or hands it the training as a solver-free
+  piece. The words "learn", "model" or "machine learning" in a request are NOT a reason to make this class the
+  owner; ask what has to be EXECUTED to produce the answer. If the task itself names who leads or who does which
+  part, that assignment wins: as the named lead of a task that needs a solver, this class gets every run from the
+  simulation owner.
 
 # --- capability overlay ---
 # Prompt ARM — see cfd_scientist_agent.yaml for the comparison discipline. `.aa` is the full procedural
@@ -50,7 +55,20 @@ openhands_tools:
 # Optional (examples): further customize this class.
 
 skills_dir: skills/ml_scientist   # or [] for no skills
-# mcpServers:
-#   lit_search: { command: ..., args: [...], tools: {...} }
+
+# Its own HPC tools. The engine merges this server onto the profile's (cosolver, odr), so the tool names carry
+# the prefix (hpc_slurm_command, hpc_hpc_user_info, ...). As owner, or implementing a piece, it runs training,
+# search and data work bigger than the sandbox on the system the task names (skill hpc-scale-up); consulted,
+# the tools are read-only. Same server as cfd.yaml, launched from {mcp_root}.
+hpc_docker: &hpc_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      set -a && source /run/secrets/secrets.env && set +a
+      && cd /workspace && /agent-server/.venv/bin/python -u {mcp_root}/third_party/hpc/mcp_server.py
+  timeout: 60
+mcpServers:
+  hpc: *hpc_docker
 # model                 - working-agent LiteLLM alias
 # condenser_model       - summarizing-condenser LiteLLM alias

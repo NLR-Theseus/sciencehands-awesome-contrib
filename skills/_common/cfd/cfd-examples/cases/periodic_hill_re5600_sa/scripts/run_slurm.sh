@@ -9,16 +9,16 @@
 #SBATCH -e @@CASE@@/slurm_%j.err
 #
 # periodic_hill_re5600_sa -- Slurm run script, generalized from the validated
-# Anvil scripts (sciencehands-cfd-demo cases/pehill_issue208_sa_calib/scripts/
-# baseline_run.sh + coarse_run.sh; jobs 21023317 fine / 21023449 coarse,
+# Anvil scripts of study pehill_issue208_sa_calib (baseline_run.sh +
+# coarse_run.sh; jobs 21023317 fine / 21023449 coarse,
 # 4 ranks each, 142 s / 72 s wall). Placeholders are filled by instantiate.py,
 # which also keeps @@NTASKS@@ equal to system/decomposeParDict numberOfSubdomains.
 #
-# OpenFOAM-10 environment: the validated jobs sourced
-# /home/x-rpathak/OpenFOAM-10/etc/bashrc on Anvil. On another site either export
+# OpenFOAM-10 environment: the validated jobs sourced the team's own
+# ~/OpenFOAM-10/etc/bashrc on Anvil. On another site either export
 # FOAM_BASHRC at submission (sbatch --export=ALL,FOAM_BASHRC=/path/etc/bashrc)
 # or edit the default below. Never assume a cluster: resolve account/partition
-# from the ACTIVE site (hpc_hpc_user_info).
+# from the ACTIVE site (hpc_user_info).
 source "${FOAM_BASHRC:-$HOME/OpenFOAM-10/etc/bashrc}"
 
 set -u

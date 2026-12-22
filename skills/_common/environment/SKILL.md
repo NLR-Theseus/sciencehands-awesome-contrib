@@ -9,10 +9,10 @@ description: >
   improvising a substitute. The architect declares the environment contract at plan time; whoever executes
   realises it and records what actually happened, so the two can be compared. Scope is narrow on purpose:
   can the code RUN. It says nothing about whether the physics is right.
-triggers: ["/environment", "ImportError", "ModuleNotFoundError", "no module named", "pip install", "module load", "module avail", "package missing", "environment conflict", "version conflict", "which python", "provision environment", "venv", "dependency"]
+triggers: ["/environment", "ImportError", "ModuleNotFoundError", "no module named", "pip install", "module avail", "package missing", "environment conflict", "version conflict", "which python", "provision environment"]
 version: 1.0.0
 ---
-# cfd-environment — make the code able to run, and record how
+# environment — make the code able to run, and record how
 
 **Scope: can the code RUN.** Interpreter, packages, paths, permissions. Nothing about whether a result is
 correct — that is the worker's and judge's business. Success here is binary and testable: an import either
@@ -38,6 +38,22 @@ is absent, install it pinned. The rule is the same; only step 2 of the probe dif
 
 Both need the same contract (§DECLARE / §RESOLVE). They differ in the mechanism and in the blast radius: a
 mistake in a container costs you a re-install; a mistake on a cluster can change someone else's run.
+
+## On a cluster: three rules for every role
+
+1. **Never `pip install --user`.** Use the site's modules; else, if your role may install on the cluster, a venv
+   inside your own study's directory on scratch (PROVISION rule 2). A reviewer of another agent's work installs
+   nothing there: modules, or its own sandbox.
+2. **No compute on a login node.** A login node is for light work: an import or version probe, a listing, a gate, a
+   library command that records or submits, a wait that only polls the scheduler, file transfers, and a step your
+   role's skill tells you to run there (such as a probe capped at a minute). A solve, training or evaluating a
+   model, a test that computes on data, and anything else long go through the scheduler as a batch job.
+3. **Every job request within the cap.** Wall time, nodes and GPUs stay within the task's cap, or the plan's where it
+   is tighter; a request above it breaks the cap even when the job ends early.
+
+Before the first job on a cluster, and for a job there that failed, ended early or waits too long: skill `hpc-health`,
+where installed. When the task names no queue, say in the plan you show the person which queue you will use and one
+alternative, so they can correct it in the same reply.
 
 ---
 
@@ -65,7 +81,12 @@ Run these in order and record each answer. Skipping step 1 makes every later dia
    `--user` writes to `$HOME`, shared by every job that account runs — one study silently changes another's
    environment and neither is reproducible. A per-study venv affects nobody and is disposable. In a container
    the environment is already private and ephemeral, so install directly — but still pin, because the record
-   outlives the container.
+   outlives the container. Install with the container's default `python3` (or into a venv in your workspace), never
+   into the agent server's own environment, `/agent-server/.venv`: the server that runs you imports from it, and a
+   package changed there can end your session. `python3 -c "import sys; print(sys.prefix)"` says which one you are
+   on: `/agent-server/.venv` is the server's; the default prints another prefix (`/usr/local` in the current image).
+   With the default, `pip` installs under your home folder, because your user cannot write to the system one: fine in
+   a container (the `--user` rule is about clusters).
 3. **(Cluster) Resolve ONCE, at stage time. Never inside a job-array task.** Even where compute nodes reach the
    network, N tasks means N downloads, a race on shared `site-packages`, and a release landing mid-campaign
    gives task 1 and task N different versions — a confound inside your own data.
@@ -74,35 +95,57 @@ Run these in order and record each answer. Skipping step 1 makes every later dia
 5. **Pin every version**, and write what was actually resolved into the manifest. "Installed the latest" is
    not a record.
 
+**No run manifest?** A task outside a study (a question, a short script) has nowhere to declare or resolve: PROBE
+and PROVISION still apply, with your own work folder in place of the study's directory and your report in place of
+the manifest; DECLARE and RESOLVE do not. Write the interpreter and the version of each package you relied on in
+your report.
+
 ---
 
 ## DECLARE — architect, at plan time
 
-Write `plan.environment` before anything runs:
+Write `plan.environment` in the run manifest before anything runs:
 
 ```json
 {"interpreter": {"module": "<module or none>", "version": "<x.y.z>"},
- "required": [{"package": "<name>", "version": "<pin>", "reason": "<what needs it>"}],
+ "packages": [{"package": "<name>", "version": "<pin>", "reason": "<what needs it>"}],
  "fallback_policy": "ask | self_coded_with_known_answer_test"}
 ```
 
-This is an **intent**, not a discovery. If you do not know what the site provides, say so in
+`package` is the name you **import** (`sklearn`, not `scikit-learn`): the probe imports it, so a pip name
+reads as unavailable even when installed. This is an **intent**, not a discovery. If you do not know what the site provides, say so in
 `inventory.must_ask` rather than guess — a plan naming a module the site lacks sends the worker into a
 repair loop it cannot win.
+
+**An ML or tuning study** declares and resolves the block itself, under `plan.environment` in its own
+`ml_manifest.json` or `opt_manifest.json`, and runs `resolve_env` on that manifest. The same block holds the
+resolved site profile and the cluster jobs, as the ML and tuning agents' `hpc-site-profile` (step 4) and `hpc-run`
+say (`jobs` lists `{"id", "script", "retrieved"}`). `mlcheck` and `optcheck` check none of it, nor
+`environment_resolved.json`, so keep the record true yourself.
 
 ## RESOLVE — whoever executes, at run time
 
 Probe and record in one call — do not hand-author this JSON:
 
 ```
-python3 <tools>/campaign_lib.py resolve_env <STUDY_ROOT> <manifest.json>
+python3 <tools>/campaign_lib.py resolve_env <the manifest's folder> <manifest.json>
 ```
 
-`resolve_environment(study_root, plan.environment)` probes each declared package, buckets it as
+`<tools>` is `<STUDY_ROOT>/tools` in a CFD study (`plan.environment.tools`). An ML or tuning study has no staged
+`tools/`: on a cluster, upload your pack's `campaign_lib.py` (its `cfd-campaign-lib` skill directory) once to your
+own scratch folder (`hpc_upload_file`) and run that copy; elsewhere, run your pack's copy.
+
+Run it with the interpreter the work will use, where the work runs: on a cluster, through `slurm_command`
+after the job script's own `module load` (`slurm_command "module load <module>; python3 <tools>/campaign_lib.py
+resolve_env ..."`); in a container, there. The record measures the Python that ran it, its version and its
+packages: a probe from another Python records the wrong environment, and the CFD gate's version check FAILs it.
+
+`resolve_environment(study_root, plan.environment)` probes each package under `packages`, buckets it as
 `provided_by_site` or `unavailable`, records the interpreter **actually running** (not the one asked for), and
-writes the file. It deliberately **does not install**: installing is a state change with a blast radius — a
-cluster venv is shared, and `--user` is shared by every job that account runs — so it stays an explicit act
-by whoever is accountable for the machine, who then appends to `installed`.
+writes `environment_resolved.json` beside the manifest, where the CFD gate (row `ENVRESOLVED`) reads it. It
+deliberately **does not install**: installing is a state change with a blast radius — a cluster venv is shared,
+and `--user` is shared by every job that account runs — so it stays an explicit act by whoever is accountable
+for the machine, who then appends to that file's `installed`.
 
 The record's shape:
 
@@ -110,11 +153,13 @@ The record's shape:
 {"interpreter": {"module": "...", "version": "...", "path": "..."},
  "provided_by_site": [{"package": "scipy", "version": "...", "via": "module <name>"}],
  "installed":        [{"package": "...", "version": "...", "via": "pip", "venv": "<study>/.venv"}],
- "unavailable":      [{"package": "...", "reason": "...", "action": "asked | self_coded"}]}
+ "unavailable":      [{"package": "...", "reason": "...", "action": "asked | self_coded"}],
+ "delta_reason":     "<only when what you got differs from what was planned>"}
 ```
 
-**A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why.
-The gate compares the two; an unexplained divergence FAILs.
+**A difference between declared and resolved is not a problem — hiding it is.** Record the delta and why, in
+`delta_reason`.
+The CFD gate compares the two and FAILs an unexplained divergence; the ML and tuning gates do not (DECLARE).
 
 ### Choosing an implementation, declared structurally
 
@@ -148,6 +193,6 @@ same on every site; only the resolution mechanism differs.
 ## Related
 
 `cfd-hpc-site` (partitions, accounts, the OpenFOAM source — this skill owns the *interpreter and packages*,
-not the queue) · `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a symptom
-you have seen before) · `opt-method-select` / `ml-method-select` (the use-a-tested-library rule this
-provisions for)
+not the queue) · the ML and tuning agents' `hpc-run` (wall limits from measured cost) · `casebook/CASEBOOK.md` (grep a
+symptom you have seen before) · the tuning agent's `opt-method-select` and the ML agent's `ml-method-select` (the
+use-a-tested-library rule this provisions for)

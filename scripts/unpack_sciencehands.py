@@ -3,7 +3,7 @@
 
 Reads a team's ``team_config.yaml`` manifest (schema_version 2): a map of
 installable identity classes plus named "variations" (config ids, e.g.
-``SH_CFD_TEAM_0``) that each select a subset of those identities and may
+``SH_CFD_TEAM_0_BA``) that each select a subset of those identities and may
 override a field on one (currently ``skills_dir`` or ``prompt``). Unlike the
 schema_version 1 ``team.json`` flow this replaces, the team's role config is
 installed under its OWN filename (e.g. ``agents/config/cosolver/cfd.yaml``)
@@ -56,9 +56,12 @@ def _contrib_revision() -> dict:
         pass
     return {"commit": None, "dirty": None}
 # Repo documents a skill cites as its authority, copied INTO that skill's directory at install time. Only skills/,
-# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/STUDY_RECORD_SPEC.md` deferred to a file no
-# agent could open. The single source stays in docs/; the installed copy rides along with every copy of the skill.
-SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "STUDY_RECORD_SPEC.md"]}
+# agents/ and thes_mcp/ are installed, so a prompt that defers to `docs/shared-source-of-truth/STUDY_RECORD_SPEC.md` deferred to a file no
+# agent could open. The single source stays in docs/shared-source-of-truth/; the installed copy rides along with every copy of the skill.
+SKILL_COMPANION_DOCS = {"cfd-study-record": [REPO_ROOT / "docs" / "shared-source-of-truth" / "STUDY_RECORD_SPEC.md"],
+                        # the one site table, beside every skill that resolves the active cluster
+                        **{name: [REPO_ROOT / "docs" / "shared-source-of-truth" / "HPC_SITES.md"]
+                           for name in ("cfd-hpc-site", "cfd-site-recon", "hpc-site-profile", "hpc-health")}}
 
 
 def _copy_companion_docs(skill_name: str, destination: Path) -> None:
@@ -228,6 +231,10 @@ def _copy_common_skills(domain: str, target: Path, allow: list[str] | None = Non
         # Backwards compatible: packs that list nothing keep the prefix behaviour.
         if allow is not None and name in allow:
             include = True
+        elif source.parent.name == "hpc-skills":
+            # General scheduler/site references (slurm, pbs, aurora, frontier) under plain names: the prefix rule
+            # would hand them to every cfd pack, whose site recipe is its own cfd-hpc-site. Named packs only.
+            include = False
         else:
             include = domain == "cfd" and not name.startswith("hpc-")
             include = include or (
@@ -508,6 +515,8 @@ def _prepare_stage(
         target = Path("skills") / target_name
         staged_target = stage / target
         _copy_tree_contents(source, staged_target)
+        for child in sorted(p for p in source.iterdir() if (p / "SKILL.md").is_file()):
+            _copy_companion_docs(child.name, staged_target / child.name)
         allow = pack.get("common_skills")
         if allow is not None and (not isinstance(allow, list) or not all(isinstance(x, str) for x in allow)):
             raise UnpackError(f"skill_packs[{index}].common_skills must be a list of skill names")
@@ -747,7 +756,7 @@ def parse_args() -> argparse.Namespace:
     operation.add_argument("--restore", action="store_true")
     parser.add_argument(
         "--variation",
-        help="Variation id to install (e.g. SH_CFD_TEAM_0). Defaults to the "
+        help="Variation id to install (e.g. SH_CFD_TEAM_0_BA). Defaults to the "
         "team's first declared variation when omitted; may be passed alone "
         "to search all teams for a matching variation id.",
     )

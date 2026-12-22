@@ -1,14 +1,13 @@
 ---
 name: cfd-code-modify
 description: >
-  Implement ONE custom OpenFOAM-10 model (custom viscosity law, in-family turbulence-closure
-  tweak, or fvModels source term) as a case-local compiled library — write .H/.C + Make/, build
-  with `wmake libso` in a bounded compile-fix loop, smoke-test, and return a text report.
-  The cosolver delegates this when a GitHub issue asks to "implement / modify / add" a specific
-  model with a given formula + constants (e.g. Bingham/power-law/Carreau viscosity, a Cmu(function)
-  or extra k/epsilon term, an SA closure change). The model + formula + constants come from the
-  DELEGATED task, never from a self-driven hypothesis. Requires a working Perlmutter `wmake`
-  toolchain — verified at runtime; if absent, return BLOCKED (never fake a build).
+  Use this when the task asks to "implement / modify / add" a specific model with a given formula + constants:
+  implement ONE custom OpenFOAM-10 model (custom viscosity law, in-family turbulence-closure tweak, or fvModels source
+  term) as a case-local compiled library — write .H/.C + Make/, build with `wmake libso` in a bounded compile-fix
+  loop, smoke-test, and return a text report. Examples: Bingham/power-law/Carreau viscosity, a Cmu(function) or extra
+  k/epsilon term, an SA closure change. The model + formula + constants come from the DELEGATED task, never from a
+  self-driven hypothesis. Requires a working `wmake` toolchain on the cluster — verified at runtime; if absent, return
+  BLOCKED (never fake a build).
 triggers: ["/cfd-code-modify", "implement custom model", "modify viscosity model", "custom viscosity model", "compile custom OpenFOAM library", "codedSource", "Bingham", "power-law viscosity", "custom fvModels source"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-code-modify  (adapted for ScienceHands)
 version: 1.0.0
@@ -18,36 +17,17 @@ version: 1.0.0
 
 ## Operating rules (cfd_worker)
 
-See `../README.md` for the canonical operating contract. The rules most relevant to THIS skill:
+Your operating contract is your system prompt and skill `cfd-worker-workflow` (the order of your steps); the
+prompt wins where this summary differs. The rule that binds THIS skill:
 
-- **Issue-driven, never autonomous.** Implement the ONE model named in the delegated task, with
-  the formula + constants the task gives you. There is **no** literature→hypothesis→requirements
-  chain to run first and **no** stage-gate/preflight — the requirement text is the delegated task.
-  If the model, formula, dimensional constants (with units), parent-model family, or insertion
-  site are missing/ambiguous, return **NEEDS_INFO** to the cosolver — never guess the physics.
-- **Tools = FoamAgent MCP + NERSC SFAPI MCP, executing on Perlmutter.** The custom `.so` is built
-  case-local on NERSC with `wmake libso`; stage source with `hpc_hpc_write_file`, build/inspect
-  with `hpc_slurm_command`, run the smoke test via `hpc_slurm_submit` (a real batch job — the
-  build is NOT done on your local machine). **Verify the toolchain at runtime** (`command -v wmake`,
-  `command -v wmakeLnInclude`, a C++ compiler) before promising a build.
-- **Parallel-on-Perlmutter is the default** for the smoke run (`decomposePar` + `srun -n N`,
-  `numberOfSubdomains == --ntasks == srun -n N`). Compilation itself is a single serial `wmake`.
-- **Single vs Slurm array.** One model = one compile + one smoke run. If the task hands you a
-  DEFINED batch (e.g. the same closure over several constant values), generate all cases and submit
-  **ONE Slurm array** (`--array=0-N`) for the smoke runs; do NOT loop adaptively — that is the
-  cosolver's job.
-- **Return a report, do not publish.** End with a concise TEXT report (status, mode, parent model,
-  class name, build result, smoke-run convergence, wall time, cores, Slurm `job_id`, build.log tail
-  on failure). You do NOT post to GitHub and NEVER auto-invoke a downstream skill (mesh-gate / viz /
-  interpret / paper). The cosolver posts and decides what runs next.
-- **Stateless.** Always return the smoke-run `job_id`; support "collect results for job `<id>`"
-  re-entry (skip build+submit, read the job's final state + logs, report).
+- `$WM_PROJECT_DIR` / `$FOAM_SRC` are read-only: read source and tutorials there, never write or run `wmake` in
+  them; the library is built case-local at `<case>/customModels/<ClassName>/`.
 
 ## Overview
 
 Implement one small, literature-style modification to an **already-existing** OpenFOAM-10 case by
 generating **one** custom compiled user library plus the exact dictionary patches that activate it.
-The base case already exists (staged on NERSC by an upstream skill or handed to you as dictionaries);
+The base case already exists (staged on the cluster by an upstream skill or handed to you as dictionaries);
 you do NOT create the base case, you do NOT edit solver source, and you do NOT edit the OpenFOAM
 installation. You always follow one fixed compiled-library path.
 
@@ -58,33 +38,18 @@ loaded from another case's directory.
 
 ## When to Use This Skill
 
-Use this skill when **the delegated task requires** implementing a specific, named model change with
-a given formula, for example:
-- **custom_viscosity** — replace laminar kinematic viscosity `nu` with a formula of existing/derived
-  fields + constants (Bingham, power-law, Carreau, `nu = f(gammaDot)`, `nu = f(T)`, `nu = f(gammaDot,T)`).
-- **custom_turbulence_model_modification** — an **in-family** closure change to one supported parent
-  model: a coefficient turned into a function, an extra term added to `nuTilda`/`k`/`epsilon`/`omega`,
-  or a production/destruction/dissipation/cross-diffusion/blending/limiter/nut-closure change.
-- **custom_source** — add a source/sink/forcing to a solver-level equation the solver exposes through
-  `fvModels`.
-
-For an open-ended turbulence-model design study, this skill is the per-candidate implementation the
-cosolver invokes once per candidate; it does **not** decide the candidate set.
-
-**Do NOT use this skill** when the task is under-specified, or when it asks for something out of scope
-(§ "Unsupported requests") — return NEEDS_INFO / UNSUPPORTED instead.
+- Do NOT use it for an under-specified or out-of-scope request (§ "Unsupported requests") — return
+  NEEDS_INFO / UNSUPPORTED instead.
 
 ## Runtime toolchain gate (HARD — do this first)
 
-The NERSC SFAPI key may be expired and the Perlmutter OpenFOAM build image is not guaranteed to ship
-`wmake`. **Before drafting any C++**, verify the compile toolchain exists on the target, inside the
-same environment the build will use:
+The cluster's access key may be expired (the active row's `backend` notes) and its OpenFOAM build is not
+guaranteed to ship `wmake`. **Before drafting any C++**, verify the compile toolchain exists on the target,
+inside the same environment the build will use:
 
 ```bash
 # in a batch/interactive step, AFTER sourcing the OpenFOAM bashrc
-# ⚠ ONE example (Perlmutter / m4756) — take the ACTIVE cluster's modules + OF-10 bashrc from `cfd-hpc-site`; do NOT hardcode on Anvil/Kestrel.
-module load PrgEnv-gnu cray-mpich/8.1.30
-source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
+<env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
 command -v wmake && command -v wmakeLnInclude && command -v wclean && (command -v CC || command -v mpicxx || command -v g++)
 ```
 
@@ -161,15 +126,16 @@ base/parent class signatures + headers must be resolvable — if not, NEEDS_INFO
 Work in this exact order. If any step fails, stop and return NEEDS_INFO / UNSUPPORTED /
 UNSUPPORTED_WITHOUT_SOLVER_EDIT — do not generate code from an incomplete spec.
 
-### Step 0 — Resolve NERSC account + paths, verify toolchain
+### Step 0 — Resolve the cluster account + paths, verify toolchain
 1. Call `hpc_hpc_user_info` for the real `$HOME`, `$USER`, `$SCRATCH` (never use placeholder
-   paths, never a literal `$SCRATCH` in a submitted script — SFAPI does not shell-expand it).
+   paths, never a literal `$SCRATCH` in a submitted script — the file and submit tools never expand it, on any
+   backend).
 2. Run the **Runtime toolchain gate** above. If it fails → BLOCKED report, stop.
 
 ### Step 1 — Build the payload from the DELEGATED task + the staged case
 1. Take the model + formula + constants **from the task**. If the task references a paper, cite the
    real path/URL and use the transcribed formula verbatim — never invent a formula or constant.
-2. Inspect the staged case on NERSC (read-only) with `hpc_slurm_command` (e.g. `cat`/`foamDictionary`):
+2. Inspect the staged case on the cluster (read-only) with `hpc_slurm_command` (e.g. `cat`/`foamDictionary`):
    `system/controlDict` (→ `application`/solver + existing `libs`), `constant/momentumTransport` (→
    turbulence model; else `constant/turbulenceProperties`), `constant/transportProperties`,
    `constant/fvModels`, `0/` (existing fields), `constant/polyMesh/cellZones` if present, and
@@ -180,7 +146,7 @@ UNSUPPORTED_WITHOUT_SOLVER_EDIT — do not generate code from an incomplete spec
    field is missing → **NEEDS_INFO**.
 
 ### Step 2 — Resolve OpenFOAM-10 API grounding (read-only)
-Read the parent/base class header signatures from the installed OpenFOAM on NERSC (read-only, via
+Read the parent/base class header signatures from the installed OpenFOAM on the cluster (read-only, via
 `hpc_slurm_command`):
 - viscosity bases: `$FOAM_SRC/transportModels/...`
 - turbulence parents: `$FOAM_SRC/MomentumTransportModels/momentumTransportModels/RAS/<Parent>/`
@@ -197,7 +163,7 @@ Classify into exactly one mode (`custom_source` / `custom_viscosity` /
 existing custom libs).
 
 ### Step 4 — Generate the four files (agentic, TAIL-biased, no perfectionism)
-Stage these under `<case>/customModels/<ClassName>/` on NERSC with `hpc_hpc_write_file`:
+Stage these under `<case>/customModels/<ClassName>/` on the cluster with `hpc_hpc_write_file`:
 - `<ClassName>.H` — declarations (members, virtual overrides).
 - `<ClassName>.C` — definitions + `addToRunTimeSelectionTable` registration if needed.
 - `Make/files` — source list + a **case-local** target: **`LIB = lib<ClassName>`** (a bare relative
@@ -214,13 +180,11 @@ build errors drive edits. The build is the only authority on correctness; do not
 your own writes.
 
 ### Step 5 — Compile with `wmake libso` (bounded compile-fix loop, max 5 attempts)
-Build case-local inside a NERSC step (interactive or a small batch job), with the OpenFOAM bashrc
+Build case-local inside a cluster step (interactive or a small batch job), with the OpenFOAM bashrc
 sourced first:
 
 ```bash
-# ⚠ Perlmutter/m4756 example — take the ACTIVE cluster's env from `cfd-hpc-site`; do NOT hardcode on Anvil/Kestrel.
-module load PrgEnv-gnu cray-mpich/8.1.30
-source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
+<env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
 cd $SCRATCH/<case>/customModels/<ClassName>
 wmake libso 2>&1 | tee build.log
 ```
@@ -255,45 +219,45 @@ Patch exactly two files (idempotent merge — do not duplicate existing entries)
 Do NOT patch `fvSchemes`, `fvSolution`, mesh files, initial/boundary fields, or any file outside
 these two.
 
-### Step 7 — Smoke-test on Perlmutter (parallel, honest)
+### Step 7 — Smoke-test on the active cluster (parallel, honest)
 Confirm the library loads and the model executes without crashing. Write a batch script with
-`hpc_hpc_write_file` and submit with `hpc_slurm_submit`; capture the `job_id`. Use the proven
-parallel Perlmutter recipe (the `LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:...` line is REQUIRED
-for parallel Pstream — without it the run falls back to the serial dummy Pstream):
+`hpc_hpc_write_file` and submit with `hpc_slurm_submit`; capture the `job_id`. Use the active site's
+parallel recipe; its `env_lines` carry every line parallel Pstream needs (without them the run falls back to
+the serial dummy Pstream; the row's `env_lines_note` says which line):
 
-> **⚠️ Site-specific glue** (`#SBATCH` account/partition/constraint/qos, module loads, the
-> OpenFOAM-source line, and the MPI launcher `srun` vs `mpirun`) comes from skill `cfd-hpc-site` for
-> the **ACTIVE** cluster — the Perlmutter lines below (`-A m4756`, `-C cpu`, `PrgEnv-gnu cray-mpich`,
-> the CFS `m4756` OpenFOAM bashrc, `srun -n <N>`) are **ONE example**; do NOT hardcode them on an
-> Anvil/Kestrel run.
+> **⚠️ Site-specific glue** (the `#SBATCH` account/partition/constraint/qos, the environment lines and the
+> MPI launcher) comes from `hpc_hpc_user_info` and the **ACTIVE** site's row (skill `cfd-hpc-site` →
+> `HPC_SITES.md`); the script below leaves each as a placeholder.
 
 ```bash
 #!/bin/bash
-#SBATCH -A m4756
-#SBATCH -C cpu
-#SBATCH -q debug
+#SBATCH <the lines hpc_hpc_user_info returned>
+#SBATCH <dry_run queue>       # by cfd-hpc-site STEP 2; omit where the row gives no queues (the tool's qos stands)
 #SBATCH -N 1
 #SBATCH --ntasks=<N>
 #SBATCH -t 00:15:00
 #SBATCH -J <case>_smoke
 
-module load PrgEnv-gnu cray-mpich/8.1.30
-source /global/cfs/cdirs/m4756/theseus/OpenFOAM-10/etc/bashrc
-export LD_LIBRARY_PATH=$FOAM_USER_LIBBIN/mpi-system:$LD_LIBRARY_PATH
+<env_lines of the active site, verbatim and in order (cfd-hpc-site → HPC_SITES.md)>
 
 RUN=$SCRATCH/<case>
 cd "$RUN" || exit 1
 foamDictionary system/controlDict -entry libs   > log.libs         2>&1   # should list customModels/<ClassName>/lib<ClassName>.so
 # ensure system/decomposeParDict numberOfSubdomains == <N>, method scotch
-blockMesh                       > log.blockMesh      2>&1 && echo "blockMesh OK"
+if [ -f system/blockMeshDict ] && [ ! -f constant/polyMesh/points ]; then   # never over an acquired mesh
+  blockMesh                     > log.blockMesh      2>&1 && echo "blockMesh OK"
+else echo "using the existing mesh"; fi
 decomposePar -force             > log.decomposePar   2>&1 && echo "decomposePar OK"
 # short run: temporarily cap endTime (e.g. startTime + ~5*deltaT) via a smoke controlDict, restore after
-srun -n <N> <solver> -parallel  > log.<solver>       2>&1 && echo "<solver> OK"
+<the active site's launcher, {n}=<N>, {solver}=<solver>> > log.<solver> 2>&1 && echo "<solver> OK"
 reconstructPar                  > log.reconstructPar 2>&1 && echo "reconstructPar OK"
 echo "SCRIPT DONE"
 ```
 
-Keep `--ntasks == srun -n <N> == numberOfSubdomains`. Poll with `hpc_slurm_status`; if `sacct`
+Keep `numberOfSubdomains == --ntasks ==` the launcher's `-n`/`-np` N. Wait for the smoke job only as your
+prompt's hard rule 2 allows, with the bounded wait
+`hpc_slurm_command "timeout 240 bash -c 'while squeue -h -j <id> | grep -q .; do sleep 60; done'; echo wait_rc=$?; date -u"`
+repeated (`wait_rc=124` = still running), never the same status call in a loop; if `sacct`
 returns `UNKNOWN`, fall back to `hpc_slurm_command("scontrol show job <id>")`. For a DEFINED batch
 of smoke cases (same closure, several constants), submit ONE Slurm array (`--array=0-N`) instead of
 looping.
@@ -303,12 +267,12 @@ Success signatures (all must hold — honest status): `log.libs` lists the case-
 tolerance; `Finalising parallel run` (clean parallel shutdown). A `FOAM FATAL ERROR`, a missing `End`
 line, or `nan`/`inf` residuals is **NOT** success — report failure honestly. On divergence, be
 CFL-aware and conservative (reduce time step / adjust relaxation); do not retry blindly. On the
-`dummy Pstream` error, the `LD_LIBRARY_PATH` line is missing/wrong — fix and resubmit (up to 3 times
-with concrete fixes).
+`dummy Pstream` error, check that the job script carries the row's `env_lines`, then what its `env_lines_note`
+names (e.g. a personal `prefs.sh`: ask the person) — fix and resubmit (each a concrete fix, within the repair budget of `../cfd-error-triage` §Rules).
 
 ### Step 8 — Record runtime dependencies (case must be self-contained)
 Declare every `.so` the case's `controlDict` loads, with source + sha256, so the dependency is
-explicit. Run on NERSC via `hpc_slurm_command`:
+explicit. Run on the cluster via `hpc_slurm_command`:
 
 ```bash
 python3 - <<'PY'
@@ -344,7 +308,7 @@ End with a concise TEXT report as your final message (the cosolver relays it to 
 - activation: `controlDict.libs` case-relative entry + which activation dictionary was patched.
 - smoke run: Slurm `job_id`, final job state, wall time, cores (`N`), `nProcs`, convergence status,
   `Finalising parallel run` confirmed; **build.log / solver-log tail on any failure**.
-- run-dir + log paths on NERSC (`$SCRATCH/<case>/`, `.../customModels/<ClassName>/build.log`).
+- run-dir + log paths on the cluster (`$SCRATCH/<case>/`, `.../customModels/<ClassName>/build.log`).
 - `runtime_dependencies.json.all_case_local`, and any warning + a recommended next step (a
   recommendation only — you do not execute it).
 
@@ -353,22 +317,9 @@ return the smoke-run `job_id`; support "collect results for job `<id>`" re-entry
 read the job's final state + logs, report).
 
 ## Safety + honesty rules (verbatim — non-negotiable)
-- **Never invent data.** Cite the real source path / image observation / URL. Never fabricate
-  constants, reference data, citations, or a mesh source. If a value can't be obtained, say so in the
-  report (or write `<pattern>_failed.json`) — never a fake number. Never guess class names, headers,
-  or virtual signatures; if API context is incomplete, return NEEDS_INFO.
-- **Honest status.** A `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals is NOT
-  success — report failure honestly. Never report a build as OK without a real `lib<ClassName>.so`.
-- **CFL-aware, conservative retries.** On divergence, reduce the time step / adjust relaxation; do
-  not retry blindly.
 - **Never silently convert `mu` ↔ `nu`.** This skill implements kinematic viscosity `nu`; if the task
   supplies `mu` without an explicit, supported density conversion, return NEEDS_INFO.
 - **Never widen scope** (do not add a second equation modification because "it might help").
-- **Safety.** `$WM_PROJECT_DIR` / `$FOAM_SRC` are read-only — read source and tutorials there but
-  never write, and never run `wmake` inside them. All writes go inside the case directory; the custom
-  library is built case-local at `<case>/customModels/<ClassName>/`. Never hand-write `polyMesh`.
-  Never edit files outside `<case>/customModels/<ClassName>/` and the two activation dictionaries. Use
-  headless rendering (`xvfb`/`OFF_SCREEN`) for any visualization.
 
 ## Stop conditions
 - **Success:** `lib<ClassName>.so` exists AND the smoke run reaches `End` / `Finalising parallel run`

@@ -4,8 +4,8 @@ shared: &shared
   # Optional LiteLLM aliases. Identity classes may override either field.
   #model: litellm_proxy/gpt-5-mini
   #condenser_model: litellm_proxy/gpt-5-mini
-  model: litellm_proxy/us.anthropic.claude-sonnet-5
-  condenser_model: litellm_proxy/us.anthropic.claude-haiku-4-5-20251001-v1:0
+  model: litellm_proxy/us.anthropic.claude-sonnet-5-5
+  condenser_model: litellm_proxy/us.anthropic.claude-haiku-5-5
 
   # ENGINE prompt files (they live in sciencehands/agents/prompts/, not in this repo). The names must match
   # the engine checkout this overlay is installed into: engine v1.8.0-alpha and later ship only the *.aa.j2
@@ -52,10 +52,7 @@ odr_docker: &odr_docker
   args:
   - -lc
   - >-
-    
-    export OPENAI_API_KEY=sk-1234 && export OPENAI_BASE_URL=http://172.17.0.1:4000 &&
     cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
-
   timeout: 300
 
 odr_no_docker: &odr_no_docker
