@@ -1,71 +1,43 @@
 ---
 name: cfd-stats
 description: >
-  Numerical convergence / QoI statistics AND per-quantity physical comparison metrics for a CFD
-  validation study: residual-plateau + QoI-drift convergence checks (kept thresholds), a generic
-  ratio/agreement score, and — Pattern 5 — the QUANTITY-SPECIFIC physical metric for whatever is
-  being compared: skin-friction separation/reattachment via the MAIN Cf=0 crossing (not the windward
-  secondary dip), Cp pressure-recovery/stagnation/min-Cp, mean-velocity + Reynolds-stress + TKE
-  profile RMSE / normalized-L2 + peak magnitude & location, and force-coefficient percent-error. Data
-  comes from the NERSC-read solver log / postProcessing tables + the reference CSV from
-  cfd-reference-data. The analyst/cosolver uses this to answer "is it converged?", "report the
-  residuals / drift", or "score quantity X (Cf/Cp/forces/Reynolds stress/profile) vs reference Y".
-triggers: ["/cfd-stats", "residual plateau", "qoi drift", "converged?", "check convergence", "ratio metric", "reattachment length", "separation point", "pressure recovery", "profile rmse", "peak reynolds stress", "force error", "compare vs reference"]
+  Use this when the analyst or the judge must answer "is it converged?" or score a quantity (Cf/Cp/forces/Reynolds
+  stress/profile) against a reference in a CFD validation study: convergence / QoI statistics AND per-quantity
+  physical comparison metrics: residual-plateau + QoI-drift convergence checks (kept thresholds), a generic
+  ratio/agreement score, and — Pattern 5 — the QUANTITY-SPECIFIC physical metric for whatever is being compared:
+  skin-friction separation/reattachment via the MAIN Cf=0 crossing (not the windward secondary dip), Cp
+  pressure-recovery/stagnation/min-Cp, mean-velocity + Reynolds-stress + TKE profile RMSE / normalized-L2 + peak
+  magnitude & location, and force-coefficient percent-error. Data comes from the solver log / postProcessing tables
+  read from the cluster + the reference CSV from cfd-reference-data.
+triggers: ["/cfd-stats", "residual plateau", "qoi drift", "converged?", "check convergence", "ratio metric", "separation point", "pressure recovery", "profile rmse", "peak reynolds stress", "force error", "compare vs reference"]
 source: https://github.com/csml-rpi/AI-CFD-Scientist/tree/main/cfd-skills/cfd-stats  (adapted for ScienceHands)
 version: 1.0.0
 ---
 # cfd-stats — convergence & QoI statistics for one run
 
 A reference book of small, well-tested numerical recipes. Each recipe is a self-contained
-snippet the worker composes into a single Python script and runs **locally on the parsed text**
-it has already pulled off NERSC. There is no framework code and no autonomy here: this skill is
+snippet you compose into a single Python script and run **locally on the parsed text**
+you have already pulled off the cluster. There is no framework code and no autonomy here: this skill is
 consulted only when the delegated task asks for a convergence verdict or a QoI number.
 
 ## Operating rules (cfd_analyst)
-See your cfd_analyst operating contract (system prompt). The rules most relevant here:
-- **Issue-driven, never autonomous.** Run these recipes only when the delegated task asks for a
-  convergence verdict or a QoI. Do NOT self-decide to score more quantities, sweep meshes, or
-  invoke a downstream skill. If the task doesn't say which QoI / reference / threshold to use and
-  it can't be read from the case, return **NEEDS_INFO** to the cosolver.
-- **Data comes from the NERSC-read log/postProcessing of the ONE run.** You do not read local
-  case files. Pull the text with the NERSC MCP —
-  `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` for the solver log,
-  `slurm_command("cat $SCRATCH/<case>/postProcessing/<fo>/<time>/<file>")` for a
-  function-object table — then feed that text to the snippet. (Execution / case generation are
-  other skills' jobs; this one is pure post-hoc numerics.)
-- **Report, don't publish.** Emit the small JSON result **into your text report** to the cosolver
-  (numbers, units, `n_samples`, converged/not). You do NOT post to GitHub and NEVER auto-chain to
-  viz / interpret / paper.
-- **Single run or a defined array — same recipes.** For a Slurm array, run the same snippet per
-  array task's log/postProcessing and tabulate; you do not launch new runs from a result here.
-- **Honesty first.** A `FOAM FATAL ERROR`, a missing `End`, or `nan`/`inf` residuals is NOT a
-  converged run — say so. Below-threshold `n_samples` ⇒ the result is invalid; write
-  `<pattern>_failed.json` (or state the failure in the report), never a fake number.
+See your role's system prompt. The rules most relevant here:
+- **Data is the ONE run's log/postProcessing text**, pulled with `slurm_command`, never local case files; this
+  skill is pure post-hoc numerics.
+- **A defined array:** run the same snippet per array task and tabulate; never launch new runs from a result here.
 
 ## Overview
-The convergence check for a delegated run is two passive numerical tests on data the run already
-produced: **residual plateau** (steady / quasi-steady periodic) and **QoI drift** (was `endTime`
-long enough). Both keep their original math and thresholds. Around them are a few equally passive
-scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
+Convergence is decided by two gates, `gate.sh residualfloor` and `gate.sh converged`, whose records sit in the
+case (`verdict_residualfloor.json`, `verdict_converged.json`). The two passive tests here describe the data the run
+already produced around them: the **residual tail** (Pattern 1) and the **QoI drift** (Pattern 2). Around them are a
+few equally passive scoring recipes — a two-sided **ratio metric** and a **two-extractor agreement** smell test — for
 when the task asks "how close is the measured QoI to the reference?". Every recipe returns a small
 JSON dict with explicit units and an `n_samples` count so the cosolver can trust or reject it.
-
-## When to Use This Skill
-Use it when the **delegated task requires** a numerical verdict on the run you just executed:
-- the task asks whether the run **converged / reached steady state** → Pattern 1 (residual plateau).
-- the task asks whether **`endTime` was sufficient / the QoI is still drifting** → Pattern 2 (QoI drift).
-- the task asks to **score a measured QoI against a task-supplied reference** (correlation, DNS
-  table, prior value) → Pattern 3 (two-sided ratio) and, if two independent read-paths exist,
-  Pattern 4 (agreement smell test).
-- the task asks for the **physical comparison metric of a specific quantity** (reattachment length,
-  pressure recovery, profile RMSE, peak Reynolds stress, force error) → **Pattern 5** — pick the
-  quantity's sub-recipe (5a Cf-crossing / 5b Cp / 5c profile-norm / 5d force). This is the metric the
-  cross-case validation deliverable reports.
-- an array/sweep task asks for the **same statistic across all tasks** → run the relevant pattern
-  per array task and tabulate.
-
-Do NOT use it to decide *what to run next* or to grade cases the worker was not handed — depth and
-next-experiment choice are the cosolver's call.
+Patterns 1, 2 and 4 describe or smell-test the data. A comparison number the report states (Pattern 3, 5b–5d)
+comes from the library or, where it has no primitive, from a script in `<STUDY_ROOT>/tools/` with a known-answer
+test. Only the task's own quantity goes in the manifest's `objective` (`definition`, `recipe`: the novel-quantity
+protocol, the analyst's NOVEL_QUANTITY, the judge's `cfd-adversarial-review` Step 3); any other number is reported
+with the script's path and command, so the judge can recompute it.
 
 ## Inputs (per pattern)
 Each pattern declares its own inputs. Most take one of:
@@ -82,21 +54,23 @@ and run it with Bash. Emit the resulting JSON in your report.
 ## Procedure
 1. Confirm the task actually asks for a convergence verdict or a QoI; if the QoI/reference/threshold
    is unspecified and unreadable, return **NEEDS_INFO** instead of guessing.
-2. Fetch the needed text off NERSC with `slurm_command` (solver log tail/`cat`, or the
+2. Fetch the needed text off the cluster with `slurm_command` (solver log tail/`cat`, or the
    `postProcessing` table `cat`) and save it to a scratch file.
 3. Pick the matching pattern(s) below, drop the snippet into one Python script pointed at the
-   scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports.
+   scratch file, and run it with Bash. `numpy`/`scipy` are the only allowed imports. A number the report states
+   (Pattern 3, 5b–5d) runs instead as that script in `<STUDY_ROOT>/tools/` (Overview).
 4. Read the JSON out; if `n_samples` is below the pattern's threshold or the snippet raised
    `SystemExit`/`NaN`, treat the result as **invalid** (write `<pattern>_failed.json` / say so).
-5. Fold the numbers (with units and `n_samples`) into your text report to the cosolver. Stop —
-   do not decide a next run or call another skill.
+5. Carry the numbers (with units and `n_samples`) back to the step that called this skill (the analyst's
+   comparison, the judge's recompute) and go on there; deciding a next run is the lead's.
 
 ---
 
-## Pattern 1 — Residual plateau check (steady / quasi-steady)
+## Pattern 1 — Residual tail (steady / quasi-steady)
 
-**Use when:** the task asks whether the run reached steady-state (or quasi-steady periodicity for
-a transient case).
+**Use when:** the task asks how each field's residual ended (flat, still falling, stuck). Whether the run reached
+steady state is not this pattern's call: `gate.sh residualfloor` and `gate.sh converged` decide; read their
+records in the case (`verdict_residualfloor.json`, `verdict_converged.json`).
 
 **Source:** the solver log — lines like
 `DILUPBiCGStab:  Solving for Ux, Initial residual = 0.0123, Final residual = 1.2e-9`.
@@ -108,33 +82,35 @@ Get it with `slurm_command("tail -n +1 $SCRATCH/<case>/log.<solver>")` and save 
 import re, json
 from pathlib import Path
 
-log = Path("<LOG_TXT>").read_text(errors="replace")   # NERSC-fetched log.<solver> text
-fields = ["Ux", "Uy", "p", "k", "epsilon", "omega"]
+log = Path("<LOG_TXT>").read_text(errors="replace")   # cluster-fetched log.<solver> text
+fields = ["Ux", "Uy", "Uz", "p", "p_rgh", "k", "epsilon", "omega", "nuTilda"]
 hist = {f: [] for f in fields}
-for line in log.splitlines:
-    m = re.search(r"Solving for (\w+),.*Final residual = ([-+0-9.eE]+)", line)
+for line in log.splitlines():
+    m = re.search(r"Solving for (\w+), Initial residual = ([-+0-9.eE]+)", line)   # the residual the gate reads
     if m and m.group(1) in hist:
         hist[m.group(1)].append(float(m.group(2)))
 
-# Plateau test: last 10% of samples have (max-min)/max < 5%
-plateau = {}
-for f, vals in hist.items:
+# Tail flatness: the last 10% of samples (at least 50) spread less than 5% of their max. A description of the
+# tail, never a convergence verdict.
+tails = {}
+for f, vals in hist.items():
+    if not vals:
+        continue                                          # a field this solver does not solve
     if len(vals) < 50:
-        plateau[f] = {"converged": False, "reason": "too few samples", "n_samples": len(vals)}
+        tails[f] = {"tail_flat": None, "reason": "too few samples", "n_samples": len(vals)}
         continue
     tail = vals[-max(50, len(vals)//10):]
-    plateau[f] = {
-        "converged": (max(tail) - min(tail)) / (max(tail) + 1e-30) < 0.05,
-        "final": vals[-1],
-        "tail_max": max(tail),
-        "tail_min": min(tail),
-        "n_samples": len(vals),
-    }
-print(json.dumps(plateau, indent=2))
+    spread = (max(tail) - min(tail)) / (max(tail) + 1e-30)
+    tails[f] = {"tail_flat": spread < 0.05, "tail_rel_spread": spread, "final": vals[-1],
+                "tail_max": max(tail), "tail_min": min(tail), "n_samples": len(vals)}
+print(json.dumps({"residual_tails": tails,
+                  "convergence": "not judged here: gate.sh residualfloor and gate.sh converged decide"}, indent=2))
 ```
 
-**Threshold:** last-10% relative spread `< 5%` per field (the mesh-gate convention). Fewer than 50
-samples ⇒ not enough to judge; report `converged: false, reason: too few samples`, not a fake pass.
+**Reading it:** `tail_flat` is a last-10% relative spread `< 5%` per field (the mesh-gate convention). It describes
+the tail and never decides convergence: a converged residual that is still falling has `tail_flat: false` (on a
+pitzDaily run whose `residualfloor` passed, every field had). Fewer than 50 samples ⇒ `tail_flat: null, reason: too
+few samples`, never a fake flat.
 
 ---
 
@@ -150,22 +126,26 @@ shouldn't drift more than tolerance.
 ```python
 import numpy as np, json
 
-t, q = np.loadtxt("<qoi_csv_or_table>", unpack=True)   # NERSC-fetched postProcessing text
+t, q = np.loadtxt("<qoi_csv_or_table>", unpack=True)   # cluster-fetched postProcessing text
+tol = float("<the record's tolerance in percent>") / 100   # verdict_converged.json args[1], else the plan's qoi_tol
 N = len(t)
 if N < 10:
-    print(json.dumps({"converged": False, "reason": "too few samples", "n_samples": int(N)}))
+    print(json.dumps({"within_tol": None, "reason": "too few samples", "n_samples": int(N)}))
     raise SystemExit
 last_10 = q[int(0.9*N):]
 drift = (last_10[-1] - last_10[0]) / (np.mean(np.abs(last_10)) + 1e-30)
-print(json.dumps({"drift_last_10pct": float(drift),
-                  "converged": abs(drift) < 0.05,
+print(json.dumps({"drift_last_10pct": float(drift), "tol": tol,
+                  "within_tol": bool(abs(drift) < tol),      # a pre-check; gate.sh converged decides
                   "n_samples": int(N)}))
 ```
 
-**Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** — QoI-plateau last-5
-drift **< 2%**. This Pattern-2 arithmetic is only a rough pre-check; NEVER grade convergence at a looser
-5% — a 5% pass admits a 2–3% drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24%).
-Measure max−min over ≥5 samples (endpoints alone miss non-monotonic drift).
+**Threshold:** the AUTHORITATIVE convergence verdict is **`gate.sh converged`** on the named QoI table
+(`gate.sh converged <case> <tol%> <window> <qoi_table> [<col>]`). Grade at the tolerance and window the record
+names: the plan's `qoi_tol` and `window_M`, which the case's `verdict_converged.json` keeps in its `args` (the case,
+the tolerance in percent, the window, the table). Never grade looser than that: against a 2 % record, a 5 % pass
+admits a 2–3 % drift that `gate.sh converged` FAILs (the k-ε case: real drift 2.24 %). With no record, use the
+plan's tolerance, and say which. This Pattern-2 arithmetic is only a rough pre-check. Measure max−min over ≥5
+samples (endpoints alone miss non-monotonic drift).
 
 ---
 
@@ -217,13 +197,15 @@ print(json.dumps({"A": A, "B": B, "relative_disagreement": rel, "agreement_ok": 
 **Use when:** the task asks to compare a measured **wall/profile/integral quantity** against the
 reference — and the *right* metric depends on WHICH quantity. Patterns 1–4 are quantity-agnostic
 numerics; Pattern 5 is the physics. Match the quantity to its sub-recipe (mirror of the
-`cfd-reference-data` quantity registry). Inputs: the model CSV(s) from `cfd-postprocess` + the
-reference CSV from `cfd-reference-data`, both in the SAME declared normalization + coordinate.
+`cfd-reference-data` quantity registry). Inputs: the model CSV(s) the manifest records (the worker's
+`cf_csv`) + the reference CSV from `cfd-reference-data`, both in the SAME declared normalization + coordinate.
 
 ### 5a — Cf → separation / reattachment: CALL the tested library (do NOT re-author the crossing logic)
-Reattachment is the **separation-anchored** primary-bubble crossing: the FIRST neg→pos Cf crossing
-downstream of the lee-side separation (crest ≈ `sep_hint`) — the physically-correct definition, robust
-even when a later bubble happens to be wider, and NOT the windward-foot secondary crossing. There is ONE
+Reattachment is the downstream end of the **primary bubble, the one holding the deepest Cf**: the
+library's `main_reattachment` finds the global Cf minimum and walks downstream to the first neg→pos
+crossing. That is robust to a tiny early positive blip on the lee slope (which fools a "first crossing")
+and to a windward-foot secondary crossing (which fools a "widest bubble"). It accepts `sep_hint` (the `0.5`
+below) and ignores it; `all_crossings` lists every crossing so the pick is auditable. There is ONE
 canonical implementation — `cfd-postprocess-lib` — and every model AND the reference must use it, so the
 numbers are uniform and comparable:
 ```bash
@@ -239,7 +221,7 @@ print("reatt =", L.main_reattachment(x, cf, sep_hint=0.5), " crossings =", L.all
 ```
 Report `reatt` (x_r/h) AND `all_crossings` so a reviewer sees the pick is unambiguous. **The lesson:** the earlier wrong reattachments (6.97 for k-ε vs the correct 3.47) came from a hand-authored
 EXTRACTION that misread the sampler columns — not from the crossing pick (on a correctly-extracted curve
-widest-bubble and separation-anchored agree). So extract Cf AND compute reattachment with the SAME tested
+the widest bubble and the deepest one agree). So extract Cf AND compute reattachment with the SAME tested
 library; do not hand-write either. (Our past per-model reattachments for this case are the regression
 fixture in `cfd-examples/references/periodic_hill.md` — re-verify against the reference you fetch THIS
 run; never grade a run against a recalled tuple.)
@@ -251,36 +233,36 @@ under-predicts the bubble is a FINDING to report, not a preconception (standard 
 this bubble; SA over-predicts).
 
 ### 5b — Cp → pressure recovery, stagnation, min-Cp (identity sign; no crossing subtlety)
-```python
-Cp_min   = float(np.min(cp)); x_Cpmin = float(x[np.argmin(cp)])   # suction peak + location
-Cp_stag  = float(np.max(cp))                                       # ~+1 at a true stagnation point
-recovery = float(cp[-1] - Cp_min)                                  # pressure recovery downstream
-```
-Compare each to the reference; report min-Cp, its location, and the recovery. RMSE vs the reference
-curve uses 5c.
+No library primitive: a `tools/` script under the protocol (Overview), from these definitions, run on the
+models and the reference alike:
+- min-Cp = min(Cp), and its x (the suction peak);
+- stagnation Cp = max(Cp) (≈ +1 at a true stagnation point);
+- recovery = Cp at the last station − min-Cp (the pressure recovery downstream).
+
+Report min-Cp, its location and the recovery for each. RMSE vs the reference curve uses 5c.
 
 ### 5c — profile quantities (mean-U, Reynolds stresses, TKE) → RMSE / normalized-L2 + peak
-The robust, direct quantities. Interpolate model + reference onto a common coordinate, then:
-```python
-from numpy import interp, trapz, sqrt
-yc = np.union1d(y_model, y_ref)                       # common y/h (or y+)
-qm = interp(yc, y_model, q_model); qr = interp(yc, y_ref, q_ref)
-rmse   = float(sqrt(np.mean((qm - qr)**2)))
-L2_rel = float(sqrt(trapz((qm-qr)**2, yc) / (trapz(qr**2, yc) + 1e-30)))  # normalized L2
-peak_m = float(np.max(np.abs(qm))); y_peak_m = float(yc[np.argmax(np.abs(qm))])
-peak_r = float(np.max(np.abs(qr))); y_peak_r = float(yc[np.argmax(np.abs(qr))])
-```
+The robust, direct quantities. No library primitive: a `tools/` script under the protocol (Overview), from
+these definitions. Interpolate model and reference linearly onto the union of their coordinates (y/h or y+)
+inside the range both cover, never extrapolated; then
+- RMSE = sqrt(mean((q_model − q_ref)²));
+- L2_rel = sqrt(∫(q_model − q_ref)² dy / ∫q_ref² dy) (trapezoid rule), the normalized L2;
+- the peak |q| and its location, for each curve.
+
 Report `rmse`, `L2_rel`, and peak magnitude + location for both. **Never `mag` a signed stress like
 ⟨u'v'⟩** — its sign carries the physics (do the RMSE on the signed values). For multi-station profiles,
 tabulate per station.
 
 ### 5d — force / moment coefficients → percent error + sign
-Scalars, not curves: `err_pct = 100*(Cd_pred - Cd_ref)/|Cd_ref|`; report Cd, Cl (and Cm) with sign.
-A sign flip means a direction-vector/`CofR` mismatch upstream (cfd-postprocess B4), not a physics result.
+Scalars, not curves: the run's coefficients from `postprocess_lib.py forces`, then
+err_pct = 100·(Cd_pred − Cd_ref)/|Cd_ref| in the protocol's script; report Cd, Cl (and Cm) with sign.
+A sign flip means a direction-vector/`CofR` mismatch in the worker's `forceCoeffs` set-up (the worker's to
+fix), not a physics result.
 
 **Extensible:** for a quantity not listed (a spectrum, a two-point correlation, pressure-strain), pick
 the closest archetype — a *crossing/extent* metric (5a), an *extremum/recovery* metric (5b), a
-*profile-norm* metric (5c), or a *scalar %-error* (5d) — and state which you used and why.
+*profile-norm* metric (5c), or a *scalar %-error* (5d) — and state which you used and why; it is a
+novel quantity like 5b–5d (Overview).
 
 ---
 
@@ -306,6 +288,6 @@ result. The fix is always the same: don't read fields that are constant by desig
 - A `FOAM FATAL ERROR`, a missing `End` line, or `nan`/`inf` residuals in the fetched log is **not**
   a converged run — report failure honestly regardless of what a plateau/drift number would say.
 - Reference values (`q_ref`, DNS/correlation numbers) must be **cited from their real source** in
-  the task. Never invent a reference, a constant, or a citation to make a ratio look good.
+  the task.
 - For Pattern 4, `agreement_ok=false` ⇒ reject the QoI regardless of either extractor's internal
   confidence.

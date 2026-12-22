@@ -1,4 +1,4 @@
-// Provenance: /anvil/scratch/x-rpathak/closure_challenge/step2_full_model/fvOptions_template, September 2026
+// Provenance: <anvil scratch>/closure_challenge/step2_full_model/fvOptions_template, September 2026
 // (Yang replication), audited by the operator. Tested on OpenFOAM-10 on the hill.
 //
 // x7 CORRECTED 2026-10-08. The original form was

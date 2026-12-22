@@ -1,15 +1,15 @@
 ---
 name: cfd-plot-review
 description: >
-  VLM (vision) review of a finished comparison plot — actually SEE the PNG and judge whether it makes
-  sense, then CROSS-CHECK what you see against the numbers you independently computed. This is the net for
-  the failures that pure number-checks miss: a sign-flipped curve, a reference overlay that came from the
-  wrong/mislabeled file, a plot drawn from a different copy of the data than the CSV, a curve an order of
-  magnitude off, a missing model or missing reference, unreadable axes. The mechanism is concrete and
-  built-in: the agent LLM is vision-capable, and the `file_editor` tool's `view` command on a LOCAL image
-  file (.png/.jpg/.jpeg/.gif/.webp/.bmp) feeds the actual pixels to the model. A plot you did not `view`
-  is a plot you did NOT review — do not claim to have looked at it from the CSV alone. Used by cfd_judge
-  (adversarial gate before posting) and by cfd_analyst (self-review its own plot before hand-off).
+  Use this when a comparison plot is finished and must be judged, by the cfd_judge before posting or by the
+  cfd_analyst before hand-off: VLM (vision) review — actually SEE the PNG and judge whether it makes sense, then
+  CROSS-CHECK what you see against the numbers you independently computed. This is the net for the failures that pure
+  number-checks miss: a sign-flipped curve, a reference overlay that came from the wrong/mislabeled file, a plot drawn
+  from a different copy of the data than the CSV, a curve an order of magnitude off, a missing model or missing
+  reference, unreadable axes. The mechanism is concrete and built-in: the agent LLM is vision-capable, and the
+  `file_editor` tool's `view` command on a LOCAL image file (.png/.jpg/.jpeg/.gif/.webp/.bmp) feeds the actual pixels
+  to the model. A plot you did not `view` is a plot you did NOT review — do not claim to have looked at it from the
+  CSV alone.
 triggers: ["/cfd-plot-review", "review the plot", "look at the plot", "vlm check", "see the figure", "does the plot make sense", "visual check", "inspect the png", "plot sanity"]
 version: 1.0.0
 ---
@@ -119,7 +119,7 @@ PLOT-REVIEW: <PASS|FAIL>
   cross-check: reference_peak seen ≈ CSV? | per-model band seen ≈ CSV? | crossings seen ≈ computed?
   discrepancies: [<image-vs-number mismatch, if any — each is a blocker>]
 ```
-For the cfd_judge this feeds the `PLOT`/`PLOTVIS` blocker in the `<<<JUDGE>>>` block (with `found` = what you
+For the cfd_judge this feeds the `PLOT`/`PLOTVIS` blocker in the judge's verdict file (with `found` = what you
 saw, `claimed` = what the report/CSV said). For the cfd_analyst this is a self-gate: if your own plot fails
 R3/R4/R5 or the cross-check, FIX it (re-extract with the uniform primitive, redraw) before hand-off — do
 not ship a plot you would block.
@@ -130,7 +130,7 @@ not ship a plot you would block.
 - **Never rationalize away a flag your own tools raised.** If `qoicheck` (or any gate) flags a
   curve — a sawtooth, a magnitude outlier, a sign issue — that is a finding to INVESTIGATE and FIX, not to
   explain away as "expected." "The sawtooth is just interleaved upper/lower surfaces" is the DIAGNOSIS (surfaces
-  not split → re-plot with them split, e.g. `plot_comparison` / `cfd-examples/plots/cp_surface.py`), never an
+  not split → re-plot with `plot_comparison`, which splits a double-valued wall curve by surface), never an
   excuse to ship the broken plot. Only downgrade a raised flag to "acceptable" with a concrete, verified reason
   the physics makes it legitimate — and say what that reason is.
 - **The image never overrides a validated number silently.** When they disagree, that disagreement is the

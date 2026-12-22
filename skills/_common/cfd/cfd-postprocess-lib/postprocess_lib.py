@@ -15,9 +15,10 @@ CONVENTIONS (single source of truth — do not redefine elsewhere)
     * Sign: Cf > 0 where the near-wall flow is ATTACHED/forward; Cf < 0 in reversed (recirculation) flow.
     * For an OpenFOAM `wallShearStress` sample, the field uses the INTO-DOMAIN normal, so the wall-
       tangential projection is negated: Cf = -2*(wSS . t_hat)/Ubar^2. This library applies that flip.
-    * Reattachment x_r = the FIRST neg->pos Cf crossing DOWNSTREAM of the lee-side separation (the end of
-      the PRIMARY recirculation bubble) — NOT the widest bubble and NOT the windward-foot secondary
-      crossing. Anchored at a separation hint (crest ~ x/H = sep_hint), which is geometry-robust.
+    * Reattachment x_r = the end of the PRIMARY recirculation bubble, the one holding the most negative Cf:
+      from that global Cf minimum, the first neg->pos crossing downstream — NOT the widest bubble, NOT an early
+      crossing after a small blip on the lee slope, and NOT the windward-foot secondary crossing. No geometry
+      hint is used (`sep_hint` is accepted and ignored); all_crossings lists every crossing for an audit.
 
 ROBUSTNESS RULES BAKED IN
     * extract_cf() locates the wallShearStress columns BY HEADER, never by fixed position — because the
@@ -43,6 +44,7 @@ THE UNIT OF COMPARISON IS A "SERIES", NOT A FILE (read this before generalizing)
     (quantity x source) -> routine  [each writes a DECLARED-CONVENTION header so seriescheck can verify]
       Cf   | RANS/LES solved field         -> extract_cf(wall wallShearStress sample)
       Cf   | DNS/LES mean field (derived)  -> derive_cf_from_meanfield(mean field, Re)
+      Cf/Cp| a published wall table        -> read_wall_table(file, quantity): as shipped, the column by name
       Cp   | RANS/LES/DNS wall p sample    -> extract_cp(wall p sample)
       meanU / Reynolds-stress / TKE | DNS/LES shipped -> SAMPLE the shipped profile directly (robust; add a
                                                           sample_profile() extractor with a declared header)
@@ -64,13 +66,17 @@ EXTENDING TO OTHER QUANTITIES — the contract every extractor MUST follow
     fold a new quantity into extract_cf — keep each quantity a named, separately-tested function.
 
 CLI (agents call this; they do not reimplement it)
-    python postprocess_lib.py extract_cf   <wall_wss_sample.xy> <Ubar> [out.csv]
-    python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv]
+    python postprocess_lib.py extract_cf   <wall_wss_sample.xy> <Ubar> [out.csv [H]]   (x, or x/H with H)
+    python postprocess_lib.py extract_cp   <wall_p_sample.xy>   <Ubar> [p_ref] [out.csv [H]]
     python postprocess_lib.py derive_cf    <meanfield.dat>  <Re> <Ubar>  <out.csv>
-    python postprocess_lib.py reattach     <cf.csv>         [sep_hint]
+    python postprocess_lib.py wall_table   <published.dat>  <Cf|Cp> <Re> <out.csv> [source]   # a shipped wall file
+    python postprocess_lib.py reattach     <cf.csv>         [sep_hint]   # sep_hint accepted, not used
+    python postprocess_lib.py reattach-series <case_dir> <patch> [out.dat]   # `time x_r` per sampled time, for converged
     python postprocess_lib.py sensitivity  derive_cf <meanfield> <Re> <Ubar>   # recipe-sensitivity probe
     python postprocess_lib.py qoicheck     <cf.csv>         [quantity=Cf]
     python postprocess_lib.py seriescheck  <quantity> <csv1> <csv2> ...   # comparability of an overlay set
+    python postprocess_lib.py plot_comparison <manifest.json> [out.png] [Cf|Cp]   # the quantity: the curves' declared one
+    python postprocess_lib.py plot_campaign   <results_db.jsonl> [out.png]       # objective by generation + failure rate
 """
 import sys
 import numpy as np
@@ -249,6 +255,54 @@ def derive_cp_from_meanfield(meanfield_path, Ubar=1.0, p_col=None, p_ref=0.0):
     return xax, 2.0 * (pw - p_ref) / Ubar ** 2
 
 
+# ----------------------------------------------------------------------------- a published wall table
+def read_wall_table(path, quantity="Cf"):
+    """Read a PUBLISHED wall table — a reference that ships the wall quantity as numbers, e.g. the periodic hill's
+    KKW DNS `..._cf_cp_bottom.dat` — and return (x, values, coord_name, header_text). Nothing is derived.
+
+    Comment lines start with `%` or `#`; data columns are comma- or whitespace-separated. The column-name line is
+    the last comment line with one name per data column (`% x/H c_f c_p`): the coordinate is the first column and
+    the quantity's column is found BY NAME (`c_f`/`cf` for Cf), never by position. A non-numeric data row (an HTML
+    landing page saved as the file) raises. The table must already be normalized the way the models are: read its
+    header (KKW: c_f = tau_w/(0.5 rho u_b^2), u_b the crest bulk velocity)."""
+    import re
+    comments, rows = [], []
+    with open(path, errors="replace") as f:
+        for n, ln in enumerate(f, 1):
+            s = ln.strip()
+            if not s:
+                continue
+            if s[0] in "%#":
+                if not rows:
+                    comments.append(s.lstrip("%#").strip())
+                continue
+            try:
+                rows.append([float(t) for t in re.split(r"[,\s]+", s.strip(", "))])
+            except ValueError:
+                raise ValueError("%s line %d is not a numeric row (an HTML page, or another format?): %.60s"
+                                 % (path, n, s))
+    if not rows:
+        raise ValueError("%s has no numeric rows" % path)
+    ncol = len(rows[0])
+    if any(len(r) != ncol for r in rows):
+        raise ValueError("%s: rows differ in column count" % path)
+    names = None
+    for c in reversed(comments):
+        toks = [t for t in re.split(r"[,\s]+", c) if t]
+        if len(toks) == ncol and not any(set(t) <= set("-=") or _isnum(t) for t in toks):
+            names = toks
+            break
+    if names is None:
+        raise ValueError("%s: no column-name line with %d names, so the %s column cannot be found by name"
+                         % (path, ncol, quantity))
+    low = [t.lower().replace("_", "") for t in names]
+    want = quantity.lower().replace("_", "")
+    if want not in low[1:]:
+        raise ValueError("%s: no %s column among %s" % (path, quantity, names))
+    d = np.array(rows, float)
+    return d[:, 0], d[:, 1 + low[1:].index(want)], names[0], "\n".join(comments)
+
+
 # ----------------------------------------------------------------------------- physical metric
 def main_reattachment(x, cf, sep_hint=0.5):
     """x_r = downstream end of the PRIMARY recirculation bubble (the one holding the most-negative Cf).
@@ -287,6 +341,42 @@ def all_crossings(x, cf):
             xc = x[i] + (0 - cf[i]) * (x[i + 1] - x[i]) / (cf[i + 1] - cf[i])
             out.append((round(float(xc), 3), "neg->pos" if cf[i] < 0 else "pos->neg"))
     return out
+
+
+def reattachment_series(case_dir, patch, out=None):
+    """The reattachment x per sampled time: main_reattachment of each `<patch>.xy` wall-shear sample under postProcessing.
+
+    Reads every `postProcessing/<sampler>/<time>/<patch>.xy` whose header names wallShearStress (cfd-case-setup's
+    A6.1 sampler writes one per write step), reduces it with extract_cf + main_reattachment, and writes `out`
+    (default `<case_dir>/reattachment_<patch>.dat`) as a two-column `# time x_r` table: the table `gate.sh converged`
+    and the plateau test judge. Points that share one x (a face normal to the stream, such as a backward-facing
+    step's riser) are left out first: they have no streamwise tangent, and their Cf read as the deepest recirculation.
+    A time whose flow does not reattach is left out and listed. Returns (out_path, [(time, x_r)], [times left out]).
+    """
+    import glob
+    import os
+    rows, skipped = {}, []
+    for f in glob.glob(os.path.join(case_dir, "postProcessing", "*", "*", patch + ".xy")):
+        try:
+            t = float(os.path.basename(os.path.dirname(f)))
+        except ValueError:
+            continue
+        if not any("wallshear" in tok.lower() for tok in _load_with_header(f)[1]):
+            continue                                      # another sampler of the same patch (p, U, ...)
+        x, cf = extract_cf(f)
+        _, inv, cnt = np.unique(x, return_inverse=True, return_counts=True)
+        xr = main_reattachment(x[cnt[inv] == 1], cf[cnt[inv] == 1])
+        if xr is None:
+            skipped.append(t)
+        else:
+            rows[t] = xr
+    if not rows:
+        raise ValueError("no %s.xy wall-shear sample with a reattachment under %s/postProcessing" % (patch, case_dir))
+    out = out or os.path.join(case_dir, "reattachment_%s.dat" % patch)
+    series = sorted(rows.items())
+    with open(out, "w") as fh:
+        fh.write("# time x_r\n" + "".join("%.10g %.10g\n" % tr for tr in series))
+    return out, series, sorted(skipped)
 
 
 # ----------------------------------------------------------------------------- sanity gate
@@ -691,13 +781,28 @@ def magnitude_advisory(csv_paths, sibling_ratio=8.0, ref_ratio=3.0):
 
 
 # ----------------------------------------------------------------------------- the canonical comparison plot
-def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
+def _declared_quantity(csv_paths):
+    """The quantity every readable curve declares in its header, or None when they declare none or disagree."""
+    qs = set()
+    for p in csv_paths:
+        try:
+            qs.add(read_convention(p).get("quantity"))
+        except OSError:
+            pass
+    qs.discard(None)
+    qs.discard("")
+    return qs.pop() if len(qs) == 1 else None
+
+
+def plot_comparison(manifest_path, out_path=None, quantity=None):
     """Render THE comparison figure from the run MANIFEST — the single source of truth for WHICH curves belong.
     Reads ONLY the manifest's model `cf_csv` paths (exactly the task's models) + the reference `cf_csv`; runs
-    seriescheck; overlays them with reattachment markers. **No directory glob, no hardcoded model list** — that
-    is precisely the #122 bug where a bespoke script swept in stale k-epsilon/k-omega and a wrong-scaled SA.
-    This is the ONLY sanctioned way to make the plot; never author a bespoke matplotlib script.
-    Returns (out_path, summary{label: {reattach, cfmax}}, (series_ok, series_reasons))."""
+    seriescheck; overlays them, with reattachment markers on a Cf series. **No directory glob, no hardcoded model
+    list** — that is precisely the #122 bug where a bespoke script swept in stale k-epsilon/k-omega and a wrong-scaled
+    SA. This is the ONLY sanctioned way to make the plot; never author a bespoke matplotlib script.
+    `quantity` (Cf or Cp) is what seriescheck requires of every curve; by default the quantity the manifest's curves
+    declare in their headers, else Cf. A reattachment is a Cf quantity: a Cp curve gets no marker.
+    Returns (out_path, summary{label: {reattach, cfmax}}, (series_ok, series_reasons)); cfmax is the curve's |value|max."""
     import json
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
     m = json.load(open(manifest_path))
@@ -712,6 +817,8 @@ def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
         curves.append((ref.get("source", "reference"), ref["cf_csv"], True))
     if not curves:
         raise ValueError("plot_comparison: manifest has no model/reference cf_csv paths to plot")
+    quantity = quantity or _declared_quantity([c[1] for c in curves]) or "Cf"
+    cf_like = str(quantity).lower().replace("_", "") == "cf"
     series_ok, series_reasons = seriescheck([c[1] for c in curves], quantity)
     from collections import defaultdict
     def _surfaces(x, y):
@@ -742,17 +849,22 @@ def plot_comparison(manifest_path, out_path=None, quantity="Cf"):
                     ax.plot(bx, by, "o", mfc="white", mec="k", ms=5, mew=1.2, label=lbl, zorder=5)
                 else:
                     ln, = ax.plot(bx, by, label=lbl, lw=2.2, color=col); col = ln.get_color()
-        else:                                             # single wall quantity (Cf): sorted curve + reattachment
+        else:                                             # single-valued wall quantity: sorted curve (+ reattachment on Cf)
             (sx, sy), = branches
-            r = main_reattachment(sx, sy)
+            r = main_reattachment(sx, sy) if cf_like else None
             summary[label] = {"reattach": (None if r is None else round(float(r), 3)),
                               "cfmax": round(float(np.max(np.abs(sy))), 5)}
             st = dict(ls="--", color="k", lw=2.1) if is_ref else dict(lw=2.2)
-            ax.plot(sx, sy, label=(f"{label}  x_r={r:.2f}" if r else str(label)), **st)
+            ax.plot(sx, sy, label=(f"{label}  x_r={r:.2f}" if r is not None else str(label)), **st)
             if r is not None:
                 ax.axvline(r, ls=":", lw=1.3, color=("k" if is_ref else None))
-    _cp = str(quantity).lower() == "cp" or any_surface
-    ax.set_xlabel("x/c" if _cp else "x/h"); ax.set_ylabel(f"${quantity}$")
+    _cp = not cf_like or any_surface
+    coord = None
+    try:
+        coord = read_convention(curves[0][1]).get("coordinate")
+    except OSError:
+        pass
+    ax.set_xlabel(coord or ("x/c" if _cp else "x/h")); ax.set_ylabel(f"${quantity}$")
     if _cp:
         ax.invert_yaxis()                                 # Cp convention: suction (negative) plotted upward
     else:
@@ -831,6 +943,122 @@ def plot_profiles(manifest_path, out_path=None):
     return out_path, summary, (len(reasons) == 0, reasons)
 
 
+# ----------------------------------------------------------------------------- the campaign progress plot
+def campaign_progress(rows):
+    """Per-generation numbers of a campaign from its results_db rows (STUDY_RECORD_SPEC §4), the ones plot_campaign
+    draws. A row with an integer `generation` is in that generation; the anchor and screen rows (no generation) form
+    the `start` column, because the optimizer starts from the screen's best; rows of other phases (confirm, final,
+    validation) are left out and counted. A row another row `supersedes` is not a result and is skipped. Per column:
+    n, n_failed (rows not `feasible: true`) and failure_rate. Per fidelity (objectives at two fidelities are not
+    comparable): each column's best feasible objective, the best so far (the lowest up to that column) and the best
+    row. Returns (columns, fidelities, left_out{phase: n}, n_superseded, reasons[]); reasons name rows the record
+    contradicts itself on (feasible without a finite objective, a generation that is not an integer)."""
+    import math
+    rows = [r for r in rows if isinstance(r, dict)]
+    gone = set()
+    for r in rows:
+        if isinstance(r.get("supersedes"), (list, tuple)):
+            gone.update(str(x) for x in r["supersedes"])
+    cols, fid_pts, left_out, reasons, n_sup = {}, {}, {}, [], 0
+    for r in rows:
+        if r.get("eval_id") is not None and str(r.get("eval_id")) in gone:
+            n_sup += 1
+            continue
+        g = r.get("generation")
+        if isinstance(g, int) and not isinstance(g, bool):
+            col = g
+        elif g is None and str(r.get("phase", "")).lower() in ("anchor", "screen"):
+            col = "start"
+        else:
+            if g is not None:
+                reasons.append(f"{r.get('eval_id')}: generation {g!r} is not an integer (left out)")
+            ph = str(r.get("phase") or "?")
+            left_out[ph] = left_out.get(ph, 0) + 1
+            continue
+        c = cols.setdefault(col, {"generation": col, "n": 0, "n_failed": 0})
+        c["n"] += 1
+        if r.get("feasible") is not True:
+            c["n_failed"] += 1
+            continue
+        obj = r.get("objective")
+        try:
+            v = float(obj)
+        except (TypeError, ValueError):
+            v = float("nan")
+        if isinstance(obj, bool) or not math.isfinite(v):
+            reasons.append(f"{r.get('eval_id')}: feasible with no finite objective ({obj!r}): not plotted")
+            continue
+        fid_pts.setdefault(str(r.get("fidelity")), []).append((col, v, r.get("eval_id")))
+    order = (["start"] if "start" in cols else []) + sorted(k for k in cols if k != "start")
+    columns = [dict(cols[k], failure_rate=cols[k]["n_failed"] / cols[k]["n"]) for k in order]
+    fidelities = {}
+    for fid, pts in fid_pts.items():
+        gen_best, so_far, run, best = [], [], None, None
+        for k in order:
+            here = [v for c, v, _ in pts if c == k]
+            gb = min(here) if here else None
+            gen_best.append(gb)
+            if gb is not None and (run is None or gb < run):
+                run = gb
+            so_far.append(run)
+        for c, v, eid in pts:                       # ties keep the first row recorded, as campaign_lib.incumbent does
+            if best is None or v < best["objective"]:
+                best = {"eval_id": eid, "objective": v}
+        fidelities[fid] = {"generation_best": gen_best, "best_so_far": so_far, "best": best,
+                           "points": [(c, v) for c, v, _ in pts]}
+    return columns, fidelities, left_out, n_sup, reasons
+
+
+def plot_campaign(db_path, out_path=None):
+    """Render a campaign's progress from its results_db.jsonl — the record, never the optimizer's own memory: the
+    objective against generation (each feasible row, and the best so far per fidelity) above the failure rate per
+    generation. The numbers are campaign_progress()'s; the plotting conventions are plot_comparison's. A line that is
+    not JSON is reported, never guessed at. Returns (out_path, summary{columns, fidelities, left_out, superseded},
+    (ok, reasons)); ok is False when the record contradicts itself (campaign_progress) or a line is not JSON."""
+    import json
+    import os
+    rows, reasons = [], []
+    with open(db_path) as f:
+        for i, ln in enumerate(f, 1):
+            if not ln.strip():
+                continue
+            try:
+                rows.append(json.loads(ln))
+            except ValueError as e:
+                reasons.append(f"line {i}: not JSON ({e}): left out")
+    columns, fids, left_out, n_sup, why = campaign_progress(rows)
+    reasons += why
+    if not columns:
+        raise ValueError(f"plot_campaign: {db_path} has no anchor, screen or generation row to plot")
+    import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
+    xs = [-1 if c["generation"] == "start" else c["generation"] for c in columns]
+    xpos = dict(zip([c["generation"] for c in columns], xs))
+    fig, (ax, axf) = plt.subplots(2, 1, figsize=(11, 6.4), sharex=True, gridspec_kw={"height_ratios": [3, 1.2]})
+    for fid, d in fids.items():
+        px = [xpos[c] for c, _ in d["points"]]
+        sc = ax.plot(px, [v for _, v in d["points"]], "o", ms=4, alpha=0.45, label=f"each feasible row ({fid})")
+        bx = [x for x, v in zip(xs, d["best_so_far"]) if v is not None]
+        by = [v for v in d["best_so_far"] if v is not None]
+        b = d["best"]
+        ax.plot(bx, by, "-", drawstyle="steps-post", lw=2.2, color=sc[0].get_color(),
+                label=f"best so far ({fid}): {b['objective']:.4g} ({b['eval_id']})" if b else f"best so far ({fid})")
+    ax.set_ylabel("objective (lower is better)"); ax.legend(loc="best"); ax.grid(alpha=0.25)
+    axf.bar(xs, [c["failure_rate"] for c in columns], width=0.6, color="0.55")
+    for x, c in zip(xs, columns):
+        axf.text(x, min(c["failure_rate"], 0.85) + 0.05, f"{c['n_failed']}/{c['n']}", ha="center", fontsize=8)
+    axf.set_ylim(0, 1.05); axf.set_ylabel("failure rate"); axf.grid(alpha=0.25)
+    axf.set_xticks(xs); axf.set_xticklabels(["start" if x == -1 else str(x) for x in xs])
+    axf.set_xlabel("generation (start = the anchor and screen rows)")
+    ax.set_title(f"{os.path.basename(os.path.dirname(os.path.abspath(db_path)))} — objective by generation "
+                 f"(rendered from {os.path.basename(db_path)})")
+    out_path = out_path or "campaign_progress.png"
+    fig.tight_layout(); fig.savefig(out_path, dpi=130); plt.close(fig)
+    summary = {"columns": columns,
+               "fidelities": {k: {kk: vv for kk, vv in v.items() if kk != "points"} for k, v in fids.items()},
+               "left_out": left_out, "superseded": n_sup}
+    return out_path, summary, (len(reasons) == 0, reasons)
+
+
 # ----------------------------------------------------------------------------- CLI
 def _isnum(s):
     try: float(s); return True
@@ -854,7 +1082,8 @@ def _selftest():
 
     Covers the conventions that have actually produced wrong numbers: the Cf into-domain-normal sign flip,
     Ubar normalization, column location BY HEADER, the tangent projection on a sloped wall, the
-    primary-bubble reattachment pick, the degeneracy/smoothness net, and series comparability.
+    primary-bubble reattachment pick, the degeneracy/smoothness net, series comparability, and a published wall
+    table read by column name.
     """
     import os
     import tempfile
@@ -966,6 +1195,35 @@ def _selftest():
           [d for _, d in cr] == ["pos->neg", "neg->pos", "pos->neg", "neg->pos"], cr)
     check("all_crossings last crossing is the reattachment at 6.5", near(cr[-1][0], 6.5), cr[-1])
 
+    # ---------------------------------------------------------------- reattachment_series: one x_r per sampled time
+    # A6.1's sampler layout, postProcessing/<sampler>/<time>/<patch>.xy: the bubble ends at 4.5 then 6.5 (wSS_x =
+    # -Cf/2 on a flat wall); a p sample of the same patch is not read; a time with no reattachment is left out.
+    case = os.path.join(td, "rs_case")
+    def sample(t, name, rows, header):
+        os.makedirs(os.path.join(case, "postProcessing", "sampleCf", t), exist_ok=True)
+        with open(os.path.join(case, "postProcessing", "sampleCf", t, name), "w") as f:
+            f.write("# " + header + "\n" + "".join(" ".join("%.10g" % v for v in r) + "\n" for r in rows))
+    wss = "x y z wallShearStress_0 wallShearStress_1 wallShearStress_2"
+    for t, xr0 in (("100", 4.5), ("200", 6.5)):
+        sample(t, "bottomWall.xy", [[0.5 * i, 0, 0, -0.5 * (0.01 if 0.5 * i >= xr0 else -0.01 * (1 + i)), 0, 0]
+                                    for i in range(20)], wss)
+    sample("300", "bottomWall.xy", [[0.5 * i, 0, 0, 0.005, 0, 0] for i in range(20)], wss)    # reversed everywhere
+    sample("400", "bottomWall.xy", [[0.5 * i, 0, 0, -0.5 * (0.01 if 0.5 * i >= 6.5 else -0.01 * (1 + i)), 0, 0]
+                                    for i in range(1, 20)] + [[0, -0.1 * k, 0, 0.5, 0.3, 0] for k in range(6)], wss)
+    os.makedirs(os.path.join(case, "postProcessing", "sampleP", "200"))
+    with open(os.path.join(case, "postProcessing", "sampleP", "200", "bottomWall.xy"), "w") as f:
+        f.write("# x y z p\n0 0 0 1\n1 0 0 2\n")
+    rs_out, rs, rs_skip = reattachment_series(case, "bottomWall")
+    check("reattachment_series: one x_r per sampled time, in time order",
+          [t for t, _ in rs] == [100.0, 200.0, 400.0] and rs_out.endswith("reattachment_bottomWall.dat"), rs)
+    check("reattachment_series: x_r is main_reattachment of each sample (4.25..4.5, 6.25..6.5)",
+          4.25 <= rs[0][1] <= 4.5 and 6.25 <= rs[1][1] <= 6.5, rs)
+    check("reattachment_series: a step's riser (six points at one x, deeply 'reversed') is not the bubble",
+          6.25 <= rs[2][1] <= 6.5, rs)
+    check("reattachment_series: a time with no reattachment is left out and listed", rs_skip == [300.0], rs_skip)
+    with open(rs_out) as f:
+        check("reattachment_series writes a `# time x_r` table", f.readline().strip() == "# time x_r")
+
     # ---------------------------------------------------------------- qoicheck: Cf is STRICT
     xg = np.linspace(0, 9, 40)
     good = 0.02 * np.sin(xg * 0.7) - 0.004          # both signs, smooth, O(1e-2)
@@ -1043,12 +1301,155 @@ def _selftest():
     ok, why = seriescheck([c1, bare])
     check("seriescheck FAILs a curve with no declared header", not ok, why)
 
+    # ---------------------------------------------------------------- a published wall table (the KKW layout)
+    # `%` comments (a prose line with 3 words, the paper title naming another Re), the column-name line, a dashes
+    # line, comma rows. The numbers must come back exactly as shipped, each column found by its name.
+    import contextlib, io
+    xk = np.linspace(0.0, 9.0, 10)
+    cfk = np.array([0.006, 0.002, -0.004, -0.006, -0.003, -0.001, 0.001, 0.003, 0.005, 0.006])
+    cpk = -0.4 + 0.01 * xk
+
+    def table(name, cols, data):
+        q = os.path.join(td, name)
+        with open(q, "w") as f:
+            f.write("% Direct numerical simulation of flow over periodic hills up to Re_H=10595,\n"
+                    "% Reynolds number: Re_H=u_b H / nu = 5600\n% Location:  Bottom wall\n%\n"
+                    "%            " + "                  ".join(cols) + " \n% " + "-" * 40 + "\n")
+            for r in zip(*data):
+                f.write("  " + ",   ".join("%.7e" % v for v in r) + "\n")
+        return q
+    kkw = table("kkw_cf_cp_bottom.dat", ("x/H", "c_f", "c_p"), (xk, cfk, cpk))
+    xw, yw, coord, _ = read_wall_table(kkw, "Cf")
+    check("read_wall_table reads c_f BY NAME from a `%` table, as shipped",
+          np.allclose(xw, xk) and np.allclose(yw, cfk) and coord == "x/H", yw[:3])
+    check("read_wall_table reads c_p BY NAME", np.allclose(read_wall_table(kkw, "Cp")[1], cpk))
+    swapped = table("swapped.dat", ("x/H", "c_p", "c_f"), (xk, cpk, cfk))
+    check("read_wall_table finds c_f by name when the columns are reordered",
+          np.allclose(read_wall_table(swapped, "Cf")[1], cfk))
+    html = os.path.join(td, "landing.dat")
+    with open(html, "w") as f:
+        f.write("<!DOCTYPE html>\n<html><body>dataset landing page</body></html>\n")
+    check("read_wall_table refuses an HTML page saved as the table", raises(lambda: read_wall_table(html, "Cf")))
+    check("read_wall_table refuses a quantity the table has no column for",
+          raises(lambda: read_wall_table(kkw, "U")))
+
+    def cli(*a):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return main(["postprocess_lib.py"] + [str(v) for v in a])
+    ref_csv, mod_csv = os.path.join(td, "kkw_ref.csv"), os.path.join(td, "model_cf.csv")
+    check("wall_table refuses a table whose header states another Re, writing nothing",
+          cli("wall_table", kkw, "Cf", 10595, ref_csv) == 1 and not os.path.exists(ref_csv))
+    cli("wall_table", kkw, "Cf", 5600, ref_csv)
+    sep = table("sep.dat", ("x/H", "c_f", "c_p"), (xk, cfk, cpk))
+    with open(sep) as f:
+        body = f.read().replace("nu = 5600", "nu = 5,600")
+    with open(sep, "w") as f:
+        f.write(body)
+    check("wall_table reads a Reynolds number written 5,600 as 5600",
+          cli("wall_table", sep, "Cf", 5600, os.path.join(td, "sep.csv")) == 0)
+    cli("extract_cf", f_flat, 1.0, mod_csv, 1.0)
+    ok, why = seriescheck([mod_csv, ref_csv], "Cf")
+    check("a wall_table reference and an extract_cf model curve given H form one series", ok, why)
+    raw_csv = os.path.join(td, "model_cf_m.csv")
+    cli("extract_cf", f_flat, 1.0, raw_csv)
+    with open(raw_csv) as f:
+        raw_hdr = f.readline()
+    check("extract_cf without H declares the sample's x, never x/H, and seriescheck will not join it to an x/H "
+          "reference", "coordinate=x;" in raw_hdr and not seriescheck([raw_csv, ref_csv], "Cf")[0], raw_hdr)
+    check("extract_cf refuses an H that is not a positive length",
+          cli("extract_cf", f_flat, 1.0, os.path.join(td, "bad.csv"), 0) == 2)
+    step_xy, step_csv = os.path.join(td, "step.xy"), os.path.join(td, "step_cf.csv")
+    with open(step_xy, "w") as f:                  # metres: separated up to 0.045 m, attached from 0.05 m
+        f.write("# x y z wallShearStress_0 wallShearStress_1 wallShearStress_2\n" + "".join(
+            "%g 0 0 %g 0 0\n" % (0.005 * i, 0.005 if i < 10 else -0.005) for i in range(21)))
+    out_ = io.StringIO()
+    with contextlib.redirect_stdout(out_):
+        main(["postprocess_lib.py", "extract_cf", step_xy, "1.0", step_csv, "0.01"])
+    import re
+    xr_ = re.search(r"reatt=(\S+)", out_.getvalue())
+    xc_, yc_ = _read_csv(step_csv)
+    check("extract_cf given H prints the reattachment in x/H, as its CSV holds it, not in the sample's metres",
+          xr_ is not None and xr_.group(1) != "None" and main_reattachment(xc_, yc_) is not None
+          and abs(float(xr_.group(1)) - main_reattachment(xc_, yc_)) < 1e-9 and float(xr_.group(1)) > 1, out_.getvalue())
+    check("wall_table's CSV holds the shipped numbers", np.allclose(_read_csv(ref_csv)[1], cfk))
+
+    # ---------------------------------------------------------------- campaign_progress / plot_campaign (by hand)
+    # start = the anchor + 3 screen rows (one failed): 4 rows, 1 failed, best 0.7. Generation 0: 0.8, 0.6, a failure.
+    # Generation 1: 0.1 is superseded by its re-run (0.55), so 3 rows count (a failure, 0.65, 0.55). Generation 2: two
+    # failures, so the best so far stays 0.55. The confirm (fine) and validation rows are left out; a line that is not
+    # JSON is reported. Best so far: 0.7, 0.6, 0.55, 0.55; failure rates 1/4, 1/3, 1/3, 1.
+    def _r(eid, phase, gen, obj, fid="coarse", **kw):
+        return dict({"eval_id": eid, "phase": phase, "generation": gen, "fidelity": fid, "objective": obj,
+                     "feasible": obj is not None, "status": "converged" if obj is not None else "failed"}, **kw)
+    db_rows = [_r("anchor_nominal", "anchor", None, 1.0), _r("sc0", "screen", None, 0.9), _r("sc1", "screen", None, None),
+               _r("sc2", "screen", None, 0.7), _r("g0a", "optimize", 0, 0.8), _r("g0b", "optimize", 0, 0.6),
+               _r("g0c", "optimize", 0, None), _r("g1a", "optimize", 1, 0.1), _r("g1b", "optimize", 1, None),
+               _r("g1c", "optimize", 1, 0.65), _r("g1a_rerun", "optimize", 1, 0.55, supersedes=["g1a"]),
+               _r("g2a", "optimize", 2, None), _r("g2b", "optimize", 2, None), _r("conf", "confirm", None, 0.58, "fine"),
+               _r("val", "validation", None, 0.3, "coarse@validation")]
+    cols, fids, left, nsup, why = campaign_progress(db_rows)
+    check("campaign_progress: start + generations 0..2, rows counted after the superseded one is dropped",
+          [(c["generation"], c["n"], c["n_failed"]) for c in cols] == [("start", 4, 1), (0, 3, 1), (1, 3, 1), (2, 2, 2)], cols)
+    check("campaign_progress: failure rate per generation 1/4, 1/3, 1/3, 1",
+          np.allclose([c["failure_rate"] for c in cols], [0.25, 1 / 3, 1 / 3, 1.0]), cols)
+    check("campaign_progress: best so far 0.7, 0.6, 0.55, 0.55 (a superseded 0.1 is never the best)",
+          list(fids) == ["coarse"] and fids["coarse"]["best_so_far"] == [0.7, 0.6, 0.55, 0.55]
+          and fids["coarse"]["best"] == {"eval_id": "g1a_rerun", "objective": 0.55}, fids)
+    check("campaign_progress: confirm and validation rows left out and counted, one superseded, nothing contradicted",
+          left == {"confirm": 1, "validation": 1} and nsup == 1 and why == [], (left, nsup, why))
+    check("campaign_progress names a feasible row with no objective",
+          any("g9" in w for w in campaign_progress([_r("g9", "optimize", 0, None, feasible=True)])[4]))
+    import json
+    dbp = os.path.join(td, "results_db.jsonl")
+    with open(dbp, "w") as f:
+        f.write("".join(json.dumps(r) + "\n" for r in db_rows) + "{not json\n")
+    try:
+        import matplotlib  # noqa: F401  (the plot needs it; the numbers above do not)
+        have_mpl = True
+    except ImportError:
+        have_mpl = False
+    if have_mpl:
+        png = os.path.join(td, "campaign.png")
+        rc = cli("plot_campaign", dbp, png)
+        _, summ, (okp, whyp) = plot_campaign(dbp, png)
+        check("plot_campaign writes the figure and fails its check on the line that is not JSON",
+              rc == 1 and os.path.getsize(png) > 0 and not okp and any("line 16" in w for w in whyp)
+              and summ["fidelities"]["coarse"]["best_so_far"] == [0.7, 0.6, 0.55, 0.55], (rc, whyp))
+        # a Cp overlay: the manifest's curves declare Cp, so seriescheck requires Cp (not the old default Cf) and no
+        # curve gets a reattachment marker, though this Cp crosses zero downstream of its minimum
+        cp_m, cp_r = os.path.join(td, "cp_model.csv"), os.path.join(td, "cp_ref.csv")
+        write_series_csv(cp_m, xg, good * 20, "Cp", "0.5*Ubar^2", "x/H", source="wall_p_sample")
+        write_series_csv(cp_r, xg, good * 21, "Cp", "0.5*Ubar^2", "x/H", source="reference/exp")
+        cpman = os.path.join(td, "cp_manifest.json")
+        with open(cpman, "w") as f:
+            json.dump({"study": "t", "models": {"sa": {"cf_csv": cp_m}}, "reference": {"cf_csv": cp_r, "source": "exp"}}, f)
+        _, csum, (cok, cwhy) = plot_comparison(cpman, os.path.join(td, "cp.png"))
+        check("plot_comparison defaults to the quantity the manifest's curves declare (Cp) and marks no reattachment",
+              cok and all(v["reattach"] is None for v in csum.values()), (cwhy, csum))
+        check("plot_comparison given Cf for a Cp series fails seriescheck",
+              not plot_comparison(cpman, os.path.join(td, "cp2.png"), "Cf")[2][0])
+
     if state["fail"]:
         print("\nFAIL selftest: %d of %d postprocess_lib known-answer cases failed"
               % (state["fail"], state["pass"] + state["fail"]))
         return 1
     print("PASS selftest: postprocess_lib agrees with all %d known-answer cases" % (state["pass"],))
     return 0
+
+
+def _length_arg(argv, i):
+    """The optional reference length H at argv[i] (the sample's x is in metres; with H the CSV holds x/H), None when
+    absent, False (after saying why) when it is not a positive number."""
+    if len(argv) <= i:
+        return None
+    try:
+        H = float(argv[i])
+    except ValueError:
+        H = 0.0
+    if not H > 0:
+        print("H must be a positive length (the one the reference normalizes x by), not %r" % argv[i])
+        return False
+    return H
 
 
 def main(argv):
@@ -1060,19 +1461,27 @@ def main(argv):
         Ubar = float(argv[3]) if len(argv) > 3 else 1.0
         x, cf = extract_cf(argv[2], Ubar)
         ok, why = qoicheck(x, cf, "Cf")
-        if len(argv) > 4:  # optional out.csv -> declared-convention header
-            write_series_csv(argv[4], x, cf, "Cf", "0.5*Ubar^2", "x/H",
+        H = None
+        if len(argv) > 4:  # optional out.csv -> declared-convention header: the sample's x, or x/H when H is given
+            H = _length_arg(argv, 5)
+            if H is False:
+                return 2
+            write_series_csv(argv[4], x / H if H else x, cf, "Cf", "0.5*Ubar^2", "x/H" if H else "x",
                              origin="declare", sign="attached_positive", source="RANS/wallShearStress")
-        print("n=%d |Cf|max=%.3e range=[%.3e,%.3e] reatt=%s crossings=%s qoicheck=%s %s"
+        xs = x / H if H else x             # the printed positions are in the CSV's coordinate
+        print("n=%d |Cf|max=%.3e range=[%.3e,%.3e] reatt=%s crossings=%s (in %s) qoicheck=%s %s"
               % (len(cf), np.max(np.abs(cf)), np.nanmin(cf), np.nanmax(cf),
-                 main_reattachment(x, cf), all_crossings(x, cf), "PASS" if ok else "FAIL", why))
+                 main_reattachment(xs, cf), all_crossings(xs, cf), "x/H" if H else "x", "PASS" if ok else "FAIL", why))
     elif cmd == "extract_cp":
         Ubar = float(argv[3]) if len(argv) > 3 else 1.0
         p_ref = float(argv[4]) if len(argv) > 4 else 0.0
         x, cp = extract_cp(argv[2], Ubar, p_ref)
         ok, why = qoicheck(x, cp, "Cp")
         if len(argv) > 5:
-            write_series_csv(argv[5], x, cp, "Cp", "0.5*Ubar^2", "x/H",
+            H = _length_arg(argv, 6)
+            if H is False:
+                return 2
+            write_series_csv(argv[5], x / H if H else x, cp, "Cp", "0.5*Ubar^2", "x/H" if H else "x",
                              origin="declare", sign="identity", source="wall_p_sample")
         print("n=%d Cp range=[%.3e,%.3e] qoicheck=%s %s"
               % (len(cp), np.nanmin(cp), np.nanmax(cp), "PASS" if ok else "FAIL", why))
@@ -1084,10 +1493,34 @@ def main(argv):
         ok, why = qoicheck(x, cf, "Cf")
         print("wrote %s  n=%d reatt=%s qoicheck=%s %s" % (out, len(cf), main_reattachment(x, cf),
                                                           "PASS" if ok else "FAIL", why))
+    elif cmd == "wall_table":                    # wall_table <published_file> <Cf|Cp> <Re> <out.csv> [source]
+        import os, re
+        src, quantity, Re, out = argv[2], argv[3], float(argv[4]), argv[5]
+        x, y, coord, hdr = read_wall_table(src, quantity)
+        said = [float(n[-1].replace(",", "")) for n in (re.findall(r"\d[\d,]*(?:\.\d+)?(?:[eE][+-]?\d+)?", ln)
+                                                         for ln in hdr.splitlines() if "reynolds" in ln.lower()) if n]
+        if said and Re not in said:
+            print("FAIL  %s states Reynolds number %s, not %g: another Re's table, nothing written"
+                  % (src, ", ".join("%g" % r for r in said), Re))
+            return 1
+        cf_like = quantity.lower().replace("_", "") == "cf"
+        write_series_csv(out, x, y, quantity, "0.5*Ubar^2", coord, origin="declare",
+                         sign="attached_positive" if cf_like else "identity",
+                         source=argv[6] if len(argv) > 6 else "reference/" + os.path.basename(src), Re=Re)
+        ok, why = qoicheck(x, y, quantity)
+        print("wrote %s  n=%d coordinate=%s%s qoicheck=%s %s"
+              % (out, len(y), coord, " reatt=%s" % main_reattachment(x, y) if cf_like else "",
+                 "PASS" if ok else "FAIL", why))
+        if not said:
+            print("WARN  %s states no Reynolds number: confirm Re=%g from its source" % (src, Re))
     elif cmd == "reattach":
         x, cf = _read_csv(argv[2])
         sep = float(argv[3]) if len(argv) > 3 else 0.5
         print("reatt=%s crossings=%s" % (main_reattachment(x, cf, sep), all_crossings(x, cf)))
+    elif cmd == "reattach-series":               # reattach-series <case_dir> <patch> [out.dat]
+        out, series, skipped = reattachment_series(argv[2], argv[3], argv[4] if len(argv) > 4 else None)
+        print("wrote %s  n=%d times %g..%g  last x_r=%.6g%s" % (out, len(series), series[0][0], series[-1][0], series[-1][1],
+              "  (no reattachment at t=%s: left out)" % ", ".join("%g" % t for t in skipped) if skipped else ""))
     elif cmd == "sensitivity":
         # sensitivity derive_cf <meanfield> <Re> <Ubar>  -> perturb the near-wall stencil n_pts and report drift
         what = argv[2] if len(argv) > 2 else ""
@@ -1130,10 +1563,14 @@ def main(argv):
         print("%s  n_curves=%d  %s" % (verdict, len(argv[2:]), notes))
         # SIBLING_OUTLIER = bad data (hard fail, exit 1); REF_MAGNITUDE_DOMINATED = advisory (exit 0, surface it)
         return 1 if verdict == "SIBLING_OUTLIER" else 0
-    elif cmd == "plot_comparison":
-        out = argv[3] if len(argv) > 3 else None
-        outp, summary, (ok, why) = plot_comparison(argv[2], out)
+    elif cmd == "plot_comparison":              # plot_comparison <manifest.json> [out.png] [Cf|Cp]
+        out = argv[3] if len(argv) > 3 and argv[3] else None
+        outp, summary, (ok, why) = plot_comparison(argv[2], out, argv[4] if len(argv) > 4 else None)
         print("wrote %s\n  summary=%s\n  seriescheck=%s %s" % (outp, summary, "PASS" if ok else "FAIL", why))
+        return 0 if ok else 1
+    elif cmd == "plot_campaign":                # plot_campaign <results_db.jsonl> [out.png]
+        outp, summary, (ok, why) = plot_campaign(argv[2], argv[3] if len(argv) > 3 else None)
+        print("wrote %s\n  summary=%s\n  dbcheck=%s %s" % (outp, summary, "PASS" if ok else "FAIL", why))
         return 0 if ok else 1
     elif cmd == "plot_profiles":                # plot_profiles <manifest.json> [out.png]
         out = argv[3] if len(argv) > 3 else None

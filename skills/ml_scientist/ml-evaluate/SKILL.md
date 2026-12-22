@@ -1,16 +1,16 @@
 ---
 name: ml-evaluate
 description: >
-  The two-tier evaluation contract for the ML Scientist agent. A fast offline SELECTION metric ranks nodes
-  during search and is never the deliverable; the DELIVERABLE is gated on a second tier — a locked held-out
-  or official score when the task is scored offline, or the model's behaviour inside the real system when
-  the task demands it. Carries the coder/evaluator anti-fabrication split (a number exists only if a
-  captured run printed it), verification of the evaluation code itself before its verdicts count, the
-  test-validity rule (a threshold state, not a delta; name what would make the test pass vacuously), the
-  self-refutation step before any success claim, robust final-node selection against selection-overfitting,
-  and the manifest schema the mlcheck gate reads. Domain-agnostic; a failing tier-B is a failed deliverable
-  reported honestly, never upgraded on tier A. Includes the small-data CV route and the reference-is-an-instrument calibration rule.
-triggers: ["/ml-evaluate", "score the model", "held-out metric", "deliverable gate", "a-priori", "a-posteriori", "did it actually work", "does it generalize", "validity check", "is the result real"]
+  Use this when the ML Scientist scores a model or decides if a result is a deliverable: the two-tier evaluation
+  contract. A fast offline SELECTION metric ranks nodes during search and is never the deliverable; the DELIVERABLE is
+  gated on a second tier — a locked held-out or official score when the task is scored offline, or the model's
+  behaviour inside the real system when the task demands it. Carries the coder/evaluator anti-fabrication split (a
+  number exists only if a captured run printed it), verification of the evaluation code before its verdicts count, the
+  test-validity rule (a threshold state, not a delta; name what would pass it vacuously), the self-refutation step
+  before any success claim, robust final-node selection against selection-overfitting, and the manifest schema the
+  mlcheck gate reads. Domain-agnostic; a failing tier-B is a failed deliverable, reported honestly, never upgraded on
+  tier A. Includes the small-data CV route and the reference-is-an-instrument calibration rule.
+triggers: ["/ml-evaluate", "score the model", "held-out metric", "a-priori", "a-posteriori", "did it actually work", "does it generalize", "validity check", "is the result real"]
 version: 2.3.0
 ---
 # ml-evaluate — the search runs on tier A; the deliverable is decided on tier B
@@ -64,15 +64,20 @@ The scoring code is code, and it has been wrong before.
   deliverable will use. A separate re-implementation is allowed only as a cross-check, never as the source of
   the reported number.
 - Prefer an official scorer where the task provides one, exactly as specified, over your own reading of it.
+- When an official scorer, a benchmark's split or a hidden test judges the result, follow skill
+  `benchmark-evaluation` before any model work: anchor the scorer on a known answer, dry-run the format, and count
+  every look at the test.
 
 ## Tier B — the DELIVERABLE GATE (expensive) → decides the result
 Read `validation.aposteriori` from the domain contract; it has exactly two forms.
 
-**B-offline (`not_applicable`) — the task is scored offline.**
-The gate is the LOCKED held-out partition or the official scorer. Protocol: select on train/validation →
-**freeze the model and every choice** → score the locked partition ONCE → report. If a prescribed submission
-format exists, produce it exactly. Record `test_scored_n_times`. Extra looks are permitted only when declared
-and the number is then reported as optimistic.
+**B-offline (`not_applicable`) — the task is scored offline.** The gate is the LOCKED held-out partition or the
+official scorer. Protocol: select on train/validation → **freeze the model and every choice** → score the locked
+partition ONCE → report. If a prescribed submission format exists, produce it exactly. Record each look in
+`lockbox.json` before it (`campaign_lib.py lockbox-init` once first, then `lockbox-record ... --phase final`; skill
+`benchmark-evaluation` §5); its `contacts` are the count, which `mlcheck` holds to `max_contacts` (no manifest
+field carries it). An extra look is permitted only with the person's go-ahead, recorded first (`campaign_lib.py
+lockbox-extend <study_root> --link <their comment> --by <you>`), and its number is then reported as optimistic.
 
 **SIZE THE OFFLINE GATE TO THE UNIT COUNT** (`ml-data-discipline` §3b OWNS the protocol table — this is the
 bridge to it, not a copy). With plentiful independence units, the locked single partition IS the gate. When
@@ -88,12 +93,32 @@ not split luck (observed live: a locked 21-of-106-unit holdout reported ±seed o
 unquantified while per-unit error varied 3.5×).
 
 **B-in-system (`required`) — the model must work inside the real system.**
-The gate is the physical/system quantity the task names, compared to the contract's reference. **You do not
-run this yourself** — a sub-agent does not orchestrate sub-agents. You deliver:
+The gate is the physical/system quantity the task names, compared to the contract's reference. You never run
+the solver; the team's simulation owner (`cfd_scientist_agent` for OpenFOAM) does. You deliver:
 1. the best 1–3 candidate artifacts (diverse, not three variants of one),
 2. a **coupling recipe** per the 7-item contract in `ml-results-package` §5 (that skill OWNS the list) —
-   precise enough for the downstream worker to embed without asking you anything,
-3. `aposteriori.status: pending`, and the offline evidence that it is worth the compute.
+   precise enough for the simulation owner to embed without asking you anything,
+3. by your role:
+   - **consulted, or implementing a piece for another owner:** `aposteriori.status: pending` and the offline
+     evidence that it is worth the compute; the owner runs it.
+   - **owning the task:** the in-system result itself. Request the runs as a piece (`campaign_lib.py
+     handoff-request … --kind implement --to <the simulation owner>`). Its `--inputs` file is the whole spec of
+     the piece, so the owner plans and records from it without asking: the candidates (each artifact's path in
+     your pull request), the recipe, the held-out cases and the training cases BY ID, the QoI with its
+     reference and tolerance, and the fidelity. A model `ml_lib` takes (`linear`, `ridge`, `random_forest`,
+     `mlp` on its features) also sends its `contracts/model.contract.json` (`ml_lib.write_model_contract`,
+     `for_handoff` the request id) and `ml/dataset.meta.json`: the owner's `ml_lib.aposteriori_record` refuses a
+     held-out record without both. Any other model sends neither: the recipe is the spec. Its answer names its
+     manifest with the verdict beside it: a CFD lead's `run_manifest.json` with its judge's
+     `verdicts/judge_verdict.json` (PASS or PASS_WITH_LIMITATIONS), or a
+     specialist's `ml_manifest.json`/`opt_manifest.json` with the `ml_verdict.json`/`opt_verdict.json` its gate
+     wrote (a PASS on a result, naming that manifest). Fetch both from its pull request into your study, keeping
+     that layout (and upload both there before the gate when your study runs on the cluster:
+     `ml-results-package` §6), and record `aposteriori: {"status": "done", "run_manifest": "<its path,
+     relative to your manifest>", "handoff": "h-NNN", "qoi_vs_reference": {...}}`; `mlcheck` checks the
+     manifest, the verdict and the QoI. An `unavailable`, `declined` or `blocked` answer you cannot resolve with
+     a new request keeps `pending`: carry its reason into the report, whose status is then `unavailable`, never
+     `model_ready`.
 
 ## The crux: a good tier-A score is routinely a bad tier-B result
 A model can fit the offline data well and still be useless or harmful in place — it can be ill-conditioned,
@@ -106,6 +131,16 @@ right on average and inadmissible exactly where it matters. Therefore:
   single most damaging thing this agent can do, and the reason the gate exists.
 A tier-B failure with a diagnosed cause is a genuine, publishable-grade result. Say what failed, at what
 point, and what evidence would distinguish the competing explanations.
+
+## A prediction that is rolled forward is scored rolled forward
+When the deliverable steps itself forward (a forecast, a learned dynamical or reduced-order model), score it the
+way it will be used: from the task's initial states, feeding back its own predictions, over the task's horizon.
+When the rollout runs inside another system (a closure in a time-marching solver), that system's owner runs it
+(tier B in-system): you deliver the candidates for it. One-step (teacher-forced) error may drive the search (tier
+A); it is never the reported result. Report the error as a function of horizon, beside the persistence baseline
+(the state does not change) and the task's baseline at each horizon, and run at least one rollout past the training
+horizon: a model that grows without bound there is reported as unstable beyond that point. With no horizon in the
+task, use the one the deliverable implies and say so.
 
 ## Robust final selection (do not simply take the argmax)
 Selection metrics drift optimistic the longer a search runs. Before nominating a deliverable:
@@ -163,7 +198,8 @@ was projected there is reported as such.
     "validity": { "<constraint>": {"mechanism","violation_rate","evidence"} },
     "robustness": { ...from ml-robustness... },
     "coupling_recipe": "...",              # REQUIRED only when aposteriori == required
-    "aposteriori": {"status": "not_applicable | pending | done"} } }
+    "aposteriori": {"status": "not_applicable | pending | done",
+                    "run_manifest", "handoff", "qoi_vs_reference"} } }   # the last three when done (B-in-system)
 ```
 The gate checks STRUCTURE and PROVENANCE — that the number has a log, that the split you selected on is not
 the split you claim the deliverable on, that a `validity` entry exists per declared constraint, that a

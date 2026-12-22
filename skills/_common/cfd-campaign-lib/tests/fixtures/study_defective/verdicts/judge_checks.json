@@ -106,7 +106,7 @@
       "claimed": [
         7
       ],
-      "detail": "report claims [7] jointly identifiable but the verdict modelled 5",
+      "detail": "report claims [7] jointly identifiable but the verdict jointly modelled 5",
       "found": 5,
       "name": "ident_claims",
       "status": "FAIL"
@@ -184,8 +184,8 @@
       "detail": "row(s) at or better than the incumbent sit on a bound: the optimum may lie outside the box \u2014 a limitation to disclose unless the bound is physical"
     }
   ],
-  "manifest": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective/run_manifest.json",
-  "produced_at": "2026-10-09T18:11:16Z",
+  "manifest": "run_manifest.json",
+  "produced_at": "2026-11-10T20:33:02Z",
   "producer": "campaign_lib.judge_checks",
   "schema": 1,
   "science_inputs": {
@@ -198,7 +198,7 @@
     "results_db": "2ee76525ef3cde05415e11d76235ee83230003e84b904faee12cfae0ef77ca96"
   },
   "science_inputs_sha256": "56d862284ec315862e05cb9debabd60603458db591bb4d2318a72c68677b7928",
-  "study_root": "/work/sciencehands_main/third_party/sciencehands-awesome-contrib/skills/_common/cfd-campaign-lib/tests/fixtures/study_defective",
+  "study_root": ".",
   "summary": {
     "FAIL": 5,
     "PASS": 3,

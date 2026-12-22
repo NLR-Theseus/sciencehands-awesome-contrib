@@ -1,15 +1,16 @@
 ---
 name: ml-domain-cfd
 description: >
-  The CFD domain pack for the ML Scientist agent — an OPTIONAL, pre-filled domain contract (see
-  ml-domain-ingest) demonstrating how one science plugs into the general method: data-driven turbulence
-  modelling. Supplies the target and candidate model forms with citations, the invariant input
-  representation and the frame-invariance requirement, realizability and stability as admissibility
-  constraints, the offline anisotropy/correction metric that drives selection, the in-solver deliverable
-  gate and its reference data, the a-priori-to-a-posteriori pitfalls specific to coupled closures, and the
-  OpenFOAM embedding hand-off to cfd_worker. Worked-example numbers are labelled and must be re-verified.
-  Pluggable: a materials or chemistry pack is a sibling file; the general skills never change.
-triggers: ["/ml-domain-cfd", "turbulence closure", "data-driven RANS", "Reynolds stress", "TBNN", "eddy viscosity correction", "embed the model in OpenFOAM", "anisotropy", "realizability", "periodic hill"]
+  Use this when the ML Scientist works on a CFD problem (data-driven turbulence modelling: a closure correction, a
+  Reynolds-stress or eddy-viscosity model, embedding in OpenFOAM): the CFD domain pack, an OPTIONAL, pre-filled domain
+  contract (see ml-domain-ingest) showing how one science plugs into the general method. Supplies the target and
+  candidate model forms with citations, the invariant input representation and the frame-invariance requirement,
+  realizability and stability as admissibility constraints, the offline anisotropy/correction metric that drives
+  selection, the in-solver deliverable gate and its reference data, the a-priori-to-a-posteriori pitfalls specific to
+  coupled closures, and the OpenFOAM embedding hand-off to the simulation owner. Worked-example numbers are labelled
+  and must be re-verified. Pluggable: a materials or chemistry pack is a sibling file; the general skills never
+  change.
+triggers: ["/ml-domain-cfd", "turbulence closure", "data-driven RANS", "Reynolds stress", "TBNN", "eddy viscosity correction", "embed the model in OpenFOAM", "anisotropy", "realizability"]
 version: 2.0.0
 ---
 # ml-domain-cfd — the CFD worked example of the domain contract
@@ -24,7 +25,7 @@ new science, copy the structure of this file — do not edit the general skills 
 |---|---|
 | `target` | a correction to a RANS closure: the Reynolds-stress anisotropy `b` (dimensionless, symmetric, traceless), or an additive/multiplicative correction to a transport-equation term |
 | `candidate_forms` | (a) **tensor-basis neural network** — anisotropy as a sum of invariant tensor bases with scalar-invariant inputs, invariant by construction (Ling et al. 2016); (b) **frozen-substitution / sparse-regression correction** — a corrective field for the k or ω equation, or a multiplier on production, regressed over an invariant × tensor-basis candidate library (SpaRTA-style); (c) **field-inversion + machine learning** — infer a spatial multiplier β that reproduces reference data, then learn β from local features |
-| `inputs` | **scalar invariants** of the normalized strain-rate S and rotation-rate Ω tensors, plus optional markers (wall distance, turbulence Reynolds number). Raw velocity-gradient components are NOT admissible inputs — they break Galilean and rotational invariance. Take the exact invariant set from the cited method in `literature.json` |
+| `inputs` | **scalar invariants** of the normalized strain-rate S and rotation-rate Ω tensors, plus optional markers (wall distance, turbulence Reynolds number). Raw velocity-gradient components are NOT admissible inputs — they break Galilean and rotational invariance. Take the exact invariant set from the cited method in the literature review |
 | `required_symmetries` | Galilean and rotational invariance of the inputs; frame-consistent (tensor-basis) outputs. Enforce **by construction** (rung 1 of `ml-method-select` §3) — augmentation is not sufficient here |
 | `admissibility` | **realizability** of the predicted stress (anisotropy eigenvalues within the barycentric triangle, trace zero); **boundedness** of the correction relative to the baseline stress; **solver stability** of the coupled system |
 | `selection_metric` | offline error of the predicted correction against the high-fidelity field on held-out flows — e.g. weighted L2 of `b_pred − b_ref` over cells. Cheap: a formula on precomputed fields, no solver run |
@@ -66,9 +67,12 @@ Realizability projection: use a single exact shift-projection on the eigenvalues
 and de-tracing passes, which can cycle on extreme tensors.
 
 ## Embedding — a hand-off, not your job to run
-The compiled/embedded closure is authored and run by **cfd_worker** (its skill `cfd-custom-turbulence-model`
-owns compiling, coupling, instrumentation and the verify ladder); `cfd_analyst` compares against the
-reference and `cfd_judge` reviews. Your `coupling_recipe` (`ml-results-package` §5) must state: which field
+You never compile or run the closure; the simulation owner (`cfd_scientist_agent`) does. Its worker embeds it
+(skill `cfd-custom-turbulence-model`: compiling, coupling, instrumentation, the verify ladder), its analyst
+compares the result with the reference, and its judge reviews it. Consulted, or implementing a piece, your
+recipe goes in your answer and the owner runs it; owning the task, you request the runs from the simulation
+owner as an `implement` piece (`ml-evaluate`, B-in-system). Your `coupling_recipe` (`ml-results-package` §5)
+must state: which field
 the model corrects, which equation it enters and whether it ADDS to or REPLACES the existing term, the sign
 convention, how the invariant inputs and any normalisation constants are computed at run time (ship the
 constants with the model), the realizability guard to apply per evaluation, the activation/ramp parameter and

@@ -1,15 +1,15 @@
 ---
 name: ml-feature-representation
 description: >
-  Decide what goes IN to the model, for the ML Scientist agent — the step where domain knowledge actually
-  enters and the step that decides what is learnable at all. Covers dimensional analysis as the cheapest
-  capacity reduction available, building required invariances into the feature set rather than hoping the
-  model learns them, derived features and the mechanism each encodes, input transforms matched per model
-  class so a comparison measures models and not preprocessing, target transforms and the back-transform bias
-  that makes a log-fitted model systematically low in the units the deliverable is claimed in, feature
-  selection as model selection that happens inside the fold with its stability reported, and why importance
-  rankings are unreliable under collinearity and are a hypothesis about mechanism rather than evidence of
-  one. Domain-agnostic; the representation is fitted by nobody and decides everything downstream.
+  Use this when the ML Scientist decides what goes IN to the model: the step where domain knowledge enters and that
+  decides what is learnable at all. Covers dimensional analysis as the cheapest capacity reduction available, building
+  required invariances into the feature set rather than hoping the model learns them, derived features and the
+  mechanism each encodes, input transforms matched per model class so a comparison measures models and not
+  preprocessing, target transforms and the back-transform bias that makes a log-fitted model systematically low in the
+  units the deliverable is claimed in, feature selection as model selection that happens inside the fold with its
+  stability reported, and why importance rankings are unreliable under collinearity and are a hypothesis about
+  mechanism rather than evidence of one. Domain-agnostic; the representation is fitted by nobody and decides
+  everything downstream.
 triggers: ["/ml-feature-representation", "feature engineering", "which features", "derived features", "nondimensionalize", "dimensional analysis", "log transform", "transform the target", "back transform", "feature importance", "permutation importance", "collinearity", "feature selection", "scaling the inputs"]
 version: 1.0.0
 ---

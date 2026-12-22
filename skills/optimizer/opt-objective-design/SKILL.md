@@ -1,16 +1,15 @@
 ---
 name: opt-objective-design
 description: >
-  BUILD the scalar the search minimizes, for the Optimizer agent — the six decisions that turn reference
-  data into an objective, each of which moves the optimum. Defines residuals against a reference that has
-  its own uncertainty, per-quantity normalization so the largest-magnitude field cannot silently win,
-  weighting by measurement uncertainty so the objective becomes a likelihood with an interpretable value,
-  robust residuals when the reference has outliers and the honesty rule that comes with them, condition
-  weighting and the aggregation choice that lets one catastrophic case hide behind many good ones, what a
-  FAILED evaluation is allowed to contribute, and the two cheap checks that catch a mis-built objective
-  before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and an objective
-  assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
-triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "residual", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
+  Use this when the Optimizer BUILDS the scalar the search minimizes — the six decisions that turn reference data into
+  an objective, each of which moves the optimum. Defines residuals against a reference that has its own uncertainty,
+  per-quantity normalization so the largest-magnitude field cannot silently win, weighting by measurement uncertainty
+  so the objective becomes a likelihood with an interpretable value, robust residuals when the reference has outliers
+  and the honesty rule that comes with them, condition weighting and the aggregation choice that lets one catastrophic
+  case hide behind many good ones, what a FAILED evaluation is allowed to contribute, and the two cheap checks that
+  catch a mis-built objective before it costs a campaign. Domain-agnostic; nearly every CALIBRATE task needs this, and
+  an objective assembled implicitly in code is a set of undeclared scientific decisions nobody can review.
+triggers: ["/opt-objective-design", "design the objective", "build the objective", "cost function", "loss function for calibration", "how do I weight", "normalize the residuals", "chi squared", "misfit", "outliers in the reference", "several quantities", "which conditions"]
 version: 1.0.0
 ---
 # opt-objective-design — the objective IS the science; the optimizer only obeys it
@@ -67,8 +66,8 @@ several.
   objective a different function at every evaluation; the search is then chasing a moving target and the
   trace is not comparable row to row.
 - **Print each quantity's share of the total at the initial point.** One quantity holding nearly all of it
-  means the rest are decorative — the same dominant-term diagnostic the ML side applies to a composite loss
-  (`ml-train-loop` §3b). A share of ≈0 means that quantity is not in the objective at all.
+  means the rest are decorative — the same dominant-term diagnostic the ML agent's `ml-train-loop` §3b applies to
+  a composite loss. A share of ≈0 means that quantity is not in the objective at all.
 
 ## 4 — Weight by uncertainty, and the objective becomes a likelihood
 Where the reference carries an uncertainty `σᵢ` per point, divide each residual by it. The sum of squares is
@@ -79,9 +78,12 @@ worth the effort — **the value of the objective means something**:
   residual *pattern* answers it: structured residuals mean model error, scattered ones mean noise.
 - `χ²/dof ≪ 1` — over-stated uncertainties, or you are fitting noise.
 
-This also performs §3's normalization automatically and defensibly, which is why it is the right default
-whenever uncertainties exist. When they do not: say so, use a stated proxy scale, and **never silently use
-1** — an implicit `σ=1` on a quantity measured in inconvenient units is exactly the domination failure of §3.
+This also performs §3's normalization automatically and defensibly, which is why it is the right default whenever
+uncertainties exist. When they do not: say so, use a stated proxy scale, and **never silently use 1** — an implicit
+`σ=1` on a quantity measured in inconvenient units is exactly the domination failure of §3. In a campaign objective
+(`campaign_lib` aggregate) this is `normalization: "uncertainty"` with the quantity's `uncertainty` (σ, with its
+source); the objective's floor, the value a model inside the reference's own error scores, is recorded with the
+result (`campaign_result.uncertainty.reference_floor`), and an improvement below it is not resolved.
 
 **Correlated errors.** Neighbouring points of a measured profile or a time series are not independent.
 Treating N correlated points as N independent observations inflates the effective sample size and makes

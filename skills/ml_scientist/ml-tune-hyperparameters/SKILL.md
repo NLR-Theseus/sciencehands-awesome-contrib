@@ -1,17 +1,16 @@
 ---
 name: ml-tune-hyperparameters
 description: >
-  Tune a model's OWN hyperparameters, for the ML Scientist agent — and know when not to. Draws the boundary
-  first (a model's fitting knobs are yours; a scientific model's physical parameters against an objective
-  belong to the optimizer agent, handed back through the cosolver), then asks whether tuning is warranted at
-  all, defines the search space with log-scaled ranges taken from the citation, and picks the search by
-  evaluation cost: random search over a declared space, successive-halving schedules when a cheap fidelity
-  such as epochs or a subsample exists, surrogate/Bayesian search when trials are expensive and few, and
-  tree-structured surrogates for conditional or categorical spaces. Carries the hard leakage rule — tuning IS
-  selection, so it runs on the selection split only and never touches the deliverable partition — plus trial
-  budgeting against the node cap, per-trial instrumentation, and the rule that a gain inside the seed spread
-  is not a gain.
-triggers: ["/ml-tune-hyperparameters", "hyperparameter", "hyperparameter tuning", "learning rate", "grid search", "random search", "successive halving", "early stopping", "how many trials", "should I tune", "regularization strength", "sweep"]
+  Use this when the ML Scientist would tune a model's OWN hyperparameters — and to know when not to. Draws the
+  boundary first (a model's fitting knobs are yours; a scientific model's physical parameters against an objective
+  belong to parameter_tuning_agent), then asks whether tuning is warranted at all, defines the search space with
+  log-scaled ranges taken from the citation, and picks the search by evaluation cost: random search over a declared
+  space, successive-halving schedules when a cheap fidelity such as epochs or a subsample exists, surrogate/Bayesian
+  search when trials are expensive and few, and tree-structured surrogates for conditional or categorical spaces.
+  Carries the hard leakage rule — tuning IS selection, so it runs on the selection split only and never touches the
+  deliverable partition — plus trial budgeting against the node cap, per-trial instrumentation, and the rule that a
+  gain inside the seed spread is not a gain.
+triggers: ["/ml-tune-hyperparameters", "hyperparameter", "hyperparameter tuning", "grid search", "random search", "successive halving", "early stopping", "how many trials", "should I tune", "regularization strength"]
 version: 1.1.0
 ---
 # ml-tune-hyperparameters — tuning is SELECTION, so it obeys the split and the budget
@@ -21,11 +20,13 @@ Both of these are "optimization"; they are not the same job.
 | The thing being tuned | Owner |
 |---|---|
 | the model's own **fitting knobs** — learning rate, depth/width, regularization strength, tree count, kernel scale, epochs, batch size | **YOU**, inside your search. This skill. |
-| a **scientific model's physical parameters** against a defined objective — coefficients, rate constants, design variables, anything with a cited admissible range and physical meaning | the **`optimizer`** agent |
+| a **scientific model's physical parameters** against a defined objective — coefficients, rate constants, design variables, anything with a cited admissible range and physical meaning | **`parameter_tuning_agent`** — request it (a combined task is yours) |
 | the model FORM itself | you, via `ml-tree-search` |
-You cannot call the optimizer agent — sub-agents do not spawn sub-agents. If a tuning job genuinely belongs
-to it (§7), say so in your report and hand back so the cosolver can route it; do not silently take it on, and
-do not silently hand back an ordinary learning-rate sweep either.
+
+Inside a combined task you own, request `parameter_tuning_agent` for that search (your prompt's "When you need
+help"); an optimization-only task is its own: unless the task's team assigns it to you, ask the coadvisor to give
+it to that class. Do not silently take a physical-parameter search on, and do not hand over an ordinary
+learning-rate sweep either.
 
 ## 2 — Do you need to tune at all? (usually less than you think)
 - **Tier 0 (implement a cited method): do not tune.** Use the paper's reported settings. Deviating from them
@@ -81,11 +82,14 @@ use to claim generalization.
 - Persist the trial table to disk beside the journal; it is the provenance for anything you say about tuning.
 - Stop on the declared rule: trials exhausted, or no improvement beyond the seed spread over a stated window.
 
-## 7 — Hand it back when it stops being hyperparameter tuning
-Route to the cosolver for the `optimizer` agent when: the parameters are physical rather than fitting knobs;
-the objective is a real-system quantity rather than a validation metric; the space needs constraint handling
-beyond simple bounds; or the job needs far more evaluations than your node budget can hold. Give the variable
-names, ranges, the objective, and what you already measured — that is a clean hand-off, not a punt.
+## 7 — When it stops being hyperparameter tuning
+It is `parameter_tuning_agent`'s search when: the parameters are physical rather than fitting knobs; the objective
+is a real-system quantity rather than a validation metric; the space needs constraint handling beyond simple
+bounds; or the job needs far more evaluations than your node budget can hold. Inside a combined task you own,
+request it (`handoff-request --kind advice|implement --from-issue <your issue number>`; your prompt's "When you
+need help"); an optimization-only task is its own: unless the task's team assigns it to you, ask the coadvisor to
+give it to that class. Either way give the variable names, ranges, the objective, and what you already measured —
+that is a clean hand-off, not a punt.
 
 ## 8 — A gain inside the noise is not a gain
 Compare the tuned score against the untuned default **and** against the seed spread (`ml-robustness` §1). If

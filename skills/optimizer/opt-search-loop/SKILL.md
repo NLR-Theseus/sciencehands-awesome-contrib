@@ -1,33 +1,47 @@
 ---
 name: opt-search-loop
 description: >
-  Run the chosen optimizer so the result is trustworthy and resumable, for the Optimizer agent. Defines the
+  Use this when you run the chosen optimizer, so the result is trustworthy and resumable. Defines the
   append-only evaluation trace that is both the memory and the provenance, the periodic progress line every
   long search must emit (evaluation index, incumbent, budget spent, feasibility rate, step size or trust
   radius), the cheap-probe ladder that catches a broken objective in seconds instead of hours, batching to
-  fill available parallelism, checkpoint and warm-start so a budget-limited stop is resumable rather than
+  fill available parallelism (a batch of expensive evaluations is one job array), checkpoint and warm-start
+  so a budget-limited stop is resumable rather than
   wasted, explicit handling of failed and timed-out evaluations, seed and determinism control, restart
   policy, and honest stopping on a stated criterion with the reason recorded. Domain-agnostic; a value that
   is not in the trace does not exist.
-triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "checkpoint", "restart", "budget spent"]
+triggers: ["/opt-search-loop", "run the optimizer", "optimization trace", "progress line", "warm start", "resume optimization", "failed evaluation", "batch evaluations", "budget spent"]
 version: 1.3.0
 ---
 # opt-search-loop — the trace is the memory, the provenance, and the resume point
 
-## The computation is a library call — skill `cfd-tuning-lib`
+## Use the library where its forms fit — skill `cfd-tuning-lib`
 Screening designs, identifiability, CMA-ES ask/tell with resumable state, stop rules and bound reports are
-implemented and tested in `tuning_lib.py` (skill `cfd-tuning-lib`; the listing gives its directory). CALL it:
-do not write a search loop, a Morris design or a stop rule yourself. Open that skill before the first search
-step and record the read. If the task needs something the library lacks, say so, write only the missing
-piece, and record it as a `self_coded` implementation with a reason and a passing known-answer test.
+implemented and tested in `tuning_lib.py` (skill `cfd-tuning-lib`; the listing gives its directory). When the
+method is one of these, CALL it: do not rewrite a Morris design, a CMA-ES loop or a stop rule. Otherwise run the
+method from a maintained package (`implementation: library`), or write only the missing piece as a `self_coded`
+implementation with a reason and a passing known-answer test (skill `environment`; the gate checks it). Open that
+skill before the first search step and record the read. A search run through `tuning_lib` is declared
+`"implementation": {"method": "library", "library": "tuning_lib", "source": "skill cfd-tuning-lib"}`.
 
 ## 1 — The TRACE (append-only, on disk, one row per evaluation)
 `$SCRATCH/<study>/opt_trace.jsonl`:
 ```
 { eval_id, iter, fidelity, space: "physical|transformed", params:{...}, objective, objectives:{...}|null,
   feasible: true|false, constraint_values:{...}, status: "ok|infeasible|failed|timeout",
-  n_repeats, objective_spread, seed, wall_s, eval_log, timestamp }
+  n_repeats, objective_spread, seed, wall_s, eval_log, timestamp, supersedes? }
 ```
+**One trace, never two.** A search run through `tuning_lib` / `campaign_lib` keeps every evaluation in
+`results_db.jsonl` (study-record spec §4) and writes no `opt_trace.jsonl`; the manifest's `trace_path` names
+`results_db.jsonl`. A search you run yourself writes `opt_trace.jsonl`. Field by field: `eval_id`, `fidelity`,
+`params`, `objective`, `objectives`, `feasible`, `wall_s` and `supersedes` are the same; `iter` is `generation` (null
+for screen and anchor rows, which carry `phase`); status `ok` is `ok` (`converged` in imported screen rows),
+`failed` is `failed`, a timed-out task has no row (the batch is refused until it is re-scored or abandoned),
+`infeasible` is `feasible: false`; `eval_log` is `case_dir` (+ `job_id`); `timestamp` is
+`ts`; `space`, `constraint_values`, `n_repeats`, `objective_spread` and `seed` exist only in `opt_trace.jsonl`. The
+gate reads either (`eval_id`, `objective`, `feasible`, `supersedes`). `supersedes` (optional) lists the earlier
+`eval_id`s a row replaces (e.g. a case run again after a fix): those rows stay in the trace but are not results, so
+the reported best is never one of them.
 **`space` says which coordinates `params` are in, and the trace records PHYSICAL values.** If the
 search runs in a transformed space (log, normalized, simplex), invert the transform before writing the row,
 or write both and mark which is which. A trace of transformed values is unreadable by anyone downstream,
@@ -79,22 +93,25 @@ Every long run prints, at a fixed cadence (every evaluation for expensive object
 eval <id>/<cap> fid=<f> obj=<value> best=<value>@<eval_id> feasible=<n>/<n_total>
   step=<sigma|trust_radius> evals_left=<n> elapsed=<t> eta=<t>
 ```
-Plus a milestone report at each new incumbent, at each restart, and when the budget is half spent — reported
-and continued, not paused for permission. A search that runs for hours with no progress output cannot be
-diagnosed, cannot be reported honestly, and looks identical to a hung job.
+Plus a milestone line in `progress.log` at each new incumbent, at each restart, and when the budget is half
+spent — recorded and continued: not posted, and not paused for permission. A search that runs for hours with no
+progress output cannot be diagnosed, cannot be reported honestly, and looks identical to a hung job.
 
 ## 3b — Size the EXECUTION to the evaluation
 A cheap objective — a formula on precomputed data, milliseconds to seconds — is run **directly**, thousands of
 times, in-process. Do not put a millisecond objective behind a scheduler: the queueing would cost orders of
 magnitude more than the science. Submit to the compute site only when a single evaluation genuinely needs it
-(a simulation, a long fit, a GPU). Many optimizations are entirely cheap-objective and never queue anything;
-some are mixed, cheap for the search and expensive only for the finalists. Decide from the cost you MEASURED
-in `opt-domain-ingest` §3, and record which path each fidelity took.
+(a long run of the model code the task gives, a long fit, a GPU). A solver evaluation is never yours to submit:
+it comes from the team's simulation owner as a piece. Many optimizations are entirely cheap-objective and never
+queue anything; some are mixed, cheap for the search and expensive only for the finalists. Decide from the cost
+you MEASURED in `opt-domain-ingest` §3, and record which path each fidelity took.
 
 ## 4 — Fill the parallelism you actually have
 If `max_concurrent > 1`, propose and evaluate in batches; keep the workers busy. Never hold a compute job
-synchronously — submit and collect. For expensive evaluations, submit each as its own job, record the job id
-in the trace row, and reconcile results back into the trace as they land. An idle allocation is spent budget.
+synchronously — submit and collect. For expensive evaluations, submit each batch as **one** job array (skill
+`hpc-scale-up` §7: one evaluation per task, each writing its own result file; never `sbatch` in a loop), record the
+array id and task index in each trace row, and reconcile results back into the trace as they land. An idle
+allocation is spent budget.
 
 ## 5 — Failed, infeasible, and timed-out evaluations
 Decide the policy up front and record it:

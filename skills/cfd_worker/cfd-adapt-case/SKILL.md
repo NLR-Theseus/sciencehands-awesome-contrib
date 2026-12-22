@@ -1,27 +1,21 @@
 ---
 name: cfd-adapt-case
 description: >
-  MODE A of the worker: adapt a PROVIDED, complete, working base case (given at a git/local/HPC path
-  with system/ constant/ 0/ + plotting + a DNS/LES/exp reference) by changing ONLY what the task asks
-  — a dictionary/settings edit, or a custom-equation change via cfd-code-modify — while REUSING its
-  mesh, BCs, numerics, plotting, and reference verbatim. The cosolver delegates this when the task
-  names an example/base case at a location and asks to run "the same thing with a specific change"
-  (e.g. "base SA case + DNS are at <path>; modify the SA production term and re-run + compare"). This
-  is the copy-then-minimally-perturb path: it does NOT rebuild from scratch and does NOT let FoamAgent
-  generate the case (FoamAgent is info/repair only here). Output a text report + a DELTA of what changed.
-triggers: ["/cfd-adapt-case", "adapt existing case", "base case is at", "example case is at", "use the provided setup", "modify and re-run the same case", "reuse the base case", "same setup with a change", "MODE A"]
+  Use this when the task names an example/base case at a location and asks for "the same thing with a specific
+  change": MODE A of the worker, adapt a PROVIDED, complete, working base case (given at a git/local/HPC path with
+  system/ constant/ 0/ + plotting + a DNS/LES/exp reference) by changing ONLY what the task asks — a
+  dictionary/settings edit, or a custom-equation change via cfd-code-modify — while REUSING its mesh, BCs, numerics,
+  plotting, and reference verbatim. (E.g. "base SA case + DNS are at <path>; modify the SA production term and re-run
+  + compare".) This is the copy-then-minimally-perturb path: it does NOT rebuild from scratch and does NOT let
+  FoamAgent generate the case (FoamAgent cannot see a copied case). Output a text report + a DELTA of what changed.
+triggers: ["/cfd-adapt-case", "adapt existing case", "base case is at", "example case is at", "use the provided setup", "modify and re-run the same case", "reuse the base case", "same setup with a change"]
 version: 1.0.0
 ---
 
 # cfd-adapt-case — reuse a validated base case, change only what's asked
 
 ## When to use
-The task PROVIDES a complete working case at a path (git URL, a repo already cloned at
-`/workspace/project/<repo>`, or an HPC path on `$SCRATCH`) — mesh + `0/` + `system/` + `constant/`,
-usually with plotting scripts and a DNS/LES/exp reference — and asks you to make a SPECIFIC change and
-re-run + compare. This is the field's strongest generalization pattern: **retrieve a validated case and
-perturb it minimally**, never regenerate. Do NOT use this when no base case is provided (that is Mode
-B/C — `cfd-case-setup` / `cfd-initial-mesh`).
+- Do NOT use this when no base case is provided (that is Mode B/C — `cfd-case-setup` / `cfd-initial-mesh`).
 
 ## The one rule
 **Copy the base case, change ONLY the one thing the task specifies, keep everything else byte-identical,
@@ -41,11 +35,12 @@ change is under-specified), return NEEDS_INFO — do not guess a modification.
 
 ### 2. COPY it to a fresh working dir — do not edit the base in place
 ```bash
-cp -r "<BASE_CASE>" "$SCRATCH/<study>/<variant>"   # preserves mesh, 0/, system/, constant/, plotting
+cp -r "<BASE_CASE>" "<scratch>/<study>/<variant>"   # preserves mesh, 0/, system/, constant/, plotting
 ```
-The copied `constant/polyMesh` is your mesh — **REUSE it, do NOT re-download or re-mesh.** Prove it is
-intact once: `bash $SCRATCH/gate.sh meshcheck $SCRATCH/<study>/<variant>` (a copied valid mesh must still
-PASS — same cells, patches, no illegal). Grid-independence is INHERITED from the base (no refinement study).
+The copied `constant/polyMesh` is your mesh — **REUSE it, do NOT re-download or re-mesh.** Prove it is intact once:
+`bash <gate> meshcheck <scratch>/<study>/<variant> --domain-volume <m3>` (`<gate>`: `cfd-worker-workflow` §0;
+`<scratch>`: the path `hpc_hpc_user_info` returned; 2D: `--domain-area <m2>`; a copied valid mesh must still PASS —
+same cells, patches, volume, no illegal). Grid-independence is INHERITED from the base (no refinement study).
 
 ### 3. Classify the requested change → apply ONLY that
 - **(a) Settings / dictionary change** (a different turbulence model, a coefficient, a scheme, a BC value,
@@ -63,21 +58,25 @@ PASS — same cells, patches, no illegal). Grid-independence is INHERITED from t
   `sampleDict`** unchanged — an apples-to-apples comparison requires identical everything-except-the-change.
 - Reuse the base's **plotting scripts and DNS/LES/exp reference file** for the comparison; record the
   reference path for the cfd_analyst (do not re-fetch or re-derive a reference the base already ships).
-- **FoamAgent = INFO/REPAIR only** here: `foam_agent_review`/`apply_fixes` if the adapted run crashes,
-  or a knowledge query for OF-10 syntax. Never `foam_agent_input_writer` to regenerate the case.
+- **FoamAgent cannot repair it:** its `review` and `apply_fixes` read only a case FoamAgent authored inside its own
+  container, and a copied case is not there. Repair with the tutorial-grep method of `cfd-error-triage` and record
+  `provenance: not-authored` in `foamagent_repair.json`. Never `foam_agent_input_writer` to regenerate the case.
 
 ### 5. Run + gate (same gates as any case)
-Submit via the active HPC site (`cfd-hpc-site`), then the COMPLETION GATE applies unchanged:
-`gate.sh case` (the change is present + model matches the request), `gate.sh converged`,
-`gate.sh operatingpoint` (if driven), `gate.sh qoicheck`, and update `cfd-run-manifest`. If the run
-crashes, drive FoamAgent `review`→`apply_fixes` in a bounded loop (`cfd-error-triage`); if it won't
-converge, extend endTime — do NOT start silently changing base settings to force it (that breaks the
-apples-to-apples contract; if a base setting is genuinely wrong, report it, don't quietly alter it).
+Submit via the active HPC site (`cfd-hpc-site`) after B1's dry-run, then the same gates as any case
+(`cfd-worker-workflow` §2–3): `gate.sh case` (the change is present + model matches the request), `gate.sh converged`
+(on the named QoI table, `cfd-convergence` Step 6) and `gate.sh residualfloor` (both must PASS; an unsteady run:
+`gate.sh stationary`, `cfd-convergence` Step 6b),
+`gate.sh operatingpoint <case> --re <Re> --uref <U_ref> --lref <L_ref>` (the Re the variant runs at; |U| vs Ubar if
+driven), `gate.sh qoicheck`, and update `cfd-run-manifest`. If the run crashes, repair it with `cfd-error-triage`'s
+tutorial-grep method, within its repair budget; if it won't converge, extend endTime — do NOT start silently changing
+base settings to force it (that breaks the apples-to-apples contract; if a base setting is genuinely wrong, report
+it, don't quietly alter it).
 
 ### 6. Report the DELTA (the audit trail)
 Return a TEXT report to the cosolver with a **delta table**: for each artifact, `changed` (with the exact
 old→new, or the code diff summary) or `reused-from-base`. Everything not in the "changed" list must be
-"reused-from-base." Plus the base-case path, the `job_id`(s), gate `verdict.json` paths, the reused
+"reused-from-base." Plus the base-case path, the `job_id`(s), the gate record paths, the reused
 reference path, and the manifest path.
 
 ## Anti-patterns (Do NOT)

@@ -1,15 +1,14 @@
 ---
 name: opt-domain-ingest
 description: >
-  STEP 0 for the Optimizer agent: become domain-aware by building the DOMAIN CONTRACT from the task +
-  literature.json + the provided objective code and data — the agent has NO hardwired domain. Fills
-  the contract slots (objective and direction, decision variables with types, bounds and transforms,
-  initial point and priors, constraints including hidden ones, the cheap search objective and cheaper
-  fidelities, noise and evaluation cost, operating conditions, deliverable gate and validation depth,
-  reference yardstick, resources), acquires what the task points at as LOCAL paths, and records it in
-  opt_manifest.json.domain so every other skill reads the CONTRACT and never a domain name. Reads the
-  ml_scientist hand-off block as the starting contract when present — verified, not trusted; its split
-  is binding. Also holds the template for AUTHORING a new opt-domain-<x> pack.
+  Use this when the Optimizer starts a task (STEP 0): become domain-aware by building the DOMAIN CONTRACT from the
+  task, the literature review and the provided objective code and data — the agent has NO hardwired domain. Fills the
+  contract slots (objective and direction, decision variables with types, bounds and transforms, initial point and
+  priors, constraints including hidden ones, the cheap search objective and cheaper fidelities, noise and evaluation
+  cost, operating conditions, deliverable gate and validation depth, reference yardstick, resources), acquires what
+  the task points at as LOCAL paths, and records it in opt_manifest.json.domain so every other skill reads the
+  CONTRACT and never a domain name. Reads the ml_scientist hand-off block as the starting contract when present —
+  verified, not trusted; its split is binding. Also holds the template for AUTHORING a new opt-domain-<x> pack.
 triggers: ["/opt-domain-ingest", "ground the optimizer", "domain contract", "what are the variables", "what are the bounds", "no domain skill", "standalone optimization", "new domain pack", "what is the objective", "hand-off block", "continuing ml_scientist work", "coupling notes"]
 version: 2.2.0
 ---
@@ -35,7 +34,7 @@ read. They never mention a science by name; they read contract slots.
 | `deliverable_gate` | what the DELIVERABLE is judged on — see §2 | **the TASK** |
 | `validation.aposteriori` | `not_applicable` \| `required` — see §2 | **the TASK** |
 | `reference` | the yardstick the deliverable is compared against, cited | literature / provided data |
-| `evaluation_protocol` | an OFFICIAL scorer? a prescribed submission? a fixed condition set? | task |
+| `evaluation_protocol` | a fixed condition set? who scores (`self` / `official` / `hidden`), the official metric, the format, published scores, what the test generalizes over, the submission budget, timing: field by field in skill `benchmark-evaluation` | task, then the benchmark's documentation |
 | `resources` | datasets / repos / objective code the task points at, as LOCAL paths | task |
 
 Write it to `opt_manifest.json.domain`. Record `decision_variables` in the machine-checkable shape
@@ -46,9 +45,9 @@ with no citation is marked `assumed: true` — **never invent a bound silently**
 the true optimum turns a converged search into a confidently wrong answer.
 
 ## 1b — If a HAND-OFF block exists, it is your starting contract — read it, then verify it
-When `ml_scientist` built the form and you are calibrating its values, its manifest carries
-`handoff.to_optimizer` (`ml-results-package` §5b): `decision_variables` already in the shape above, the
-`initial_point` and where it came from, the objective and its units, the measured evaluation cost, the
+When `machine_learning_agent` built the form and you are calibrating its values, its manifest carries
+`handoff.to_optimizer` (the ML agent's `ml-results-package` §5b): `decision_variables` already in the shape
+above, the `initial_point` and where it came from, the objective and its units, the measured evaluation cost, the
 constraints, what is frozen, and **the split**. Read it before filling anything in §1 — those slots are
 already answered, and re-deriving them is how the two agents end up calibrating different things.
 
@@ -72,8 +71,10 @@ A missing or prose-only hand-off is a GAP: fill §1 yourself, and record that yo
 - **`not_applicable`** — the task is scored offline (an official scorer, a prescribed metric on held-out
   conditions). The deliverable is that held-out score, evaluated once at the frozen parameters.
 - **`required`** — the parameters must then be run inside the real system and judged by a physical/system
-  quantity against the reference. You do NOT run it: emit the best 1–3 feasible parameter sets plus a
-  coupling recipe and mark `aposteriori.status: pending`.
+  quantity against the reference. You never run the solver; the team's simulation owner does. Owning the task,
+  you request the runs from it as a piece and record `aposteriori.status: done` from its answer; consulted or
+  implementing a piece, you emit the best 1–3 feasible parameter sets plus a coupling recipe and mark
+  `aposteriori.status: pending` (`opt-evaluate`, B-in-system).
 - Task says neither → default to `not_applicable`, FLAG the default, proceed. Never invent a system run.
 
 ## 3 — MEASURE the three properties that decide the method (do not assume them)
@@ -95,7 +96,7 @@ citation/licence. A resource you could not acquire is a `GAP` with a reason, nev
 ## 5 — Grounding sources, in priority order
 1. **A matching `opt-domain-<x>` pack** — a pre-filled contract + worked example. A convenience, never
    authoritative over the task.
-2. **The literature review** (`literature/review.md`, the literature agent's report; or `literature.json`) — the PRIMARY source for bounds, priors, initial points, and known-good sets.
+2. **The literature review** (`literature/review.md`, the literature agent's report) — the PRIMARY source for bounds, priors, initial points, and known-good sets.
 3. **The task/issue text** — the parametrization, objective, and data paths given directly.
 4. **The objective code itself** — read it. It tells you the true variable count, the real constraints, the
    failure modes, and the units. A measured property of the code wins over a claim about it.

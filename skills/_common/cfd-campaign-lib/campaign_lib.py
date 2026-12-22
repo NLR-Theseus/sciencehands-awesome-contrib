@@ -38,7 +38,7 @@ TYPICAL USE (one generation)
     rows   = harvest_generation(man, extract_fn)
     obj    = aggregate(rows, objective_spec)
 
-STUDY RECORD (docs/STUDY_RECORD_SPEC.md) -- the artifacts are the protocol
+STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) -- the artifacts are the protocol
     db_append(db, row)                    # §4 row, validated, append-only
     incumbent(rows, fidelity)             # THE best: feasible DB minimum at that fidelity
     x0_from_db(rows, screen_fidelity)     # the optimizer starts from the DB incumbent
@@ -193,20 +193,65 @@ def _apply_substitutions(case_dir, values, files):
 
 
 # ----------------------------------------------------------------------------- staging
+# How a relocatable array script (stage_generation, stage_suite_generation) finds its generation folder with no
+# absolute path in it; $CASE (this task's case, relative to that folder) must be set first. Run directly, it is the
+# script's own folder. Under sbatch, Slurm runs a spooled COPY (/var/spool/slurm*/job<id>/slurm_script) whose folder
+# holds no cases: then the folder of the script sbatch was given (scontrol's Command=, e.g. a script submitted by
+# absolute path from the home folder), then the folder sbatch ran in ($SLURM_SUBMIT_DIR). Such a folder counts only
+# when it holds this task's case AND a script byte-identical to the running one: each staging writes a unique
+# `# staging id` line, so another generation's folder (same case names) never qualifies. When none does, the task
+# stops with a message saying where it looked.
+_ARRAY_CD_LINES = (
+    "# Under sbatch, Slurm may run a spooled COPY of this script (/var/spool/slurm*/job<id>/slurm_script) whose folder",
+    "# holds no cases: then look beside the script sbatch was given, then in the folder sbatch ran in, and accept a",
+    "# folder only when it holds this case and a byte-identical copy of this script (its staging id is unique).",
+    'HERE="$(dirname "$(readlink -f "$0")")"',
+    'same_script() { if command -v cmp >/dev/null 2>&1; then cmp -s "$1" "$2"; '
+    'else [ -f "$2" ] && [ "$(cat "$1")" = "$(cat "$2")" ]; fi; }',
+    'if [ ! -d "$HERE/$CASE" ] && [ -n "${SLURM_JOB_ID:-}" ]; then',
+    '  SUBMITTED="$(scontrol show job "$SLURM_JOB_ID" 2>/dev/null | sed -n \'s/^ *Command=//p\' | head -n 1 || true)"',
+    '  case "$SUBMITTED" in /*|"") ;; *) SUBMITTED="${SLURM_SUBMIT_DIR:-.}/$SUBMITTED" ;; esac',
+    '  if [ -n "$SUBMITTED" ] && [ -d "$(dirname "$SUBMITTED")/$CASE" ] && same_script "$0" "$SUBMITTED"; then',
+    '    HERE="$(dirname "$SUBMITTED")"',
+    "  fi",
+    "fi",
+    'if [ ! -d "$HERE/$CASE" ] && [ -n "${SLURM_SUBMIT_DIR:-}" ] && [ -d "$SLURM_SUBMIT_DIR/$CASE" ] \\',
+    '    && same_script "$0" "$SLURM_SUBMIT_DIR/run_array.sh"; then',
+    '  HERE="$SLURM_SUBMIT_DIR"',
+    "fi",
+    'if [ ! -d "$HERE/$CASE" ]; then',
+    '  echo "case folder $CASE not found beside the script ($HERE), beside the script sbatch was given, or in '
+    'SLURM_SUBMIT_DIR (${SLURM_SUBMIT_DIR:-unset}) next to an identical run_array.sh: submit from the generation '
+    'folder (cd <it> && sbatch run_array.sh)" >&2',
+    "  exit 2",
+    "fi",
+    'cd "$HERE"',
+)
+
+
+def _staging_id_line():
+    """A comment unique to one staging, so two generations' scripts (same case names) are never byte-identical."""
+    import uuid
+    return f"# staging id {uuid.uuid4().hex}: a spooled copy runs only beside a byte-identical run_array.sh"
+
+
 def stage_generation(base_case, parameter_sets, root, generation, *,
                      sbatch_header, run_cmd, coeff_dict=None, substitutions=None,
                      case_prefix="case", stage_ignore=None):
     """Copy the template once per parameter set and emit ONE sbatch array script.
 
     sbatch_header -- list of '#SBATCH ...' lines, resolved by the CALLER from the
-                     live site (hpc_hpc_user_info). Never hardcoded here: a
+                     live site (hpc_user_info). Never hardcoded here: a
                      Perlmutter header on Anvil fails, and vice versa.
     Returns a manifest dict; also written to <root>/gen<N>/manifest.json.
+    The array script holds no absolute path and finds its generation folder itself
+    (_ARRAY_CD_LINES): its own folder, else $SLURM_SUBMIT_DIR, else the folder of the
+    script sbatch was given -- Slurm runs a spooled copy, so its own folder is not enough.
     """
     if not sbatch_header:
         raise CampaignError(
             "sbatch_header is required -- resolve account/partition from the ACTIVE "
-            "site (hpc_hpc_user_info) rather than assuming a cluster")
+            "site (hpc_user_info) rather than assuming a cluster")
     if coeff_dict is None and not substitutions:
         raise CampaignError(
             "state how parameters reach the case: coeff_dict=<path> (runtime-read "
@@ -240,11 +285,12 @@ def stage_generation(base_case, parameter_sets, root, generation, *,
     body += [h if h.startswith("#SBATCH") else f"#SBATCH {h}" for h in sbatch_header]
     body += [f"#SBATCH --array=0-{len(cases) - 1}", "",
              "set -euo pipefail",
+             _staging_id_line(),
              '# Case paths are RELATIVE to this script, so the whole generation',
              '# directory can be staged locally and uploaded to $SCRATCH unchanged.',
-             'cd "$(dirname "$(readlink -f "$0")")"',
              "CASES=(" + " ".join(f'"{Path(c).name}"' for c in cases) + ")",
              'CASE="${CASES[$SLURM_ARRAY_TASK_ID]}"',
+             *_ARRAY_CD_LINES,
              'cd "$CASE"',
              f"{run_cmd} > log.campaign 2>&1",
              'echo "task $SLURM_ARRAY_TASK_ID done in $CASE"']
@@ -287,11 +333,58 @@ def harvest_generation(manifest, extract_fn):
 
 
 # ----------------------------------------------------------------------------- objective
+def _sigma_of(sigma, name):
+    if not _is_finite(sigma) or float(sigma) <= 0:
+        raise CampaignError(f"quantity {name!r}: normalization 'uncertainty' needs the reference's 'uncertainty' (sigma > 0, "
+                            "with its source)")
+    return float(sigma)
+
+
+def reference_floor(objective, suite=None):
+    """The objective value a model scores when it agrees with the reference to within the reference's own uncertainty:
+    1.0 for a quantity normalized by its uncertainty, sigma/|scale| for one normalized otherwise but given an
+    uncertainty (a suite case's reference_uncertainty wins); the weighted mean over quantities within a case, then the
+    objective's `aggregate` (mean, rms, max) over a suite's training cases, as aggregate_suite combines them. An
+    improvement below it is not resolved. Returns {floor, basis}; floor is None when a quantity carries no
+    uncertainty."""
+    quants = (objective or {}).get("quantities") if isinstance(objective, dict) else None
+    if not isinstance(quants, dict) or not quants:
+        return {"floor": None, "basis": "no objective quantities"}
+    agg = objective.get("aggregate") or "mean"
+    if agg not in ("mean", "rms", "max"):
+        return {"floor": None, "basis": f"aggregate {agg!r} is not mean|rms|max"}
+    cases = [c for c in (suite or []) if isinstance(c, dict) and c.get("role", "train") == "train"] or [None]
+    vals = []
+    for case in cases:
+        num = den = 0.0
+        for name, q in quants.items():
+            norm = q.get("normalization")
+            ref = float((case or {}).get("reference", {}).get(name, q.get("reference", 0.0)) or 0.0)
+            sig = ((case or {}).get("reference_uncertainty") or {}).get(name, q.get("uncertainty"))
+            if not (_is_finite(sig) and float(sig) > 0):
+                return {"floor": None, "basis": f"quantity {name!r} carries no reference uncertainty"}
+            if norm == "uncertainty":
+                term = 1.0
+            else:
+                scale = ref if norm == "reference" else (float(norm) if _is_finite(norm) else None)
+                if not scale:
+                    return {"floor": None, "basis": f"quantity {name!r}: no usable scale"}
+                term = float(sig) / abs(scale)
+            w = float(q.get("weight", 1.0))
+            num, den = num + w * term, den + w
+        vals.append(num / den if den else 0.0)
+    floor = (sum(vals) / len(vals) if agg == "mean" else (sum(v * v for v in vals) / len(vals)) ** 0.5 if agg == "rms"
+             else max(vals))
+    return {"floor": floor, "basis": f"the reference's own uncertainty, in the objective's units ({agg} over "
+                                     f"{len(vals)} case(s))"}
+
+
 def aggregate(rows, objective):
     """Assemble ONE scalar from the harvested rows, per a DECLARED objective spec.
 
     objective = {
-      "quantities": {name: {"reference": float, "normalization": float|"reference",
+      "quantities": {name: {"reference": float, "normalization": float|"reference"|"uncertainty",
+                            "uncertainty": float (sigma: required for "uncertainty", optional otherwise),
                             "source": "<where the reference/normalization came from>",
                             "weight": float}},
       "aggregate": "mean" | "rms" | "max",
@@ -343,7 +436,8 @@ def aggregate(rows, objective):
                 raise CampaignError(
                     f"case {r['task_id']} is 'ok' but is missing quantity {name!r}")
             norm = q["normalization"]
-            scale = float(q["reference"]) if norm == "reference" else float(norm)
+            scale = (float(q["reference"]) if norm == "reference" else
+                     _sigma_of(q.get("uncertainty"), name) if norm == "uncertainty" else float(norm))
             if scale == 0:
                 raise CampaignError(f"quantity {name!r} has a zero normalization")
             w = float(q.get("weight", 1.0))
@@ -437,7 +531,7 @@ def completed_task_ids(db_path, generation):
 #
 # suite = [ {"id": "pehill_re5600",
 #            "base_case": "/path/to/validated/case",
-#            "role": "train" | "test",
+#            "role": "train" | "validation" | "guardrail" | "test",
 #            "reference": {"<quantity>": <value>, ...},   # per-case reference
 #            "validated_by": "<gate verdict / commit that validated this case>",
 #            "anchor": {"<quantity>": <known value>},     # optional, per case
@@ -472,8 +566,8 @@ def validate_suite(suite, quantities, *, roles=("train", "test"), require_paths=
         if cid in seen:
             raise CampaignError(f"duplicate suite id {cid!r} -- ids key the task mapping")
         seen.add(cid)
-        if c.get("role") not in ("train", "test"):
-            raise CampaignError(f"case {cid!r}: role must be 'train' or 'test' (got {c.get('role')!r})")
+        if c.get("role") not in CASE_ROLES:
+            raise CampaignError(f"case {cid!r}: role must be one of {CASE_ROLES} (got {c.get('role')!r})")
         if not str(c.get("validated_by", "")).strip():
             raise CampaignError(
                 f"case {cid!r} has no 'validated_by' -- name the gate verdict/commit that "
@@ -545,11 +639,12 @@ def stage_suite_generation(suite, parameter_sets, root, generation, *,
     body += [h if h.startswith("#SBATCH") else f"#SBATCH {h}" for h in sbatch_header]
     body += [f"#SBATCH --array=0-{len(tasks) - 1}", "",
              "set -euo pipefail",
+             _staging_id_line(),
              "# Paths are RELATIVE to this script so the whole generation directory",
              "# can be staged locally and uploaded to $SCRATCH unchanged.",
-             'cd "$(dirname "$(readlink -f "$0")")"',
              "CASES=(" + " ".join(f'"{t["rel_dir"]}"' for t in sorted(tasks, key=lambda x: x["task_id"])) + ")",
              'CASE="${CASES[$SLURM_ARRAY_TASK_ID]}"',
+             *_ARRAY_CD_LINES,
              'cd "$CASE"',
              f"{run_cmd} > log.campaign 2>&1",
              'echo "task $SLURM_ARRAY_TASK_ID done in $CASE"']
@@ -592,7 +687,8 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
 
     Each case's error uses THAT case's reference (from the suite), normalized per the
     objective's `normalization` ("reference" means that case's own reference). The
-    objective's `aggregate` then combines across cases. Use `roles=("train",)` for the
+    objective's `aggregate` then combines across cases (`normalization: "uncertainty"` divides by sigma: the
+    case's `reference_uncertainty`, else the quantity's `uncertainty`). Use `roles=("train",)` for the
     search and evaluate the test cases ONCE, separately -- a parameter set chosen with
     any sight of the test cases is not a result.
     """
@@ -655,7 +751,8 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
                         f"param set {pi} case {cid!r} is 'ok' but missing quantity {name!r}")
                 ref = float(by_id[cid]["reference"][name])
                 norm = q["normalization"]
-                scale = ref if norm == "reference" else float(norm)
+                sig = (by_id[cid].get("reference_uncertainty") or {}).get(name, q.get("uncertainty"))
+                scale = ref if norm == "reference" else _sigma_of(sig, f"{cid}:{name}") if norm == "uncertainty" else float(norm)
                 if scale == 0:
                     raise CampaignError(
                         f"case {cid!r} quantity {name!r}: zero normalization "
@@ -689,7 +786,7 @@ def aggregate_suite(rows, objective, suite, *, roles=("train",)):
             "failure_rate": n_failed / max(n_total, 1)}
 
 
-# ============================================================================= STUDY RECORD (docs/STUDY_RECORD_SPEC.md)
+# ============================================================================= STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md)
 # The artifacts ARE the protocol. Every function below produces or consumes one of the typed
 # files in the study record: results_db.jsonl (§4), STATE.json (§2), verdicts/ (§3),
 # phases/ (§7), and the stop rules / bounds protocol of contracts/design.contract.json (§6).
@@ -711,7 +808,7 @@ STATES = ("INTAKE", "PLAN", "PLAN_VERIFIED", "BUILD", "VALIDATE", "MESH_SETTLED"
           "CONSULT_REQUESTED", "CONTRACT_RECEIVED", "CAMPAIGN_PLANNED", "DESIGN_REVIEWED", "SCREEN", "OPTIMIZE",
           "CONFIRM", "FINAL_EVAL", "MODEL_TRAIN", "APOSTERIORI", "ANALYZE", "JUDGE", "POST", "REVISE",
           "NEEDS_INFO", "DONE")
-VERDICT_ROLES = ("plan", "plan_verify", "analyst", "judge")
+VERDICT_ROLES = ("plan", "analyst", "judge")  # STUDY_RECORD_SPEC §3
 VERDICT_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL", "REVISE")
 SCIENCE_VALUES = ("PASS", "PASS_WITH_LIMITATIONS", "FAIL")
 # judge_checks rows by verdict axis (spec §3.1): INTEGRITY = the record (files, provenance, process) — decided by the
@@ -720,7 +817,7 @@ INTEGRITY_CHECKS = ("manifest", "contract", "screen_rows", "phases_present", "bo
                     "design_review", "issue_record", "db_without_campaign")
 SCIENCE_CHECKS = ("db_min", "stop_rederived", "bound_active", "ident_claims", "lockbox", "metric_recompute")
 PRODUCER_KINDS = ("subagent", "cosolver", "human")
-STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse")
+STOP_TYPES = ("target_met", "budget", "stall", "feasibility_collapse", "validation_stall")
 JUDGE_CAMPAIGN_CHECKS = ("db_min", "stop_rederived")
 
 
@@ -744,6 +841,199 @@ def _write_json_atomic(path, doc):
     os.replace(tmp, p)
     return str(p)
 
+
+# ----------------------------------------------------------------------------- §1 progress.log (the live trace)
+# STUDY_ROOT/progress.log: one line per finished piece of a long step, appended, never rewritten. Agents append their
+# own lines by hand; the libraries' long commands append theirs here, so work done inside a batch job (a driver
+# stretch, a harvested array) leaves a trace even when the turn that started it is cut off.
+PROGRESS_FILE = "progress.log"
+
+
+def _is_study_root(root):
+    """A study record (STUDY_RECORD_SPEC §1) has STATE.json or run_manifest.json at its top."""
+    root = Path(root)
+    return (root / "STATE.json").is_file() or (root / "run_manifest.json").is_file()
+
+
+def _progress_field(v, n=300):
+    s = " ".join(str("-" if v is None else v).split()).replace("|", "/")
+    return (s[: n - 3] + "...") if len(s) > n else (s or "-")
+
+
+def append_progress(study_root, who, piece, result, ref=None):
+    """Append one line to STUDY_ROOT/progress.log, in the agents' format
+    `<UTC time> | <who> | - | <piece> | <result> | <file or job id>` (the task id is `-`: the lead's task board maps job
+    ids to tasks); the reference gains `job $SLURM_JOB_ID` when the command runs inside a Slurm job. Written only when
+    progress.log exists or the folder is a study (STATE.json or run_manifest.json). Best effort: never raises (an
+    unwritable log is skipped) and returns the line written, else None."""
+    try:
+        root = Path(study_root)
+        path = root / PROGRESS_FILE
+        if not path.is_file() and not _is_study_root(root):
+            return None
+        refs = [str(ref)] if ref not in (None, "") else []
+        jid = str(os.environ.get("SLURM_JOB_ID") or "").strip()
+        if jid:
+            refs.append(f"job {jid}")
+        line = " | ".join(_progress_field(x) for x in (_utcnow(), who, "-", piece, result, "; ".join(refs)))
+        with open(str(path), "a") as f:
+            f.write(line + "\n")
+        return line
+    except Exception:                     # noqa: BLE001 - a progress line is a trace, never the reason a command fails
+        return None
+
+
+# ----------------------------------------------------------------------------- shared records: a file lock
+# Several workers can finish at the same time (one wave of tasks). A read-modify-write of a shared record (the run
+# manifest, skills_read.json) then loses whichever write lands first. _locked_file serializes the writers with an
+# O_EXCL lock file next to the record, which works on any shared filesystem.
+LOCK_STALE_S = 600          # a locked write takes well under a second; a lock this old was left by a dead writer
+
+
+class _locked_file:
+    """`with _locked_file(path):` holds `<path>.lock` for a few lines; waits up to wait_s for another holder, takes
+    over a lock older than LOCK_STALE_S, and removes only its own lock."""
+
+    def __init__(self, path, wait_s=120):
+        self.lock = Path(path).with_name(Path(path).name + ".lock")
+        self.wait_s = float(wait_s)
+        self.token = None
+
+    def __enter__(self):
+        import time as _t
+        import uuid
+        self.lock.parent.mkdir(parents=True, exist_ok=True)
+        self.token = uuid.uuid4().hex
+        deadline = _t.time() + self.wait_s
+        while True:
+            try:
+                fd = os.open(str(self.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            except FileExistsError:
+                try:
+                    age = _t.time() - self.lock.stat().st_mtime
+                except FileNotFoundError:
+                    continue
+                if age > LOCK_STALE_S:
+                    try:
+                        self.lock.unlink()
+                    except FileNotFoundError:
+                        pass
+                    continue
+                if _t.time() > deadline:
+                    raise CampaignError(f"{self.lock} is held ({age:.0f} s old): another writer is updating it, so run "
+                                        f"the command again; delete the lock only if no task is running")
+                _t.sleep(0.5)
+                continue
+            with os.fdopen(fd, "w") as f:
+                f.write(self.token)
+            return self
+
+    def __exit__(self, *exc):
+        try:
+            if self.lock.read_text() == self.token:
+                self.lock.unlink()
+        except OSError:
+            pass
+        return False
+
+
+def _merge_keys(dst, src, prefix, overwritten):
+    for k, v in src.items():
+        if isinstance(v, dict) and isinstance(dst.get(k), dict):
+            _merge_keys(dst[k], v, f"{prefix}{k}.", overwritten)
+        else:
+            if k in dst and dst[k] != v:
+                overwritten.append(f"{prefix}{k}")
+            dst[k] = v
+
+
+def manifest_merge(manifest, part, *, replace=(), wait_s=120):
+    """Merge `part` (a JSON object of the keys you write) into the run manifest under a lock, so tasks writing it at
+    the same time never lose each other's keys. Objects merge key by key (models.<model>, mesh.cases.<case>); any
+    other value replaces the old one; a top-level key named in `replace` is replaced whole (a block its writer
+    recomputes, such as campaign_result). Creates the manifest when it does not exist. Returns {"path", "changed",
+    "overwritten"}: the dotted keys whose earlier value differed -- a key there you did not mean to change was another
+    writer's, so say so in your report."""
+    if not isinstance(part, dict) or not part:
+        raise CampaignError("manifest_merge: the part must be a non-empty JSON object of the keys you write")
+    mp = Path(manifest)
+    with _locked_file(mp, wait_s) as lk:
+        doc = json.loads(mp.read_text()) if mp.exists() else {}
+        if not isinstance(doc, dict):
+            raise CampaignError(f"manifest_merge: {mp} is not a JSON object")
+        before = json.dumps(doc, sort_keys=True)
+        overwritten = []
+        for k in replace:
+            if k in part:
+                if k in doc and doc[k] != part[k]:
+                    overwritten.append(k)
+                doc[k] = part[k]
+        _merge_keys(doc, {k: v for k, v in part.items() if k not in replace}, "", overwritten)
+        changed = json.dumps(doc, sort_keys=True) != before
+        if changed:
+            tmp = mp.with_name(f"{mp.name}.{lk.token}.tmp")
+            tmp.write_text(json.dumps(doc, indent=2) + "\n")
+            os.replace(tmp, mp)
+    return {"path": str(mp), "changed": changed, "overwritten": overwritten}
+
+
+# The design contract's envelope stays in the contract; plan.campaign carries every other key verbatim
+# (STUDY_RECORD_SPEC §6), the optional ones too (e.g. `validation`, which a validation_stall stop rule needs).
+CONTRACT_ENVELOPE = ("schema", "producer", "identity_class", "for_handoff", "produced_at")
+# plan.campaign keys that are the architect's own: built from the validated cases (PHASE 1), never from the contract.
+PLAN_CAMPAIGN_OWN = ("suite", "split")
+
+
+def promote_contract(manifest, contract, *, wait_s=120):
+    """Copy the design contract into `plan.campaign` under the manifest lock, so the plan IS the contract, never a
+    retyping of it (plancheck CAMPCONTRACT compares the two). Every key of the contract except its envelope
+    (CONTRACT_ENVELOPE) is copied whole, plus `contract` (its path: relative to the manifest's folder when inside it,
+    else absolute) and `for_handoff`. The
+    architect's own keys (`suite`, `split`) are kept; any other key of an earlier plan.campaign is dropped and listed,
+    so no draft value survives beside the contract's. Refuses a contract that is not a JSON object or lacks
+    parameters or stop_rules, and a manifest that does not exist or whose `plan` is not an object. Returns {"path",
+    "copied", "kept", "dropped", "beside_manifest"}: beside_manifest is False when the contract is not the
+    contracts/design.contract.json plancheck compares: the one under plan.environment.study_root when that is an
+    existing folder (relative to the manifest's), else the one next to the manifest."""
+    cp, mp = Path(contract), Path(manifest)
+    try:
+        ct = json.loads(cp.read_text())
+    except (OSError, ValueError) as e:
+        raise CampaignError(f"promote_contract: cannot read {cp} as JSON ({e})")
+    if not isinstance(ct, dict):
+        raise CampaignError(f"promote_contract: {cp} is not a JSON object")
+    missing = [k for k in ("parameters", "stop_rules") if not ct.get(k)]
+    if missing:
+        raise CampaignError(f"promote_contract: {cp} has no {' or '.join(missing)}; check it with "
+                            f"`gate.sh contractcheck` before promoting it")
+    if not mp.is_file():
+        raise CampaignError(f"promote_contract: no manifest at {mp}; write the plan first")
+    base = mp.resolve().parent
+    try:
+        sr = str(((json.loads(mp.read_text()).get("plan") or {}).get("environment") or {}).get("study_root") or "")
+    except (OSError, ValueError, AttributeError):
+        sr = ""
+    if sr and (base / sr).is_dir():                       # an absolute study_root replaces base, as in the gate
+        base = (base / sr).resolve()
+    beside = cp.resolve() == (base / "contracts" / "design.contract.json").resolve()
+    rel = os.path.relpath(cp.resolve(), mp.resolve().parent)
+    camp = {k: v for k, v in ct.items() if k not in CONTRACT_ENVELOPE}
+    camp["contract"] = str(cp.resolve()) if rel.startswith("..") else rel
+    camp["for_handoff"] = ct.get("for_handoff")
+    with _locked_file(mp, wait_s) as lk:
+        doc = json.loads(mp.read_text())
+        if not isinstance(doc, dict) or not isinstance(doc.get("plan", {}), dict):
+            raise CampaignError(f"promote_contract: {mp} is not a JSON object with a `plan` object")
+        plan = doc.setdefault("plan", {})
+        old = plan.get("campaign") if isinstance(plan.get("campaign"), dict) else {}
+        kept = {k: old[k] for k in PLAN_CAMPAIGN_OWN if k in old}
+        dropped = sorted(k for k in old if k not in camp and k not in kept)
+        plan["campaign"] = {**camp, **kept}
+        tmp = mp.with_name(f"{mp.name}.{lk.token}.tmp")
+        tmp.write_text(json.dumps(doc, indent=2) + "\n")
+        os.replace(tmp, mp)
+    return {"path": str(mp), "copied": sorted(camp), "kept": sorted(kept), "dropped": dropped,
+            "beside_manifest": beside}
 
 # ----------------------------------------------------------------------------- §4 results_db.jsonl
 def validate_db_row(row):
@@ -794,6 +1084,9 @@ def validate_db_row(row):
         raise CampaignError(f"db row {eid!r}: case_dir must be a string")
     if not isinstance(row["ts"], str) or not row["ts"].strip():
         raise CampaignError(f"db row {eid!r}: ts must be a non-empty ISO-8601 string")
+    sup = row.get("supersedes")
+    if sup is not None and not (isinstance(sup, list) and all(isinstance(x, str) and x.strip() for x in sup)):
+        raise CampaignError(f"db row {eid!r}: supersedes must be a list of eval_ids")
     return row
 
 
@@ -827,6 +1120,25 @@ def db_append(db_path, row):
 
 # Phases that touch held-out (lockbox) cases: their rows are a TEST score, never a candidate for "best".
 LOCKBOX_PHASES = ("final", "aposteriori", "baseline_check")
+# Case roles in a suite: `train` cases make the objective; `validation` cases choose among candidates and may stop the
+# search; `guardrail` cases must not get worse than the nominal parameters; `test` cases are scored once (lockbox).
+# Validation and guardrail rows are phase CHECK_PHASE with fidelity role_fidelity(target, role): their own objective.
+CASE_ROLES = ("train", "validation", "guardrail", "test")
+CHECK_ROLES = ("validation", "guardrail")
+CHECK_PHASE = "validation"
+
+
+def superseded_ids(db_rows):
+    """The eval_ids a later row supersedes: a row's optional `supersedes` list names earlier rows that are not results
+    (e.g. a case that ignored the parameters, run again after the fix with `tuning_lib.py confirm --rerun`). The DB
+    stays append-only: those rows are kept, but they are never the best (incumbent), never count as done, and are
+    left out of HEALTHRESPONSE."""
+    out = set()
+    for r in db_rows or ():
+        s = r.get("supersedes") if isinstance(r, dict) else None
+        if isinstance(s, (list, tuple)):
+            out.update(str(x) for x in s)
+    return out
 
 
 def incumbent(db_rows, fidelity):
@@ -837,13 +1149,18 @@ def incumbent(db_rows, fidelity):
     row recorded. There is no other definition — not the optimizer's internal best, not the
     last generation's best, not a number in a chat reply. On #208 the optimizer's incumbent
     (2.4179e-3) was reported while a screen row at 2.1303e-3 sat in the same DB.
+    A row another row supersedes (superseded_ids) is skipped.
     """
+    db_rows = db_rows if isinstance(db_rows, (list, tuple)) else list(db_rows)
+    gone = superseded_ids(db_rows)
     best = None
     for r in db_rows:
         if (fidelity is not None and r.get("fidelity") != fidelity) or r.get("feasible") is not True:
             continue
-        if r.get("phase") in LOCKBOX_PHASES:   # a held-out score is never the calibrated best
+        if gone and r.get("eval_id") in gone:
             continue
+        if r.get("phase") in LOCKBOX_PHASES or r.get("phase") == CHECK_PHASE:   # a held-out or role-check score is
+            continue                                                            # never the calibrated best
         o = r.get("objective")
         if not _is_finite(o):
             continue
@@ -874,6 +1191,96 @@ def db_range(db_rows, fidelity):
 
 
 # ----------------------------------------------------------------------------- §6 stop rules
+def role_fidelity(fidelity, role):
+    """The fidelity label of a row scored on the `role` cases (validation, guardrail): its own objective, so it never
+    competes with training rows at `fidelity` (incumbent, confirmations and stop rules all compare by fidelity)."""
+    return f"{fidelity}@{role}"
+
+
+def check_roles(contract):
+    """The role checks a contract asks for: the validation/guardrail roles contract.validation.roles names, in that
+    order. Nothing is defaulted: a role the contract does not name is neither checked nor used to choose."""
+    val = contract.get("validation") if isinstance(contract, dict) else None
+    named = val.get("roles") if isinstance(val, dict) else None
+    return [r for r in CHECK_ROLES if r in (named or [])]
+
+
+def nominal_params(contract):
+    """The contract's nominal parameter values {name: nominal}: the reference the role checks compare with. A row
+    with these parameters is the nominal reference, whatever its eval_id (a re-run included). {} when none is named."""
+    ps = contract.get("parameters") if isinstance(contract, dict) else None
+    return {k: v["nominal"] for k, v in (ps or {}).items() if isinstance(v, dict) and _is_finite(v.get("nominal"))}
+
+
+def _is_nominal(row, nominal):
+    return bool(nominal) and _health_same_params(row.get("params"), nominal)
+
+
+def validation_selection(db_rows, contract, accept_breach=False):
+    """Choose the deliverable among the points checked on the role cases the contract names (check_roles): with
+    `validation`, the lowest validation score; with `guardrail` alone, the lowest training score at the target
+    fidelity; with `guardrail` named, only among the points whose guardrail score is not worse than the nominal
+    reference's (the row with the contract's nominal parameters) by more than validation.guardrail_tol_frac. Ties keep
+    the better training score. Only points with a training row at the target fidelity count. Returns {status: chosen
+    | chosen_accepted | no_candidate | all_breach, by, chosen, candidates, reason}; chosen = {params, eval_id,
+    objective (training, target fidelity), validation, guardrail, breach}. With every point in breach, nothing is
+    chosen unless `accept_breach` (the owner accepted it: their decision is recorded)."""
+    c = contract if isinstance(contract, dict) else {}
+    val = c.get("validation") if isinstance(c.get("validation"), dict) else {}
+    tf = (c.get("optimizer") or {}).get("target_fidelity")
+    tol = float(val.get("guardrail_tol_frac") or 0.0) if _is_finite(val.get("guardrail_tol_frac") or 0.0) else 0.0
+    roles = check_roles(c)
+    if not roles:
+        return {"status": "no_candidate", "by": None, "chosen": None, "candidates": [],
+                "reason": "the contract names no validation or guardrail role (contract.validation.roles)"}
+    by = "validation" if "validation" in roles else "guardrail"
+    nom = nominal_params(c)
+
+    def ok_row(r, fid):
+        return r.get("fidelity") == fid and r.get("feasible") is True and _is_finite(r.get("objective"))
+    grows = [r for r in db_rows if ok_row(r, role_fidelity(tf, "guardrail"))]
+    gref = next((r for r in reversed(grows) if _is_nominal(r, nom)), None)      # the latest check of the reference
+    srows = [r for r in db_rows if ok_row(r, role_fidelity(tf, by))]
+    train = [r for r in db_rows if ok_row(r, tf) and r.get("phase") not in LOCKBOX_PHASES and r.get("phase") != CHECK_PHASE]
+    cands = []
+    for v in reversed(srows):                  # the latest check of a point counts
+        p = v.get("params")
+        if not isinstance(p, dict) or any(_health_same_params(p, x["params"]) for x in cands):
+            continue
+        tr = [r for r in train if _health_same_params(p, r.get("params"))]
+        if not tr:
+            continue
+        t_best = min(tr, key=lambda r: float(r["objective"]))
+        g = next((r for r in reversed(grows) if _health_same_params(p, r.get("params"))), None)
+        breach = None
+        if "guardrail" in roles:
+            if gref is None:
+                breach = "no guardrail reference (the contract's nominal parameters on the guardrail cases)"
+            elif g is None:
+                breach = "guardrail not checked"
+            else:
+                ref = float(gref["objective"])
+                if float(g["objective"]) > ref + tol * abs(ref):
+                    breach = f"guardrail {float(g['objective']):.6g} > nominal {ref:.6g} (tolerance {tol:g})"
+        cands.append({"params": dict(p), "eval_id": t_best["eval_id"], "objective": float(t_best["objective"]),
+                      "validation": float(v["objective"]) if by == "validation" else None,
+                      "validation_eval_id": v.get("eval_id") if by == "validation" else None,
+                      "guardrail": float(g["objective"]) if g else None, "breach": breach})
+    if not cands:
+        return {"status": "no_candidate", "by": by, "chosen": None, "candidates": [],
+                "reason": f"no point with a training row at {tf!r} has a {by} score: run role-check"}
+    ok = [x for x in cands if not x["breach"]]
+    if not ok and not accept_breach:
+        return {"status": "all_breach", "by": by, "chosen": None, "candidates": cands,
+                "reason": "every checked point breaches a guardrail: the owner decides"}
+    pool = ok or cands
+    ch = min(pool, key=(lambda x: (x["validation"], x["objective"])) if by == "validation" else (lambda x: x["objective"]))
+    what = "validation score" if by == "validation" else "training score among the guardrail-checked points"
+    return {"status": "chosen" if ok else "chosen_accepted", "by": by, "chosen": ch, "candidates": cands,
+            "reason": (f"lowest {what}: {len(ok)} admissible of {len(cands)} checked point(s)" if ok else
+                       f"every checked point breaches a guardrail; the owner accepted the lowest {what}")}
+
+
 _BASIS_TOKEN = re.compile(r"baseline\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -900,12 +1307,17 @@ def eval_basis(basis, baseline):
         tree = ast.parse(expr, mode="eval")
     except SyntaxError as e:
         raise CampaignError(f"basis {basis!r} is not an arithmetic expression: {e}") from None
+    # Python < 3.8 parses a number as ast.Num (value in .n), not ast.Constant, so a valid basis was refused there.
+    # Looked up only there: ast.Num is deprecated from 3.8 and removed in 3.14 (the gate's _basis_eval does the same).
+    _num_node = getattr(ast, "Num", None) if sys.version_info < (3, 8) else None
 
     def _ev(n):
         if isinstance(n, ast.Expression):
             return _ev(n.body)
         if isinstance(n, ast.Constant) and _is_num(n.value):
             return float(n.value)
+        if _num_node is not None and isinstance(n, _num_node) and _is_num(n.n):
+            return float(n.n)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
             v = _ev(n.operand)
             return -v if isinstance(n.op, ast.USub) else v
@@ -992,7 +1404,9 @@ def stop_check(contract, db_rows, state=None, baseline=None):
                            `window` generations; fires only once `max_restarts` restarts are
                            used, otherwise action is "restart".
       feasibility_collapse feasible fraction of THIS generation's rows < min_feasible_fraction.
-    Precedence of `rule_id`/`reason`: target_met, feasibility_collapse, budget, stall.
+      validation_stall     the best validation score (role checks at the target fidelity, the nominal reference excluded) improved by
+                           < min_rel_improvement over the last `window` role-check batches (one batch, one job, is one check).
+    Precedence of `rule_id`/`reason`: target_met, feasibility_collapse, budget, stall, validation_stall.
 
     Returns {"stop": bool, "action": "continue"|"restart"|"stop", "rule_id", "reason",
              "checked": [per-rule detail dicts], "incumbent": DB incumbent row at the optimizer's
@@ -1162,6 +1576,38 @@ def stop_check(contract, db_rows, state=None, baseline=None):
                     restart_reason = (f"{rid}: incumbent improved {100 * rel:.2f}% (< {100 * mri:g}%) over the last "
                                       f"{w} generations; restart {restarts + 1}/{mr}")
 
+        elif typ == "validation_stall":
+            w, mri = rule.get("window"), rule.get("min_rel_improvement")
+            if not isinstance(w, int) or isinstance(w, bool) or w < 1:
+                raise CampaignError(f"{rid}: validation_stall needs an integer window >= 1")
+            if not _is_finite(mri) or mri < 0:
+                raise CampaignError(f"{rid}: validation_stall needs min_rel_improvement >= 0")
+            _vf = role_fidelity(((contract or {}).get("optimizer") or {}).get("target_fidelity"), "validation")
+            _nom = nominal_params(contract)
+            seq, _last = [], None
+            for r in db_rows:                # one role-check batch (one job) is one check: its best point counts
+                if not (r.get("phase") == CHECK_PHASE and r.get("fidelity") == _vf and r.get("feasible") is True
+                        and _is_finite(r.get("objective")) and not _is_nominal(r, _nom)):
+                    continue
+                j = re.sub(r"_\d+$", "", str(r["job_id"])) if r.get("job_id") else None   # an array: <job>_<task>
+                if seq and ((j is not None and j == _last) or re.search(r"_r\d+$", str(r.get("eval_id", "")))):
+                    seq[-1] = min(seq[-1], float(r["objective"]))   # the same batch, or a re-run of its failed point
+                else:
+                    seq.append(float(r["objective"]))
+                _last = j
+            detail.update({"window": w, "min_rel_improvement": mri, "validation_checks": len(seq)})
+            if len(seq) > w:
+                ref, cur = min(seq[:-w]), min(seq)
+                rel = (ref - cur) / abs(ref) if ref else 0.0
+                detail["rel_improvement_over_window"] = rel
+                if rel < mri:
+                    detail["fired"] = True
+                    fired.append(rid)
+                    reasons[rid] = (f"{rid}: the validation score improved {100 * rel:.2f}% (< {100 * mri:g}%) over the "
+                                    f"last {w} checks")
+            else:
+                detail["note"] = f"{len(seq)} validation check(s); the rule needs more than {w}"
+
         else:  # feasibility_collapse
             mf = rule.get("min_feasible_fraction")
             if not _is_finite(mf) or not 0 < mf <= 1:
@@ -1191,7 +1637,7 @@ def stop_check(contract, db_rows, state=None, baseline=None):
         flags.append(f"optimizer incumbent_obj {float(s_inc):.7g} is worse than the DB incumbent "
                      f"{db_inc['objective']:.7g} ({db_inc['eval_id']}, {db_inc['phase']}) — the campaign's best is "
                      "the DB minimum, not the optimizer's internal best")
-    order = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3}
+    order = {"target_met": 0, "feasibility_collapse": 1, "budget": 2, "stall": 3, "validation_stall": 4}
     first = min(fired, key=lambda rid: order[evaluated[rid]["type"]]) if fired else None
     action = "stop" if fired else ("restart" if restart_advised else "continue")
     reason = "; ".join(reasons[r] for r in sorted(fired, key=lambda rid: order[evaluated[rid]["type"]])) \
@@ -1272,6 +1718,10 @@ def write_phase_result(study_root, phase, payload):
         raise CampaignError("phase result needs a 'producer' — a result nobody owns cannot be re-run or questioned")
     if "phase" in payload and payload["phase"] != phase:
         raise CampaignError(f"payload.phase {payload['phase']!r} != {phase!r}")
+    old = _json_or_none(phase_result_path(study_root, phase))
+    if isinstance(old, dict) and old.get("producer") == "import" and payload.get("producer") != "import":
+        raise CampaignError(f"{phase_result_path(study_root, phase)} is an imported piece (import_piece): a phase of "
+                            "this study needs its own name, and an import is never overwritten")
     doc = dict(payload)
     doc["schema"] = SCHEMA_VERSION
     doc["phase"] = phase
@@ -1318,7 +1768,7 @@ def record_phase_from_db(study_root, phase, *, producer, db_path=None, generatio
     best = min(feas, key=lambda r: float(r["objective"])) if feas else None
     objs = [float(r["objective"]) for r in feas]
     payload = {"producer": str(producer), "source": "results_db", "n_cases": len(sel), "n_rows": len(sel),
-               "n_converged": sum(1 for r in sel if r.get("status") == "converged"),
+               "n_converged": sum(1 for r in sel if r.get("status") in ("converged", "ok")),   # the driver writes ok
                "n_failed": sum(1 for r in sel if r.get("status") in ("failed", "error")), "n_feasible": len(feas),
                "fidelity": sorted({str(r.get("fidelity")) for r in sel}),
                "job_ids": sorted({str(r["job_id"]).split("_")[0] for r in sel if r.get("job_id")}),
@@ -1385,7 +1835,9 @@ def write_state(study_root, state):
 def advance_state(study_root, new_state, *, by, study_id=None, generation=None, next_step=None, note=None, cost_usd=None):
     """Move STATE.json to `new_state`: stamp entered_at from the clock, record who, append the history entry.
 
-    Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
+    The same state and generation again (a turn that only writes `next`) keeps entered_at, so the time per state
+    stays readable; it adds a history entry (`at`, not `entered_at`) only with a note or a cost figure. A new
+    generation is a transition. Never type a timestamp into the record: a hand-typed time once preceded the event it recorded and was then
     hand-'corrected' to pass a gate. Creates STATE.json when it is absent (then `study_id` is required)."""
     if new_state not in STATES:
         raise CampaignError(f"state {new_state!r} is not one of {STATES}")
@@ -1398,19 +1850,23 @@ def advance_state(study_root, new_state, *, by, study_id=None, generation=None, 
         cur = {"schema": SCHEMA_VERSION, "study_id": str(study_id), "state": new_state, "generation": None,
                "open": {}, "history": []}
     now = _utcnow()
-    cur["state"], cur["entered_at"], cur["entered_by"] = new_state, now, str(by)
+    moved = (cur.get("state") != new_state or not cur.get("entered_at")
+             or (generation is not None and int(generation) != cur.get("generation")))
+    if moved:
+        cur["state"], cur["entered_at"], cur["entered_by"] = new_state, now, str(by)
     if generation is not None:
         cur["generation"] = int(generation)
     if next_step is not None:
         cur["next"] = str(next_step)
-    h = {"state": new_state, "entered_at": now, "by": str(by)}
-    if generation is not None:
-        h["generation"] = int(generation)
-    if note:
-        h["note"] = str(note)
-    if cost_usd is not None:
-        h["cost_usd"] = float(cost_usd)
-    cur.setdefault("history", []).append(h)
+    if moved or note or cost_usd is not None:
+        h = {"state": new_state, ("entered_at" if moved else "at"): now, "by": str(by)}
+        if generation is not None:
+            h["generation"] = int(generation)
+        if note:
+            h["note"] = str(note)
+        if cost_usd is not None:
+            h["cost_usd"] = float(cost_usd)
+        cur.setdefault("history", []).append(h)
     write_state(study_root, cur)
     return cur
 
@@ -1428,12 +1884,29 @@ def handoff_path(study_root, hid, kind):
     return Path(study_root) / "handoffs" / f"{hid}.{kind}.json"
 
 
+HANDOFF_KINDS = ("design", "advice", "implement")
+# A handoff addresses an identity CLASS of whatever team the task uses (cfd_scientist_agent, machine_learning_agent,
+# materials_discovery_agent, chemist, ...): lowercase snake or kebab case, the convention every team uses (the engine
+# also allows capitals), never a session or display name. The
+# responder records its reads under this exact role, so a malformed target ("ParameterTuningAgent") could never be
+# answered. Literature questions go to the coadvisor in plain words, not a handoff.
+_IDENTITY_CLASS = re.compile(r"[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*")
+# A typo guard, never a restriction: a class CLOSE to one of these but not equal is refused as a likely misspelling
+# (a misspelt tuner would also skip the design consult's baseline check); any other class is accepted as written.
+_KNOWN_CLASSES = ("cfd_scientist_agent", "machine_learning_agent", "parameter_tuning_agent", "data_analysis_agent")
+_SUBAGENT_ROLES = ("cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge")   # delegated by their lead, no session
+
+
 def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, inputs, deliverable,
-                          from_issue=None, tracking_issue=None):
+                          from_issue=None, tracking_issue=None, kind="design"):
     """Write handoffs/<hid>.request.json (§5) with requested_at from the clock.
 
-    A design consult (to parameter_tuning_agent) must carry the MEASURED baseline in inputs.baseline and is refused
+    kind: `design` (default) — a contract the requester will run a campaign or train from; `advice` — a complete
+    written answer (or a contract); `implement` — a self-contained piece the helper runs itself, with its own
+    tools (solver-free for a specialist; the CFD lead runs simulations).
+    A DESIGN consult to parameter_tuning_agent must carry the MEASURED baseline in inputs.baseline and is refused
     before phases/baseline_result.json exists (HANDOFFSEQ): the order is enforced here, not by a typed time.
+    Advice and implementation requests (e.g. the ML agent asking the tuner) carry no CFD baseline.
     An existing request is never overwritten; use a new id."""
     p = handoff_path(study_root, hid, "request")
     if p.exists():
@@ -1443,9 +1916,27 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
             raise CampaignError(f"handoff request needs {k}")
     if not isinstance(inputs, dict) or not inputs:
         raise CampaignError("handoff request needs a non-empty inputs mapping (the measured facts the helper designs against)")
-    if to_identity_class == "parameter_tuning_agent":
+    if kind not in HANDOFF_KINDS:
+        raise CampaignError(f"handoff kind must be one of {HANDOFF_KINDS} (got {kind!r})")
+    if to_identity_class == "literature_agent":
+        raise CampaignError("a literature question goes to the coadvisor in plain words (message_coadvisor; cosolver_message_coadvisor where "
+                            "tools carry the server prefix): literature_agent "
+                            "answers with a report, not a handoff response")
+    if not isinstance(to_identity_class, str) or not _IDENTITY_CLASS.fullmatch(to_identity_class):
+        raise CampaignError(f"--to must be an identity class as the team's roster names it, e.g. machine_learning_agent "
+                            f"(got {to_identity_class!r}); a literature question goes to the coadvisor in plain words")
+    if to_identity_class in _SUBAGENT_ROLES:
+        raise CampaignError(f"{to_identity_class} is a sub-agent its lead delegates to, not a session a handoff can reach: "
+                            "address its lead")
+    import difflib
+    _near = difflib.get_close_matches(to_identity_class, _KNOWN_CLASSES, n=1, cutoff=0.85)
+    if _near and _near[0] != to_identity_class:
+        raise CampaignError(f"--to {to_identity_class!r} looks like a misspelling of {_near[0]!r}; any other class the "
+                            "team names is accepted as written")
+    if to_identity_class == "parameter_tuning_agent" and kind == "design":
         if not isinstance(inputs.get("baseline"), dict) or not inputs["baseline"]:
-            raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5)")
+            raise CampaignError("a design consult needs inputs.baseline: the measured objective per fidelity, solve time, cores (§5); "
+                                 "a request that is not a CFD design consult is --kind advice or --kind implement")
         if not phase_result_path(study_root, "baseline").is_file():
             raise CampaignError("design consult requested before the baseline is measured: phases/baseline_result.json "
                                 "is missing (§5, gate row HANDOFFSEQ) — measure the baseline first")
@@ -1480,45 +1971,179 @@ def write_handoff_request(study_root, hid, *, frm, to_identity_class, question, 
                                     f"of the manifest ({sorted(mesh_['cases'])}); a case with its own refinement study "
                                     f"({sorted(studied) or 'none here'}) also gives \"finer\": <mesh> and \"change_pct\": "
                                     "{<quantity>: <%>}, and then the block has \"finer\": \"finer\" and \"tolerance_pct\"; a "
-                                    f"suite on trusted meshes has no finer mesh — got {im or None}")
+                                    f"suite on trusted meshes whose spot-check is waived has no finer mesh — got {im or None}")
         elif prod and str(im.get("production")) != str(prod):
             raise CampaignError(f"a design consult on a study with a settled mesh needs inputs.mesh (production {prod!r}, the finer "
                                 f"mesh, change_pct per tracked quantity, tolerance_pct) — got {im or None}")
     doc = {"schema": SCHEMA_VERSION, "id": hid, "status": "requested", "from": str(frm), "from_issue": from_issue,
            "to_identity_class": str(to_identity_class), "tracking_issue": tracking_issue, "question": str(question),
-           "inputs": inputs, "deliverable": str(deliverable), "requested_at": _utcnow()}
+           "inputs": inputs, "deliverable": str(deliverable), "kind": kind, "requested_at": _utcnow()}
     return _write_json_atomic(p, doc)
 
 
-def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None):
-    """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` needs the contract path;
-    `NEEDS_INFO` (a request without the measured facts, or sent before the baseline) needs the `missing` list."""
+def write_handoff_response(study_root, hid, *, by, status="answered", contract=None, pr=None, note=None, missing=None,
+                           manifest=None, outputs=None, kind=None, request_source=None):
+    """Write handoffs/<hid>.response.json with answered_at from the clock. `answered` names what it delivers, by the
+    request's kind: a `design` request (or one with no kind) needs the contract path; an `advice` request needs the
+    contract or a `note` linking the complete written answer; an `implement` request needs the helper's own `manifest`
+    and its `outputs`. `NEEDS_INFO` needs the `missing` list. `unavailable` is the helper's finished result that the
+    request cannot be met: it names the manifest that declares the gap (`manifest`) and the gap in one line (`note`).
+    Only `answered` is ever consumed.
+
+    A request file that never reached this checkout (not pushed, or another path) does not stop the answer: with
+    `request_source` (the link of the tracking issue or comment that carries the request's text) the response is
+    written anyway, recording that source, with `kind` as given (else read from what it delivers) and `by` as the
+    answering role. The requester consumes it against its own request file as usual.
+
+    The response also CARRIES the responder's skill reads (`skills_read`): the rows of this study's skills_read.json
+    whose role is the request's to_identity_class, recorded in the responder's own checkout. The requester never copies
+    that file (two copies overwrite each other); mark_handoff_consumed adds the carried rows to the requester's record,
+    where its gate (SKILLREAD) checks them. An answered design or advice response without one is still written, with a
+    printed warning (SKILLREAD then WARNs; a read record is never something to make up); an implemented piece's reads
+    live in the helper's own study, under its own gate."""
     req = handoff_path(study_root, hid, "request")
-    if not req.is_file():
-        raise CampaignError(f"no request {req} to answer")
-    if status not in ("answered", "NEEDS_INFO", "declined", "blocked"):
-        raise CampaignError("response status must be answered, NEEDS_INFO, declined or blocked")
+    source = str(request_source or "").strip()
+    if not req.is_file() and not source:
+        raise CampaignError(f"no request {req} here: fetch it from the requester's pushed branch (the coadvisor's relay "
+                            "names the branch and the path). If it is not there, answer from the tracking issue's text "
+                            "anyway: give --request-source <the issue or comment link that carries the request> and "
+                            "--kind advice|implement|design; the response records that source")
+    if status not in ("answered", "NEEDS_INFO", "declined", "blocked", "unavailable"):
+        raise CampaignError("response status must be answered, NEEDS_INFO, declined, blocked or unavailable")
     if status == "NEEDS_INFO" and not missing:
         raise CampaignError("a NEEDS_INFO response must list what is missing")
-    if status == "answered" and not str(contract or "").strip():
-        raise CampaignError("an answered handoff must name the contract it delivers")
+    if status == "unavailable" and not (str(manifest or "").strip() and str(note or "").strip()):
+        raise CampaignError("an unavailable response names the manifest that declares the gap (--manifest) and the gap "
+                            "in one line (--note)")
+    if req.is_file():
+        reqd = _json_or_none(req)
+        if not isinstance(reqd, dict):
+            raise CampaignError(f"{req} is not a JSON object — cannot answer it")
+        rkind = reqd.get("kind") or "design"
+        reader = str(reqd.get("to_identity_class") or "").strip()
+        source = ""
+    else:                         # answered from the tracking issue's text
+        rkind = kind or ("implement" if manifest and outputs else "advice" if note else "design")
+        reader = str(by or "").strip() if _IDENTITY_CLASS.fullmatch(str(by or "").strip()) else ""
+    if rkind not in HANDOFF_KINDS:
+        raise CampaignError((f"{req} has kind {rkind!r}" if req.is_file() else f"--kind {rkind!r}")
+                            + f"; it must be one of {HANDOFF_KINDS}")
+    # the helper's OWN reads: its role, recorded here (`via` marks a row an earlier consumption relayed in)
+    carried = [r for r in _skills_read_for_update(study_root)["read"]
+               if isinstance(r, dict) and reader and r.get("role") == reader and r.get("name") and r.get("sha256")
+               and not r.get("via")]
+    outs = [str(o) for o in (outputs if isinstance(outputs, (list, tuple)) else [outputs]) if str(o or "").strip()] \
+        if outputs else []
+    no_reads = False
+    if status == "answered":
+        if rkind == "design" and not str(contract or "").strip():
+            raise CampaignError("an answered design consult must name the contract it delivers")
+        if rkind == "advice" and not (str(contract or "").strip() or str(note or "").strip()):
+            raise CampaignError("an answered advice request names its contract, or links the complete written answer (note)")
+        if rkind == "implement" and not (str(manifest or "").strip() and outs):
+            raise CampaignError("an answered implementation names the helper's own manifest and its outputs")
+        no_reads = rkind in ("design", "advice") and not carried
     if not str(by or "").strip():
         raise CampaignError("handoff response needs `by`")
-    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "contract": contract, "pr": pr,
-           "answered_at": _utcnow()}
+    if no_reads:
+        print(f"WARNING: no skill read recorded here for role {reader or '<your role>'}: the response carries none, so the "
+              f"requester's SKILLREAD row will WARN. If you opened skills for this answer, record them (campaign_lib.py "
+              f"record_skill_read {study_root} <SKILL.md> [...] --role {reader or '<your role>'}) and write the response "
+              f"again; never record a skill you did not open", file=sys.stderr)
+    doc = {"schema": SCHEMA_VERSION, "id": hid, "status": status, "by": str(by), "kind": rkind, "contract": contract,
+           "pr": pr, "answered_at": _utcnow()}
+    if manifest:
+        doc["manifest"] = str(manifest)
+    if outs:
+        doc["outputs"] = outs
     if note:
         doc["note"] = str(note)
     if missing:
         doc["missing"] = list(missing) if isinstance(missing, (list, tuple)) else [str(missing)]
+    if source:
+        doc["request_source"] = source
+        if not kind:
+            doc["kind_inferred"] = True       # read from what it delivers; the requester's consume step compares
+    if carried:
+        doc["skills_read"] = carried
     return _write_json_atomic(handoff_path(study_root, hid, "response"), doc)
 
 
+def push_hint(path, why):
+    """The commands that commit and push one record file the other side reads from your pushed branch, with your
+    repo, branch and path filled in (a generic line outside a git checkout). Printed by handoff-request and
+    handoff-response; it runs nothing."""
+    import shlex
+    import subprocess
+    p = Path(path).resolve()
+
+    def _git(*a):
+        try:
+            r = subprocess.run(["git", "-C", str(p.parent), *a], capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return r.stdout.strip() if r.returncode == 0 else ""
+    top = _git("rev-parse", "--show-toplevel")
+    if not top:
+        return f"NEXT: commit and push {p.name} — {why}"
+    branch = _git("symbolic-ref", "--short", "HEAD")     # also on a branch with no commit yet; empty when detached
+    rel, q = os.path.relpath(p, top), shlex.quote(os.path.relpath(p, top))
+    msg = shlex.quote((p.name[:-5] if p.name.endswith(".json") else p.name).replace(".", " "))   # "h-001 request"
+    commit = f"cd {shlex.quote(top)} && git add {q} && git commit -m {msg} -- {q}"
+    check = f"board.py commit-check {shlex.quote(top)}   (the shared rule before any push)"
+    if not branch:
+        return (f"NEXT: commit and push it now — {why}. This checkout is on no branch (detached HEAD): first\n"
+                f"  git switch -c <your issue's branch>\n  {commit}\n  {check}\n"
+                f"  git push -u origin <your issue's branch>\n  (path {rel})")
+    return (f"NEXT: commit and push it now — {why}:\n  {commit}\n  {check}\n"
+            f"  git push -u origin {shlex.quote(branch)}\n  (branch {branch}, path {rel})")
+
+
 def mark_handoff_consumed(study_root, hid, *, by):
-    """Set the request's status to consumed (after its contract passes its check), stamped from the clock."""
+    """Set the request's status to consumed (after its contract passes its check), stamped from the clock, and add
+    the skill reads its response carries (the addressed role's only) to this study's skills_read.json, once each
+    (tagged `via: <hid>`); upload that file to STUDY_ROOT again. Refused until the answered response is here: fetch it
+    from the helper's pull request first. Never copy the responder's own skills_read.json."""
     req = handoff_path(study_root, hid, "request")
     if not req.is_file():
         raise CampaignError(f"no request {req}")
-    d = json.loads(req.read_text())
+    d = _json_or_none(req)
+    if not isinstance(d, dict):
+        raise CampaignError(f"{req} is not a JSON object")
+    rp = handoff_path(study_root, hid, "response")
+    resp = _json_or_none(rp)
+    if isinstance(resp, dict) and resp.get("status") not in (None, "answered"):
+        raise CampaignError(f"no answered response at {rp}: this one is {resp.get('status')!r}, and a NEEDS_INFO, declined, "
+                            f"blocked or unavailable response is not consumed")
+    if not isinstance(resp, dict) or resp.get("status") != "answered":
+        raise CampaignError(f"no answered response at {rp} — fetch it from the helper's pull request first (it carries "
+                            f"the helper's skill reads)")
+    reader = str(d.get("to_identity_class") or "").strip()
+    # never refused here: a response written without the request (from the tracking issue's text) may answer another
+    # kind, or carry reads under another role name; say so, so the requester checks before relying on it
+    rk, pk = d.get("kind") or "design", resp.get("kind") or "design"
+    has = {"design": bool(resp.get("contract")), "advice": bool(resp.get("contract") or resp.get("note")),
+           "implement": bool(resp.get("manifest") and resp.get("outputs"))}
+    need = {"design": "a contract", "advice": "a contract or a note linking the written answer",
+            "implement": "the helper's manifest and outputs"}
+    if rk in has and not has[rk]:
+        print(f"WARNING: {hid} asked for {rk} ({need[rk]}); the response is {pk} and names none: check that it "
+              f"answers what you asked before you rely on it, or ask the helper (consumed anyway)", file=sys.stderr)
+    other = sorted({str(r.get("role")) for r in (resp.get("skills_read") or [])
+                    if isinstance(r, dict) and r.get("role") and r.get("role") != reader})
+    if other:
+        print(f"WARNING: the response carries skill reads for {', '.join(other)}, not {reader or 'the addressed role'}: "
+              f"not added. Ask the helper to record them with --role {reader or '<its class>'} and answer again; never "
+              f"record them yourself", file=sys.stderr)
+    carried = [r for r in (resp.get("skills_read") or []) if isinstance(r, dict) and r.get("name")
+               and r.get("sha256") and r.get("role") and r.get("role") == reader]
+    if carried:
+        sr = _skills_read_for_update(study_root)
+        have = {(r.get("name"), r.get("role"), r.get("sha256")) for r in sr["read"] if isinstance(r, dict)}
+        new = [dict(r, via=hid) for r in carried if (r["name"], r["role"], r["sha256"]) not in have]
+        if new:
+            sr["read"].extend(new)
+            _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, sr)
     d["status"], d["consumed_at"], d["consumed_by"] = "consumed", _utcnow(), str(by)
     return _write_json_atomic(req, d)
 
@@ -1591,7 +2216,7 @@ def verdict_valid(path, manifest_path, role, *, require_checks=(), checks_path=N
     """Does verdicts/<role>_verdict.json COUNT? -> {"valid", "problems", "verdict"}.
 
     §3 rules: role matches; producer_kind in {subagent, cosolver, human} and NOT cosolver for
-    analyst/judge (self-certification); verdict in {PASS, FAIL, REVISE}; FAIL carries blockers
+    analyst/judge (self-certification); verdict in VERDICT_VALUES; FAIL carries blockers
     each with a fix_owner; subject.manifest_sha256 equals the CURRENT manifest's sha256 (a stale
     verdict is not a verdict); `require_checks` (e.g. JUDGE_CAMPAIGN_CHECKS) all in checks_run.
     """
@@ -1744,19 +2369,667 @@ def lockbox_record(study_root, purpose, cases, by, phase):
     return doc
 
 
-def lockbox_violations(doc, db_rows):
-    """DB rows that touched a test case outside the allowed phases: [{eval_id, phase, case_dir, test_case}]."""
+def lockbox_extend(study_root, *, link, by):
+    """Record the person's go-ahead for ONE more look at the held-out cases than the budget allows: max_contacts rises
+    by one and `extensions` keeps the link, who recorded it and the budget before and after. lockbox_record then
+    records the look as usual. The only way to raise the budget: editing lockbox.json by hand leaves no go-ahead on
+    record. Returns the updated document."""
+    doc = lockbox_read(study_root)
+    if not isinstance(doc, dict):
+        raise CampaignError(f"no {LOCKBOX_FILE} in {study_root} — lockbox_init first")
+    if not re.match(r"https?://\S+$", str(link or "").strip()):
+        raise CampaignError("the link must be the URL of the person's comment allowing one more look at the held-out cases")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    old = int(doc.get("max_contacts", 0))
+    doc["max_contacts"] = old + 1
+    doc.setdefault("extensions", []).append({"when": _utcnow(), "link": str(link).strip(), "by": str(by),
+                                             "max_contacts_before": old, "max_contacts_after": old + 1})
+    _write_json_atomic(Path(study_root) / LOCKBOX_FILE, doc)
+    return doc
+
+
+def _lockbox_hit(test_case, case_dir, eval_id, study_root=None):
+    """A held-out case name matches a row only as a whole token (between characters that are not letters or digits),
+    in its eval id or its case directory taken relative to the study root: `Re1800` is not `Re180`, and a study folder
+    named after a case is not a hit."""
+    cd = str(case_dir or "")
+    if study_root is not None and cd and os.path.isabs(cd):
+        rel = os.path.relpath(cd, os.path.abspath(str(study_root)))
+        if not rel.startswith(".."):
+            cd = rel
+    return re.search(r"(?<![A-Za-z0-9])" + re.escape(str(test_case)) + r"(?![A-Za-z0-9])", f"{cd} {eval_id or ''}") is not None
+
+
+def lockbox_violations(doc, db_rows, study_root=None):
+    """DB rows that touched a test case outside the allowed phases: [{eval_id, phase, case_dir, test_case}]. Names match
+    as whole tokens (_lockbox_hit); pass `study_root` so the study's own folder never matches."""
     if not isinstance(doc, dict):
         return []
     tests = [str(t) for t in (doc.get("test_cases") or [])]
     allowed = set(doc.get("allowed_phases") or [])
     out = []
     for r in db_rows:
-        hay = f"{r.get('case_dir', '')} {r.get('eval_id', '')}"
         for t in tests:
-            if t and t in hay and r.get("phase") not in allowed:
+            if t and r.get("phase") not in allowed and _lockbox_hit(t, r.get("case_dir"), r.get("eval_id"), study_root):
                 out.append({"eval_id": r.get("eval_id"), "phase": r.get("phase"), "case_dir": r.get("case_dir"), "test_case": t})
     return out
+
+
+def lockbox_acknowledge(study_root, eval_ids, *, link, by):
+    """Record the user's decision to accept rows that touched a held-out case (`link`: their comment). Mid-run those rows
+    then stop halting the driver (HEALTHLOCKBOX WARN); they stay violations at the end (gate CAMPLOCKBOX, judge_checks),
+    so the report discloses them. Returns the updated document."""
+    doc = lockbox_read(study_root)
+    if not isinstance(doc, dict):
+        raise CampaignError(f"no {LOCKBOX_FILE} in {study_root}")
+    ids = sorted({str(e).strip() for e in (eval_ids or []) if str(e).strip()})
+    if not ids:
+        raise CampaignError("name the eval_id(s) the user accepted")
+    if not re.match(r"https?://\S+$", str(link or "").strip()):
+        raise CampaignError("the link must be the URL of the user's comment accepting these rows")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    doc.setdefault("acknowledged", []).append({"when": _utcnow(), "eval_ids": ids, "link": str(link).strip(), "by": str(by)})
+    _write_json_atomic(Path(study_root) / LOCKBOX_FILE, doc)
+    return doc
+
+
+APPROVALS_FILE = "approvals.json"
+
+
+def record_approval(study_root, approval_id, *, by, link=None, skipped=None):
+    """Record the go-ahead for an approval point the task named (the manifest's plan.team.approvals[].id): `link` to the
+    owner's go-ahead comment, or `skipped` with why the guarded step never ran. Kept in approvals.json, outside the
+    manifest, so recording one never makes the analyst's or judge's verdicts stale. Append-only; the deliverable gate
+    (TEAMAPPROVAL) checks every approval before posting."""
+    aid = str(approval_id or "").strip()
+    if not aid:
+        raise CampaignError("an approval id is required (plan.team.approvals[].id, e.g. A1)")
+    if (link is None) == (skipped is None):
+        raise CampaignError("give exactly one of --link <the owner's go-ahead comment> or --skipped <why the guarded step "
+                            "never ran>")
+    if link is not None and not re.match(r"https?://\S+$", str(link).strip()):
+        raise CampaignError("--link must be the URL of the owner's go-ahead comment")
+    if skipped is not None and not str(skipped).strip():
+        raise CampaignError("--skipped needs the reason")
+    if not str(by or "").strip():
+        raise CampaignError("by is required")
+    man = _json_or_none(Path(study_root) / "run_manifest.json")
+    plan = man.get("plan") if isinstance(man, dict) and isinstance(man.get("plan"), dict) else {}
+    team = plan.get("team") if isinstance(plan.get("team"), dict) else {}
+    apps = team.get("approvals")
+    if isinstance(apps, list) and apps:
+        known = [str(a.get("id")) for a in apps if isinstance(a, dict) and a.get("id")]
+        if aid not in known:
+            raise CampaignError(f"approval {aid!r} is not in the manifest's plan.team.approvals (ids: {known})")
+    p = Path(study_root) / APPROVALS_FILE
+    doc = _json_or_none(p)
+    if doc == "INVALID":
+        raise CampaignError(f"{p} is not valid JSON")
+    doc = doc if isinstance(doc, dict) else {"schema": SCHEMA_VERSION, "approvals": []}
+    if any(isinstance(a, dict) and str(a.get("id")) == aid for a in doc.get("approvals") or []):
+        raise CampaignError(f"approval {aid!r} is already recorded in {p}: a record is not rewritten")
+    entry = {"id": aid, "by": str(by), "recorded_at": _utcnow()}
+    entry.update({"link": str(link).strip()} if link is not None else {"skipped": str(skipped).strip()})
+    doc.setdefault("approvals", []).append(entry)
+    return _write_json_atomic(p, doc)
+
+
+# ----------------------------------------------------------------------------- campaign health while it runs
+HEALTH_ROWS = ("HEALTHRECORDS", "HEALTHANCHOR", "HEALTHLOCKBOX", "HEALTHFAILURES", "HEALTHBOUNDS", "HEALTHFIDELITY",
+               "HEALTHGUARDRAIL", "HEALTHRESPONSE")
+_AUTO_BOUNDS_DECISIONS = ("reported_not_widened", "none_needed")   # what record_phase_from_db writes by itself
+_HEALTH_NOISE = 1e-3   # a relative difference below 0.1 % between two confirmed points is treated as noise
+
+
+def _health_phase_name(r):
+    ph, g = r.get("phase"), r.get("generation")
+    if ph == "optimize" and isinstance(g, int) and not isinstance(g, bool):
+        return f"optimize_gen{g:02d}"
+    return None if ph == "anchor" else ph
+
+
+def _health_same_params(a, b):
+    if not isinstance(a, dict) or not isinstance(b, dict) or set(a) != set(b):
+        return False
+    for k in a:
+        x, y = a[k], b[k]
+        if _is_finite(x) and _is_finite(y):
+            if abs(float(x) - float(y)) > 1e-9 * max(1.0, abs(float(x)), abs(float(y))):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+def campaign_health(study_root, contract=None):
+    """The running campaign's health: what no stop rule watches, read from the records alone.
+
+    Reads results_db.jsonl, phases/, lockbox.json and the design contract (`contract` as a mapping or a path; by default
+    contracts/design.contract.json, else the manifest's plan.campaign). Stop rules decide when the search is done; these
+    rows say whether it is still sound. Returns {"rows": [{"id", "status": "PASS"|"WARN"|"FAIL"|"N/A", "detail"}],
+    "fail": [ids], "warn": [ids], "halt": bool, "checked_at"}, one row per HEALTH_ROWS id in that order. A FAIL means
+    more evaluations would only spend the budget (`tuning_lib.drive` ends its stretch on one); a WARN is for the
+    study's owner to act on through the contract's protocols and the usual rules for asking. Rows:
+      HEALTHRECORDS  FAIL: a DB row unreadable, or wrong in a scientific key (the provenance keys are bookkeeping).
+                     WARN: a phase file missing or without rows, or a declared screen absent from the DB while the
+                     search runs (the end-of-campaign gate FAILs a gap)
+      HEALTHANCHOR   FAIL: the anchor failed, or screen or search rows exist with no anchor at all. WARN: an anchor
+                     row with no recorded verdict
+      HEALTHLOCKBOX  FAIL: a DB row touched a held-out case outside the allowed phases, or contacts exceed the budget.
+                     WARN: such rows the user accepted (lockbox_acknowledge: the report discloses them)
+      HEALTHFAILURES WARN: half or more of the latest generation failed or was infeasible, or that rate reached 20 %
+                     and more than twice the earlier rate (above all while the incumbent improves)
+      HEALTHBOUNDS   WARN: the incumbent sits within near_bound_frac of a bound with no decision beyond the library's
+                     automatic record (the end gate accepts that record; mid-run is the moment to decide)
+      HEALTHFIDELITY WARN: among the points confirmed at the target fidelity, the search fidelity's best is beaten there
+                     by another confirmed point (beyond 0.1 %): the fidelities disagree near the optimum
+      HEALTHGUARDRAIL WARN: the latest point checked on the guardrail cases is worse there than the nominal parameters
+                     (beyond validation.guardrail_tol_frac): it cannot be the deliverable unless the owner accepts it
+      HEALTHRESPONSE FAIL: at a fidelity, every feasible evaluation of 2+ different parameter sets returned exactly the
+                     same objective while those sets give different objectives at another fidelity, or 6+ sets all
+                     tie: the case does not read the parameters (e.g. coefficients hard-coded in it). The detail names
+                     the exit: fix the case, then `tuning_lib.py confirm ... --rerun`, whose rows supersede the old
+                     ones there. WARN: 2-5 sets tie with no such evidence (rounding or a discrete objective can tie
+                     them). Each fidelity is judged on its own; held-out, role-check (validation) and superseded rows
+                     are left out; ties among some points are fine (a parameter can be non-identifiable). N/A below
+                     two different points
+    It never raises on a bad record: a record it cannot read is itself a row."""
+    root = Path(study_root)
+    out = []
+
+    def add(rid, status, detail):
+        out.append({"id": rid, "status": status, "detail": str(detail)})
+
+    man = _json_or_none(root / "run_manifest.json")
+    man = man if isinstance(man, dict) else {}
+    c = contract
+    if c is None or isinstance(c, (str, Path)):
+        c = _json_or_none(Path(c) if c is not None else root / "contracts" / "design.contract.json")
+        if c is None and contract is None:      # no contract file: the plan's copy of it
+            c = (man.get("plan") or {}).get("campaign") if isinstance(man.get("plan"), dict) else None
+    c = c if isinstance(c, dict) else {}
+    opt = c.get("optimizer") if isinstance(c.get("optimizer"), dict) else {}
+    sf, tf = opt.get("screen_fidelity"), opt.get("target_fidelity")
+    dbp = root / "results_db.jsonl"
+    rows, bad = [], []
+    if dbp.is_file():
+        try:
+            lines = [ln for ln in dbp.read_text().splitlines() if ln.strip()]
+        except (OSError, ValueError) as e:
+            lines, bad = [], [f"unreadable: {e}"]
+        for i, ln in enumerate(lines, 1):
+            try:
+                r = json.loads(ln)
+                if isinstance(r, dict):           # provenance is bookkeeping (db_append fills it): never a halt
+                    r = dict(r)
+                    for k, v in _DB_PROVENANCE_DEFAULTS.items():
+                        if r.get(k) is None:
+                            r[k] = v
+                    if not r.get("ts"):
+                        r["ts"] = "unknown"
+                rows.append(validate_db_row(r))
+            except (ValueError, CampaignError) as e:
+                bad.append(f"line {i}: {e}")
+
+    # HEALTHRECORDS
+    if bad:
+        add("HEALTHRECORDS", "FAIL", f"results_db.jsonl has {len(bad)} unreadable or non-§4 row(s): {bad[:2]} — the "
+                                     "incumbent cannot be trusted until it is repaired, and the DB is append-only, so a "
+                                     "repair is the user's decision: ask")
+    elif not rows:
+        add("HEALTHRECORDS", "N/A", "no evaluations in results_db.jsonl yet")
+    else:
+        need = sorted({n for n in (_health_phase_name(r) for r in rows) if n})
+        missing = [n for n in need if not phase_result_path(root, n).is_file()]
+        orphan = []
+        for pp in sorted((root / "phases").glob("*_result.json")):
+            n = pp.name[:-len("_result.json")]
+            m = re.fullmatch(r"optimize_gen(\d+)", n)
+            if m:
+                has = any(r.get("phase") == "optimize" and r.get("generation") == int(m.group(1)) for r in rows)
+            elif n in ("screen", "confirm", "confirm_periodic", "aposteriori"):
+                has = any(r.get("phase") == n for r in rows)
+            else:
+                continue
+            if not has:
+                orphan.append(n)
+        prob = []
+        if missing:
+            prob.append(f"phase file(s) missing for executed phase(s) {missing[:4]} (campaign_lib.py record-phase "
+                        "writes one from the DB)")
+        if orphan:
+            prob.append(f"phase file(s) with no DB rows: {orphan[:4]}")
+        if c.get("screen") and any(r.get("phase") == "optimize" for r in rows) \
+                and not any(r.get("phase") == "screen" for r in rows):
+            prob.append("the contract declares a screen but the search runs with no phase='screen' rows in the DB "
+                        "(#208: the screen never entered the results)")
+        add("HEALTHRECORDS", "WARN" if prob else "PASS",
+            "; ".join(prob) + " — write the record now; the end-of-campaign gate FAILs a gap" if prob
+            else f"{len(rows)} rows; every executed phase has its file: {need}")
+
+    # HEALTHANCHOR
+    anc = c.get("anchor") if isinstance(c.get("anchor"), dict) else None
+    searched = [r for r in rows if r.get("phase") in ("screen", "optimize")]
+    if not anc:
+        add("HEALTHANCHOR", "N/A", "the contract declares no anchor")
+    else:
+        ad = _json_or_none(phase_result_path(root, "anchor"))
+        ap, src = (ad.get("anchor_pass") if isinstance(ad, dict) else None), "phases/anchor_result.json"
+        if ap is None:                         # a study that recorded it only in the manifest
+            cr = man.get("campaign_result") if isinstance(man.get("campaign_result"), dict) else {}
+            ar = cr.get("anchor_result") if isinstance(cr.get("anchor_result"), dict) else {}
+            ap, src = ar.get("anchor_pass"), "campaign_result.anchor_result"
+        if ap is True:
+            add("HEALTHANCHOR", "PASS", f"anchor passed ({src})")
+        elif ap is False:
+            add("HEALTHANCHOR", "FAIL", f"the anchor FAILED ({src}): the evaluator does not reproduce the known answer, "
+                                    "so every later number is suspect — fix the evaluator, then anchor-check")
+        elif any(r.get("phase") == "anchor" for r in rows):
+            add("HEALTHANCHOR", "WARN", "an anchor row is in the DB but no phases/anchor_result.json judges it against the "
+                                    "contract's expected value: tuning_lib.py anchor-check records the verdict")
+        elif searched:
+            add("HEALTHANCHOR", "FAIL", f"{len(searched)} screen or search row(s) but no recorded anchor result: the "
+                                    "evaluator was never shown to reproduce a known answer (tuning_lib.py anchor-check)")
+        else:
+            add("HEALTHANCHOR", "N/A", "anchor not run yet (it runs before the screen)")
+
+    # HEALTHLOCKBOX
+    lbp = root / LOCKBOX_FILE
+    if not lbp.is_file():
+        add("HEALTHLOCKBOX", "N/A", "no lockbox.json: no held-out cases declared")
+    else:
+        lb = _json_or_none(lbp)
+        if not isinstance(lb, dict):
+            add("HEALTHLOCKBOX", "FAIL", "lockbox.json is not a JSON object")
+        else:
+            viol = lockbox_violations(lb, rows, study_root=root)
+            acc = {}
+            for a in lb.get("acknowledged") or []:
+                if isinstance(a, dict):
+                    for e in a.get("eval_ids") or []:
+                        acc[str(e)] = a.get("link")
+            new = [v for v in viol if str(v["eval_id"]) not in acc]
+            n, mx = len(lb.get("contacts") or []), lb.get("max_contacts")
+            prob = []
+            if _is_num(mx) and n > mx:
+                prob.append(f"{n} held-out contacts recorded, budget {mx}")
+            if new:
+                prob.append(f"{len(new)} DB row(s) touched a held-out case outside {sorted(lb.get('allowed_phases') or [])}: "
+                            f"{[v['eval_id'] for v in new[:3]]}")
+            if prob:
+                add("HEALTHLOCKBOX", "FAIL", "; ".join(prob) + " — parameters chosen with any sight of the held-out cases are "
+                    "not a result: stop and ask the user; if they accept the rows, record their decision with "
+                    "campaign_lib.py lockbox-acknowledge")
+            elif viol:
+                add("HEALTHLOCKBOX", "WARN", f"{len(viol)} row(s) on held-out cases, accepted by the user "
+                    f"({sorted({str(acc[str(v['eval_id'])]) for v in viol})[:2]}): disclose them in the report")
+            else:
+                add("HEALTHLOCKBOX", "PASS", f"{n} of {mx} held-out contacts; no row touched a held-out case outside the "
+                                         "allowed phases")
+
+    # HEALTHFAILURES
+    def _nfail(rs):
+        return sum(1 for r in rs if r.get("feasible") is not True)
+    gens = sorted({r["generation"] for r in rows if r.get("phase") == "optimize"
+                   and isinstance(r.get("generation"), int) and not isinstance(r.get("generation"), bool)})
+    if not gens:
+        scr = [r for r in rows if r.get("phase") == "screen"]
+        if not scr:
+            add("HEALTHFAILURES", "N/A", "no screen or search rows yet")
+        else:
+            k = _nfail(scr)
+            add("HEALTHFAILURES", "WARN" if k / len(scr) >= 0.2 else "PASS",
+                f"screen: {k} of {len(scr)} evaluations failed or infeasible" + (" — find out why before the search "
+                "starts: a search over a region the evaluator cannot handle learns its failures" if k / len(scr) >= 0.2
+                else ""))
+    else:
+        last = gens[-1]
+        cur = [r for r in rows if r.get("phase") == "optimize" and r.get("generation") == last]
+        prev = [r for r in rows if r.get("phase") == "screen"
+                or (r.get("phase") == "optimize" and r.get("generation") in gens[:-1])]
+        k = _nfail(cur)
+        f_cur, f_prev = k / len(cur), (_nfail(prev) / len(prev) if prev else 0.0)
+        inc_b, inc_n = incumbent(prev, sf), incumbent(rows, sf)
+        improved = inc_n is not None and (inc_b is None or inc_n["objective"] < inc_b["objective"])
+        bad_rate = f_cur >= 0.5 or (f_cur >= 0.2 and f_cur > 2 * f_prev)
+        msg = f"generation {last}: {k} of {len(cur)} evaluations failed or infeasible (earlier {100 * f_prev:.0f}%)"
+        if bad_rate and improved:
+            add("HEALTHFAILURES", "WARN", msg + f" while the incumbent improved to {inc_n['objective']:.6g} — the failures "
+                "may sit exactly where the search is heading: read the failed cases' logs before the next stretch")
+        elif bad_rate:
+            add("HEALTHFAILURES", "WARN", msg + " — read the failed cases' logs before the next stretch")
+        else:
+            add("HEALTHFAILURES", "PASS", msg)
+
+    # HEALTHBOUNDS
+    params = c.get("parameters") if isinstance(c.get("parameters"), dict) else {}
+    bp = c.get("bounds_protocol") if isinstance(c.get("bounds_protocol"), dict) else {}
+    nbf = bp.get("near_bound_frac")
+    if not rows or not params or not (_is_finite(nbf) and 0 <= nbf < 0.5):
+        add("HEALTHBOUNDS", "N/A", "no rows yet, or no parameter bounds and bounds_protocol.near_bound_frac in the contract")
+    else:
+        try:
+            hits = []
+            for fid in [f for f in dict.fromkeys((sf, tf)) if f] or [None]:
+                inc = incumbent(rows, fid)
+                near = bound_report([inc], params, nbf) if inc is not None else []
+                if near:
+                    hits.append(f"{inc['eval_id']} at {fid}: {near[0]['near']}")
+        except CampaignError as e:
+            add("HEALTHBOUNDS", "WARN", f"bounds not checked: {e}")
+        else:
+            decided = []
+            for pp in sorted((root / "phases").glob("*_result.json")):
+                pd = _json_or_none(pp)
+                bd = pd.get("bounds_decision") if isinstance(pd, dict) else None
+                if bd is not None and not (isinstance(bd, dict) and bd.get("decision") in _AUTO_BOUNDS_DECISIONS):
+                    decided.append(pp.name)
+            if not hits:
+                add("HEALTHBOUNDS", "PASS", f"incumbent(s) interior: no parameter within {nbf:g} of a bound")
+            elif decided:
+                add("HEALTHBOUNDS", "PASS", f"incumbent near a bound ({hits[:2]}) with a recorded bounds decision in {decided[:2]}")
+            else:
+                add("HEALTHBOUNDS", "WARN", f"incumbent near a bound: {hits[:2]} — the optimum may lie outside the box. The "
+                    f"contract's bounds_protocol: {bp.get('action')!r}. Decide now, not after the budget is spent: a widening "
+                    "is a recorded bounds_decision, and bounds the task fixed change only with its owner's approval (the "
+                    "end gate accepts the library's report-not-widen record)")
+
+    # HEALTHFIDELITY
+    if not (sf and tf and sf != tf):
+        add("HEALTHFIDELITY", "N/A", "a single-fidelity search: nothing to compare")
+    else:
+        pts = []                               # one per confirmed point: (eval_id at sf, sf value, tf value, params)
+        for r in rows:
+            if r.get("fidelity") != tf or r.get("phase") not in ("confirm_periodic", "confirm") \
+                    or not _is_finite(r.get("objective")):
+                continue
+            twin = next((s for s in rows if s.get("fidelity") == sf and _is_finite(s.get("objective"))
+                         and _health_same_params(s.get("params"), r.get("params"))), None)
+            if twin is not None:
+                pts = [p for p in pts if not _health_same_params(p[3], r.get("params"))]   # a re-confirmation: the latest
+                pts.append((twin["eval_id"], float(twin["objective"]), float(r["objective"]), r.get("params")))
+        if len(pts) < 2:
+            add("HEALTHFIDELITY", "N/A", f"{len(pts)} point(s) confirmed at {tf} so far; the check needs two")
+        else:
+            bs = min(pts, key=lambda p: p[1])
+            bt = min(pts, key=lambda p: p[2])
+            if bt is not bs and bt[2] < bs[2] - _HEALTH_NOISE * abs(bs[2]):
+                add("HEALTHFIDELITY", "WARN", f"{bs[0]}, the best of the confirmed points at {sf} ({bs[1]:.6g}), is beaten at "
+                    f"{tf} by {bt[0]} ({bt[2]:.6g} < {bs[2]:.6g}): the fidelities disagree near the optimum, so the search "
+                    f"may be improving the cheap fidelity's error rather than the answer — settle it (e.g. confirm more "
+                    f"candidates at {tf}) before the next stretch")
+            else:
+                add("HEALTHFIDELITY", "PASS", f"of {len(pts)} points confirmed at {tf}, the best at {sf} ({bs[0]}) is also "
+                                           "the best there")
+    # HEALTHGUARDRAIL
+    vcfg = c.get("validation") if isinstance(c.get("validation"), dict) else {}
+    gtol = vcfg.get("guardrail_tol_frac") or 0.0
+    gtol = float(gtol) if _is_finite(gtol) else 0.0
+    _gtf = (c.get("optimizer") or {}).get("target_fidelity")
+    _gnom = nominal_params(c)
+    gl = [r for r in rows if (r.get("fidelity") == role_fidelity(_gtf, "guardrail") if _gtf
+                              else str(r.get("fidelity", "")).endswith("@guardrail"))
+          and r.get("feasible") is True and _is_finite(r.get("objective"))]
+    gref = next((r for r in reversed(gl) if _is_nominal(r, _gnom)), None)
+    gpts = [r for r in gl if not _is_nominal(r, _gnom)]
+    if "guardrail" not in check_roles(c):
+        add("HEALTHGUARDRAIL", "N/A", "the contract names no guardrail role")
+    elif not gl:
+        add("HEALTHGUARDRAIL", "N/A", "no guardrail cases checked")
+    elif gref is None:
+        add("HEALTHGUARDRAIL", "WARN", "guardrail rows but no reference: no row with the contract's nominal parameters "
+            "on the guardrail cases (role-check runs it first)" + ("" if _gnom else "; the contract names no nominal "
+                                                                   "parameters"))
+    elif not gpts:
+        add("HEALTHGUARDRAIL", "N/A", "only the nominal reference checked so far")
+    else:
+        last, ref = gpts[-1], float(gref["objective"])
+        lim = ref + gtol * abs(ref)
+        if float(last["objective"]) > lim:
+            add("HEALTHGUARDRAIL", "WARN", f"{last['eval_id']}: guardrail score {float(last['objective']):.6g} is worse than "
+                f"the nominal parameters' {ref:.6g} (tolerance {gtol:g}): the latest checked point regresses where it must "
+                "not, so it cannot be the deliverable unless the owner accepts it")
+        else:
+            add("HEALTHGUARDRAIL", "PASS", f"the latest checked point keeps the guardrail cases ({float(last['objective']):.6g} "
+                                         f"<= {lim:.6g})")
+    # HEALTHRESPONSE
+    # One pass: fidelity -> {canonical parameter set: [objectives]} (numbers to 9 significant digits), so the check stays
+    # linear in the rows; held-out, role-check and superseded rows are left out.
+    gone = superseded_ids(rows)
+    by_fid, phases_at = {}, {}
+    for r in rows:
+        if r.get("feasible") is True and _is_finite(r.get("objective")) and r.get("phase") not in LOCKBOX_PHASES \
+                and r.get("phase") != CHECK_PHASE and isinstance(r.get("params"), dict) and r.get("params") \
+                and r.get("eval_id") not in gone:
+            fk = str(r.get("fidelity"))
+            pk = tuple(sorted((str(k), f"{float(v):.9g}" if _is_finite(v) else repr(v)) for k, v in r["params"].items()))
+            by_fid.setdefault(fk, {}).setdefault(pk, []).append(float(r["objective"]))
+            phases_at.setdefault(fk, []).append(str(r.get("phase")))
+    judged, fails, warns = [], [], []
+    for fid in sorted(by_fid):
+        sets = by_fid[fid]
+        if len(sets) < 2:
+            continue
+        objs = {o for v in sets.values() for o in v}
+        judged.append(f"{fid} ({len(sets)} parameter sets, {len(objs)} distinct objectives)")
+        if len(objs) != 1:
+            continue
+        n, v = len(sets), next(iter(objs))
+        evidence = None                   # the same sets at another fidelity, giving different objectives there
+        for g in sorted(by_fid):
+            shared = [by_fid[g][k][-1] for k in sets if g != fid and k in by_fid[g]]
+            if len(shared) >= 2 and len(set(shared)) >= 2:
+                evidence = (g, len(shared), len(set(shared)))
+                break
+        head = f"the evaluator returns the same objective for {n} different parameter sets at fidelity {fid}"
+        if evidence or n >= 6:
+            ph = [x for x in phases_at[fid] if x in ("confirm", "final_check")]
+            ph = max(set(ph), key=ph.count) if ph else "confirm"
+            fails.append(head + (f", while {evidence[1]} of those sets give {evidence[2]} different objectives at "
+                                 f"{evidence[0]}" if evidence else "")
+                         + f": the case is not reading the parameters (e.g. coefficients hard-coded in the case); objective "
+                           f"{v:.6g} at every point — the rows at {fid} are not results. Exit: fix the case, then "
+                           f"`tuning_lib.py confirm <study_root> --contract <c> --evaluator <e> --phase {ph} --fidelity "
+                           f"{fid} --top-k {n} --rerun`: its new rows supersede every earlier row at {fid} (no longer "
+                           f"done, the incumbent or judged here), then drive again")
+        else:
+            warns.append(head + f": the case may not be reading the parameters (e.g. coefficients hard-coded in the case), "
+                                f"or the objective is rounded or discrete; objective {v:.6g} at every point — check that "
+                                f"the case reads the parameters before more evaluations")
+    if fails:
+        add("HEALTHRESPONSE", "FAIL", "; ".join(fails) + ("; also " + "; ".join(warns) if warns else ""))
+    elif warns:
+        add("HEALTHRESPONSE", "WARN", "; ".join(warns))
+    elif judged:
+        add("HEALTHRESPONSE", "PASS", "the objective changes with the parameters at " + ", ".join(judged))
+    else:
+        add("HEALTHRESPONSE", "N/A", "fewer than two different parameter sets with a feasible evaluation at any fidelity")
+    fail = [r["id"] for r in out if r["status"] == "FAIL"]
+    warn = [r["id"] for r in out if r["status"] == "WARN"]
+    return {"rows": out, "fail": fail, "warn": warn, "halt": bool(fail), "checked_at": _utcnow()}
+
+
+# ----------------------------------------------------------------------------- imported pieces and the Pareto front
+IMPORT_KINDS = ("study", "stage", "published", "provided")
+_DB_PHASE_NAMES = ("anchor", "screen", "local", "confirm", "confirm_periodic", "final_check", "final", "validation",
+                   "aposteriori")
+
+
+def _root_path(root, p):
+    """A path handed to the library: relative to the study root when it exists there, else as given (the current
+    directory). Returns (the resolved path, the path to record: relative to the root when inside it, else absolute)."""
+    q = Path(str(p))
+    if not q.is_absolute() and (Path(root) / q).exists():
+        q = Path(root) / q
+    q = q.resolve()
+    try:
+        return q, str(q.relative_to(Path(root).resolve()))
+    except ValueError:
+        return q, str(q)
+
+
+def import_piece(study_root, phase, *, source, kind, by, files=(), params=None, values=None, summary=None):
+    """Bring a result someone else already produced into this study as a recorded phase, instead of re-running it: an
+    earlier stage of this study or another study (`stage`, `study`), a published model or parameter set (`published`),
+    or a file the task provides (`provided`). Writes phases/<phase>_result.json (producer `import`) with the source,
+    each file's sha256 (paths taken from the study root first; recorded relative to it when inside it, else absolute),
+    the imported parameters and values, and `verified: null`. `values` are the import's numbers that must hold here:
+    give only those this study measures the same way (verify_import compares every one). An import is trusted only
+    after one check in THIS study reproduces it (verify_import); until then the gates warn. A held-out phase, a name
+    the library writes from results-DB rows or one this study's DB already uses is refused, and an existing record is
+    never rewritten (write_phase_result refuses to overwrite an import)."""
+    root = Path(study_root)
+    used = {r.get("phase") for r in read_db(root / "results_db.jsonl")}
+    if not isinstance(phase, str) or not _PHASE_NAME.fullmatch(phase) or phase in _DB_PHASE_NAMES \
+            or phase in LOCKBOX_PHASES or phase in used or re.fullmatch(r"optimize_gen\d+", phase):
+        raise CampaignError(f"phase {phase!r}: an import needs its own name (not a held-out phase {LOCKBOX_PHASES}, not "
+                            f"one written from results-DB rows {_DB_PHASE_NAMES} or optimize_genNN, not a phase this "
+                            "study's DB uses)")
+    if kind not in IMPORT_KINDS:
+        raise CampaignError(f"kind must be one of {IMPORT_KINDS}")
+    if not str(source or "").strip() or not str(by or "").strip():
+        raise CampaignError("an import needs its source (a path, a DOI or a URL) and who imported it")
+    if phase_result_path(study_root, phase).is_file():
+        raise CampaignError(f"{phase_result_path(study_root, phase)} exists — an import is a record; use a new name")
+    fl = []
+    for f in files or ():
+        p, shown = _root_path(root, f)
+        if not p.is_file():
+            raise CampaignError(f"imported file not found: {f} (a relative path is taken from the study root first)")
+        fl.append({"path": shown, "sha256": sha256_file(p)})
+    if params is not None and not (isinstance(params, dict) and params):
+        raise CampaignError("params must be a non-empty mapping when given")
+    if values is not None and not (isinstance(values, dict) and values and all(_is_finite(v) for v in values.values())):
+        raise CampaignError("values must be a non-empty mapping {name: number} when given: the numbers that must hold here")
+    return write_phase_result(study_root, phase, {
+        "producer": "import", "by": str(by),
+        "imported": {"kind": kind, "source": str(source), "files": fl, "params": dict(params) if params else None,
+                     "values": dict(values) if values else None, "summary": summary},
+        "verified": None})
+
+
+TRACE_FILES = ("results_db.jsonl", "opt_trace.jsonl", "trace.jsonl")
+
+
+def verify_import(study_root, phase, *, by, eval_id=None, reproduced=None, run_log=None, tol_frac=0.01, abs_tol=0.0,
+                  trace=None):
+    """Record the check that an imported piece holds in THIS study, refusing one that does not match. Either the eval_id
+    of a row that re-evaluated the imported parameters here (in `trace`, else results_db.jsonl, opt_trace.jsonl or
+    trace.jsonl): its parameters include the imported ones with their values (a stage that adds parameters still
+    matches), and every imported value is compared, `objective` with the row's objective and any other with the row's
+    `objectives[name]` (a value the row does not show is refused: reproduce it instead); or values reproduced here with
+    the run log that produced them (taken from the study root first, hashed into the record), covering every value
+    the import carries. A value matches within tol_frac of its size, or within abs_tol (for values near zero)."""
+    root = Path(study_root)
+    p = phase_result_path(study_root, phase)
+    doc = _json_or_none(p)
+    if not isinstance(doc, dict) or doc.get("producer") != "import":
+        raise CampaignError(f"{p} is not an imported piece (import_piece writes one)")
+    imp = doc.get("imported") or {}
+    vals = {k: v for k, v in (imp.get("values") or {}).items() if _is_finite(v)}
+    tol, atol = float(tol_frac), float(abs_tol or 0.0)
+
+    def close(a, b):
+        return abs(float(a) - float(b)) <= max(tol * abs(float(b)), atol)
+    if eval_id:
+        ipar = imp.get("params")
+        if not ipar:
+            raise CampaignError("the import carries no params, so no row can show it re-evaluated the imported piece: "
+                                "verify it with reproduced values and their run log")
+        srcs = [trace] if trace else list(TRACE_FILES)
+        row, src = None, None
+        for s_ in srcs:
+            if trace:                      # an explicit file, taken from the study root first; it must be in this study
+                pth, shown = _root_path(root, s_)
+                if Path(shown).is_absolute():
+                    raise CampaignError(f"--trace {s_} is outside the study: the check must be a row of THIS study")
+            else:                          # the study's own files only, never one in the current directory
+                pth, shown = root / s_, s_
+            row = next((r for r in reversed(read_db(pth)) if r.get("eval_id") == eval_id), None)
+            if row is not None:
+                src = shown
+                break
+        if row is None:
+            raise CampaignError(f"no row {eval_id!r} in {srcs}: re-evaluate the imported parameters here first")
+        rp = row.get("params") if isinstance(row.get("params"), dict) else {}
+        if not all(k in rp and _health_same_params({k: rp[k]}, {k: v}) for k, v in ipar.items()):
+            raise CampaignError(f"row {eval_id!r} evaluated other values of the imported parameters {sorted(ipar)}")
+        if row.get("feasible") is not True:
+            raise CampaignError(f"row {eval_id!r} is not feasible: the imported piece did not hold here")
+        got = {k: (row.get("objective") if k == "objective" else (row.get("objectives") or {}).get(k)) for k in vals}
+        blind = sorted(k for k, g in got.items() if not _is_finite(g))
+        if blind:
+            raise CampaignError(f"row {eval_id!r} does not show the imported value(s) {blind} (a scorer's `objectives` "
+                                "would): verify them with reproduced values and their run log")
+        bad = {k: (got[k], vals[k]) for k in vals if not close(got[k], vals[k])}
+        if bad:
+            raise CampaignError(f"row {eval_id!r} differs from the import beyond {tol:g}: {bad} (here, imported) — the "
+                                "piece does not hold here as imported; find out why before using it")
+        check = {"eval_id": eval_id, "source": src, "objective": row.get("objective"), "fidelity": row.get("fidelity"),
+                 "imported_objective": vals.get("objective"), "compared": {k: [got[k], vals[k]] for k in vals},
+                 "tol_frac": tol, "abs_tol": atol}
+    elif isinstance(reproduced, dict) and reproduced:
+        rl, rl_shown = _root_path(root, run_log) if str(run_log or "").strip() else (None, None)
+        if rl is None or not rl.is_file():
+            raise CampaignError(f"reproduced values need the run log that produced them, a file (got {run_log!r})")
+        if not vals:
+            raise CampaignError("the import carries no numeric values to reproduce: verify it with the eval_id of a row "
+                                "that re-evaluated its parameters")
+        missing = sorted(k for k in vals if not _is_finite(reproduced.get(k)))
+        if missing:
+            raise CampaignError(f"reproduce every value the import carries: {missing} missing (import only the values "
+                                "this study measures the same way)")
+        bad = {k: (reproduced[k], vals[k]) for k in vals if not close(reproduced[k], vals[k])}
+        if bad:
+            raise CampaignError(f"reproduced values differ from the imported ones beyond {tol:g}: {bad} — the piece does "
+                                "not hold here; find out why before using it")
+        check = {"reproduced": {k: reproduced[k] for k in vals}, "run_log": rl_shown, "run_log_sha256": sha256_file(rl),
+                 "tol_frac": tol, "abs_tol": atol}
+    else:
+        raise CampaignError("give eval_id (a row that re-evaluated the imported parameters here) or reproduced values "
+                            "with their run_log")
+    doc["verified"] = dict(check, by=str(by), at=_utcnow())
+    _write_json_atomic(p, doc)
+    return doc
+
+
+def pareto_front(rows, objectives, senses=None, fidelity=None):
+    """The non-dominated feasible rows over named objectives: each row's `objectives` mapping, which the scorer writes
+    beside the scalar `objective` (rows from several studies or stages may be pooled). Held-out and role-check rows
+    (LOCKBOX_PHASES, CHECK_PHASE) never enter; the rows must be at one fidelity (`fidelity` picks it, and is needed when
+    they are not); a point evaluated more than once counts by its latest row, so a failed re-check takes it off the
+    front. `senses`: {name: "min"|"max"} over the named objectives, default min. A front built from scalarized
+    campaigns (one per weight or bound) is only as dense as the scalarizations that ran: say how many. Returns the
+    front's rows (one per parameter set), sorted on the first objective."""
+    names = list(objectives or [])
+    if len(names) < 2:
+        raise CampaignError("a Pareto front needs at least two named objectives")
+    bad = {n: s for n, s in (senses or {}).items() if s not in ("min", "max")}
+    if bad:
+        raise CampaignError(f"senses must be 'min' or 'max': {bad}")
+    unknown = sorted(set(senses or {}) - set(names))
+    if unknown:
+        raise CampaignError(f"senses name {unknown}, which are not among the objectives {names}")
+    sg = {n: (-1.0 if (senses or {}).get(n, "min") == "max" else 1.0) for n in names}
+    cand = [r for r in rows if isinstance(r, dict) and r.get("phase") not in LOCKBOX_PHASES
+            and r.get("phase") != CHECK_PHASE and (fidelity is None or r.get("fidelity") == fidelity)]
+    latest = []
+    for r in reversed(cand):                   # a point's latest row at a fidelity counts, a failed one (no objectives) too
+        if not any(r.get("fidelity") == x.get("fidelity") and _health_same_params(r.get("params"), x.get("params"))
+                   for x in latest):
+            latest.append(r)
+    use = [r for r in latest if r.get("feasible") is True and isinstance(r.get("objectives"), dict)
+           and all(_is_finite(r["objectives"].get(n)) for n in names)]
+    fids = sorted({str(r.get("fidelity")) for r in use})
+    if len(fids) > 1:
+        raise CampaignError(f"the rows are at several fidelities {fids}: a cheap fidelity's number must not stand in for "
+                            "an expensive one's — give fidelity=")
+    pts = [(r, [sg[n] * float(r["objectives"][n]) for n in names]) for r in use]
+    front = [r for r, v in pts if not any(all(a <= b for a, b in zip(w, v)) and any(a < b for a, b in zip(w, v))
+                                          for _, w in pts)]
+    return sorted(front, key=lambda r: sg[names[0]] * float(r["objectives"][names[0]]))
 
 
 # ----------------------------------------------------------------------------- §5 job scripts from SITE FACTS
@@ -1809,6 +3082,9 @@ def site_env_lines(site):
     env = site.get("env_lines")
     if env is None:
         return []
+    if "must_verify" in str(env):
+        raise CampaignError("site_env_lines: the site's env_lines are `must_verify` -- verify them (HPC_SITES.md rule 4) "
+                            "before writing a script; never write a guess into one")
     if isinstance(env, str):
         return [l for l in env.splitlines() if l.strip()]
     if isinstance(env, (list, tuple)):
@@ -1823,6 +3099,9 @@ def launcher_cmd(site, *, ntasks, solver, parallel=True):
         raise CampaignError(
             "launcher_cmd: the site facts carry no `launcher` -- ask the site tool rather than assuming "
             "`srun` or `mpirun`; they are not interchangeable and the wrong one fails at run time")
+    if "must_verify" in tmpl:
+        raise CampaignError("launcher_cmd: the site's launcher is `must_verify` -- verify it with one tiny dry-run "
+                            "(HPC_SITES.md rule 4) before writing a script")
     cmd = tmpl.replace("{n}", str(ntasks)).replace("{solver}", solver)
     if parallel and "-parallel" not in cmd:
         cmd += " -parallel"
@@ -1830,7 +3109,7 @@ def launcher_cmd(site, *, ntasks, solver, parallel=True):
 
 
 def write_run_script(path, case_dir, *, site, job_name, ntasks, time_limit, solver="simpleFoam",
-                     decompose=True, nodes=1, post_cmd=None, extra_directives=()):
+                     decompose=True, nodes=1, post_cmd=None, extra_directives=(), cpus_per_task=None):
     """ONE case, ONE script, assembled from the site facts. Returns the script path.
 
     Keeps the rank count consistent in the three places it must agree -- the directive, the launcher, and
@@ -1846,9 +3125,17 @@ def write_run_script(path, case_dir, *, site, job_name, ntasks, time_limit, solv
                 f"decomposeParDict says numberOfSubdomains {m.group(1)} but the script would request "
                 f"{ntasks} task(s). One number, three places (directive, launcher, dict) -- fix the dict or "
                 f"the request before submitting; a mismatch aborts MPI at run time.")
+    # Cores per rank: the active site's `cpus_per_task` (one physical core per rank where a core has two hardware
+    # threads), unless the caller gives one; none at all writes no -c line, as before.
+    if not isinstance(site, dict):
+        raise CampaignError("write_run_script: `site` must be the mapping of site facts (plan.environment)")
+    cpt = cpus_per_task if cpus_per_task is not None else site.get("cpus_per_task")
+    if cpt is not None and (isinstance(cpt, bool) or not isinstance(cpt, int) or cpt < 1):
+        raise CampaignError(f"write_run_script: cpus_per_task {cpt!r} is not a positive int -- take it from the active "
+                            "site's row once it is verified (HPC_SITES.md rule 4)")
     lines = ["#!/usr/bin/env bash"]
     lines += sbatch_directives(site, job_name=job_name, ntasks=ntasks, time_limit=time_limit, nodes=nodes,
-                               extra=extra_directives)
+                               cpus_per_task=cpt, extra=extra_directives)
     lines += ["set -uo pipefail", *site_env_lines(site), f'cd "{cdir.resolve()}" || exit 2']
     if decompose:
         lines += ["if [ ! -d processor0 ]; then decomposePar > log.decomposePar 2>&1 || exit 3; fi"]
@@ -1875,10 +3162,17 @@ def resolve_environment(study_root, contract, *, probe_fn=None):
     `contract` is the plan's environment block: {interpreter: {...}, packages: [{package, version}, ...]}.
     Each package lands in exactly one bucket -- provided_by_site (importable as-is), or unavailable (with the
     reason). `installed` stays empty here and is appended by whoever installs, so the record always says who
-    did what. `probe_fn(name) -> version|None` is injectable for testing.
+    did what. The record goes in `study_root`, which must be the manifest's folder: the gate reads it there.
+    `probe_fn(name) -> version|None` is injectable for testing.
     """
     if not isinstance(contract, dict):
         raise CampaignError("resolve_environment: `contract` must be the plan.environment mapping")
+    if contract.get("required") and not contract.get("packages"):
+        raise CampaignError("resolve_environment: plan.environment lists `required`, which nothing reads: name the "
+                            "packages under `packages` (skill environment §DECLARE), or none of them is probed or checked")
+    if contract.get("packages") is not None and not isinstance(contract.get("packages"), list):
+        raise CampaignError("resolve_environment: plan.environment.packages must be a list of {package, version} "
+                            f"(got {type(contract.get('packages')).__name__})")
 
     def _default_probe(name):
         import importlib
@@ -1896,7 +3190,7 @@ def resolve_environment(study_root, contract, *, probe_fn=None):
            "provided_by_site": [], "installed": [], "unavailable": []}
     for spec in (contract.get("packages") or []):
         if not isinstance(spec, dict) or not spec.get("package"):
-            raise CampaignError(f"resolve_environment: package entry without a name: {spec!r}")
+            raise CampaignError(f"resolve_environment: each entry under `packages` is {{package, version}}; got {spec!r}")
         name = str(spec["package"])
         got = probe(name)
         if got is None:
@@ -1940,20 +3234,23 @@ def record_skill_read(study_root, skill_path, *, role, note=None):
     if not name:
         raise CampaignError(f"record_skill_read: cannot derive a skill name from {sp} — pass the SKILL.md "
                             f"inside its own directory, so the name is the directory")
-    doc = read_skills_read(study_root) or {"schema": SCHEMA_VERSION, "read": []}
-    for r in doc["read"]:
-        if r.get("name") == name and r.get("sha256") == digest and r.get("role") == role.strip():
-            return doc
-    entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
-    if note:
-        entry["note"] = str(note)
-    doc["read"].append(entry)
-    _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, doc)
+    with _locked_file(Path(study_root) / SKILLS_READ_FILE):   # workers of one wave share the checkout
+        doc = _skills_read_for_update(study_root)
+        for r in doc["read"]:
+            if (isinstance(r, dict) and r.get("name") == name and r.get("sha256") == digest
+                    and r.get("role") == role.strip()
+                    and not r.get("via")):     # a row relayed in by handoff-consumed is not this reader's own record
+                return doc
+        entry = {"name": name, "role": role.strip(), "path": str(sp), "sha256": digest, "when": _utcnow()}
+        if note:
+            entry["note"] = str(note)
+        doc["read"].append(entry)
+        _write_json_atomic(Path(study_root) / SKILLS_READ_FILE, doc)
     return doc
 
 
-KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "cfd_literature",
-                      "plan_verifier", "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
+KNOWN_READER_ROLES = ("cfd_scientist_agent", "cfd_architect", "cfd_worker", "cfd_analyst", "cfd_judge", "literature_agent",
+                      "parameter_tuning_agent", "machine_learning_agent", "data_analysis_agent")
 
 
 def record_skill_reads(study_root, skill_paths, *, role, note=None):
@@ -1966,6 +3263,22 @@ def record_skill_reads(study_root, skill_paths, *, role, note=None):
     doc = None
     for x in paths:
         doc = record_skill_read(study_root, x, role=role, note=note)
+    return doc
+
+
+def _skills_read_for_update(study_root):
+    """The study's skills_read.json for a writer: a fresh record when absent; REFUSED when present but unreadable
+    (a merge-conflicted or truncated file), because rebuilding it would silently drop the reads already in it."""
+    q = Path(study_root) / SKILLS_READ_FILE
+    if not q.is_file():
+        return {"schema": SCHEMA_VERSION, "read": []}
+    try:
+        doc = json.loads(q.read_text())
+    except Exception as e:  # noqa: BLE001
+        raise CampaignError(f"{q} is not valid JSON ({e}) — repair it (resolve any merge conflict) before recording reads")
+    if not isinstance(doc, dict) or not isinstance(doc.get("read", []), list):
+        raise CampaignError(f"{q} must be an object with a `read` list — repair it before recording reads")
+    doc.setdefault("read", [])
     return doc
 
 
@@ -2130,7 +3443,11 @@ def submit_array(script, submit_fn=None):
     """sbatch --parsable <script> -> job id (string). `submit_fn(script)` injects a fake for tests."""
     if submit_fn is not None:
         return str(submit_fn(script))
+    import shutil
     import subprocess
+    if shutil.which("sbatch") is None:   # a sandbox or a workstation: say so, never a traceback
+        raise CampaignError(f"sbatch is not on this host's PATH, so {script} cannot be submitted: run the batch where Slurm "
+                            "is, or run it here with `tuning_lib.py <command> --local`")
     out = subprocess.run(["sbatch", "--parsable", str(script)], capture_output=True, text=True, timeout=120,
                          env=_submit_env())
     if out.returncode != 0:
@@ -2141,11 +3458,19 @@ def submit_array(script, submit_fn=None):
 _TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "PREEMPTED", "BOOT_FAIL", "DEADLINE"}
 
 
-def array_states(job_id, poll_fn=None):
-    """{task_index: STATE} for an array job via sacct; `poll_fn(job_id)` injects a fake."""
+def array_states(job_id, poll_fn=None, peek=False):
+    """{task_index: STATE} for an array job via sacct; `poll_fn(job_id)` injects a fake, or the local executor
+    (`tuning_lib.py --local`), whose poll runs the batch's pending tasks. `peek` asks only for the states (an in-flight
+    check): `poll_fn.peek` when it has one. A local job, or no sacct on this host, without a poll_fn is refused."""
     if poll_fn is not None:
-        return dict(poll_fn(job_id))
+        return dict((getattr(poll_fn, "peek", poll_fn) if peek else poll_fn)(job_id))
+    import shutil
     import subprocess
+    if str(job_id).startswith("local"):
+        raise CampaignError(f"job {job_id} is a batch `--local` ran on this host, not a Slurm job: resume it with --local")
+    if shutil.which("sacct") is None:
+        raise CampaignError(f"sacct is not on this host's PATH, so job {job_id} cannot be followed: resume it where Slurm "
+                            "is, or, for a batch --local ran, with --local")
     out = subprocess.run(["sacct", "-j", str(job_id), "-n", "-X", "-P", "-o", "JobID,State"], capture_output=True, text=True, timeout=60).stdout
     states = {}
     for ln in out.splitlines():
@@ -2223,6 +3548,8 @@ def harvest_scores(case_dirs, *, score_file="score.json", key="objective"):
                "wall_s": (d or {}).get("wall_s") if isinstance(d, dict) else None}
         if status == "ok":
             row["feasible"] = bool(d.get("feasible", True))
+            if isinstance(d.get("objectives"), dict):     # several named objectives beside the scalar one
+                row["objectives"] = d["objectives"]
         if detail:
             row["detail"] = detail
         out.append(row)
@@ -2265,7 +3592,8 @@ def checkpoint_write(study_root, doc):
 
 def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, run_cmd, job_name, score_fn=None,
                    post_cmd=None, submit_fn=None, poll_fn=None, sleep_fn=None, interval_s=60, deadline_s=None,
-                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None, checkpoint_key=None):
+                   array_kwargs=None, phase="optimize", eval_prefix=None, require_sensitivity=None, checkpoint_key=None,
+                   supersedes=None):
     """Run ONE generation end to end, resumably.
 
     candidates  -- list of (eval_id, params); eval_prefix (default f"gen{generation:02d}_") names them when eval_id is None
@@ -2277,6 +3605,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     "harvested" one returns immediately. Returns {"status", "rows", "states", "job_id"}; rows are appended to the DB.
     `checkpoint_key` (default: the generation) names the batch in the checkpoint; give a distinct key to a batch that is
     not an optimizer generation (a confirmation, generation None) so it never resumes another batch's job.
+    `supersedes` (eval_ids) is written into each new row: those earlier rows stop counting (superseded_ids); a resumed
+    batch keeps the list its checkpoint recorded.
     """
     root = Path(study_root)
     prefix = eval_prefix or (f"gen{generation:02d}_" if isinstance(generation, int) else f"{phase}_")
@@ -2289,7 +3619,7 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
         # scheduler reports FINISHED whose harvest was interrupted (rows appended, status never reached "harvested")
         # is no longer in flight: its recorded rows stay, its other points are asked or run again — never a wedge.
         try:
-            old_st = array_states(ck.get("job_id"), poll_fn)
+            old_st = array_states(ck.get("job_id"), poll_fn, peek=True)
         except Exception:                 # noqa: BLE001 - no accounting here: cannot tell, so assume it runs
             old_st = {}
         n_old = len(ck.get("eval_ids") or [])
@@ -2307,6 +3637,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
                                 f"not {fidelity!r}: call again with {ck['fidelity']!r}, so its rows are labelled with the mesh they ran on")
         eval_ids, case_dirs, job_id = ck["eval_ids"], ck["case_dirs"], ck["job_id"]
         params_by_id = {e: p for e, p in zip(eval_ids, ck["params"])}
+        if supersedes is None:
+            supersedes = ck.get("supersedes")
     else:
         eval_ids, case_dirs, params_by_id = [], [], {}
         for i, (eid, params) in enumerate(candidates):
@@ -2318,7 +3650,8 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
             job_id = submit_array(script, submit_fn)
             checkpoint_write(root, {"key": key, "generation": generation, "status": "submitted", "job_id": job_id, "eval_ids": eval_ids,
                                     "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "script": script,
-                                    "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
+                                    "fidelity": fidelity, **({"superseded": superseded} if superseded else {}),
+                                    **({"supersedes": [str(x) for x in supersedes]} if supersedes else {})})
     res = wait_array(job_id, len(case_dirs), poll_fn=poll_fn, interval_s=interval_s, deadline_s=deadline_s, sleep_fn=sleep_fn)
     if not res["done"]:
         return {"status": "pending", "rows": [], "states": res["states"], "job_id": job_id}
@@ -2354,6 +3687,10 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
                "job_id": f"{job_id}_{eval_ids.index(eid)}", "wall_s": sc.get("wall_s"), "case_dir": str(c), "ts": _utcnow()}
         if row["status"] == "failed":
             row["objective"], row["feasible"] = None, False
+        if isinstance(sc.get("objectives"), dict):         # several named objectives (a Pareto study) travel with the row
+            row["objectives"] = {k: float(v) for k, v in sc["objectives"].items() if _is_finite(v)}
+        if supersedes:                                      # earlier rows this re-run replaces (superseded_ids)
+            row["supersedes"] = [str(x) for x in supersedes]
         db_append(root / "results_db.jsonl", row); rows.append(row)
     # `require_sensitivity={param: spec}` (give it on the FIRST generation / the screen): every parameter that
     # varied must have moved the objective. Enforced here, after the rows are in the DB, so it costs the caller
@@ -2363,6 +3700,9 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
     checkpoint_write(root, {"key": key, "generation": generation, "status": "harvested", "job_id": job_id, "eval_ids": eval_ids,
                             "case_dirs": case_dirs, "params": [params_by_id[e] for e in eval_ids], "rows": rows, "states": res["states"],
                             "fidelity": fidelity, **({"superseded": superseded} if superseded else {})})
+    append_progress(root, "campaign_lib run_generation", f"batch {key}",
+                    f"harvested: {len(rows)} row(s), {sum(1 for r in rows if r.get('feasible') is True)} feasible, "
+                    f"phase {phase} at {fidelity}", f"results_db.jsonl; array {job_id}")
     return {"status": "harvested", "rows": rows, "states": res["states"], "job_id": job_id}
 
 
@@ -2373,9 +3713,29 @@ def run_generation(study_root, generation, candidates, *, fidelity, stage_fn, ru
 # else it raises is a QUESTION, not a failure (#208: judge #2 called a true sentence confabulated).
 JUDGE_CHECKS_FILE = "judge_checks.json"
 CLAIM_STATUSES = ("verified", "contradicted", "unverifiable")
-_IDENT_CLAIM = re.compile(
-    r"(?:all|every)\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)\s+(?:are|were|remain)\s+jointly\s+identifiable"
-    r"|(\d+)\s+of\s+(\d+)\s+(?:[A-Za-z\-]+\s+){0,3}(?:coefficients|parameters)?\s*(?:are|were)?\s*jointly\s+identifiable", re.I)
+# A joint-identifiability claim in a report: the three patterns gate.sh reportcheck's IDENTCLAIM uses (keep them in
+# step): "all N ... jointly identifiable", "N of M ... jointly", "N ... are jointly identifiable"; the number in digits
+# or words, on one line, with alphabetic filler words only (a stray "Re_b=5600" is never a claim).
+_IDENT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+                "ten": 10, "eleven": 11, "twelve": 12}
+_IDENT_N, _IDENT_SP, _IDENT_WD = r"(\d+|" + "|".join(_IDENT_WORDS) + ")", r"[ \t]+", r"(?:[A-Za-z][\w\-]*[ \t]+)"
+_IDENT_CLAIMS = tuple(re.compile(rx, re.I) for rx in (
+    r"\b(?:all|every)" + _IDENT_SP + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,6}?jointly[ \t\-]+identifiable",
+    r"(?<![\w.=])" + _IDENT_N + _IDENT_SP + r"(?:of|out of)" + _IDENT_SP + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,4}?jointly",
+    r"(?<![\w.=])(?<!of[ \t])" + _IDENT_N + _IDENT_SP + _IDENT_WD + r"{0,4}?(?:are|were|remain|proved|found|is)" + _IDENT_SP
+    + r"jointly[ \t\-]+identifiable"))
+
+
+def _ident_claims(text):
+    """The parameter counts a report claims jointly identifiable, in order, each once (IDENTCLAIM's patterns)."""
+    out = []
+    for rx in _IDENT_CLAIMS:
+        for m in rx.finditer(text):
+            g = m.group(1).lower()
+            n = int(g) if g.isdigit() else _IDENT_WORDS[g]
+            if n not in out:
+                out.append(n)
+    return out
 
 
 def _sha_or_none(p):
@@ -2399,12 +3759,13 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
 
     Checks (each {"name", "status": PASS|FAIL|WARN|SKIP, "found", "claimed", "detail"}):
       manifest        manifest present and valid
-      db_min          campaign_result.best == incumbent(results_db, target_fidelity) over the WHOLE DB
+      db_min          campaign_result.best == incumbent(results_db, target_fidelity) over the WHOLE DB (or, when the
+                      contract selects by validation, the point validation_selection chose)
       screen_rows     the screen entered the DB
       stop_rederived  stop_check() against the contract; any threshold/basis/fidelity flag is a FAIL
       bounds_report   rows at/better than the incumbent on a bound need a recorded bounds_decision
       phases_present  every DB phase has phases/<phase>_result.json
-      ident_claims    report text may not claim more jointly-identifiable parameters than the verdict modelled
+      ident_claims    report text may not claim more jointly-identifiable parameters than the verdict jointly modelled
       lockbox         lockbox.json contacts <= max_contacts (test-set discipline)
       provenance      DB job ids known to sacct (SKIP when sacct is not available here)
       prev_verdict    the previous judge verdict and whether the INPUTS are unchanged since it
@@ -2430,6 +3791,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     contract = _json_or_none(root / "contracts" / "design.contract.json")
     if contract == "INVALID":
         add("contract", "FAIL", detail="contracts/design.contract.json is not valid JSON"); contract = None
+    elif contract is not None and not isinstance(contract, dict):
+        add("contract", "FAIL", detail="contracts/design.contract.json is not a JSON object"); contract = None
     plan_campaign = (man.get("plan") or {}).get("campaign") or {}
     is_campaign = bool(man.get("campaign_result")) or (man.get("plan") or {}).get("mode") == "E"
     if rows and not is_campaign:
@@ -2442,14 +3805,32 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
 
     if is_campaign:
         opt = (contract or {}).get("optimizer") or plan_campaign.get("optimizer") or {}
-        tf = opt.get("target_fidelity")
+        _cr0 = man.get("campaign_result") or {}      # the gate's chain: contract, plan, plan.fidelities, the result, best
+        tf = next((x for x in (((contract or {}).get("optimizer") or {}).get("target_fidelity"),
+                                (plan_campaign.get("optimizer") or {}).get("target_fidelity"),
+                                (plan_campaign.get("fidelities") or {}).get("target"), _cr0.get("target_fidelity"),
+                                (_cr0.get("best") or {}).get("fidelity")) if x), None)
         if not rows:
             add("db_min", "FAIL", detail="results_db.jsonl missing or empty on a campaign deliverable")
         else:
             inc = incumbent(rows, tf)
             best = (man.get("campaign_result") or {}).get("best") or {}
             claimed, claimed_id = best.get("objective"), best.get("eval_id")
-            if inc is None:
+            sel = (man.get("campaign_result") or {}).get("selection")
+            _vc = contract or plan_campaign
+            if check_roles(_vc) and (_vc.get("validation") or {}).get("select", True):
+                vs = validation_selection(rows, dict(_vc, optimizer=dict(_vc.get("optimizer") or {}, target_fidelity=tf)),
+                                          accept_breach=str((sel or {}).get("accepted") or "").startswith(("http://", "https://")))
+                ch = vs.get("chosen") or {}
+                ok = (vs.get("status") in ("chosen", "chosen_accepted") and _health_same_params(ch.get("params"), best.get("parameters"))
+                      and _is_finite(claimed) and abs(float(claimed) - float(ch["objective"])) <= 1e-9 * max(1.0, abs(float(ch["objective"]))))
+                add("db_min", "PASS" if ok else "FAIL",
+                    found={"eval_id": ch.get("eval_id"), "objective": ch.get("objective"), "validation": ch.get("validation"),
+                           "fidelity": tf},
+                    claimed={"eval_id": claimed_id, "objective": claimed},
+                    detail="campaign_result.best is the point the validation cases chose (contract.validation)" if ok else
+                    f"campaign_result.best is not the validation-selected point: {vs.get('reason')}")
+            elif inc is None:
                 add("db_min", "FAIL", claimed={"eval_id": claimed_id, "objective": claimed},
                     detail=f"no feasible row at target fidelity {tf!r}")
             else:
@@ -2482,7 +3863,8 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
                 try:
                     params = contract.get("parameters") or {}
                     nf = (contract.get("bounds_protocol") or {}).get("near_bound_frac", 0.05)
-                    br = bound_report(rows, params, nf) if params else []
+                    br = bound_report([r for r in rows if r.get("phase") not in LOCKBOX_PHASES and r.get("phase") != CHECK_PHASE],
+                                      params, nf) if params else []
                     thresh = inc["objective"] if inc is not None else None
                     relevant = [b for b in br if thresh is None or (_is_finite(b.get("objective")) and float(b["objective"]) <= float(thresh))]
                     decisions = {}
@@ -2545,15 +3927,23 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     if iv == "INVALID":
         add("ident_claims", "FAIL", detail="identifiability_verdict.json is not valid JSON")
     elif isinstance(iv, dict):
-        modelled = (iv.get("joint_identifiability") or {}).get("active_vars_modelled") or []
+        # what the joint fit covered: jointly_modelled_count (0 when it was underdetermined, while active_vars_modelled
+        # still lists the active set), else the active set's length (a verdict written without the count); as IDENTCLAIM
+        ji = iv.get("joint_identifiability") or {}
+        jc = next((x for x in (iv.get("jointly_modelled_count"), ji.get("jointly_modelled_count"))
+                   if isinstance(x, int) and not isinstance(x, bool) and x >= 0), None)
+        n_mod = jc if jc is not None else len(ji.get("active_vars_modelled") or [])
+        flat = ji.get("flattest_direction_if_near_zero")
+        if isinstance(flat, dict) and flat:      # one combination the data does not fix, any member count: one less, as IDENTCLAIM
+            n_mod = max(0, n_mod - 1)
         if rep_text is None:
-            add("ident_claims", "SKIP", found=len(modelled), detail="no report text given (report=...)")
+            add("ident_claims", "SKIP", found=n_mod, detail="no report text given (report=...)")
         else:
-            claims = [int(m.group(1) or m.group(2)) for m in _IDENT_CLAIM.finditer(rep_text)]
-            over = [n for n in claims if n > len(modelled)]
-            add("ident_claims", "FAIL" if over else "PASS", found=len(modelled), claimed=claims,
-                detail=f"report claims {over} jointly identifiable but the verdict modelled {len(modelled)}" if over
-                else "no identifiability claim exceeds what the verdict modelled")
+            claims = _ident_claims(rep_text)
+            over = [n for n in claims if n > n_mod]
+            add("ident_claims", "FAIL" if over else "PASS", found=n_mod, claimed=claims,
+                detail=f"report claims {over} jointly identifiable but the verdict jointly modelled {n_mod}" if over
+                else "no identifiability claim exceeds what the verdict jointly modelled")
 
     if is_campaign and isinstance(contract, dict):
         st_, dt_ = design_review_problems(root)
@@ -2565,7 +3955,7 @@ def judge_checks(study_root, manifest="run_manifest.json", report=None, write=Tr
     lb = _json_or_none(root / LOCKBOX_FILE)
     if isinstance(lb, dict):
         n = len(lb.get("contacts") or []); mx = lb.get("max_contacts")
-        viol = lockbox_violations(lb, rows)
+        viol = lockbox_violations(lb, rows, study_root=root)
         ok = (mx is None or n <= mx) and not viol
         add("lockbox", "PASS" if ok else "FAIL", found={"contacts": n, "violations": viol[:5]}, claimed=mx,
             detail="test-set contacts within budget; no DB row touched a test case outside the allowed phases" if ok else
@@ -2935,11 +4325,87 @@ def _selftest():
         # --- the array script must be RELOCATABLE (staged locally, run on $SCRATCH)
         check("script has no absolute staging path", td not in script,
               [l for l in script.splitlines() if td in l])
-        check("script cds to its own directory",
-              'cd "$(dirname "$(readlink -f "$0")")"' in script)
+        check("script finds its own directory first, then SLURM_SUBMIT_DIR",
+              'HERE="$(dirname "$(readlink -f "$0")")"' in script and '"$SLURM_SUBMIT_DIR/$CASE"' in script
+              and 'cd "$HERE"' in script)
         check("CASES are bare case names",
               'CASES=("case_0000" "case_0001")' in script,
               [l for l in script.splitlines() if l.startswith("CASES=")])
+
+        # --- run under sbatch: Slurm runs a SPOOLED COPY of the script (/var/spool/slurm*/job<id>/slurm_script), whose
+        # folder holds no cases. Seen live: the array cd'd to the spool folder and every task failed in seconds, no logs.
+        import subprocess as _sp
+
+        def _run_arr(scr, task, cwd, env_extra=None, path_first=None):
+            env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
+            env["SLURM_ARRAY_TASK_ID"] = str(task)
+            env.update(env_extra or {})
+            if path_first:
+                env["PATH"] = str(path_first) + os.pathsep + env.get("PATH", "")
+            p = _sp.run(["bash", str(scr)], cwd=str(cwd), env=env, stdout=_sp.PIPE, stderr=_sp.PIPE,
+                        universal_newlines=True, timeout=60)
+            return p.returncode, p.stdout + p.stderr
+
+        xroot = Path(td) / "xspool"
+        xman = stage_generation(base, [{"relax": 0.7}, {"relax": 0.9}], xroot, 0, sbatch_header=["--account=a"],
+                                run_cmd="pwd -P", substitutions=["system/fvSolution"])
+        xgen = Path(xman["array_script"]).parent
+        xlog = lambda i: (xgen / f"case_{i:04d}" / "log.campaign")  # noqa: E731
+        elsewhere = Path(td) / "elsewhere"
+        elsewhere.mkdir()
+        rc_, out_ = _run_arr(xman["array_script"], 1, elsewhere)
+        check("run directly from another folder: the task runs in its own case",
+              rc_ == 0 and xlog(1).is_file() and xlog(1).read_text().strip() == str((xgen / "case_0001").resolve()),
+              (rc_, out_))
+        spool = Path(td) / "var_spool" / "job4242"
+        spool.mkdir(parents=True)
+        shutil.copy(xman["array_script"], spool / "slurm_script")
+        no_ctl, fake_ctl = Path(td) / "bin_no_scontrol", Path(td) / "bin_scontrol"
+        for d_, body_ in ((no_ctl, 'echo "slurm_load_jobs error: Invalid job id specified" >&2\nexit 1\n'),
+                          (fake_ctl, f'echo "   JobId=$3 JobName=run_array.sh"\necho "   Command={xman["array_script"]}"\n')):
+            d_.mkdir()
+            (d_ / "scontrol").write_text("#!/bin/sh\n" + body_)
+            os.chmod(d_ / "scontrol", 0o755)
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4242"},
+                             path_first=no_ctl)
+        check("spooled copy + SLURM_SUBMIT_DIR = the generation folder: the task still finds its case",
+              rc_ == 0 and xlog(0).is_file() and xlog(0).read_text().strip() == str((xgen / "case_0000").resolve()),
+              (rc_, out_))
+        xlog(0).unlink()
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(elsewhere), "SLURM_JOB_ID": "4242"},
+                             path_first=fake_ctl)
+        check("spooled copy submitted from another folder (slurm_submit from home): found beside scontrol's Command",
+              rc_ == 0 and xlog(0).is_file() and xlog(0).read_text().strip() == str((xgen / "case_0000").resolve()),
+              (rc_, out_))
+        xlog(0).unlink()
+        rc_, out_ = _run_arr(spool / "slurm_script", 0, spool, {"SLURM_SUBMIT_DIR": str(elsewhere), "SLURM_JOB_ID": "4242"},
+                             path_first=no_ctl)
+        check("no folder holds the case (scontrol fails too): exit 2, says where it looked, and runs nothing",
+              rc_ == 2 and "not found" in out_ and "sbatch run_array.sh" in out_ and not xlog(0).exists()
+              and not (spool / "log.campaign").exists(), (rc_, out_))
+        # the WRONG generation: gen1's script submitted from inside gen0 (same case names) must never run gen0's cases
+        xman1 = stage_generation(base, [{"relax": 0.7}, {"relax": 0.9}], xroot, 1, sbatch_header=["--account=a"],
+                                 run_cmd="pwd -P", substitutions=["system/fvSolution"])
+        xgen1 = Path(xman1["array_script"]).parent
+        spool1 = Path(td) / "var_spool" / "job4244"
+        spool1.mkdir(parents=True)
+        shutil.copy(xman1["array_script"], spool1 / "slurm_script")
+        rc_, out_ = _run_arr(spool1 / "slurm_script", 0, spool1, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4244"},
+                             path_first=no_ctl)
+        check("gen1's spooled script submitted from inside gen0 (no scontrol): refused, gen0's case not run (two "
+              "stagings are never byte-identical)",
+              rc_ == 2 and "not found" in out_ and not xlog(0).exists()
+              and Path(xman["array_script"]).read_bytes() != Path(xman1["array_script"]).read_bytes(), (rc_, out_))
+        fake_ctl1 = Path(td) / "bin_scontrol1"
+        fake_ctl1.mkdir()
+        (fake_ctl1 / "scontrol").write_text(f'#!/bin/sh\necho "   Command={xman1["array_script"]}"\n')
+        os.chmod(fake_ctl1 / "scontrol", 0o755)
+        rc_, out_ = _run_arr(spool1 / "slurm_script", 0, spool1, {"SLURM_SUBMIT_DIR": str(xgen), "SLURM_JOB_ID": "4244"},
+                             path_first=fake_ctl1)
+        _l1 = xgen1 / "case_0000" / "log.campaign"
+        check("... with scontrol, Command= (tried before SLURM_SUBMIT_DIR) runs gen1's own case, still not gen0's",
+              rc_ == 0 and _l1.is_file() and _l1.read_text().strip() == str((xgen1 / "case_0000").resolve())
+              and not xlog(0).exists(), (rc_, out_))
 
         # --- staging noise must NOT be copied into every case
         noisy = Path(td) / "noisy"
@@ -3105,7 +4571,7 @@ def _selftest():
         check("duplicate id raises", raises(lambda: validate_suite(
             bad_suite(lambda s: s[1].__setitem__("id", "pehill")), ["xr"])))
         check("bad role raises", raises(lambda: validate_suite(
-            bad_suite(lambda s: s[0].__setitem__("role", "validation")), ["xr"])))
+            bad_suite(lambda s: s[0].__setitem__("role", "dev")), ["xr"])))
         check("missing base_case dir raises", raises(lambda: validate_suite(
             bad_suite(lambda s: s[0].__setitem__("base_case", "/nope")), ["xr"])))
         check("empty suite raises", raises(lambda: validate_suite([], ["xr"])))
@@ -3120,6 +4586,16 @@ def _selftest():
         sscript = Path(sman["array_script"]).read_text()
         check("suite array directive", "#SBATCH --array=0-3" in sscript)
         check("suite script relocatable", 'readlink -f "$0"' in sscript and td not in sscript)
+        xsman = stage_suite_generation(suite, psets, Path(td) / "xspool_suite", 0, sbatch_header=["--account=a"],
+                                       run_cmd="pwd -P", substitutions=["system/fvSolution"], roles=("train",))
+        xsgen = Path(xsman["array_script"]).parent
+        sspool = Path(td) / "var_spool" / "job4343"
+        sspool.mkdir(parents=True)
+        shutil.copy(xsman["array_script"], sspool / "slurm_script")
+        rc_, out_ = _run_arr(sspool / "slurm_script", 3, sspool, {"SLURM_SUBMIT_DIR": str(xsgen)})
+        _sl = xsgen / "p0001" / "bfs" / "log.campaign"
+        check("suite: a spooled copy + SLURM_SUBMIT_DIR runs task 3 in p0001/bfs",
+              rc_ == 0 and _sl.is_file() and _sl.read_text().strip() == str((xsgen / "p0001" / "bfs").resolve()), (rc_, out_))
         check("suite rel dirs used", 'CASES=("p0000/pehill" "p0000/bfs" "p0001/pehill" "p0001/bfs")' in sscript,
               [l for l in sscript.splitlines() if l.startswith("CASES=")])
         check("task_id mapping is reproducible",
@@ -3216,7 +4692,7 @@ def _selftest():
         check("a valid suite still stages", gm["n_tasks"] == 1 and
               "#SBATCH --array=0-0" in Path(gm["array_script"]).read_text(), gm["n_tasks"])
 
-    # ============================ STUDY RECORD (docs/STUDY_RECORD_SPEC.md) ============================
+    # ============================ STUDY RECORD (docs/shared-source-of-truth/STUDY_RECORD_SPEC.md) ============================
     P7 = {"Cb1": 0.1355, "Cb2": 0.622, "Cv1": 7.1, "sigmaNut": 0.6667, "Cw2": 0.3, "Cw3": 2.0, "Cs": 0.3}
 
     def mkrow(eid, obj, *, phase="optimize", gen=0, fid="coarse", params=None, status=None, feasible=None):
@@ -3284,6 +4760,9 @@ def _selftest():
                     {"id": "STOP-C", "type": "stall", "window": 4, "min_rel_improvement": 0.01, "max_restarts": 2},
                     {"id": "STOP-D", "type": "feasibility_collapse", "min_feasible_fraction": 0.5}]}
     check("eval_basis arithmetic", abs(eval_basis("0.9 * baseline.objective_coarse", baseline) - 0.0024624) < 1e-12)
+    # Python < 3.8 parses each literal below as ast.Num (inside UnaryOp and parentheses): accepted there too
+    check("eval_basis numeric literals, unary minus and parentheses (ast.Num on Python < 3.8)",
+          abs(eval_basis("-(0.5) + 2 * (1 + 0.25) - +1", baseline) - 1.0) < 1e-12)
     check("eval_basis refuses unknown name", raises(lambda: eval_basis("baseline.nope * 2", baseline)))
     check("eval_basis refuses code", raises(lambda: eval_basis("__import__('os').getpid()", baseline)))
     sc = stop_check(contract, rows208,
@@ -3666,6 +5145,24 @@ def _selftest():
         check("lockbox refuses a disallowed phase", raises(lambda: lockbox_record(lr, "peek", ["AR_1_Ret_360"], "lead", "optimize")))
         lockbox_record(lr, "final submission", ["alpha_05_4071_2024", "AR_1_Ret_360"], "lead", "final")
         check("lockbox refuses beyond the budget", raises(lambda: lockbox_record(lr, "again", ["AR_1_Ret_360"], "lead", "final")))
+        check("lockbox_extend needs the link to the person's go-ahead",
+              raises(lambda: lockbox_extend(lr, link="they said yes", by="lead")) and lockbox_read(lr)["max_contacts"] == 2)
+        lockbox_extend(lr, link="https://github.com/o/r/issues/1#issuecomment-2", by="lead")
+        lockbox_record(lr, "re-score after the approved change", ["AR_1_Ret_360"], "lead", "final")
+        _lbx = lockbox_read(lr)
+        check("lockbox_extend raises the budget by one, records the go-ahead, and the extra look is recorded within it",
+              _lbx["max_contacts"] == 3 and len(_lbx["contacts"]) == 3 and _lbx["extensions"][0]["max_contacts_before"] == 2
+              and _lbx["extensions"][0]["link"].endswith("issuecomment-2"), _lbx.get("extensions"))
+        # --- array_states: a local batch is followed with --local only; an in-flight check peeks, never runs it
+        check("array_states refuses a local job without the local executor (never sacct's traceback)",
+              raises(lambda: array_states("local20261111000000000000")))
+        _ran = []
+        def _lpoll(j):
+            _ran.append(j); return {0: "COMPLETED"}
+        _lpoll.peek = lambda j: {0: "PENDING"}
+        check("array_states(peek=True) reads a local poll's peek, and only a real poll runs the batch",
+              array_states("local1", _lpoll, peek=True) == {0: "PENDING"} and not _ran
+              and array_states("local1", _lpoll) == {0: "COMPLETED"} and _ran == ["local1"])
         ldoc = lockbox_read(lr)
         viol = lockbox_violations(ldoc, [{"eval_id": "gen03_02", "phase": "optimize", "case_dir": "runs/gen03/AR_1_Ret_360"},
                                          {"eval_id": "final_01", "phase": "final", "case_dir": "runs/final/AR_1_Ret_360"}])
@@ -3688,6 +5185,13 @@ def _selftest():
               raises(lambda: resolve_environment(er2, {"packages": [{"version": "1"}]})))
         check("resolve_environment refuses a non-mapping contract",
               raises(lambda: resolve_environment(er2, ["scipy"])))
+        try:
+            resolve_environment(er2, {"required": [{"package": "scipy"}]}); _rq = ""
+        except CampaignError as e:
+            _rq = str(e)
+        check("resolve_environment refuses packages declared under `required`, which nothing reads", "under `packages`" in _rq, _rq)
+        check("resolve_environment refuses packages given as a mapping, not a list of entries",
+              raises(lambda: resolve_environment(er2, {"packages": {"SALib": "1.4.7"}})))
         # --- job scripts from SITE FACTS: only what the site reported, and the ranks agree everywhere
         site_min = {"account": "ACC", "partition": "shared", "launcher": "mpirun -np {n} {solver}"}
         site_full = {"account": "ACC", "partition": "regular", "constraint": "cpu", "qos": "debug",
@@ -3715,6 +5219,9 @@ def _selftest():
               launcher_cmd(site_full, ntasks=8, solver="simpleFoam") == "srun -n 8 simpleFoam -parallel")
         check("launcher_cmd refuses to GUESS a launcher when the site did not report one",
               raises(lambda: launcher_cmd({"account": "A"}, ntasks=2, solver="simpleFoam")))
+        check("a site fact still marked must_verify is refused, never written into a script",
+              raises(lambda: site_env_lines({"env_lines": "must_verify"}))
+              and raises(lambda: launcher_cmd({"launcher": "must_verify"}, ntasks=2, solver="simpleFoam")))
         rs = root / "rstudy" / "case"; (rs / "system").mkdir(parents=True)
         (rs / "system" / "decomposeParDict").write_text("numberOfSubdomains 8;\n")
         sp = write_run_script(root / "rstudy" / "run.sh", rs, site=site_full, job_name="r",
@@ -3726,6 +5233,12 @@ def _selftest():
         check("write_run_script REFUSES a rank count that disagrees with decomposeParDict",
               raises(lambda: write_run_script(root / "rstudy" / "bad.sh", rs, site=site_full, job_name="r",
                                               ntasks=4, time_limit="02:00:00")))
+        sp2 = write_run_script(root / "rstudy" / "run2.sh", rs, site=dict(site_full, cpus_per_task=2), job_name="r",
+                               ntasks=8, time_limit="02:00:00")
+        check("write_run_script: the site's cpus_per_task gives each rank its cores (-c); none writes no -c line",
+              "#SBATCH --cpus-per-task=2" in Path(sp2).read_text() and "--cpus-per-task" not in txt
+              and raises(lambda: write_run_script(root / "rstudy" / "bad2.sh", rs, site=dict(site_full,
+                         cpus_per_task="must_verify"), job_name="r", ntasks=8, time_limit="02:00:00")))
         # --- skills_read: a read is a fact; a trigger is a hope
         kr = root / "kstudy"; kr.mkdir()
         sk = kr / "SKILL.md"; sk.write_text("# a skill\nprocedure\n")
@@ -3866,6 +5379,7 @@ def _selftest():
             eid = Path(case_dir).name
             return {"objective": None, "feasible": False, "status": "failed"} if eid.endswith("01") else {"objective": 1.0 + int(eid[-1]), "feasible": True, "status": "ok", "wall_s": 3.0}
         cands = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
+        (gr / PROGRESS_FILE).write_text("")     # an existing progress.log is written even outside a study record
         r1 = run_generation(gr, 0, cands, fidelity="warm_start_2500", stage_fn=stage, run_cmd="simpleFoam > log.simpleFoam 2>&1",
                             job_name="gen00", score_fn=fake_score, submit_fn=fake_submit, poll_fn=fake_poll, sleep_fn=lambda s: None, deadline_s=0)
         check("driver returns pending when the array is still running (deadline hit)", r1["status"] == "pending" and r1["job_id"] == "4242", r1)
@@ -3889,6 +5403,11 @@ def _selftest():
         check("two batches with generation None but distinct checkpoint keys each run their own job (no false resume)",
               r4["job_id"] == "5001" and r5["job_id"] == "5002" and r5["rows"][0]["eval_id"] == "confirm_b_00"
               and r5["rows"][0]["generation"] is None and len(read_db(gr / "results_db.jsonl")) == 5, (r4, r5))
+        _gpl = (gr / PROGRESS_FILE).read_text().splitlines()
+        check("progress.log: one line per HARVESTED batch (none while pending, none for an idempotent re-call)",
+              len(_gpl) == 3 and " | campaign_lib run_generation | - | batch 0 | harvested: 3 row(s), 2 feasible, phase "
+              "optimize at warm_start_2500 | results_db.jsonl; array 4242" in _gpl[0]
+              and "batch confirm_after_gen06" in _gpl[2] and "array 5002" in _gpl[2], _gpl)
         # a kill part-way through the harvest: some rows in the DB, checkpoint still `submitted` -> the resume finishes it
         pr = root / "pstudy"; (pr / "optimizer").mkdir(parents=True)
         pc = [(None, {"c": 0.1}), (None, {"c": 0.2}), (None, {"c": 0.3})]
@@ -4008,6 +5527,20 @@ def _selftest():
               and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", st["entered_at"]) is not None
               and st["history"][-1]["cost_usd"] == 1.2, st)
         check("advance_state refuses an unknown state", raises(lambda: advance_state(root, "NOPE", by="lead")))
+        _st = json.loads((Path(root) / "STATE.json").read_text())
+        _st["entered_at"] = "2026-01-01T00:00:00Z"
+        write_state(root, _st)
+        st2 = advance_state(root, "PLAN", by="lead", next_step="delegate the plan check")
+        st3 = advance_state(root, "PLAN", by="lead", note="plan check delegated")
+        check("the same state again keeps entered_at; it adds a history entry only with a note (the lead writes next "
+              "every turn)", st2["entered_at"] == "2026-01-01T00:00:00Z" and len(st2["history"]) == 2
+              and st2["next"] == "delegate the plan check" and st3["entered_at"] == "2026-01-01T00:00:00Z"
+              and len(st3["history"]) == 3 and "at" in st3["history"][-1] and "entered_at" not in st3["history"][-1],
+              st3)
+        st4 = advance_state(root, "PLAN", by="lead", generation=1)
+        check("a new generation in the same state is a transition: re-stamped, with its own entered_at row",
+              st4["entered_at"] != "2026-01-01T00:00:00Z" and len(st4["history"]) == 4
+              and st4["history"][-1].get("entered_at") == st4["entered_at"] and st4["history"][-1]["generation"] == 1, st4)
         _sw = Path(tempfile.mkdtemp())
         advance_state(_sw, "SWEEP", by="lead", study_id="sweep_selftest")
         check("a fixed-point sweep has its own state (SWEEP)", json.loads((_sw / "STATE.json").read_text())["state"] == "SWEEP")
@@ -4056,17 +5589,162 @@ def _selftest():
         check("... but not claiming a finer mesh it does not have",
               raises(lambda: _req("h-007", inp={**inputs, "mesh": dict(_tm, finer="finer")})))
         (root / "run_manifest.json").unlink()
-        check("an answered response must name its contract", raises(lambda: write_handoff_response(root, "h-001", by="tuner")))
+        check("an answered response must name its contract",
+              raises_msg(lambda: write_handoff_response(root, "h-001", by="tuner"), "must name the contract"))
         check("a NEEDS_INFO response must list what is missing",
               raises(lambda: write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO")))
         ni = json.loads(Path(write_handoff_response(root, "h-001", by="tuner", status="NEEDS_INFO",
                                                     missing=["solve time"])).read_text())
         check("NEEDS_INFO response records what is missing", ni["status"] == "NEEDS_INFO" and ni["missing"] == ["solve time"], ni)
-        rp = write_handoff_response(root, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
-        check("response stamped answered_at", json.loads(Path(rp).read_text())["answered_at"] >= hreq["requested_at"])
+        # the helper answers in ITS OWN checkout's copy of the study; its skill reads travel inside the response
+        _hc = Path(tempfile.mkdtemp()) / "study"
+        (_hc / "handoffs").mkdir(parents=True)
+        shutil.copy(hp, _hc / "handoffs" / "h-001.request.json")
+        _sk = Path(tempfile.mkdtemp()) / "opt-problem-triage" / "SKILL.md"
+        _sk.parent.mkdir()
+        _sk.write_text("triage")
+        _ans = lambda: write_handoff_response(_hc, "h-001", by="tuner", contract="contracts/design.contract.json", pr="pr-url")
+        import contextlib as _ctx
+        import io as _io
+
+        def _warned(fn):                  # (the response written, what was printed on stderr)
+            _buf = _io.StringIO()
+            with _ctx.redirect_stderr(_buf):
+                _out = json.loads(Path(fn()).read_text())
+            return _out, _buf.getvalue()
+        _w0, _e0 = _warned(_ans)
+        check("an answered design consult with no skill read recorded is still written, carrying none, with a printed "
+              "warning (no pressure toward a made-up read record)",
+              _w0["status"] == "answered" and not _w0.get("skills_read") and "WARNING: no skill read recorded" in _e0
+              and "never record a skill you did not open" in _e0, (_w0, _e0))
+        record_skill_read(_hc, _sk, role="cfd_scientist_agent")
+        _w1, _e1 = _warned(_ans)
+        check("... and a read by another role is not the helper's (still warned, carries none)",
+              not _w1.get("skills_read") and "WARNING: no skill read recorded" in _e1, (_w1, _e1))
+        record_skill_read(_hc, _sk, role="parameter_tuning_agent")
+        rp = _ans()
+        _rd = json.loads(Path(rp).read_text())
+        check("the response carries the helper's own reads, and only those",
+              [(r["role"], r["name"]) for r in _rd.get("skills_read") or []] == [("parameter_tuning_agent", "opt-problem-triage")], _rd)
+        check("response stamped answered_at", _rd["answered_at"] >= hreq["requested_at"])
+        check("consuming is refused while only a NEEDS_INFO response is here, naming its status",
+              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "this one is 'NEEDS_INFO'"))
+        shutil.copy(rp, root / "handoffs" / "h-001.response.json")      # fetched from the helper's PR; its skills_read.json is not
+        record_skill_read(root, _sk, role="cfd_scientist_agent")
         mark_handoff_consumed(root, "h-001", by="lead")
         check("request marked consumed", json.loads(Path(hp).read_text())["status"] == "consumed")
+        _sr = read_skills_read(root)["read"]
+        check("consuming adds the carried reads to the requester's record and keeps its own",
+              [r["role"] for r in _sr if r.get("via") == "h-001"] == ["parameter_tuning_agent"]
+              and any(r["role"] == "cfd_scientist_agent" and not r.get("via") for r in _sr), _sr)
+        mark_handoff_consumed(root, "h-001", by="lead")
+        check("... once: consuming again adds nothing", len(read_skills_read(root)["read"]) == len(_sr))
+        # a helper whose copy of the study already holds relayed rows (`via`) must still record its OWN reads
+        _hc2 = Path(tempfile.mkdtemp()) / "study"
+        (_hc2 / "handoffs").mkdir(parents=True)
+        shutil.copy(hp, _hc2 / "handoffs" / "h-001.request.json")
+        shutil.copy(root / SKILLS_READ_FILE, _hc2 / SKILLS_READ_FILE)
+        _w2, _e2 = _warned(lambda: write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json"))
+        check("relayed reads (`via`) do not count as the helper's own reads for a new answer (warned, carries none)",
+              not _w2.get("skills_read") and "WARNING: no skill read recorded" in _e2, (_w2, _e2))
+        record_skill_read(_hc2, _sk, role="parameter_tuning_agent")      # same skill, same hash, as a relayed row
+        _rc = json.loads(Path(write_handoff_response(_hc2, "h-001", by="tuner", contract="c.json")).read_text())
+        check("a re-consult: the helper's own read of a skill already relayed in is recorded and carried",
+              [(r["role"], r.get("via")) for r in _rc.get("skills_read") or []] == [("parameter_tuning_agent", None)], _rc)
+        # a request that never reached the helper's checkout: answered from the tracking issue's text, and recorded so
+        _hc3 = Path(tempfile.mkdtemp()) / "study"
+        check("no request file and no source: refused, naming the way to answer anyway",
+              raises_msg(lambda: write_handoff_response(_hc3, "h-001", by="parameter_tuning_agent", note="n"),
+                         "--request-source"))
+        _fb, _ = _warned(lambda: write_handoff_response(_hc3, "h-001", by="parameter_tuning_agent", note="https://x/issues/9#c",
+                                                        request_source="https://x/issues/9"))
+        check("... with the tracking issue's link it is written, recording that source (kind read from what it delivers)",
+              _fb["status"] == "answered" and _fb["kind"] == "advice" and _fb["request_source"] == "https://x/issues/9", _fb)
+        # a hand-edited response cannot inject reads for another role
+        _fake = dict(_rd, skills_read=_rd["skills_read"] + [dict(_rd["skills_read"][0], role="cfd_worker", sha256="f" * 64)])
+        (root / "handoffs" / "h-001.response.json").write_text(json.dumps(_fake))
+        _, _inj = _warned(lambda: mark_handoff_consumed(root, "h-001", by="lead"))
+        check("consuming adds only the addressed role's carried reads, and names the others it leaves out",
+              not any(r["role"] == "cfd_worker" for r in read_skills_read(root)["read"])
+              and "skill reads for cfd_worker" in _inj, _inj)
+        # a corrupt skills_read.json is refused, never rebuilt from scratch (that would drop the reads in it)
+        _good = (root / SKILLS_READ_FILE).read_text()
+        (root / SKILLS_READ_FILE).write_text("<<<<<<< HEAD\n" + _good)
+        check("consuming refuses a corrupt skills_read.json and leaves it as it was",
+              raises_msg(lambda: mark_handoff_consumed(root, "h-001", by="lead"), "not valid JSON")
+              and (root / SKILLS_READ_FILE).read_text().startswith("<<<<<<<"))
+        check("record_skill_read refuses a corrupt skills_read.json too",
+              raises_msg(lambda: record_skill_read(root, _sk, role="cfd_judge"), "not valid JSON"))
+        (root / SKILLS_READ_FILE).write_text("[]")
+        check("a skills_read.json that is valid JSON but not an object with a `read` list is refused, not a crash",
+              raises_msg(lambda: record_skill_read(root, _sk, role="cfd_judge"), "must be an object"))
+        (root / SKILLS_READ_FILE).write_text(_good)
+        check("another team's identity class (e.g. materials_discovery_agent) can be asked for advice",
+              Path(write_handoff_request(_hc2, "h-008", frm="lead", to_identity_class="materials_discovery_agent",
+                                         question="q", inputs={"x": 1}, deliverable="advice", kind="advice")).is_file())
+        check("single-word or hyphenated identity classes the engine allows (chemist, materials-discovery-agent) are accepted",
+              all(Path(write_handoff_request(_hc2, hid, frm="lead", to_identity_class=c, question="q", inputs={"x": 1},
+                                             deliverable="advice", kind="advice")).is_file()
+                  for hid, c in (("h-010", "chemist"), ("h-011", "materials-discovery-agent"))))
+        check("literature_agent is refused: a literature question goes to the coadvisor in plain words",
+              raises_msg(lambda: write_handoff_request(_hc2, "h-012", frm="lead", to_identity_class="literature_agent",
+                                                       question="q", inputs={"x": 1}, deliverable="advice", kind="advice"),
+                         "coadvisor"))
+        check("a request to a name that is not an identity class is refused (its reads could never match)",
+              raises_msg(lambda: write_handoff_request(_hc2, "h-009", frm="lead", to_identity_class="ParameterTuningAgent",
+                                                       question="q", inputs={"x": 1}, deliverable="advice", kind="advice"),
+                         "identity class"))
+        # a request written before kinds existed (no `kind` key) is a design consult; an unknown kind is refused
+        _lg = Path(tempfile.mkdtemp()) / "study"
+        (_lg / "handoffs").mkdir(parents=True)
+        _legacy = {k: v for k, v in hreq.items() if k != "kind"}
+        (_lg / "handoffs" / "h-001.request.json").write_text(json.dumps(_legacy))
+        check("a request written before kinds existed reads as a design consult",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", note="n"), "must name the contract"))
+        (_lg / "handoffs" / "h-001.request.json").write_text(json.dumps(dict(_legacy, kind="Design")))
+        check("an unknown kind in a request is refused when answering",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", contract="c.json"), "must be one of"))
+        (_lg / "handoffs" / "h-001.request.json").write_text("{not json")
+        check("an unparsable request is refused with a library error, not a crash",
+              raises_msg(lambda: write_handoff_response(_lg, "h-001", by="tuner", contract="c.json"), "not a JSON object"))
         check("malformed handoff id refused", raises(lambda: handoff_path(root, "h1", "request")))
+        # the ML agent owning a combined task asks the tuner: no CFD baseline, no contract required for advice
+        _ml = root / "ml_owned"; _ml.mkdir()
+        _adv = lambda hid, k: write_handoff_request(_ml, hid, frm="machine_learning_agent", to_identity_class="parameter_tuning_agent",
+                                                    question="which search on this surrogate?", inputs={"surrogate": "model.pt"},
+                                                    deliverable="advice", kind=k)
+        check("a DESIGN consult to the tuner from a study with no baseline is still refused", raises(lambda: _adv("h-001", "design")))
+        check("an ADVICE request to the tuner needs no CFD baseline", Path(_adv("h-002", "advice")).is_file())
+        check("an IMPLEMENT request to the tuner needs no CFD baseline", Path(_adv("h-003", "implement")).is_file())
+        check("an unknown handoff kind is refused", raises(lambda: _adv("h-004", "chat")))
+        check("answered advice with neither contract nor written-answer link is refused",
+              raises_msg(lambda: write_handoff_response(_ml, "h-002", by="tuner"), "complete written answer"))
+        _w3, _e3 = _warned(lambda: write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer"))
+        check("answered advice with no skill read recorded is written with a printed warning, carrying none",
+              _w3["status"] == "answered" and not _w3.get("skills_read") and "WARNING: no skill read recorded" in _e3,
+              (_w3, _e3))
+        check("answered implementation without manifest and outputs is refused",
+              raises(lambda: write_handoff_response(_ml, "h-003", by="tuner", outputs=["x.json"])))
+        _ri = json.loads(Path(write_handoff_response(_ml, "h-003", by="tuner", manifest="opt_manifest.json",
+                                                     outputs=["results/best.json", "results/trace.jsonl"])).read_text())
+        check("answered implementation names manifest and outputs (its reads live in the helper's own study)",
+              _ri["kind"] == "implement" and _ri["manifest"] == "opt_manifest.json" and len(_ri["outputs"]) == 2
+              and "skills_read" not in _ri, _ri)
+        record_skill_read(_ml, _sk, role="parameter_tuning_agent")
+        _ra = json.loads(Path(write_handoff_response(_ml, "h-002", by="tuner", note="https://example/answer")).read_text())
+        check("answered advice links the written answer", _ra["kind"] == "advice" and _ra["note"] == "https://example/answer", _ra)
+        check("an unavailable response without the manifest that declares the gap is refused",
+              raises_msg(lambda: write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", note="no solver licence"),
+                         "names the manifest"))
+        check("... and without the gap in one line",
+              raises_msg(lambda: write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", manifest="opt_manifest.json"),
+                         "names the manifest"))
+        _ru = json.loads(Path(write_handoff_response(_ml, "h-003", by="tuner", status="unavailable", manifest="opt_manifest.json",
+                                                     note="no solver licence on the cluster")).read_text())
+        check("an unavailable response records the manifest and the gap",
+              _ru["status"] == "unavailable" and _ru["manifest"] == "opt_manifest.json" and _ru["note"], _ru)
+        check("an unavailable response is never consumed",
+              raises_msg(lambda: mark_handoff_consumed(_ml, "h-003", by="lead"), "this one is 'unavailable'"))
 
         db = root / "results_db.jsonl"
         contract_c = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
@@ -4078,6 +5756,14 @@ def _selftest():
               raises(lambda: record_phase_from_db(root, "confirm", producer="w", db_path=db)))
         pr_ = json.loads(Path(record_phase_from_db(root, "optimize", producer="cfd_worker", db_path=db, generation=1,
                                                    contract=contract_c)).read_text())
+        with tempfile.TemporaryDirectory() as _tdk:          # the driver writes status ok: it counts as converged
+            _dbk = Path(_tdk) / "results_db.jsonl"
+            for _i, _st in enumerate(("ok", "ok", "converged", "failed")):
+                db_append(_dbk, {**_row(f"k{_i}", "screen", 0, None if _st == "failed" else 1.0 + _i, {"a": 0.5, "b": 0.5}),
+                                 "status": _st, "feasible": _st != "failed"})
+            _pk = json.loads(Path(record_phase_from_db(Path(_tdk), "screen", producer="cfd_worker", db_path=_dbk)).read_text())
+        check("a phase record counts the driver's ok rows as converged, and a failed row as failed",
+              _pk["n_converged"] == 3 and _pk["n_failed"] == 1, _pk)
         check("optimize phase record: optimize_gen01 with the spec's counts and db_range from the DB",
               pr_["phase"] == "optimize_gen01" and pr_["n_cases"] == 2 and pr_["n_converged"] == 2 and pr_["n_failed"] == 0
               and pr_["best"]["eval_id"] == "g1" and pr_["db_range"] == {"min": 0.8, "min_eval_id": "g1", "max": 0.9}, pr_)
@@ -4101,6 +5787,667 @@ def _selftest():
         check("later windows unchanged: compare with everything before the window",
               "window_baseline" not in stall2 and stall2.get("window_generations") == [1, 2, 3], stall2)
 
+    # campaign_health: the campaign checked WHILE it runs (records, anchor, held-out, failures, bounds, fidelity)
+        hr = root / "health"
+        hr.mkdir()
+        hdb = hr / "results_db.jsonl"
+        hc = {"parameters": {"a": {"bounds": [0.0, 1.0], "nominal": 0.5}, "b": {"bounds": [0.0, 1.0], "nominal": 0.5}},
+              "bounds_protocol": {"near_bound_frac": 0.05, "action": "report; widen only with a recorded decision"},
+              "anchor": {"expected": 1.0, "tol_frac": 0.02}, "screen": {"method": "lhs"},
+              "optimizer": {"screen_fidelity": "coarse", "target_fidelity": "fine"}}
+        st_ = lambda h: {r["id"]: r["status"] for r in h["rows"]}  # noqa: E731
+        h0 = campaign_health(hr, contract=hc)
+        check("health of an empty study: nothing to judge, no halt",
+              st_(h0)["HEALTHRECORDS"] == "N/A" and st_(h0)["HEALTHANCHOR"] == "N/A" and not h0["halt"], h0)
+        for i, (a_, f_) in enumerate(((0.5, 1.0), (0.3, 0.9), (0.7, 0.95), (0.4, 0.92))):
+            db_append(hdb, _row(f"sc{i}", "screen", None, f_, {"a": a_, "b": 0.5}))
+        h1 = campaign_health(hr, contract=hc)
+        check("screen rows with no anchor at all -> ANCHOR FAIL and halt; the missing screen file is a WARN",
+              st_(h1)["HEALTHANCHOR"] == "FAIL" and st_(h1)["HEALTHRECORDS"] == "WARN" and h1["halt"], h1)
+        hr3 = root / "health3"
+        hr3.mkdir()
+        db_append(hr3 / "results_db.jsonl", _row("anchor_nominal", "anchor", None, 1.0, {"a": 0.5, "b": 0.5}))
+        db_append(hr3 / "results_db.jsonl", _row("sc0", "screen", None, 0.9, {"a": 0.4, "b": 0.5}))
+        h6 = campaign_health(hr3, contract=hc)
+        check("an anchor row with no recorded verdict -> ANCHOR WARN, no halt",
+              st_(h6)["HEALTHANCHOR"] == "WARN" and not h6["halt"], h6)
+        write_phase_result(hr, "anchor", {"producer": "w", "anchor_pass": True, "tol_frac": 0.02})
+        record_phase_from_db(hr, "screen", producer="w", contract=hc)
+        h2 = campaign_health(hr, contract=hc)
+        check("anchor passed and the screen recorded -> no halt; interior incumbent; fidelity check waits for two confirmations",
+              st_(h2)["HEALTHANCHOR"] == "PASS" and st_(h2)["HEALTHRECORDS"] == "PASS" and st_(h2)["HEALTHBOUNDS"] == "PASS"
+              and st_(h2)["HEALTHFIDELITY"] == "N/A" and not h2["halt"], h2)
+        g1 = [_row("o1a", "optimize", 1, 0.85, {"a": 0.99, "b": 0.5}), _row("o1b", "optimize", 1, 0.95, {"a": 0.2, "b": 0.5})]
+        g1 += [dict(_row(f"o1f{i}", "optimize", 1, None, {"a": 0.1 * i, "b": 0.6}), feasible=False, status="failed")
+               for i in (1, 2)]
+        for r_ in g1:
+            db_append(hdb, r_)
+        record_phase_from_db(hr, "optimize", producer="w", generation=1, contract=hc)
+        h3 = campaign_health(hr, contract=hc)
+        _d3 = {r["id"]: r["detail"] for r in h3["rows"]}
+        check("failures rising (0% -> 50%) while the incumbent improves -> FAILURES WARN, not a halt",
+              st_(h3)["HEALTHFAILURES"] == "WARN" and "improved" in _d3["HEALTHFAILURES"] and not h3["halt"], h3)
+        check("incumbent on a bound with only the library's automatic record -> BOUNDS WARN",
+              st_(h3)["HEALTHBOUNDS"] == "WARN" and "bounds_protocol" in _d3["HEALTHBOUNDS"], h3)
+        write_phase_result(hr, "bounds_widening", {"producer": "lead", "bounds_decision": {"decision": "widened", "a": [0.0, 1.5]}})
+        check("a recorded bounds decision settles BOUNDS", st_(campaign_health(hr, contract=hc))["HEALTHBOUNDS"] == "PASS")
+        db_append(hdb, _row("c1", "confirm_periodic", None, 1.00, {"a": 0.3, "b": 0.5}, fid="fine"))
+        db_append(hdb, _row("c2", "confirm_periodic", None, 1.10, {"a": 0.99, "b": 0.5}, fid="fine"))
+        record_phase_from_db(hr, "confirm_periodic", producer="w", contract=hc)
+        h4 = campaign_health(hr, contract=hc)
+        check("the search-fidelity winner is worse at the target fidelity -> FIDELITY WARN, not a halt",
+              st_(h4)["HEALTHFIDELITY"] == "WARN" and not h4["halt"], h4)
+        hr2 = root / "health2"
+        hr2.mkdir()
+        hc2 = dict(hc, anchor=None)
+        for r_ in (_row("sc0", "screen", None, 0.9, {"a": 0.5, "b": 0.5}), _row("sc1", "screen", None, 0.8, {"a": 0.4, "b": 0.5}),
+                   _row("cT", "confirm_periodic", None, 0.95, {"a": 0.5, "b": 0.5}, fid="fine"),
+                   _row("cU", "confirm_periodic", None, 0.90, {"a": 0.4, "b": 0.5}, fid="fine")):
+            db_append(hr2 / "results_db.jsonl", r_)
+        for ph_ in ("screen", "confirm_periodic"):
+            record_phase_from_db(hr2, ph_, producer="w")
+        check("the ranking holds at the target fidelity -> FIDELITY PASS",
+              st_(campaign_health(hr2, contract=hc2))["HEALTHFIDELITY"] == "PASS")
+        lockbox_init(hr2, 1, test_cases=["caseT"], allowed_phases=("final",))
+        db_append(hr2 / "results_db.jsonl", dict(_row("sc2", "screen", None, 0.7, {"a": 0.45, "b": 0.5}), case_dir="runs/caseT/sc2"))
+        record_phase_from_db(hr2, "screen", producer="w")
+        h5 = campaign_health(hr2, contract=hc2)
+        check("a screen row on a held-out case -> LOCKBOX FAIL and halt", st_(h5)["HEALTHLOCKBOX"] == "FAIL" and h5["halt"], h5)
+        with (hr2 / "results_db.jsonl").open("a") as f_:
+            f_.write('{"eval_id": "junk"}\n')
+        check("a non-§4 DB row -> RECORDS FAIL, never an exception",
+              st_(campaign_health(hr2, contract=hc2))["HEALTHRECORDS"] == "FAIL")
+
+    # review fixes: provenance-only gaps never halt; top-k confirmation; manifest anchor and contract; failures incl.
+        # infeasible; held-out rows matched as whole tokens and accepted by the user; approvals outside the manifest
+        hr4 = root / "health4"
+        hr4.mkdir()
+        with (hr4 / "results_db.jsonl").open("a") as f_:   # ml_lib.aposteriori_record writes case_dir null
+            f_.write(json.dumps(dict(_row("aposteriori_c1_00", "aposteriori", None, 0.5, {"a": 0.5, "b": 0.5}), case_dir=None)) + "\n")
+        h7 = campaign_health(hr4, contract=hc2)
+        check("a row missing only provenance (case_dir null) is not a RECORDS FAIL", st_(h7)["HEALTHRECORDS"] != "FAIL"
+              and not h7["halt"], h7)
+        hr5 = root / "health5"
+        hr5.mkdir()
+        _tk = (("A", 0.40, 0.80, 1.20), ("B", 0.45, 0.85, 1.00), ("C", 0.55, 0.90, 1.05))
+        for e_, a_, s_, t_ in _tk:
+            db_append(hr5 / "results_db.jsonl", _row(f"o_{e_}", "optimize", 0, s_, {"a": a_, "b": 0.5}))
+        for e_, a_, s_, t_ in _tk:              # confirm(): the incumbent first, then the runners-up
+            db_append(hr5 / "results_db.jsonl", _row(f"cf_{e_}", "confirm", None, t_, {"a": a_, "b": 0.5}, fid="fine"))
+        h8 = campaign_health(hr5, contract=hc2)
+        check("a top-k confirmation whose runner-up beats the search's best at the target -> FIDELITY WARN",
+              st_(h8)["HEALTHFIDELITY"] == "WARN" and "o_A" in [r for r in h8["rows"] if r["id"] == "HEALTHFIDELITY"][0]["detail"], h8)
+        (hr5 / "run_manifest.json").write_text(json.dumps({"campaign_result": {"anchor_result": {"anchor_pass": True}}}))
+        check("an anchor recorded only in the manifest's campaign_result counts",
+              st_(campaign_health(hr5, contract=hc))["HEALTHANCHOR"] == "PASS")
+        (hr5 / "run_manifest.json").write_text(json.dumps({"plan": {"campaign": hc}}))
+        check("with no contract file, the manifest's plan.campaign is the contract (its anchor is required)",
+              st_(campaign_health(hr5))["HEALTHANCHOR"] == "FAIL")
+        write_phase_result(hr5, "anchor", {"producer": "w", "anchor_pass": False, "tol_frac": 0.02})
+        h10 = campaign_health(hr5, contract=hc)
+        check("a FAILED anchor -> ANCHOR FAIL and halt", st_(h10)["HEALTHANCHOR"] == "FAIL" and h10["halt"], h10)
+        hr6 = root / "health6"
+        hr6.mkdir()
+        db_append(hr6 / "results_db.jsonl", _row("s0", "screen", None, 0.9, {"a": 0.5, "b": 0.5}))
+        for i in range(4):
+            db_append(hr6 / "results_db.jsonl", dict(_row(f"g0_{i}", "optimize", 0, 0.95, {"a": 0.1 * i + 0.1, "b": 0.5}),
+                                                     feasible=False))
+        check("infeasible rows count as failures (4 of 4) -> FAILURES WARN",
+              st_(campaign_health(hr6, contract=hc2))["HEALTHFAILURES"] == "WARN")
+        _lbd = {"test_cases": ["Re180"], "allowed_phases": ["final"]}
+        check("held-out names match whole tokens only (Re180 is not Re1800; the study's own folder never matches)",
+              not lockbox_violations(_lbd, [{"eval_id": "g1", "phase": "optimize", "case_dir": "runs/Re1800"}])
+              and len(lockbox_violations(_lbd, [{"eval_id": "g1", "phase": "optimize", "case_dir": "runs/Re180/g1"}])) == 1
+              and not lockbox_violations({"test_cases": ["AR_1_Ret_180"], "allowed_phases": ["final"]},
+                                         [{"eval_id": "g1", "phase": "optimize",
+                                           "case_dir": str(root / "AR_1_Ret_180_study" / "runs" / "g1")}],
+                                         study_root=root / "AR_1_Ret_180_study"))
+        hr7 = root / "health7"
+        hr7.mkdir()
+        db_append(hr7 / "results_db.jsonl", dict(_row("sc0", "screen", None, 0.8, {"a": 0.4, "b": 0.5}), case_dir="runs/caseT/sc0"))
+        record_phase_from_db(hr7, "screen", producer="w")
+        lockbox_init(hr7, 1, test_cases=["caseT"], allowed_phases=("final",))
+        check("a held-out row halts until the user's acceptance is recorded", campaign_health(hr7, contract=hc2)["halt"] is True)
+        check("lockbox_acknowledge needs the link to the user's decision",
+              raises(lambda: lockbox_acknowledge(hr7, ["sc0"], link="ok", by="lead")))
+        lockbox_acknowledge(hr7, ["sc0"], link="https://github.com/o/r/issues/1#issuecomment-1", by="lead")
+        h9 = campaign_health(hr7, contract=hc2)
+        check("an accepted held-out row is a WARN to disclose, no longer a halt",
+              st_(h9)["HEALTHLOCKBOX"] == "WARN" and not h9["halt"], h9)
+        check("one row per HEALTH_ROWS id, in order", [r["id"] for r in h9["rows"]] == list(HEALTH_ROWS), h9)
+        _lb7 = lockbox_read(hr7)
+        _lb7["contacts"] = [{}, {}]
+        _write_json_atomic(hr7 / LOCKBOX_FILE, _lb7)
+        check("held-out contacts beyond the budget -> LOCKBOX FAIL", st_(campaign_health(hr7, contract=hc2))["HEALTHLOCKBOX"] == "FAIL")
+
+        # HEALTHRESPONSE: does the evaluator respond to the parameters? Seen live: a finer-mesh case built with the
+        # coefficients hard-coded ran the stock model for every point a confirm sent it; only bit-identical objectives showed it.
+        _resp = lambda h: [r for r in h["rows"] if r["id"] == "HEALTHRESPONSE"][0]  # noqa: E731
+        hrr1 = root / "health_resp1"
+        hrr1.mkdir()
+        for r_ in (_row("s0", "screen", None, 1.25, {"a": 0.5, "b": 0.5}),
+                   _row("f0", "final_check", None, 1.25, {"a": 0.4, "b": 0.5}, fid="finer"),
+                   _row("f0r", "final_check", None, 1.25, {"a": 0.4, "b": 0.5}, fid="finer")):   # the same point again
+            db_append(hrr1 / "results_db.jsonl", r_)
+        h11 = campaign_health(hrr1, contract=hc2)
+        check("one parameter set per fidelity (a repeat is not a second set; fidelities never pooled) -> RESPONSE N/A",
+              _resp(h11)["status"] == "N/A" and not h11["halt"], h11)
+        for r_ in (_row("s1", "screen", None, 0.8, {"a": 0.3, "b": 0.5}),
+                   _row("f1", "final_check", None, 1.25, {"a": 0.3, "b": 0.5}, fid="finer")):
+            db_append(hrr1 / "results_db.jsonl", r_)
+        h14 = campaign_health(hrr1, contract=hc2)
+        check("2 parameter sets tie at a fidelity with no evidence elsewhere -> RESPONSE WARN, no halt (rounding or a "
+              "discrete objective can tie them)",
+              _resp(h14)["status"] == "WARN" and not h14["halt"] and "HEALTHRESPONSE" in h14["warn"]
+              and _resp(h14)["detail"].startswith("the evaluator returns the same objective for 2 different parameter sets "
+                                                  "at fidelity finer: the case may not be reading the parameters")
+              and _resp(h14)["detail"].endswith("check that the case reads the parameters before more evaluations"), h14)
+        db_append(hrr1 / "results_db.jsonl", _row("f2", "final_check", None, 1.25, {"a": 0.6, "b": 0.7}, fid="finer"))
+        h15 = campaign_health(hrr1, contract=hc2)
+        check("3 sets tie and no other fidelity holds two of them -> still WARN, no halt",
+              _resp(h15)["status"] == "WARN" and not h15["halt"]
+              and "same objective for 3 different parameter sets at fidelity finer" in _resp(h15)["detail"], h15)
+        db_append(hrr1 / "results_db.jsonl", _row("s2", "screen", None, 0.95, {"a": 0.4, "b": 0.5}))
+        h12 = campaign_health(hrr1, contract=hc2)
+        check("the same 3 tie at finer while two of them differ at coarse -> RESPONSE FAIL and halt, naming the exit "
+              "(confirm --rerun at that fidelity)",
+              _resp(h12)["status"] == "FAIL" and h12["halt"] and "HEALTHRESPONSE" in h12["fail"]
+              and _resp(h12)["detail"].startswith("the evaluator returns the same objective for 3 different parameter sets "
+                                                  "at fidelity finer, while 2 of those sets give 2 different objectives at "
+                                                  "coarse: the case is not reading the parameters (e.g. coefficients "
+                                                  "hard-coded in the case)")
+              and "--phase final_check --fidelity finer --top-k 3 --rerun" in _resp(h12)["detail"], h12)
+        hrr3 = root / "health_resp3"
+        hrr3.mkdir()
+        for r_ in (_row("c0", "screen", None, 0.9, {"a": 0.1, "b": 0.5}), _row("c1", "screen", None, 0.7, {"a": 0.2, "b": 0.5}),
+                   _row("k0", "confirm", None, 3.0, {"a": 0.1, "b": 0.5}, fid="fine"),
+                   _row("k1", "confirm", None, 3.0, {"a": 0.2, "b": 0.5}, fid="fine")):
+            db_append(hrr3 / "results_db.jsonl", r_)
+        h16 = campaign_health(hrr3, contract=hc2)
+        check("a cross-fidelity PAIR (2 sets: one objective at fine, two at coarse) -> RESPONSE FAIL",
+              _resp(h16)["status"] == "FAIL" and h16["halt"] and "--phase confirm --fidelity fine --top-k 2 --rerun"
+              in _resp(h16)["detail"], h16)
+        for i_, (a_, o_) in enumerate(((0.1, 1.1), (0.2, 0.95))):   # the case fixed; the re-run supersedes k0, k1
+            db_append(hrr3 / "results_db.jsonl", dict(_row(f"k{2 + i_}", "confirm", None, o_, {"a": a_, "b": 0.5}, fid="fine"),
+                                                      supersedes=["k0", "k1"]))
+        h17 = campaign_health(hrr3, contract=hc2)
+        _rows17 = read_db(hrr3 / "results_db.jsonl")
+        check("re-run rows that supersede the tied ones clear it (PASS), and the incumbent there is a real row",
+              _resp(h17)["status"] == "PASS" and not h17["halt"] and superseded_ids(_rows17) == {"k0", "k1"}
+              and incumbent(_rows17, "fine")["eval_id"] == "k3", (h17, incumbent(_rows17, "fine")))
+        check("a malformed `supersedes` is not a §4 row",
+              raises(lambda: validate_db_row(dict(_row("z", "confirm", None, 1.0, {"a": 0.1}), supersedes="k0"))))
+        hrr4 = root / "health_resp4"
+        hrr4.mkdir()
+        for i_ in range(5):
+            db_append(hrr4 / "results_db.jsonl", _row(f"m{i_}", "confirm", None, 2.0, {"a": 0.1 * (i_ + 1), "b": 0.5}, fid="mid"))
+        h18 = campaign_health(hrr4, contract=hc2)
+        db_append(hrr4 / "results_db.jsonl", _row("m5", "confirm", None, 2.0, {"a": 0.6, "b": 0.5}, fid="mid"))
+        h19 = campaign_health(hrr4, contract=hc2)
+        check("5 sets tie with nothing elsewhere -> WARN; a 6th tied set -> FAIL (no rounding ties six spread points)",
+              _resp(h18)["status"] == "WARN" and _resp(h19)["status"] == "FAIL" and h19["halt"]
+              and _resp(h19)["detail"].startswith("the evaluator returns the same objective for 6 different parameter sets "
+                                                  "at fidelity mid: the case is not reading the parameters"), (h18, h19))
+        hrr2 = root / "health_resp2"
+        hrr2.mkdir()
+        for r_ in (_row("t0", "screen", None, 0.9, {"a": 0.1, "b": 0.5}), _row("t1", "screen", None, 0.9, {"a": 0.2, "b": 0.5}),
+                   _row("t2", "screen", None, 0.7, {"a": 0.3, "b": 0.5}),
+                   _row("x0", "final", None, 2.0, {"a": 0.1, "b": 0.5}, fid="fine"),      # held-out: other cases
+                   _row("x1", "final", None, 2.0, {"a": 0.3, "b": 0.5}, fid="fine"),
+                   _row("v0", CHECK_PHASE, None, 4.0, {"a": 0.1, "b": 0.5}, fid="fine@validation"),   # role checks
+                   _row("v1", CHECK_PHASE, None, 4.0, {"a": 0.2, "b": 0.5}, fid="fine@validation"),
+                   _row("d0", "confirm", None, 3.0, {"a": 0.3, "b": 0.5}, fid="dup"),   # one set: equal to 1e-13
+                   _row("d1", "confirm", None, 3.0, {"a": 0.3 + 1e-13, "b": 0.5}, fid="dup"),
+                   dict(_row("y0", "screen", None, 5.0, {"a": 0.1, "b": 0.5}, fid="mid"), feasible=False),   # infeasible
+                   dict(_row("y1", "screen", None, 5.0, {"a": 0.2, "b": 0.5}, fid="mid"), feasible=False)):
+            db_append(hrr2 / "results_db.jsonl", r_)
+        h13 = campaign_health(hrr2, contract=hc2)
+        check("a partial tie (two of three points equal: a parameter can be non-identifiable) -> RESPONSE PASS; held-out, "
+              "role-check and infeasible rows are not judged; parameters equal to 1e-13 are one set",
+              _resp(h13)["status"] == "PASS" and _resp(h13)["detail"] == "the objective changes with the parameters at "
+              "coarse (3 parameter sets, 2 distinct objectives)" and not h13["halt"], h13)
+        import time as _tm_
+        hrr5 = root / "health_resp5"
+        hrr5.mkdir()
+        with (hrr5 / "results_db.jsonl").open("w") as f_:                 # 4000 rows, written in one go
+            for i_ in range(4000):
+                f_.write(json.dumps(_row(f"q{i_}", "screen", None, 1.0 + (i_ % 7) * 1e-3,
+                                         {"a": i_ * 1e-4, "b": 0.5})) + "\n")
+        _t0 = _tm_.time()
+        h20 = campaign_health(hrr5, contract=hc2)
+        _dt20 = _tm_.time() - _t0
+        check("HEALTHRESPONSE stays linear: 4000 rows judged in well under the 6 s the pairwise version took",
+              _resp(h20)["status"] == "PASS" and "coarse (4000 parameter sets, 7 distinct objectives)" in _resp(h20)["detail"]
+              and _dt20 < 3.0, (_dt20, _resp(h20)))
+
+        # progress.log (spec §1): one line per finished piece of a long library command, in the agents' format
+        pg_ = root / "progress_t"
+        pg_.mkdir()
+        check("not a study and no progress.log: nothing is written",
+              append_progress(pg_, "w", "p", "r") is None and not (pg_ / PROGRESS_FILE).exists())
+        (pg_ / "STATE.json").write_text("{}")
+        _jid0 = os.environ.pop("SLURM_JOB_ID", None)
+        try:
+            _ln1 = append_progress(pg_, "tuning_lib drive", "generation 3", "done: 12 run | 12\nfeasible", "phases/x.json")
+            os.environ["SLURM_JOB_ID"] = "98765"
+            _ln2 = append_progress(pg_, "campaign_lib run_generation", "batch 3", "harvested")
+        finally:
+            os.environ.pop("SLURM_JOB_ID", None)
+            if _jid0 is not None:
+                os.environ["SLURM_JOB_ID"] = _jid0
+        _pgl = (pg_ / PROGRESS_FILE).read_text().splitlines()
+        _pf = _pgl[0].split(" | ") if _pgl else []
+        check("a study gets progress.log lines: <UTC time> | who | - | piece | result | ref ('|' and newlines folded)",
+              len(_pgl) == 2 and len(_pf) == 6 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", _pf[0]) is not None
+              and _pf[1:] == ["tuning_lib drive", "-", "generation 3", "done: 12 run / 12 feasible", "phases/x.json"]
+              and _ln1 == _pgl[0], _pgl)
+        check("inside a Slurm job the reference names the job ($SLURM_JOB_ID)", _ln2 == _pgl[1]
+              and _pgl[1].endswith(" | campaign_lib run_generation | - | batch 3 | harvested | job 98765"), _pgl)
+        pg3_ = root / "progress_t3"
+        (pg3_ / PROGRESS_FILE).mkdir(parents=True)              # unwritable: a folder where the file should be
+        (pg3_ / "run_manifest.json").write_text("{}")
+        check("an unwritable progress.log never raises (the command carries on)", append_progress(pg3_, "w", "p", "r") is None)
+        ar_ = root / "approvals"
+        ar_.mkdir()
+        (ar_ / "run_manifest.json").write_text(json.dumps({"plan": {"team": {"approvals": [
+            {"id": "A1", "point": "before the campaign", "owner": "@pi", "before_step": "SCREEN"}]}}}))
+        check("record_approval refuses an id the plan does not name",
+              raises(lambda: record_approval(ar_, "A9", by="lead", link="https://x.org/1")))
+        check("record_approval needs a URL, not a word", raises(lambda: record_approval(ar_, "A1", by="lead", link="yes")))
+        check("record_approval takes exactly one of link and skipped", raises(lambda: record_approval(ar_, "A1", by="lead")))
+        record_approval(ar_, "A1", by="lead", link="https://github.com/o/r/issues/2#issuecomment-9")
+        _ap = json.loads((ar_ / APPROVALS_FILE).read_text())
+        check("the go-ahead is recorded outside the manifest", _ap["approvals"][0]["id"] == "A1"
+              and _ap["approvals"][0]["link"].startswith("https://"), _ap)
+        check("a recorded approval is not rewritten", raises(lambda: record_approval(ar_, "A1", by="lead", skipped="x")))
+        check("a misspelt class is refused as a likely misspelling",
+              raises(lambda: write_handoff_request(ar_, "h-001", frm="lead", to_identity_class="parameter_tunning_agent",
+                                                   question="q", inputs={"x": 1}, deliverable="d", kind="advice")))
+        check("a CFD sub-agent is not a handoff target",
+              raises(lambda: write_handoff_request(ar_, "h-001", frm="lead", to_identity_class="cfd_worker",
+                                                   question="q", inputs={"x": 1}, deliverable="d", kind="advice")))
+
+    # case roles: train fits, validation chooses and may stop, guardrail must not regress, test is scored once
+        _suite = [{"id": "a", "role": "train", "validated_by": "g", "reference": {"q": 1}},
+                  {"id": "b", "role": "validation", "validated_by": "g", "reference": {"q": 1}},
+                  {"id": "c", "role": "guardrail", "validated_by": "g", "reference": {"q": 1}}]
+        check("validation and guardrail roles are accepted and kept out of the training cases",
+              [x["id"] for x in validate_suite(_suite, ["q"], require_paths=False)] == ["a"]
+              and [x["id"] for x in validate_suite(_suite, ["q"], roles=("validation",), require_paths=False)] == ["b"])
+        vc = {"optimizer": {"screen_fidelity": "coarse", "target_fidelity": "fine"},
+              "parameters": {"a": {"nominal": 0.5, "bounds": [0.0, 1.0]}, "b": {"nominal": 0.5, "bounds": [0.0, 1.0]}},
+              "validation": {"roles": ["validation", "guardrail"], "select": True, "guardrail_tol_frac": 0.0},
+              "stop_rules": [{"id": "VS", "type": "validation_stall", "window": 2, "min_rel_improvement": 0.01}]}
+        P_ = lambda a_: {"a": a_, "b": 0.5}  # noqa: E731
+        vrows_ = [_row("c1", "confirm_periodic", None, 0.80, P_(0.3), fid="fine"),
+                  _row("c2", "confirm_periodic", None, 0.70, P_(0.6), fid="fine"),
+                  _row("validation_nominal", "validation", None, 1.00, P_(0.5), fid="fine@validation"),
+                  _row("guardrail_nominal", "validation", None, 0.50, P_(0.5), fid="fine@guardrail"),
+                  _row("validation_x1", "validation", None, 0.90, P_(0.3), fid="fine@validation"),
+                  _row("guardrail_x1", "validation", None, 0.49, P_(0.3), fid="fine@guardrail"),
+                  _row("validation_x2", "validation", None, 0.95, P_(0.6), fid="fine@validation"),
+                  _row("guardrail_x2", "validation", None, 0.40, P_(0.6), fid="fine@guardrail")]
+        vs_ = validation_selection(vrows_, vc)
+        check("validation chooses: the training best (c2, 0.70) loses to the better validation score (c1, 0.90 < 0.95)",
+              vs_["status"] == "chosen" and vs_["chosen"]["eval_id"] == "c1" and vs_["chosen"]["validation"] == 0.90, vs_)
+        vs_b = validation_selection([dict(r, objective=0.60) if r["eval_id"] == "guardrail_x1" else r for r in vrows_], vc)
+        check("a guardrail regression excludes the point (c1: 0.60 > nominal 0.50), so c2 is chosen",
+              vs_b["chosen"]["eval_id"] == "c2" and any(x["breach"] for x in vs_b["candidates"]), vs_b)
+        vrows_c = [dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r for r in vrows_]
+        check("every point breaching a guardrail chooses nothing until the owner accepts it",
+              validation_selection(vrows_c, vc)["status"] == "all_breach"
+              and validation_selection(vrows_c, vc, accept_breach=True)["chosen"]["eval_id"] == "c1")
+        check("validation and guardrail rows never compete as the training best (guardrail_x2 0.40 < c2 0.70)",
+              incumbent(vrows_, None)["eval_id"] == "c2" and incumbent(vrows_, "fine")["eval_id"] == "c2")
+        _vs_rule = lambda rows_: [d for d in stop_check(vc, rows_, state={})["checked"] if d["id"] == "VS"][0]  # noqa: E731
+        check("validation_stall fires when the validation score stops improving (0.90, 0.95, 0.905)",
+              _vs_rule(vrows_ + [_row("validation_x3", "validation", None, 0.905, P_(0.7), fid="fine@validation")])["fired"])
+        check("... and not while it still improves (0.90, 0.95, 0.80)",
+              not _vs_rule(vrows_ + [_row("validation_x4", "validation", None, 0.80, P_(0.8), fid="fine@validation")])["fired"])
+        hr8 = root / "health8"
+        hr8.mkdir()
+        for r_ in [dict(r, objective=0.60) if r["eval_id"] == "guardrail_x2" else r for r in vrows_]:
+            db_append(hr8 / "results_db.jsonl", r_)
+        h11 = campaign_health(hr8, contract=vc)
+        check("the latest checked point regressing on the guardrail cases -> GUARDRAIL WARN, not a halt",
+              st_(h11)["HEALTHGUARDRAIL"] == "WARN" and not h11["halt"], h11)
+        hr9 = root / "health9"
+        hr9.mkdir()
+        for r_ in ([dict(r, objective=0.60) if r["eval_id"] == "guardrail_x2" else r for r in vrows_
+                    if r["eval_id"] != "guardrail_nominal"]
+                   + [_row("guardrail_nominal_r1", "validation", None, 0.50, P_(0.5), fid="fine@guardrail")]):
+            db_append(hr9 / "results_db.jsonl", r_)
+        check("the reference is found by its parameters and is never the 'latest checked point' (a nominal re-run last)",
+              st_(campaign_health(hr9, contract=vc))["HEALTHGUARDRAIL"] == "WARN")
+        jrb = root / "judge_roles"
+        (jrb / "contracts").mkdir(parents=True)
+        for r_ in [dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r for r in vrows_]:
+            db_append(jrb / "results_db.jsonl", r_)
+        (jrb / "contracts" / "design.contract.json").write_text(json.dumps(vc))
+        _jm = {"plan": {"mode": "E"},
+               "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                   "selection": {"by": "validation", "accepted": True}, "results_db": "results_db.jsonl"}}
+        (jrb / "run_manifest.json").write_text(json.dumps(_jm))
+        _jd1 = {c_["name"]: c_ for c_ in judge_checks(jrb, report=None)["checks"]}
+        _jm["campaign_result"]["selection"]["accepted"] = "https://x.org/c/1"
+        (jrb / "run_manifest.json").write_text(json.dumps(_jm))
+        _jd2 = {c_["name"]: c_ for c_ in judge_checks(jrb, report=None)["checks"]}
+        jrc = root / "judge_plan_fid"
+        (jrc / "contracts").mkdir(parents=True)
+        for r_ in vrows_:
+            db_append(jrc / "results_db.jsonl", r_)
+        (jrc / "contracts" / "design.contract.json").write_text(json.dumps({k: v for k, v in vc.items() if k != "optimizer"}))
+        (jrc / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E", "campaign": {"optimizer": vc["optimizer"]}},
+            "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                "selection": {"by": "validation"}, "results_db": "results_db.jsonl"}}))
+        _jd3 = {c_["name"]: c_ for c_ in judge_checks(jrc, report=None)["checks"]}
+        jrd = root / "judge_list_contract"
+        (jrd / "contracts").mkdir(parents=True)
+        for r_ in vrows_:
+            db_append(jrd / "results_db.jsonl", r_)
+        (jrd / "contracts" / "design.contract.json").write_text("[1]")
+        (jrd / "run_manifest.json").write_text(json.dumps({"plan": {"mode": "E", "campaign": vc},
+            "campaign_result": {"best": {"eval_id": "c1", "fidelity": "fine", "objective": 0.80, "parameters": P_(0.3)},
+                                "selection": {"by": "validation"}, "results_db": "results_db.jsonl"}}))
+        _jd4 = {c_["name"]: c_ for c_ in judge_checks(jrd, report=None)["checks"]}
+        check("a contract file that is a list is reported and the plan decides, never a crash",
+              _jd4["contract"]["status"] == "FAIL" and _jd4["db_min"]["status"] == "PASS", (_jd4.get("contract"), _jd4.get("db_min")))
+        check("a contract with no optimizer block: the judge takes the target fidelity from the plan, as the gate, and "
+              "accepts the validation choice", _jd3["db_min"]["status"] == "PASS", _jd3.get("db_min"))
+        check("the judge takes only a link as the owner's acceptance of a guardrail regression (true is none)",
+              _jd1["db_min"]["status"] == "FAIL" and _jd2["db_min"]["status"] == "PASS", (_jd1.get("db_min"), _jd2.get("db_min")))
+        check("a contract that names no guardrail role gets no guardrail health row",
+              st_(campaign_health(hr9, contract=dict(vc, validation={"roles": ["validation"]})))["HEALTHGUARDRAIL"] == "N/A")
+        vs_r = validation_selection([dict(r, eval_id="guardrail_nominal_r1") if r["eval_id"] == "guardrail_nominal" else r
+                                     for r in vrows_], vc)
+        check("the nominal reference is the row with the contract's nominal parameters, whatever its eval_id (a re-run)",
+              vs_r["status"] == "chosen" and vs_r["chosen"]["eval_id"] == "c1", vs_r)
+        vs_v1 = validation_selection([dict(r, objective=0.9) if r["eval_id"] in ("guardrail_x1", "guardrail_x2") else r
+                                      for r in vrows_], dict(vc, validation={"roles": ["validation"]}))
+        check("a validation-only contract ignores guardrail rows left in the DB", vs_v1["status"] == "chosen"
+              and vs_v1["by"] == "validation" and vs_v1["chosen"]["eval_id"] == "c1", vs_v1)
+        vs_g1 = validation_selection(vrows_, dict(vc, validation={"roles": ["guardrail"]}))
+        check("a guardrail-only contract chooses the best training score among the points that keep the guardrail",
+              vs_g1["status"] == "chosen" and vs_g1["by"] == "guardrail" and vs_g1["chosen"]["eval_id"] == "c2", vs_g1)
+        check("a contract that names no role chooses nothing",
+              validation_selection(vrows_, dict(vc, validation={}))["status"] == "no_candidate")
+        vc1 = dict(vc, stop_rules=[{"id": "VS", "type": "validation_stall", "window": 1, "min_rel_improvement": 0.01}])
+        _r_vs = [_row("validation_y0", "validation", None, 0.5, P_(0.9), fid="coarse@validation"),
+                 _row("validation_y1", "validation", None, 0.9, P_(0.8), fid="fine@validation"),
+                 _row("validation_y2", "validation", None, 0.6, P_(0.7), fid="fine@validation")]
+        def _rg_stage(r_, e_, p_):
+            d_ = Path(r_) / "runs" / e_
+            d_.mkdir(parents=True, exist_ok=True)
+            (d_ / "p.json").write_text(json.dumps(p_))
+            return str(d_)
+        vgr = root / "role_batch"
+        vgr.mkdir()
+        _vsc = {"validation_b0": 0.60, "validation_b1": 0.65, "validation_b2": 0.70}
+        run_generation(vgr, None, [(e_, P_(0.1 + 0.1 * i)) for i, e_ in enumerate(_vsc)], fidelity="fine@validation",
+                       stage_fn=_rg_stage, run_cmd="x", job_name="val", phase="validation", checkpoint_key="validation@t",
+                       score_fn=lambda c_: {"objective": _vsc[Path(c_).name], "feasible": True, "status": "ok"},
+                       submit_fn=lambda s: "5151", poll_fn=lambda j: {0: "COMPLETED", 1: "COMPLETED", 2: "COMPLETED"},
+                       sleep_fn=lambda s: None)
+        _vb1 = read_db(vgr / "results_db.jsonl")
+        check("one real role-check batch (an array: job ids 5151_0, 5151_1, ...) is one check: a healthy first batch "
+              "does not stall", _vb1[0]["job_id"] == "5151_0"
+              and not _vs_rule([r for r in vrows_ if r["fidelity"] != "fine@validation"] + _vb1)["fired"])
+        check("the nominal reference never counts as a check (a nominal scoring 0.1 does not stall 0.90 -> 0.80)",
+              not _vs_rule([dict(r, objective=0.1) if r["eval_id"] == "validation_nominal" else r for r in vrows_]
+                           + [_row("validation_x5", "validation", None, 0.80, P_(0.8), fid="fine@validation")])["fired"])
+        check("validation_stall reads only the target fidelity's validation rows (a coarse 0.5 does not stall 0.9 -> 0.6)",
+              not [d for d in stop_check(vc1, _r_vs, state={})["checked"] if d["id"] == "VS"][0]["fired"])
+        _r_rr = [dict(_row(f"validation_q{i}", "validation", None, v_, P_(0.1 + 0.1 * i), fid="fine@validation"),
+                      job_id=f"7054_{i}") for i, v_ in enumerate((0.90, 0.95, 0.97))]
+        _r_rr.append(dict(_row("validation_q3_r1", "validation", None, 0.905, P_(0.4), fid="fine@validation"), job_id="7056_0"))
+        check("a failed point's re-run belongs to its batch: one check, not two (window 1 does not stall)",
+              not [d for d in stop_check(vc1, _r_rr, state={})["checked"] if d["id"] == "VS"][0]["fired"])
+
+    # reference uncertainty, imported pieces, the Pareto front
+        _ob = {"quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty", "uncertainty": 0.1, "source": "exp"}},
+               "aggregate": "mean", "failure_policy": {"mode": "skip"}}
+        _ag = aggregate([{"task_id": "a", "status": "ok", "parameters": {}, "quantities": {"xr": 6.2}}], _ob)
+        check("normalization 'uncertainty' reads the error in units of the reference's sigma (0.2 / 0.1 = 2)",
+              abs(_ag["objective"] - 2.0) < 1e-12, _ag)
+        check("... and refuses a quantity with no sigma", raises(lambda: aggregate(
+            [{"task_id": "a", "status": "ok", "parameters": {}, "quantities": {"xr": 6.2}}],
+            {**_ob, "quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty", "source": "exp"}}})))
+        check("the floor is 1 sigma in those units, sigma/|ref| for a reference-normalized quantity, unknown without sigma",
+              reference_floor(_ob)["floor"] == 1.0
+              and abs(reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "reference",
+                                                              "uncertainty": 0.12}}})["floor"] - 0.02) < 1e-12
+              and reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "reference"}}})["floor"] is None)
+        _sf = {"quantities": {"q": {"normalization": "reference", "source": "s"}}, "aggregate": "rms"}
+        _st = [{"id": "a", "role": "train", "reference": {"q": 1.0}, "reference_uncertainty": {"q": 0.1}},
+               {"id": "b", "role": "train", "reference": {"q": 10.0}, "reference_uncertainty": {"q": 0.1}}]
+        check("the floor combines a suite's cases as the objective does (rms and max of 0.1 and 0.01)",
+              abs(reference_floor(_sf, _st)["floor"] - ((0.1 ** 2 + 0.01 ** 2) / 2) ** 0.5) < 1e-12
+              and reference_floor(dict(_sf, aggregate="max"), _st)["floor"] == 0.1)
+        check("... and an uncertainty-normalized quantity with no sigma has no floor",
+              reference_floor({"quantities": {"xr": {"reference": 6.0, "normalization": "uncertainty"}}})["floor"] is None)
+        ip = root / "imports"
+        ip.mkdir()
+        (ip / "stage_a.json").write_text('{"best": 1}')
+        _P = {"a": 0.4, "b": 0.5}
+        check("an import cannot take a name the library writes from DB rows",
+              raises(lambda: import_piece(ip, "screen", source="x", kind="study", by="lead")))
+        import_piece(ip, "stage_a", source="stages/a/run_manifest.json", kind="stage", by="lead",
+                     files=[ip / "stage_a.json"], params=_P, values={"objective": 0.5})
+        _im = json.loads((ip / "phases" / "stage_a_result.json").read_text())
+        check("an import is recorded with its source, file hashes and parameters, unverified",
+              _im["producer"] == "import" and _im["verified"] is None and len(_im["imported"]["files"][0]["sha256"]) == 64, _im)
+        check("an imported file's path is kept relative to the study root", _im["imported"]["files"][0]["path"] == "stage_a.json", _im)
+        check("an import is a record: it is not written twice",
+              raises(lambda: import_piece(ip, "stage_a", source="x", kind="stage", by="lead")))
+        db_append(ip / "results_db.jsonl", _row("chk_other", "import_check", None, 0.502, {"a": 0.9, "b": 0.5}))
+        db_append(ip / "results_db.jsonl", _row("chk", "import_check", None, 0.502, _P))
+        db_append(ip / "results_db.jsonl", _row("chk_far", "import_check", None, 50.0, _P))
+        (ip / "r.log").write_text("reproduced\n")
+        check("an import cannot take a held-out phase name, or one this study's DB already uses",
+              raises(lambda: import_piece(ip, "baseline_check", source="x", kind="study", by="lead"))
+              and raises(lambda: import_piece(ip, "import_check", source="x", kind="study", by="lead")))
+        check("verify_import refuses a re-evaluation whose objective differs from the imported one (50 vs 0.5)",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", eval_id="chk_far")))
+        check("verify_import refuses a row that evaluated other parameters",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", eval_id="chk_other")))
+        check("verify_import refuses reproduced values that differ beyond the tolerance",
+              raises(lambda: verify_import(ip, "stage_a", by="lead", reproduced={"objective": 0.6}, run_log="r.log")))
+        _vi = verify_import(ip, "stage_a", by="lead", eval_id="chk")
+        check("a re-evaluation here verifies the import", _vi["verified"]["eval_id"] == "chk"
+              and _vi["verified"]["imported_objective"] == 0.5, _vi)
+        import_piece(ip, "stage_b", source="doi:10.1/x", kind="published", by="lead", values={"objective": 0.5, "cd": 1.2})
+        check("an import with no params cannot be verified by a row", raises(lambda: verify_import(ip, "stage_b", by="lead", eval_id="chk")))
+        check("reproduced values must cover every value the import carries",
+              raises(lambda: verify_import(ip, "stage_b", by="lead", reproduced={"objective": 0.5}, run_log="r.log")))
+        check("... and need a run log that exists", raises(lambda: verify_import(
+            ip, "stage_b", by="lead", reproduced={"objective": 0.5, "cd": 1.2}, run_log="missing.log")))
+        _vb = verify_import(ip, "stage_b", by="lead", reproduced={"objective": 0.5, "cd": 1.2}, run_log="r.log")
+        check("... and record the log's hash", len(_vb["verified"]["run_log_sha256"]) == 64, _vb)
+        itr = root / "imports_trace"
+        itr.mkdir()
+        import_piece(itr, "prior", source="doi:10.1/y", kind="published", by="opt", params=_P)
+        (itr / "trace.jsonl").write_text(json.dumps({"eval_id": "t1", "params": _P, "objective": 0.4, "feasible": True}) + "\n")
+        check("an optimizer study verifies an import from its trace.jsonl",
+              verify_import(itr, "prior", by="opt", eval_id="t1")["verified"]["source"] == "trace.jsonl")
+        _oth = root / "other_study"
+        _oth.mkdir()
+        (_oth / "results_db.jsonl").write_text(json.dumps(_row("x9", "screen", None, 0.3, {"a": 0.4, "b": 0.5})) + "\n")
+        import_piece(itr, "prior2", source="s", kind="study", by="opt", params={"a": 0.4}, values={"objective": 0.3})
+        _cwd0 = os.getcwd()
+        try:
+            os.chdir(_oth)
+            check("verify_import reads THIS study's files, never a results DB in the current directory",
+                  raises(lambda: verify_import(itr, "prior2", by="opt", eval_id="x9")))
+        finally:
+            os.chdir(_cwd0)
+        check("... and an explicit trace outside the study is refused",
+              raises(lambda: verify_import(itr, "prior2", by="opt", eval_id="x9", trace=str(_oth / "results_db.jsonl"))))
+        ito = root / "imports_opt"
+        ito.mkdir()
+        import_piece(ito, "prior", source="doi:10.1/y", kind="published", by="opt", params={"a": 0.4},
+                     values={"objective": 0.3, "cd": 1.2})
+        (ito / "opt_trace.jsonl").write_text(
+            json.dumps({"eval_id": "t0", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True}) + "\n"
+            + json.dumps({"eval_id": "t1", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True,
+                          "objectives": {"cd": 1.5}}) + "\n"
+            + json.dumps({"eval_id": "t2", "params": {"a": 0.4, "c": 2.0}, "objective": 0.3, "feasible": True,
+                          "objectives": {"cd": 1.2}}) + "\n")
+        check("an imported value the row does not show is refused (reproduce it instead)",
+              raises(lambda: verify_import(ito, "prior", by="opt", eval_id="t0")))
+        check("every imported value is compared, not only the objective (cd 1.5 vs 1.2)",
+              raises(lambda: verify_import(ito, "prior", by="opt", eval_id="t1")))
+        _vo = verify_import(ito, "prior", by="opt", eval_id="t2")["verified"]
+        check("an optimizer's opt_trace.jsonl row with more parameters than the import (a later stage) verifies it",
+              _vo["source"] == "opt_trace.jsonl" and _vo["compared"]["cd"] == [1.2, 1.2], _vo)
+        check("imported values must be numbers",
+              raises(lambda: import_piece(ito, "prior_s", source="x", kind="published", by="opt", values={"objective": "0.5"})))
+        import_piece(ip, "stage_p", source="s", kind="stage", by="lead", files=["stage_a.json"])
+        check("a relative imported file is taken from the study root, and recorded relative to it",
+              json.loads((ip / "phases" / "stage_p_result.json").read_text())["imported"]["files"][0]["path"] == "stage_a.json")
+        check("a later phase of the same name never overwrites an import",
+              raises(lambda: write_phase_result(ip, "stage_p", {"producer": "cfd_worker"})))
+        _pr = [dict(_row(f"p{i}", "optimize", 0, 1.0, {"a": 0.1 * i, "b": 0.5}), objectives={"f1": f1, "f2": f2})
+               for i, (f1, f2) in enumerate(((1, 3), (2, 2), (3, 1), (2.5, 2.5), (0.5, 4)))]
+        _pr.append(dict(_row("p9", "optimize", 0, None, {"a": 0.95, "b": 0.5}), feasible=False, status="failed",
+                        objectives={"f1": 0.0, "f2": 0.0}))
+        _pf = pareto_front(_pr, ["f1", "f2"])
+        check("the Pareto front keeps the non-dominated feasible points (drops (2.5, 2.5) and the failed one)",
+              [r["eval_id"] for r in _pf] == ["p4", "p0", "p1", "p2"], [r["eval_id"] for r in _pf])
+        check("a front needs two named objectives", raises(lambda: pareto_front(_pr, ["f1"])))
+        _pm = _pr[:3] + [dict(_row("v1", "validation", None, 0.1, {"a": 0.33, "b": 0.5}, fid="coarse"),
+                              objectives={"f1": 0.01, "f2": 0.01}),
+                         dict(_row("fin", "final", None, 0.1, {"a": 0.34, "b": 0.5}), objectives={"f1": 0.01, "f2": 0.01})]
+        check("held-out and role-check rows never enter the front",
+              [r["eval_id"] for r in pareto_front(_pm, ["f1", "f2"], fidelity="coarse")] == ["p0", "p1", "p2"])
+        _pf2 = _pr[:3] + [dict(_row("p0f", "confirm", None, 5.0, {"a": 0.0, "b": 0.5}, fid="fine"),
+                               objectives={"f1": 5.0, "f2": 5.0})]
+        check("rows at several fidelities need fidelity= (a cheap number must not stand in for an expensive one)",
+              raises(lambda: pareto_front(_pf2, ["f1", "f2"]))
+              and [r["eval_id"] for r in pareto_front(_pf2, ["f1", "f2"], fidelity="fine")] == ["p0f"])
+        check("a sense other than min or max is refused",
+              raises(lambda: pareto_front(_pr, ["f1", "f2"], senses={"f2": "maximize"})))
+        pgr = root / "pareto_rg"
+        pgr.mkdir()
+
+        def _p_stage(r_, e_, p_):
+            d_ = Path(r_) / "runs" / e_
+            d_.mkdir(parents=True, exist_ok=True)
+            (d_ / "p.json").write_text(json.dumps(p_))
+            return str(d_)
+
+        def _p_score(c_):
+            a_ = json.loads((Path(c_) / "p.json").read_text())["a"]
+            if Path(c_).name.startswith("g1_"):
+                return {"objective": None, "feasible": False, "status": "failed"}
+            return {"objective": a_, "feasible": True, "status": "ok", "objectives": {"f1": a_, "f2": 1.0 - a_}}
+        for g_, pts_ in ((0, [0.1, 0.2, 0.3]), (1, [0.2])):
+            run_generation(pgr, g_, [(f"g{g_}_{i}", {"a": a_, "b": 0.5}) for i, a_ in enumerate(pts_)], fidelity="coarse",
+                           stage_fn=_p_stage, run_cmd="x", job_name=f"p{g_}", score_fn=_p_score, submit_fn=lambda s: "77",
+                           poll_fn=lambda j, n=len(pts_): {i: "COMPLETED" for i in range(n)}, sleep_fn=lambda s: None)
+        _prg = read_db(pgr / "results_db.jsonl")
+        check("a point whose real re-check failed (a harvested failure row carries no objectives) leaves the front",
+              "objectives" not in _prg[-1] and sorted(r["params"]["a"] for r in pareto_front(_prg, ["f1", "f2"])) == [0.1, 0.3])
+        check("a sense for an objective not on the front is refused (a misspelt name would minimize what should be maximized)",
+              raises(lambda: pareto_front(_pr, ["f1", "f2"], senses={"Lift": "max"})))
+        _pl = _pr + [dict(_row("p1r", "optimize", 1, None, {"a": 0.1, "b": 0.5}), feasible=False, status="failed",
+                          objectives={"f1": 2, "f2": 2})]
+        check("a point whose latest re-check failed leaves the front (and (2.5, 2.5) is no longer dominated)",
+              [r["eval_id"] for r in pareto_front(_pl, ["f1", "f2"])] == ["p4", "p0", "p3", "p2"])
+        _hd = root / "harvest_obj"
+        _hd.mkdir()
+        (_hd / "score.json").write_text(json.dumps({"objective": 1.5, "objectives": {"f1": 1.0, "f2": 2.0}}))
+        check("a scorer's named objectives reach the harvested row", harvest_scores([_hd])[0].get("objectives") == {"f1": 1.0, "f2": 2.0})
+
+    with tempfile.TemporaryDirectory() as _mtd:
+        _mm = Path(_mtd) / "run_manifest.json"
+        _mm.write_text(json.dumps({"plan": {"mode": "A"}, "models": {"sa_case1": {"converged": True}}}))
+        _r1 = manifest_merge(_mm, {"models": {"sa_case2": {"converged": False}}, "mesh": {"cases": {"case2": {"production": "m2"}}}})
+        _d1 = json.loads(_mm.read_text())
+        check("a merged part keeps the other writers' keys (models.sa_case1 survives models.sa_case2)",
+              _d1["models"] == {"sa_case1": {"converged": True}, "sa_case2": {"converged": False}}
+              and _d1["plan"] == {"mode": "A"} and _r1["changed"] and _r1["overwritten"] == [])
+        _r2 = manifest_merge(_mm, {"mesh": {"cases": {"case2": {"production": "m3"}}}})
+        check("changing another value is reported as overwritten, by its dotted key",
+              _r2["overwritten"] == ["mesh.cases.case2.production"])
+        check("merging the same part again changes nothing", not manifest_merge(_mm, {"plan": {"mode": "A"}})["changed"])
+        check("the lock is released after a merge", not (Path(_mtd) / "run_manifest.json.lock").exists())
+        (Path(_mtd) / "run_manifest.json.lock").write_text("someone")
+        check("a held lock makes the merge wait, then refuse (never a silent lost update)",
+              raises(lambda: manifest_merge(_mm, {"x": 1}, wait_s=0.6)))
+        os.utime(Path(_mtd) / "run_manifest.json.lock", (1, 1))
+        check("a lock older than LOCK_STALE_S (a dead writer's) is taken over",
+              manifest_merge(_mm, {"x": 1}, wait_s=0.6)["changed"] and json.loads(_mm.read_text())["x"] == 1)
+        check("an empty part is refused", raises(lambda: manifest_merge(_mm, {})))
+        manifest_merge(_mm, {"campaign_result": {"best": 1, "anchor_result": {"ok": True}}}, replace=("campaign_result",))
+        check("a replaced block that is not there yet is written",
+              json.loads(_mm.read_text())["campaign_result"] == {"best": 1, "anchor_result": {"ok": True}})
+        manifest_merge(_mm, {"campaign_result": {"best": 2}}, replace=("campaign_result",))
+        check("a replaced block drops the keys its writer no longer writes (no stale anchor_result)",
+              json.loads(_mm.read_text())["campaign_result"] == {"best": 2})
+        _new = Path(_mtd) / "sub" / "fresh_manifest.json"
+        _new.parent.mkdir()
+        check("a manifest that does not exist yet is created", manifest_merge(_new, {"plan": {}})["changed"] and _new.exists())
+
+    with tempfile.TemporaryDirectory() as _ptd:
+        _pm, _pc = Path(_ptd) / "run_manifest.json", Path(_ptd) / "contracts" / "design.contract.json"
+        _pc.parent.mkdir()
+        _rules = [{"id": "STOP-A", "type": "target_met", "fidelity": "production", "basis": "0.9 * baseline", "threshold": 0.0024},
+                  {"id": "STOP-B", "type": "budget", "max_generations": 15}]
+        _pc.write_text(json.dumps({"schema": 1, "producer": "T", "identity_class": "parameter_tuning_agent",
+                                   "for_handoff": "h-002", "produced_at": "2026-11-04T00:00:00Z",
+                                   "parameters": {"Cb1": {"nominal": 0.1355, "bounds": [0.095, 0.175], "source": "S"}},
+                                   "objective": {"quantity": "Cf_RMSE", "normalization": "n", "reference": "r"},
+                                   "stop_rules": _rules, "anchor": {"quantity": "Cf_RMSE", "expected": 0.0027, "tol_frac": 0.02},
+                                   "failure_policy": "report best-found",
+                                   "validation": {"roles": ["validation"], "select": True}}))
+        _pm.write_text(json.dumps({"plan": {"mode": "E", "campaign": {
+            "objective": {"quantities": {"Cf": {"reference": 1}}}, "budget": {"cost_per_eval_s": 60},
+            "suite": {"cases": [{"id": "c1", "role": "train"}]}, "split": {"train": ["c1"], "test": ["c2"], "test_peek": False}}},
+            "models": {"sa": {}}}))
+        _pr = promote_contract(_pm, _pc)
+        _pd = json.loads(_pm.read_text())
+        _pcmp = _pd["plan"]["campaign"]
+        check("promote_contract copies the contract's keys whole (stop rules with every key, the objective, the anchor)",
+              _pcmp["stop_rules"] == _rules and _pcmp["objective"]["quantity"] == "Cf_RMSE"
+              and _pcmp["anchor"]["expected"] == 0.0027 and _pcmp["failure_policy"] == "report best-found", _pcmp)
+        check("promote_contract keeps the architect's suite and split, records the path and handoff, and drops the draft budget",
+              _pcmp["suite"]["cases"][0]["id"] == "c1" and _pcmp["split"]["test"] == ["c2"]
+              and _pcmp["contract"] == "contracts/design.contract.json" and _pcmp["for_handoff"] == "h-002"
+              and "budget" not in _pcmp and _pr["dropped"] == ["budget"] and _pr["kept"] == ["split", "suite"]
+              and _pr["beside_manifest"], _pr)
+        check("promote_contract leaves the rest of the manifest alone and leaves the envelope in the contract",
+              _pd["plan"]["mode"] == "E" and _pd["models"] == {"sa": {}}
+              and not {"schema", "producer", "identity_class", "produced_at"} & set(_pcmp))
+        check("promote_contract copies an optional contract block too (validation, which validation_stall needs)",
+              _pcmp.get("validation") == {"roles": ["validation"], "select": True}, _pcmp)
+        check("promoting the same contract again drops nothing", promote_contract(_pm, _pc)["dropped"] == [])
+        _po = Path(_ptd) / "elsewhere.json"
+        _po.write_text(_pc.read_text())
+        check("a contract that is not the one beside the manifest is reported (plancheck compares that one)",
+              promote_contract(_pm, _po)["beside_manifest"] is False)
+        _psr = Path(_ptd) / "sr"
+        (_psr / "contracts").mkdir(parents=True)
+        (_psr / "contracts" / "design.contract.json").write_text(_pc.read_text())
+        _pm2 = Path(_ptd) / "m2" / "run_manifest.json"
+        _pm2.parent.mkdir()
+        _pm2.write_text(json.dumps({"plan": {"environment": {"study_root": "../sr"}}}))
+        check("with an existing plan.environment.study_root, its contract is the one plancheck compares",
+              promote_contract(_pm2, _psr / "contracts" / "design.contract.json")["beside_manifest"]
+              and not promote_contract(_pm2, _po)["beside_manifest"])
+        _ps = Path(_ptd) / "study"
+        _ps.mkdir()
+        (_ps / "run_manifest.json").write_text(json.dumps({"plan": {}}))
+        promote_contract(_ps / "run_manifest.json", Path(os.path.relpath(_po)))   # given relative to the cwd
+        check("a contract outside the manifest's folder is recorded by its absolute path, never one relative to the cwd",
+              json.loads((_ps / "run_manifest.json").read_text())["plan"]["campaign"]["contract"] == str(_po.resolve()))
+        _pbad = Path(_ptd) / "bad.json"
+        _pbad.write_text(json.dumps({"parameters": {"a": {}}}))
+        check("a contract without stop_rules is refused", raises(lambda: promote_contract(_pm, _pbad)))
+        _pbad.write_text("[1, 2]")
+        check("a contract that is not a JSON object is refused", raises(lambda: promote_contract(_pm, _pbad)))
+        check("a manifest that does not exist is refused (write the plan first)",
+              raises(lambda: promote_contract(Path(_ptd) / "none.json", _pc)))
+
     total = passed + failed
     if failed:
         print(f"FAIL selftest: {failed} of {total} checks failed")
@@ -4109,7 +6456,31 @@ def _selftest():
     return 0
 
 
+def _usage_rows(cmd):
+    """The command-table rows of USAGE.md (beside this file) for one command: [(arguments, what it does)]; [] when no
+    row names it, None when the card is not here (a copy staged on the cluster)."""
+    try:
+        text = Path(__file__).with_name("USAGE.md").read_text()
+    except OSError:
+        return None
+    want = str(cmd).replace("_", "-")
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"(?m)^\| `([^`]+)` \| (.*) \|$", text)
+            if m.group(1).split()[0].replace("_", "-") == want]
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and any(a in ("-h", "--help") for a in sys.argv[2:]):
+        # <command> --help: that command's row of the usage card
+        _rows = _usage_rows(sys.argv[1])
+        if _rows is None:
+            print("USAGE.md is not beside this copy of campaign_lib.py: read it in the cfd-campaign-lib skill folder")
+            sys.exit(0)
+        if not _rows:
+            print(f"ERROR: unknown command {sys.argv[1]!r} (see USAGE.md)", file=sys.stderr)
+            sys.exit(2)
+        for _c, _w in _rows:
+            print(f"python3 campaign_lib.py {_c}\n  {_w}")
+        sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] == "selftest":
         sys.exit(_selftest())
     if len(sys.argv) > 2 and sys.argv[1] in ("judge-checks", "judge_checks"):
@@ -4134,8 +6505,16 @@ if __name__ == "__main__":
         # python campaign_lib.py resolve_env <study_root> <manifest.json>   (reads plan.environment)
         _m = json.loads(Path(sys.argv[3]).read_text())
         _ctr = ((_m.get("plan") or {}).get("environment") or {})
-        _r = resolve_environment(sys.argv[2], _ctr)
+        try:
+            _r = resolve_environment(sys.argv[2], _ctr)
+        except CampaignError as e:
+            print(f"ERROR: {e}"); sys.exit(2)
         print(f"interpreter {_r['interpreter']['version']} ({_r['interpreter']['path']})")
+        if not _ctr.get("packages"):
+            print("WARN nothing declared under plan.environment.packages: no package was probed")
+        if Path(sys.argv[2]).resolve() != Path(sys.argv[3]).resolve().parent:
+            print(f"WARN the gate reads environment_resolved.json beside the manifest ({Path(sys.argv[3]).resolve().parent}), "
+                  f"not in {sys.argv[2]}: give the manifest's folder as <study_root>")
         for _b in ("provided_by_site", "installed", "unavailable"):
             for _x in _r[_b]:
                 print(f"  {_b:<17} {_x.get('package')} {_x.get('version') or _x.get('reason','')}")
@@ -4161,6 +6540,19 @@ if __name__ == "__main__":
         _d = read_skills_read(sys.argv[2])
         print(json.dumps(_d, indent=1) if _d else "no skills_read.json")
         sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("campaign-health", "campaign_health"):
+        # python campaign_lib.py campaign-health <study_root> [--contract <design.contract.json>] [--json]
+        #   -> exit 1 when a row FAILs (the driver ends its stretch on one), else 0
+        _a = sys.argv[2:]
+        _h = campaign_health(_a[0], contract=_a[_a.index("--contract") + 1] if "--contract" in _a else None)
+        if "--json" in _a:
+            print(json.dumps(_h))
+        else:
+            for _r in _h["rows"]:
+                print(f"  {_r['status']:4s} {_r['id']:15s} {_r['detail'][:160]}")
+            print(f"campaign_health: {len(_h['fail'])} FAIL, {len(_h['warn'])} WARN"
+                  + (" -> fix the FAIL rows before more evaluations" if _h["halt"] else ""))
+        sys.exit(1 if _h["halt"] else 0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-record", "lockbox_record"):
         # python campaign_lib.py lockbox-record <study_root> --purpose "..." --by <who> --phase <phase> --cases a,b
         a = sys.argv[2:]
@@ -4169,15 +6561,52 @@ if __name__ == "__main__":
         doc = lockbox_record(a[0], _opt("--purpose", ""), (_opt("--cases", "") or "").split(",") if _opt("--cases") else [],
                              _opt("--by", ""), _opt("--phase", ""))
         print(f"lockbox: {len(doc['contacts'])} of {doc['max_contacts']} contacts used"); sys.exit(0)
+    if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-extend", "lockbox_extend"):
+        # python campaign_lib.py lockbox-extend <study_root> --link <the person's go-ahead> --by <who>
+        a = sys.argv[2:]
+        def _opt(name, default=None):
+            return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+        try:
+            doc = lockbox_extend(a[0], link=_opt("--link"), by=_opt("--by"))
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"lockbox: budget {doc['max_contacts']} contacts ({len(doc['contacts'])} used); the go-ahead is recorded in "
+              f"{LOCKBOX_FILE}: now lockbox-record the look"); sys.exit(0)
     if len(sys.argv) > 2 and sys.argv[1] in ("lockbox-status", "lockbox_status"):
         doc = lockbox_read(sys.argv[2]); print(json.dumps(doc, indent=1) if doc else "no lockbox.json"); sys.exit(0)
     _RECORD_CMDS = ("advance-state", "handoff-request", "handoff-response", "handoff-consumed", "record-phase",
-                    "phase-result", "require-phase", "lockbox-init")
+                    "phase-result", "require-phase", "lockbox-init", "record-approval", "lockbox-acknowledge",
+                    "import-piece", "verify-import")
 
     def _json_arg(v):
         """A JSON argument given inline ('{...}') or as a file path."""
         v = str(v or "")
         return json.loads(v) if v.lstrip()[:1] in ("{", "[") else json.loads(Path(v).read_text())
+    if len(sys.argv) > 3 and sys.argv[1] in ("manifest-merge", "manifest_merge"):
+        # python campaign_lib.py manifest-merge <run_manifest.json> <part.json|'{...}'>  (locked; exit 2 on an error)
+        try:
+            _r = manifest_merge(sys.argv[2], _json_arg(sys.argv[3]))
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"merged into {_r['path']}" + ("" if _r["changed"] else " (no change)")
+              + (f"; overwrote {', '.join(_r['overwritten'])}" if _r["overwritten"] else ""))
+        sys.exit(0)
+    if len(sys.argv) > 3 and sys.argv[1] in ("promote-contract", "promote_contract"):
+        # python campaign_lib.py promote-contract <run_manifest.json> <design.contract.json>  (locked; exit 2 on an error)
+        try:
+            _r = promote_contract(sys.argv[2], sys.argv[3])
+        except (CampaignError, OSError, ValueError) as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(f"plan.campaign in {_r['path']} is the contract: {', '.join(_r['copied'])}"
+              + (f"; kept your {', '.join(_r['kept'])}" if _r["kept"] else "")
+              + (f"; dropped the earlier {', '.join(_r['dropped'])}" if _r["dropped"] else ""))
+        if not _r["beside_manifest"]:
+            print("WARN plancheck compares plan.campaign with contracts/design.contract.json under "
+                  "plan.environment.study_root (else beside the manifest), and this contract is not that file")
+        sys.exit(0)
     if len(sys.argv) > 3 and sys.argv[1] in _RECORD_CMDS:
         # Record writers stamped from the clock (USAGE.md lists the arguments). Errors print one line, exit 2.
         _a = sys.argv[4:]
@@ -4188,27 +6617,60 @@ if __name__ == "__main__":
         def _int(k):
             v = _o(k)
             return int(v) if v is not None else None
+
+        def _list(k):   # every value after k up to the next --flag, space- or comma-separated
+            if k not in _a:
+                return []
+            vals = []
+            for t in _a[_a.index(k) + 1:]:
+                if t.startswith("--"):
+                    break
+                vals += [x.strip() for x in t.split(",") if x.strip()]
+            return vals
         try:
             cmd, root, arg = sys.argv[1], sys.argv[2], sys.argv[3]
             if cmd == "advance-state":
+                before = read_state(root)
                 d = advance_state(root, arg, by=_o("--by"), study_id=_o("--study-id"), generation=_int("--generation"),
                                   next_step=_o("--next"), note=_o("--note"),
                                   cost_usd=float(_o("--cost-usd")) if _o("--cost-usd") else None)
-                print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}")
+                kept = isinstance(before, dict) and before.get("entered_at") == d["entered_at"]
+                print(f"STATE {d['state']} entered_at {d['entered_at']} by {d['entered_by']}"
+                      + (" (same state: its time is kept)" if kept else ""))
             elif cmd == "handoff-request":
                 if not _o("--inputs"):
                     raise CampaignError("--inputs <inputs.json> is required (the measured facts)")
+                if _int("--from-issue") is None:
+                    raise CampaignError("--from-issue <your issue number> is required: the helper's notice names it so the "
+                                        "coadvisor can wake you on that issue")
                 out = write_handoff_request(root, arg, frm=_o("--from"), to_identity_class=_o("--to"), question=_o("--question"),
                                             inputs=_json_arg(_o("--inputs")), deliverable=_o("--deliverable"),
-                                            from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"))
+                                            from_issue=_int("--from-issue"), tracking_issue=_int("--tracking-issue"),
+                                            kind=_o("--kind") or "design")
                 print(f"wrote {out}")
+                print(push_hint(out, "the helper reads it on your pushed branch, not in your checkout; then give the "
+                                     "coadvisor that branch and path"))
             elif cmd == "handoff-response":
                 out = write_handoff_response(root, arg, by=_o("--by"), status=_o("--status") or "answered",
                                              contract=_o("--contract"), pr=_o("--pr"), note=_o("--note"),
-                                             missing=(_o("--missing") or "").split(",") if _o("--missing") else None)
-                print(f"wrote {out}")
+                                             missing=_list("--missing") or None,
+                                             manifest=_o("--manifest"),
+                                             outputs=_list("--outputs") or None,
+                                             kind=_o("--kind"), request_source=_o("--request-source"))
+                _rd = json.loads(Path(out).read_text())
+                _nc = len(_rd.get("skills_read") or [])
+                print(f"wrote {out}" + (f" (carries {_nc} skill read(s) of yours to the requester)" if _nc else "")
+                      + (f" (no request file here: answered from {_rd['request_source']})" if _rd.get("request_source") else "")
+                      + (f"; kind {_rd['kind']} read from what you deliver: give --kind if the request asks for another"
+                         if _rd.get("kind_inferred") else ""))
+                print(push_hint(out, "the requester takes it from your pull request"))
             elif cmd == "handoff-consumed":
+                _n0 = len((read_skills_read(root) or {}).get("read") or [])
                 print(f"wrote {mark_handoff_consumed(root, arg, by=_o('--by'))}")
+                _n1 = len((read_skills_read(root) or {}).get("read") or [])
+                if _n1 > _n0:
+                    print(f"added {_n1 - _n0} skill read(s) carried by the response to {SKILLS_READ_FILE}: "
+                          f"upload it to STUDY_ROOT again")
             elif cmd == "record-phase":
                 c = json.loads(Path(_o("--contract")).read_text()) if _o("--contract") else None
                 ex = _json_arg(_o("--extra")) if _o("--extra") else None
@@ -4226,6 +6688,19 @@ if __name__ == "__main__":
                 doc_p = lockbox_init(root, int(arg), test_cases=[t for t in (_o("--test-cases") or "").split(",") if t],
                                      allowed_phases=tuple(x for x in (_o("--allowed-phases") or "baseline_check,final").split(",") if x))
                 print(f"wrote {doc_p}")
+            elif cmd == "import-piece":   # import-piece <study_root> <phase> --kind K --source S --by B [--files a,b] [--params J] [--values J]
+                print(f"wrote {import_piece(root, arg, source=_o('--source'), kind=_o('--kind'), by=_o('--by'), files=_list('--files'), params=_json_arg(_o('--params')) if _o('--params') else None, values=_json_arg(_o('--values')) if _o('--values') else None, summary=_o('--summary'))}")
+            elif cmd == "verify-import":   # verify-import <study_root> <phase> --by B (--eval-id E [--trace T] | --reproduced J --run-log L) [--tol-frac x] [--abs-tol y]
+                _d = verify_import(root, arg, by=_o("--by"), eval_id=_o("--eval-id"),
+                                   reproduced=_json_arg(_o("--reproduced")) if _o("--reproduced") else None,
+                                   run_log=_o("--run-log"), tol_frac=float(_o("--tol-frac") or 0.01),
+                                   abs_tol=float(_o("--abs-tol") or 0.0), trace=_o("--trace"))
+                print(f"verified {arg}: {_d['verified']}")
+            elif cmd == "record-approval":   # record-approval <study_root> <id> (--link <url> | --skipped <why>) --by <you>
+                print(f"wrote {record_approval(root, arg, by=_o('--by'), link=_o('--link'), skipped=_o('--skipped'))}")
+            elif cmd == "lockbox-acknowledge":   # lockbox-acknowledge <study_root> <eval_id[,eval_id]> --link <url> --by <you>
+                _d = lockbox_acknowledge(root, [x for x in arg.split(",") if x.strip()], link=_o("--link"), by=_o("--by"))
+                print(f"recorded the user's acceptance ({len(_d['acknowledged'])} acknowledgement(s) in {LOCKBOX_FILE})")
         except (CampaignError, OSError, ValueError) as e:
             print(f"ERROR: {e}", file=sys.stderr)
             sys.exit(2)
@@ -4236,6 +6711,14 @@ if __name__ == "__main__":
         sys.exit(0)
     if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help", "help"):
         # an unknown command (or a known one missing its arguments) must not pass silently as "done"
-        print(f"ERROR: unknown command or missing arguments: {' '.join(sys.argv[1:4])!r} (see USAGE.md)", file=sys.stderr)
+        _rows = _usage_rows(sys.argv[1])
+        if _rows:
+            _name = _rows[0][0].split()[0]
+            print((f"ERROR: run it as {_name} (hyphens), with its arguments" if _name != sys.argv[1]
+                   else f"ERROR: missing arguments for {sys.argv[1]}") + "; its usage:", file=sys.stderr)
+            for _c, _w in _rows:
+                print(f"  python3 campaign_lib.py {_c}", file=sys.stderr)
+        else:
+            print(f"ERROR: unknown command or missing arguments: {' '.join(sys.argv[1:4])!r} (see USAGE.md)", file=sys.stderr)
         sys.exit(2)
     print(__doc__)

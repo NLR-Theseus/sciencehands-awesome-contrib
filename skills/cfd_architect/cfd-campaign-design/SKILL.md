@@ -1,18 +1,16 @@
 ---
 name: cfd-campaign-design
 description: >
-  DESIGN a campaign — a parametric sweep, a calibration, or a closure-coefficient search — and write it into the
-  plan as a `campaign` block, so plancheck can gate it BEFORE anything is built or submitted. Covers the seven
-  decisions a campaign plan must carry (which parameters and sourced bounds; what is frozen; the objective's
-  quantities, sourced normalization, weights and aggregation; the failure_policy; the train/test split with no
-  test-peek; the identifiability rung to reach FIRST; the budget derived from a MEASURED per-evaluation cost; the
-  anchor the evaluator must reproduce). Use when the task needs MANY evaluations of the SAME validated setup rather
-  than one new case — that is MODE E (D is already taken by the worker for embedding a closure, and the two compose). STAY IN LANE: you decide and record, you do NOT build the evaluator, write
-  cases, or submit anything; cfd_worker executes this via cfd-evaluator-build.
-triggers: ["/cfd-campaign-design", "campaign", "mode e", "parametric study", "parameter sweep", "calibration", "coefficient search", "optimize coefficients", "many cases", "design a campaign", "sweep plan", "budget evaluations"]
+  Use when a task needs MANY evaluations of the SAME validated setup (a calibration, a coefficient search, an
+  optimisation: MODE E) or a fixed sweep: decide sweep or campaign, plan the suite (PHASE 1) and the phase chain
+  with the ML and tuning specialists, and PROMOTE the tuning agent's design contract into `plan.campaign`
+  (`campaign_lib.py promote-contract`) so plancheck can gate it before anything is built. You never design the
+  search yourself: with no contract on disk you plan the baseline and say the campaign follows. STAY IN LANE: you
+  plan and record; cfd_worker executes the campaign via cfd-evaluator-build.
+triggers: ["/cfd-campaign-design", "parametric study", "parameter sweep", "coefficient search", "optimize coefficients", "design a campaign", "sweep plan", "budget evaluations"]
 version: 1.0.0
 ---
-# cfd-campaign-design — decide the campaign, record it, let plancheck gate it
+# cfd-campaign-design — plan the campaign, promote the contract, let plancheck gate it
 
 ## When a task is MODE E
 Not "is it hard" but **"is it the same validated setup many times?"**
@@ -39,102 +37,48 @@ are runtime-read entries in the RAS coefficient dict in `constant/momentumTransp
 equations. Do plan the verification that the entry actually reached the solver (see `cfd-experiment`).
 
 ## Stay in lane
-You **decide and record**. You do not build the evaluator, write case directories, or submit jobs — the worker does
+You **plan and record**. You do not build the evaluator, write case directories, or submit jobs — the worker does
 that via `cfd-evaluator-build`. The reason is structural: you have no compute and no FoamAgent, so you cannot test
 an evaluator, and an untested evaluator is worse than none. Equally, the plan must exist *before* the build so
 `plancheck` can gate it.
 
-## The seven decisions — write them into `plan.campaign` in run_manifest.json
-```
-plan.campaign = {
-  "design": {"mode": "grid"|"explicit", ...},      # or "optimizer" + method, if searching
-  "parameters": {
-     "<name>": {"bounds": [lo, hi], "source": "<where the bounds came from>",
-                "nominal": <value>}
-  },
-  "frozen": ["<name>", ...],                        # explicitly NOT varied, and why
-  "objective": {
-     "quantities": {"<q>": {"reference": <v>, "normalization": <v>|"reference",
-                            "source": "<citation/derivation>", "weight": <w>}},
-     "aggregate": "mean"|"rms"|"max",
-     "failure_policy": {"mode": "sentinel"|"skip"|"fail", "value": <v if sentinel>}
-  },
-  "split": {"train": [<case ids>], "test": [<case ids>], "test_peek": false},
-  "identifiability": {"rung": "OAT"|"morris"|"sobol"|"jacobian_profile",
-                      "run_first": true|false, "why": "..."},
-  "budget": {"cost_per_eval_s": <MEASURED>, "measured_from": "<which run>",
-             "n_generations": <n>, "population": <n>, "total_core_hours": <n>},
-  "anchor": {"<q>": <known value>, "tol_frac": <v>, "source": "<where the known value came from>"},
-  "suite": {"cases": [                              # ONLY for a multi-case campaign
-     {"id": "<case id>", "base_case": "<path>", "role": "train"|"test",
-      "reference": {"<q>": <value for THIS flow>},
-      "validated_by": "<the gate verdict/commit that validated this case>"}
-  ]}
-}
-```
+Nor do you design the search. The parameters and their sourced bounds, what is frozen, the objective, the screen
+and identifiability, the method, the stop rules, the anchor and the failure policy are the parameter_tuning_agent's
+decisions, delivered as `contracts/design.contract.json`. You copy them into the plan and check that the validated
+base case can execute them; you never re-decide one.
 
-### 1–2. Parameters and what is frozen
-Every bound needs a **source** — a paper, a physical limit, a prior calibration. An invented bound is the most
-common way a search produces a confident wrong answer: it either excludes the truth or wanders somewhere
-unphysical. Say explicitly which parameters are **frozen** and why; a reader must not have to infer it from absence.
-
-### You are not the search expert — request a consult, do not improvise
-The optimizer skills named below (`opt-objective-design`, `opt-problem-triage`, `opt-method-select`) live in
-the **parameter_tuning_agent's** pack, **not yours** — you cannot read them. So for the SEARCH decisions
-(method, identifiability rung, multi-fidelity schedule) ask the cosolver to request a consult from the
-Parameter Tuning specialist, exactly as a plan is sent to plan_verifier, and **record what it returns**
-in `plan.campaign` with the consult cited. If no such specialist is on the team, say so in the plan and mark
-the search decisions `must_verify` rather than inventing them — a guessed search method and a guessed
-cluster default are the same class of failure.
-
-### 3. The objective — the six decisions (owned by `opt-objective-design`)
-Do not improvise this. That skill names the six decisions that turn reference fields into one scalar. Two of them
-the gate will enforce: **every quantity needs a sourced normalization** (otherwise you optimise whichever quantity
-has the biggest units) and the **`failure_policy` must be declared** — at N=1 you would notice a diverged case; at
-N=1000 a sentinel the search can exploit will steer it *into* the failure region, because a sentinel looks like a
-good score.
-
-### 4. The split, and no test-peek
-Name which cases train and which test, and record `test_peek: false`. The deliverable is a model that generalises,
-so a coefficient set chosen with any sight of the test cases is not a result. For an a-posteriori calibration this
-means: freeze θ\* on the training set, then evaluate the test set **once**.
-
-### 5. Identifiability — decide whether to screen FIRST
-This is the decision with the largest effect on cost, and it is yours.
-
-With many coefficients the dominant risk is not compute, it is that the coefficients are **not jointly
-identifiable** from the training cases — you spend a campaign and get an answer that is one of many equally good
-fits, and would not reproduce. Route to `opt-problem-triage`'s ladder and record the rung you require:
-
-| Rung | Buys you |
-|---|---|
-| OAT from the nominal point | cheapest, local, blind to interactions |
-| Morris screening | which parameters matter at all — often collapses the set dramatically |
-| Sobol | variance attribution, interactions |
-| Jacobian rank + profile likelihood | genuine identifiability, confidence region |
-
-**The cheapest way to afford 1000 evaluations is to discover you only need 150.** A Morris screen on a coarse-mesh
-subset frequently shows a minority of the parameters carry the signal. Plan it as generation 0 and say so.
-
-### 6. Budget from a MEASURED cost, never a guess
-`cost_per_eval_s` must come from a run that actually happened — cite which one in `measured_from`. Then
-`n_generations × population × cost` is a real number you can defend to an allocation. This is `hpc-run`'s rule
-applied to a campaign: a budget derived from a guess is how a campaign gets killed at 60% with nothing to show.
-
-**Fidelity follows the mesh study** (`cfd-mesh-independence`): every campaign run uses the ONE production mesh
-(the coarser mesh of the pair that agreed within the tolerance), so the campaign is single-fidelity and the final
-result is run once on the finer mesh. A cheaper fidelity (a coarser mesh, a short run) is worth a multi-fidelity
-schedule only when it DISAGREES with the production mesh beyond the tolerance; then screen on it and make the
-claim on the production mesh. A cheaper fidelity that is not a mesh level (a short run) carries its reason in
-`optimizer.fidelity_reason` (contract, copied into `plan.campaign`); `plancheck` row MESHFID checks it.
-
-### 7. The anchor the evaluator must reproduce
-Give the worker a **known answer** for at least one quantity, with its source, and the `tol_frac` you consider
-reproducing it. The worker's first action is to check the evaluator against this. Without an anchor the campaign
-cannot be verified, only believed.
+## The campaign block comes from the contract
+1. **No contract on disk** (`contracts/design.contract.json` beside the manifest): do not design one. Plan the
+   baseline (BUILD/VALIDATE → BASELINE_DONE: the validated case, with its measured solve time and core count in
+   `phases/baseline_result.json`) and state in the plan and in your report that the campaign is planned in a later
+   PLAN delegation, once the lead holds the contract (`CONTRACT_RECEIVED`). Name what the consult will need: the
+   validated case, the reference data with its source, the measured cost. The lead sends the request (a design
+   consult is refused before the baseline phase exists) and decides who designs the search; you never fill the gap
+   with a guessed design.
+2. **A contract on disk** (the lead consumed it after `gate.sh contractcheck`): promote it, never retype it, on
+   the cluster where the manifest lives, through `slurm_command`:
+   `cd <STUDY_ROOT> && python3 tools/campaign_lib.py promote-contract run_manifest.json contracts/design.contract.json`
+   It copies every key of the contract whole except its envelope (`schema`, `producer`, `identity_class`,
+   `for_handoff`, `produced_at`), optional blocks such as `validation` too, records `contract` and `for_handoff`,
+   keeps your own `suite` and `split`, and drops and names any other key an earlier draft left. Set the mode the
+   same way (`python3 tools/campaign_lib.py manifest-merge run_manifest.json '{"plan": {"mode": "E"}}'`) if the
+   plan does not say it yet.
+3. **Check that the base case can execute it, and record what you checked.** You never change a contract value:
+   - every parameter reaches the solver: a runtime-read entry (a model constant in `constant/momentumTransport`
+     needs no code change), or a planned `cfd-code-modify` phase when it changes the model's equations;
+   - the fidelities name meshes that exist: the search and the claim on the production mesh, `confirmation` on the
+     finer mesh (`cfd-mesh-independence`; plancheck MESHFID);
+   - the anchor's quantity is one the evaluator computes, at a fidelity it runs;
+   - the budget fits: the budget stop rule × the population × the measured `solve_s_<fidelity>` in
+     `phases/baseline_result.json`, against the allocation; size every wall limit to that measured cost
+     (units × measured per-unit cost + margin), never to a habit.
+   A contract that fails one of these goes back through the lead, with the reason, as a revised consult. A plan
+   that re-decides a value fails plancheck `CAMPCONTRACT`.
+4. **Run `gate.sh plancheck`** and fix every FAIL before the plan verdict: `CAMPCONTRACT` (plan against contract:
+   parameters, bounds, stop rules, anchor, fidelities), `CAMPSTOPFID`, `MESHFID` and the other `CAMP*` rows.
 
 ## Is this ONE case or a SUITE? And is the suite ready?
-This is the first question, before any of the seven decisions.
+This is the first question, before the campaign is planned.
 
 | What exists | Asked for | Plan |
 |---|---|---|
@@ -145,7 +89,11 @@ This is the first question, before any of the seven decisions.
 A suite campaign scores every parameter set on **every train flow**, each with **its own reference**, so one
 evaluation is M simulations. `campaign.suite` must be **inlined in the plan**, not given as a path: `plancheck`
 reads the plan, and a path it cannot read is a suite nobody checked. Every entry needs `id`, `role`, a
-`reference` for each objective quantity, and a **`validated_by`** naming the gate verdict that validated it.
+`reference` for each objective quantity, a **`base_case`** (the validated case directory the worker stages from)
+and a **`validated_by`** naming the gate verdict that validated it (plancheck `CAMPSUITE` FAILs an entry that
+lacks one of them).
+With held-out flows also record `split` (`train`, `test`, `test_peek: false`; plancheck `CAMPSPLIT`). `suite` and
+`split` are yours, built from PHASE 1's verdicts; `promote-contract` keeps them.
 
 ### PHASE 1 / PHASE 2 - when the suite does not exist yet
 Do **not** plan a campaign against cases that have not been built. Emit the phase structure explicitly:
@@ -153,7 +101,7 @@ Do **not** plan a campaign against cases that have not been built. Emit the phas
 * **PHASE 1 - build the suite.** N ordinary case tasks (MODE A/B/C as each flow warrants), one per flow, each with
   its own plan, gates and anchor. Specify for each: the flow, the Re/operating point, the reference and its source,
   and the anchor it must reproduce. Each completed case contributes one `suite.cases` entry with its
-  `validated_by`. **This phase varies the PHYSICS; the campaign varies only NUMBERS** - they are different kinds of
+  `base_case` and `validated_by`. **This phase varies the PHYSICS; the campaign varies only NUMBERS** - they are different kinds of
   work, and conflating them is how a campaign ends up silently running over a broken case.
 * **PHASE 2 - the campaign**, planned once PHASE 1's entries exist and carry their verdicts.
 
@@ -190,12 +138,12 @@ CLAIM  what is being said?   embedded -> the a-posteriori coupled result
 The model modification comes **first** and is easy to leave out of a plan:
 
 ```
-0. AUTHOR the beta-augmented closure   MODE D, ONCE. A stock kOmegaSST has no beta multiplier on
+0. AUTHOR the beta-augmented closure   worker A3, ONCE. A stock kOmegaSST has no beta multiplier on
                                        production. The modified model must read its beta parameterisation
                                        at RUNTIME (cfd-code-modify / cfd-custom-turbulence-model).
 1. INVERT                              MODE E over the suite. Parameters = the beta parameterisation.
 2. LEARN beta ~ f(eta)                 ML consult shapes it; needs an (eta, beta) DATASET -- see below.
-3. EMBED f + A-POSTERIORI              MODE D again, then run on flows held out from phases 1 AND 2.
+3. EMBED f + A-POSTERIORI              worker A3 again, then run on flows held out from phases 1 AND 2.
 ```
 
 **Without an adjoint, beta must be PARAMETERISED, and that changes the problem — not just the method.**
@@ -215,8 +163,8 @@ the cell-centre quantities with OpenFOAM's OWN function objects (`writeCellCentr
 FO, or `postProcess -func ...`) to CSV, then read the CSV with the existing tooling. Hand-parsing
 `volScalarField` files — ascii vs binary, uniform vs nonuniform internalField — is exactly the kind of fresh
 numerics that produced every recurring correctness bug in this system. Record in the plan which FO exports
-which quantity, and that the features are ones the solver can evaluate at RUN TIME (the ML consult's
-`deployment_contract`) — a feature available only in post-processing makes the learned model undeployable.
+which quantity, and that the features are ones the solver can evaluate at RUN TIME (the model contract's
+`deployment`) — a feature available only in post-processing makes the learned model undeployable.
 
 #### The invariants, whatever the shape
 1. **Producing the data is itself a CFD phase.** If it takes many runs it is a MODE E campaign and needs its own
@@ -225,17 +173,19 @@ which quantity, and that the features are ones the solver can evaluate at RUN TI
    A split on cells inflates every metric and the model fails on the first unseen flow.
 3. **If the model goes INSIDE the solver, a-priori is intermediate and a-posteriori is the claim.** An excellent
    a-priori fit with a coupled solve that degrades the QoI is the *normal* outcome, not a surprise. Plan the
-   a-posteriori phase from the start, with the solver in the loop, and get the ML consult's
-   `deployment_contract` **early** — a feature the solver cannot evaluate at run time makes the model
+   a-posteriori phase from the start, with the solver in the loop, and get the model contract's
+   `deployment` **early** — a feature the solver cannot evaluate at run time makes the model
    undeployable, and that is discovered late, after the data campaign has been paid for.
 4. **If it stays OUTSIDE, the claim is the held-out metric** — and for a surrogate the speedup must be EARNED:
    build cost amortized, break-even call count stated, error propagated into whatever used it.
 5. **Held-out cases are held out from EVERY phase.** A flow used to generate training data is not a test flow,
    even if the model never saw its features directly. `test_peek:false` applies across the whole chain.
 
-Frame each consult as **"shape this phase"**, never "do this work": both specialists are leaf advisers with no
-compute. Record each consult's payload in the plan and cite it, so the judge can distinguish a decision that was
-reasoned from one that was improvised.
+Each specialist's deliverable is a file on disk, never chat: the tuning agent's `contracts/design.contract.json`
+(promoted into `plan.campaign`, which records its path), the ML agent's `contracts/model.contract.json` (never
+promoted: the lead takes it through MODEL_TRAIN and APOSTERIORI, spec §9 shape 5), or a piece it ran itself and
+handed back with its manifest. The record keeps each file, so the judge can tell a decision that was reasoned
+from one that was improvised.
 
 ## Acceptance criteria for a campaign
 Pre-declare what success looks like, as always — but campaign-shaped:
@@ -247,13 +197,15 @@ Pre-declare what success looks like, as always — but campaign-shaped:
 * for a SUITE: the anchor reproduced on **every** case, and `n_cases_used` reported per parameter set -
   one flow failing across all parameter sets is invisible in the objective under a `skip` policy
 
-## The anchor you declare WILL be enforced
-`gate.sh plancheck` checks you DECLARED an anchor; `gate.sh campaigncheck` checks the worker RAN it and it
-passed, with the `tol_frac` recorded. So declare an anchor the evaluator can actually reproduce, and a
-tolerance you can defend — not a generous one to be safe. For a SUITE, give an anchor for **every** case: a
-broken ruler on one of ten flows is invisible in the aggregate objective.
+## The anchor WILL be enforced
+The anchor is the contract's. `gate.sh plancheck` checks it is declared; `gate.sh campaigncheck` checks the worker
+RAN it and it passed, with the `tol_frac` recorded. If the evaluator cannot reproduce it (step 3), send it back; do
+not loosen it. For a SUITE, every case also carries its own PHASE 1 validation (`validated_by`): a broken ruler on
+one of ten flows is invisible in the aggregate objective.
 
 ## Related
-`opt-objective-design` · `opt-problem-triage` (identifiability ladder) · `opt-method-select` (search method,
-gradient check, multi-fidelity) · `opt-search-loop` (failure alarms, resume) · `cfd-campaign-lib` (what the worker
-will call) · `cfd-evaluator-build` (how the worker executes this plan) · `hpc-run` (measured cost)
+`cfd-campaign-lib` (`promote-contract`; the loop the worker will call) · `cfd-evaluator-build` (how the worker
+executes this plan) · `cfd-mesh-independence` (the production and finer meshes the fidelities name) ·
+`cfd-study-record` (the contracts, the states, `phases/baseline_result.json`). The search itself is the tuning
+agent's `opt-objective-design`, `opt-problem-triage`, `opt-method-select` and `opt-search-loop`, not in your pack:
+their decisions reach you in the contract.

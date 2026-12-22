@@ -9,21 +9,25 @@ study_defective  reproduces issue #208 as the study record would have shown it:
     (0.00249 is 0.9 x the FINE baseline 0.002769 -- a mislabelled fidelity);
   * no fine-fidelity confirmation; judge verdict written by the cosolver on a stale manifest;
     design consult requested before the baseline was measured; no staged tools recorded;
-  * the report claims all 7 coefficients jointly identifiable while the verdict modelled 5.
-study_corrected  is the same study done per docs/STUDY_RECORD_SPEC.md.
+  * the report claims all 7 coefficients jointly identifiable while the verdict modelled 5;
+  * the report's campaign numbers are hand-typed (no block rendered by `gate.sh render`).
+study_corrected  is the same study done per docs/shared-source-of-truth/STUDY_RECORD_SPEC.md; its report carries the Campaign result
+block `gate.sh render` prints from the record, so the gate it is generated with must be the one tested.
 
 Expected: gate-cfd.sh plancheck/campaigncheck/deliverable FAIL the defective twin on CAMPSTOPFID,
-CAMPDBMIN, CAMPBOUNDS (and VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM) and PASS the corrected one.
+CAMPDBMIN, CAMPBOUNDS (and VERDICTS/JUDGECHECKS/HANDOFFSEQ/IDENTCLAIM/REPORTCAMP) and PASS the corrected one.
 """
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
+GATE = HERE.parents[2] / "_gate" / "cfd" / "gate-cfd.sh"
 
 NOMINAL = {"Cb1": 0.1355, "Cb2": 0.622, "Cv1": 7.1, "sigmaNut": 0.6667, "Cw2": 0.3, "Cw3": 2.0, "Cs": 0.3}
 BOUNDS = {"Cb1": [0.095, 0.175], "Cb2": [0.5, 0.9], "Cv1": [5.0, 10.0], "sigmaNut": [0.5, 1.0],
@@ -249,6 +253,15 @@ TOOL_STUB = "#!/usr/bin/env bash\n# fixture placeholder — the installer stages
 PY_STUB = "# fixture placeholder — the installer stages the real copy of this library here (plan.environment.tools)\n"
 
 
+def rendered_campaign_block(root):
+    """The Campaign result block `gate.sh render` prints from the study's record, as the lead puts it in the report."""
+    out = subprocess.run(["bash", str(GATE), "render", str(root / "run_manifest.json")], capture_output=True, text=True,
+                         check=True).stdout.splitlines()
+    i = next(k for k, line in enumerate(out) if line.startswith("### Campaign result"))
+    j = next((k for k in range(i + 2, len(out)) if not out[k].startswith("|")), len(out))
+    return "\n".join(out[i:j]) + "\n"
+
+
 def dump(p, doc):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
@@ -275,13 +288,18 @@ def build(name, defective):
                                  else [{"when": "2026-10-02T21:00:00Z", "purpose": "stock baseline pipeline check", "by": "operator", "phase": "baseline_check", "cases": ["alpha_05_4071_2024", "alpha_15_13929_4048"]}]})
     sha = hashlib.sha256((root / "run_manifest.json").read_bytes()).hexdigest()
     a, j = verdicts(defective, sha)
-    (root / "report.md").write_text(REPORT_DEFECTIVE if defective else REPORT_CORRECTED)
+    (root / "report.md").write_text(REPORT_DEFECTIVE if defective else REPORT_CORRECTED + "\n" + rendered_campaign_block(root))
     # §3.1: the deterministic runner's file. Both twins get one (built by the real library); the corrected
     # twin's judge verdict carries the claim table, questions and the matching inputs_sha256; the defective
     # twin's verdict (cosolver-written, stale, PASS over FAILed checks) must trip JUDGECHECKS.
     sys.path.insert(0, str(HERE.parent))
     import campaign_lib  # noqa: E402
     cdoc = campaign_lib.judge_checks(root, report="report.md")
+    # The runner records absolute paths; a committed fixture keeps them relative to its study (no machine's checkout).
+    _jc = root / "verdicts" / "judge_checks.json"
+    _jd = json.loads(_jc.read_text())
+    _jd.update(study_root=".", manifest="run_manifest.json")
+    _jc.write_text(json.dumps(_jd, indent=2) + "\n")
     if not defective:
         j["subject"]["inputs_sha256"] = cdoc["inputs_sha256"]
         j["claims"] = [

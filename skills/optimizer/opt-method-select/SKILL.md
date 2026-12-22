@@ -1,17 +1,16 @@
 ---
 name: opt-method-select
 description: >
-  Choose the optimization METHOD from the problem card, for the Optimizer agent. Maps dimensionality,
-  evaluation cost and parallelism, noise, gradient availability, variable types, constraint kind, objective
-  count and available fidelities onto a method class — gradient and quasi-Newton when derivatives exist,
-  surrogate/Bayesian methods when evaluations are expensive and few, evolution strategies for tens of
-  black-box variables, trust-region surrogates in higher dimensions, tree-structured or mixed-variable
-  surrogates for categorical spaces, multi-fidelity and successive-halving schedules when cheap
-  approximations exist, and dedicated multi-objective methods instead of a silent weighted sum. Carries the
-  space-filling initial design, sane starting settings and restart policies, the gradient verification test
-  that a hand-written adjoint or AD-through-a-solver must pass before its results count, the
-  use-a-tested-library rule, and the anti-patterns that waste budget. Domain-agnostic.
-triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "CMA-ES", "gradient based", "trust region", "multi-fidelity", "Pareto front", "categorical variables", "restart policy", "initial design", "check the gradient", "adjoint", "finite difference check", "Taylor test"]
+  Use this when the Optimizer chooses its METHOD from the problem card. Maps dimensionality, evaluation cost and
+  parallelism, noise, gradient availability, variable types, constraint kind, objective count and available fidelities
+  onto a method class — gradient and quasi-Newton when derivatives exist, surrogate/Bayesian methods when evaluations
+  are expensive and few, evolution strategies for tens of black-box variables, trust-region surrogates in higher
+  dimensions, tree-structured or mixed-variable surrogates for categorical spaces, multi-fidelity and
+  successive-halving schedules when cheap approximations exist, and dedicated multi-objective methods instead of a
+  silent weighted sum. Carries the space-filling initial design, sane starting settings and restart policies, the
+  gradient verification test that a hand-written adjoint or AD-through-a-solver must pass before its results count,
+  the use-a-tested-library rule, and the anti-patterns that waste budget. Domain-agnostic.
+triggers: ["/opt-method-select", "which optimizer", "Bayesian optimization", "gradient based", "trust region", "Pareto front", "categorical variables", "restart policy", "initial design", "check the gradient", "adjoint", "finite difference check", "Taylor test"]
 version: 2.1.0
 ---
 # opt-method-select — the method follows the problem card, not preference
@@ -36,11 +35,13 @@ One decision dominates everything else, and it is set by measured properties, no
 | stochastic objective | any | any | a **noise-aware** variant: replicate evaluations, or a surrogate that models observation noise. Never a method that assumes exact comparisons |
 | cheaper fidelities exist that DISAGREE with full fidelity beyond the claim's tolerance | any | any | **multi-fidelity**: screen many candidates cheaply, promote survivors (successive-halving / bracketed schedules), confirm the finalists at full fidelity. A cheaper fidelity that a resolution study shows AGREES within that tolerance is not a second fidelity: it is the production level, so search single-fidelity on it and check the winner once at the finer level |
 | several objectives in tension | any | any | **multi-objective** (Pareto-front methods) — report a front and a chosen point, not a hidden weighted sum |
-| the model FORM is unknown, not its values | — | — | not an optimization task: route to `ml_scientist` (`opt-problem-triage` §A) |
+| the model FORM is unknown, not its values | — | — | not an optimization task: route to `machine_learning_agent` (`opt-problem-triage` §A) |
 
 Combinations are normal: an expensive noisy objective with a cheap fidelity is "multi-fidelity screening +
 noise-aware surrogate on the finalists". Record `method`, the rationale in one line, and the rejected
-alternatives.
+alternatives. A campaign whose evaluations run the solver is run by the simulation owner through `tuning_lib`, so
+its method is that library's (a Morris + LHS screen, then CMA-ES) whatever this table picks: the table's choice is
+then a rejected alternative, with why (`opt-problem-triage`, CONSULT (ii)).
 
 ## 2 — Always start with a space-filling design
 Before any adaptive method, evaluate a small **space-filling** design over the bounds (Latin-hypercube or

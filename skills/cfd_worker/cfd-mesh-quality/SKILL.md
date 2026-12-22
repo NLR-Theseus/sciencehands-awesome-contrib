@@ -1,15 +1,14 @@
 ---
 name: cfd-mesh-quality
 description: >
-  Build a RANS mesh that is NEAR grid-independence on the first try — the near-wall resolution and
-  quality targets a MANUALLY-BUILT mesh (blockMesh / FoamAgent / snappyHexMesh) should hit. Covers the
+  Use this when you build a RANS mesh from scratch (blockMesh / FoamAgent / snappyHexMesh) and want it NEAR
+  grid-independence on the first try: the near-wall resolution and quality targets it should hit. Covers the
   wall-treatment choice (wall-resolved y+≲1 vs wall-function y+~30–300; avoid the 5–30 buffer band), a
-  first-cell-height recipe from a skin-friction correlation, growth ratio (~1.1–1.2, ≤1.3),
-  boundary-layer cell count, and checkMesh quality bars (non-orthogonality, skewness, aspect ratio,
-  negative volumes). SCOPE: ONLY meshes built from scratch — a mesh DOWNLOADED from a validated source
-  (NASA-TMR / para-database / closure-challenge) already meets these; do NOT re-grade or reject it.
-  Guidance to get NEAR independence, not a blocking gate and not the formal multi-level study
-  (cfd-mesh-independence). RANS-focused; LES needs stricter spacing.
+  first-cell-height recipe from a skin-friction correlation, growth ratio (~1.1–1.2, ≤1.3), boundary-layer cell count,
+  and checkMesh quality bars (non-orthogonality, skewness, aspect ratio, negative volumes). SCOPE: ONLY meshes built
+  from scratch — a mesh DOWNLOADED from a validated source (NASA-TMR / para-database / closure-challenge) already
+  meets these; do NOT re-grade or reject it. Guidance to get NEAR independence, not a blocking gate and not the formal
+  multi-level study (cfd-mesh-independence). RANS-focused; LES needs stricter spacing.
 triggers: ["/cfd-mesh-quality", "mesh quality", "y+ target", "first cell height", "near-wall resolution", "wall spacing", "growth ratio", "boundary layer cells", "build a good mesh", "rans mesh resolution"]
 version: 1.0.0
 ---
