@@ -65,21 +65,6 @@ you to describe:
 Keep commits reviewable, and do not rewrite another contributor's work without
 coordinating with them first.
 
-## Compatibility
-
-People run ScienceHands as a long-lived daemon against their own repositories.
-Unless an issue agrees on a migration, preserve:
-
-- the `sciencehands` command and its subcommands and flags
-- `SCIENCEHANDS_*` environment variables and the keys in `secrets.env`
-- the GitHub App permissions documented in
-  [the GitHub App guide](docs/github-app.md); a change that needs
-  a new permission must say so, since every deployer has to grant it
-- the team overlay format (see `docs/agent-team-harness.md`)
-- the files ScienceHands writes into target repositories, such as
-  `.sciencehands/`
-- the agent-server image's interface, since deployers can pin an older image
-
 ## What Not to Commit
 
 Do not add secrets, GitHub App private keys, LLM or gateway keys, personal
@@ -88,91 +73,46 @@ third-party code without its license. See [SECURITY.md](./SECURITY.md) for the
 full policy and what to do if a secret is committed. Use placeholders such as
 `OWNER/REPO` and `/path/to/...` in docs and examples.
 
-## Repository Layout
-
-| Location | Contents |
-|---|---|
-| `sciencehands/` | The Python package: daemon and runners (`app/`), agent definitions and prompts (`agents/`), agent tools (`tools/`), team overlays (`team/`), prompt viewer (`viewer/`), CLI (`cli.py`) |
-| `thes_mcp/` | MCP servers; `thes_mcp/third_party/odr` is the `open-deep-research` submodule |
-| `third_party/sciencehands-awesome-contrib` | Submodule with contributed team overlays |
-| `docker/` | The agent-server image and its locked requirements |
-| `docs/`, `mkdocs.yml` | The documentation site |
-| `scripts/` | Operational and CI scripts |
-| `tests/` | The pytest suite, mirroring the package layout |
 
 ## Development Setup
 
-1. Fork the repository, then clone your fork **with submodules**:
+1. Fork and clone this repository:
 
    ```bash
-   git clone --recurse-submodules https://github.com/<your-username>/sciencehands.git
-   cd sciencehands
+   git clone https://github.com/<your-username>/sciencehands-awesome-contrib.git
+   cd sciencehands-awesome-contrib
    ```
-
-   If you already cloned without them: `git submodule update --init --recursive`
 
 2. Create a branch: `git checkout -b my-change`
 
-3. Install [uv](https://docs.astral.sh/uv/) and set up the environment.
-   ScienceHands needs Python 3.12 or 3.13.
+3. Set up Python and the test dependencies:
 
    ```bash
-   uv sync --locked
+   python3 -m venv .venv
    source .venv/bin/activate
+   python -m pip install pytest PyYAML
    ```
 
-   Running the full platform (Docker, LiteLLM, a GitHub App) is covered in
-   [Getting started](docs/getting-started.md); you don't need it for most code
-   changes.
+   The full suite also needs the OpenHands SDK; use a compatible ScienceHands
+   Python environment for that dependency.
 
 4. Make your changes and add tests.
-
 5. Run the checks below.
-
 6. Push and open a pull request.
 
 ## Development Checks
 
-CI runs the unit suite, which needs no credentials:
+Run the test suite and skill validators from the repository root:
 
 ```bash
-pytest -q tests
+python -m pytest -q tests
+python scripts/check_skill_loading.py
+python scripts/check_skill_triggers.py
 ```
 
-Tests marked `integration`, `docker`, `network`, `llm` or `slow` are skipped
-by default. `--run-integration` runs only those categories; `--run-all-tests`
-runs everything, unit tests included. They need real GitHub and LLM
-credentials, some need Docker and the agent-server image, and some spend money
-on LLM calls; see [README_DEVELOPERS.md](./README_DEVELOPERS.md). Maintainers also run agentic
-scenario tests in CI that fork pull requests cannot run; a maintainer will run
-them for you if your change needs them.
-
-| Path | What it covers |
-|---|---|
-| `tests/app/` | The daemon and runners: startup, trigger polling, coadvisor/cosolver handoff, run control, reset-repo, transcripts, telemetry |
-| `tests/agents/` | Agent and model configuration, the condenser, LiteLLM wiring, plus integration harnesses with and without Docker |
-| `tests/cli/` | The `sciencehands` CLI: `start`, `init`, settings files, health checks; the `*_live.py` files are integration tests |
-| `tests/github/` | GitHub App token minting and GitHub thread formatting |
-| `tests/team/` | Team overlays: scaffold install, `TEAM.md` rendering, the team-render workflow, issue-assignment sync, ruleset bypass |
-| `tests/tools/` | Agent MCP tools: communication, research intake, team roster and discussion |
-| `tests/viewer/` | The local prompt viewer |
-| `tests/test_*.py` | GitHub host handling, and package paths after a non-editable install |
-
-If you change the docs, build the site and check its links, as CI does:
-
-```bash
-uv sync --locked --group docs
-zensical build --clean
-python scripts/ci/check_docs_links.py site
-```
-
-If you change dependencies:
-
-- Edit the range in `pyproject.toml`, run `uv lock`, and commit `uv.lock`
-  with your change. CI fails if the lockfile is out of date.
-- If the agent-server image is affected (`pyproject.toml`,
-  `docker/requirements.in`, the ODR submodule commit or the base image),
-  rerun `docker/lock-requirements.sh` and commit `docker/requirements.txt`.
+These checks are local and need no credentials or ScienceHands runtime. The
+MNIST HPC integration test is opt-in: setting `RUN_HPC_MNIST=1` spends LLM
+tokens and NERSC GPU time; see its test setup before running it.
 
 ## Style Guidelines
 
@@ -192,15 +132,11 @@ If you change dependencies:
 ### Documentation
 
 - Markdown, kept current with the code.
-- New pages go under `docs/` and in the `nav` of `mkdocs.yml`.
+- New pages go under `docs/`.
 - Link to source files by their GitHub URL, not by a relative path out of
-  `docs/`; relative links outside `docs/` break on the published site.
+  `docs/`.
 
 ## Guidelines for AI/LLM-Assisted Contributions
-
-ScienceHands is itself a platform for AI agents, and AI tools are welcome
-here. Agent-specific instructions for working on this repository are in
-[AGENTS.md](./AGENTS.md).
 
 - **Remain accountable for all your outputs and decisions.** Individuals
   remain fully responsible and accountable for the accuracy, quality,
