@@ -58,7 +58,7 @@ class AddYourAgentTests(unittest.TestCase):
         self.assertLessEqual(len(meta["description"]), 1024)
         self.assertLessEqual(len(meta["compatibility"]), 500)
         self.assertTrue(set(meta) <= {"name", "description", "license", "compatibility", "metadata", "allowed-tools"})
-        for path in ("scripts/create_team.py", "references/trace-example.md"):
+        for path in ("scripts/create_team.py", "references/atomistic-example.md"):
             self.assertTrue((skill.parent / path).is_file())
 
     def test_scaffolds_selected_variation_and_installs(self) -> None:

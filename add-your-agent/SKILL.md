@@ -1,26 +1,25 @@
 ---
 name: add-your-agent
-description: Creates a new ScienceHands team derived from the default-team and adds a custom domain-specific cosolver identity from a given skill directory. Use when contributing or scaffolding a new science agent team in sciencehands-awesome-contrib.
+description: Creates a new ScienceHands team directly from a) a source skill folder, b) a single SKILL.md, or c) from a repo URL containing a skill directory. This uses the default ScienceHands team as a base, and adds a cosolver identity with the supplied skills. Use when contributing or scaffolding a new science agent team in sciencehands-awesome-contrib.
 compatibility: Requires Python 3 and PyYAML; team installation and runtime validation require a compatible ScienceHands checkout.
 ---
 
 # Add your agent
 
-Create a separate team overlay with a recruitable cosolver identity. The
-included helper copies the selected default variation and supplied skill
+Create a variation of the default team overlay and add a custom recruitable cosolver identity. The included helper copies the selected default variation and supplied skill
 directories; it does not install a team, start an agent, or create a commit.
 
-1. The source skill folder is required. If the user has not supplied it, ask
-   for its path. It can be a single skill with `SKILL.md`, or a directory
-   containing skill directories as direct children.
-2. Inspect the folder's skills, metadata, references, dependencies, runtime
+1. The skill, source skill folder, or repo is required. If the user has not supplied it, ask
+   for its path. It can be a single skill with `SKILL.md`, a directory
+   containing skill directories as direct children, or the URL of a public repo with a skill directory.
+2. Inspect skills, metadata, references (`references/atomistic-example.md`), dependencies, runtime
    requirements, licensing and side effects. From that evidence, derive the
    team name, identity class, description, consultation scope, limitations
    and a Jinja identity prompt. Use the user's supplied preferences if any;
    otherwise choose reasonable names based on the skill names, avoiding
    existing destinations and variation IDs. The prompt must describe the
-   specialist's responsibilities, when to read its skills, how to hand off
-   or seek human approval, and its limits. Do not invent capabilities.
+   specialist's responsibilities, when to read its skills, how to install skill dependencies,
+   how to hand off or seek human approval, and its limits. Do not invent capabilities.
    The helper selects the highest numbered `SH_DEFAULT_TEAM_<n>` variation;
    inspect and record that effective base. Use `--base-variation` only if
    the user explicitly selects a different variation.
@@ -39,11 +38,11 @@ directories; it does not install a team, start an agent, or create a commit.
 
    ```bash
    python3 add-your-agent/scripts/create_team.py \
-     --team trace --agent trace_agent \
+     --team <TEAM-NAME> --agent <AGENT-NAME> \
      --skills-dir /path/to/skills --prompt-file /path/to/identity-prompt.j2 \
-     --description "Builds TRACE models of degradation and failure." \
-     --consult-on "Causal degradation and failure pathways" \
-     --limitations "Does not independently validate physical truth."
+     --description "<WHAT THE AGENT DOES>" \
+     --consult-on "<WHAT THE AGENT'S EXPERTISE IS" \
+     --limitations "<WHAT THE AGENT SHOULD NOT BE ASSIGNED TO DO>"
    ```
 
    The helper refuses existing destination directories, invalid or duplicate
@@ -52,19 +51,23 @@ directories; it does not install a team, start an agent, or create a commit.
    variation's overrides and its common skill/MCP entries, then writes a new
    `SH_<TEAM>_TEAM_0` variation. It never rewrites the default team. The
    generated identity has terminal and file editor tools; `skills_dir`
-   replaces the base identity's skills. Review and adjust the generated
-   configuration, prompt and skills for the actual role.
+   replaces the base identity's skills and contains one path per copied skill
+   directory (`skills/<agent>/<skill>`); each path points directly to a folder
+   containing `SKILL.md`. Review and adjust the generated configuration, prompt
+   and skills for the actual role.
 5. Verify skill metadata and loading with `scripts/check_skill_loading.py`,
    `scripts/check_skill_triggers.py`, and targeted SDK tests. No-trigger
    skills must be explicitly read; check how user-invoked upstream skills
-   behave in the target SDK rather than assuming compatibility. Resolve
-   duplicate triggers and add tests for the agent's real behavior.
+   behave in the target SDK rather than assuming compatibility. Validate
+   generated `skills_dir` paths through the ScienceHands identity loader, which
+   loads a directory containing `SKILL.md` directly. The lower-level OpenHands
+   `load_skills_from_dir` instead searches for skill folders among the given
+   directory's immediate children, so test it against the containing catalog
+   directory rather than an individual skill directory. Resolve duplicate
+   triggers and add tests for the agent's real behavior.
 6. Test `scripts/unpack.sh --team <team> --variation SH_<TEAM>_TEAM_0
    --sciencehands-root <package-root> --mode copy` on an isolated compatible
    checkout. Confirm inherited identities, custom prompt and all skills load,
    then verify discovery, recruitment, dependencies, communication, and
    end-to-end deliverables in the actual deployment environment. Do not
    modify a live checkout or perform external actions without authorization.
-
-For the TRACE-specific implementation plan, source compatibility and
-acceptance checks, see [references/trace-example.md](references/trace-example.md).
