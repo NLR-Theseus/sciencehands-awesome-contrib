@@ -17,8 +17,8 @@ uphold this code.
 
 ## How Changes Reach This Repository
 
-ScienceHands is developed in this repository. Maintainers and outside
-contributors use the same flow: open an issue or pull request here, and an
+Community-contributed agent teams and customizations for ScienceHands are developed and shared in this repository. 
+Maintainers and outside contributors use the same flow: open an issue or pull request here, and an
 accepted pull request is merged here after review. Releases are tags on `main`.
 
 ## How to Contribute
@@ -27,7 +27,7 @@ accepted pull request is merged here after review. Releases are tags on `main`.
 
 Before creating a bug report, please search existing issues; the problem may
 already be known. When filing a new report, use the
-[bug report template](.github/ISSUE_TEMPLATE/bug_report.md) and include:
+[bug report template](.github/ISSUE_TEMPLATE/bug_report.md) and include as much detail as possible:
 
 - A clear and descriptive title
 - The exact steps that reproduce the problem
