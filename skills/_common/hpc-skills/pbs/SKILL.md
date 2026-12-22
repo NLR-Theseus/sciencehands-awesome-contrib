@@ -11,6 +11,10 @@ compatibility: Requires access to a PBS cluster (qsub, qstat, qdel, pbsnodes ava
 metadata:
   version: "1.0"
   scheduler: pbs
+triggers:
+  - "PBS job"
+  - "OpenPBS"
+  - "qsub"
 allowed-tools: Bash(qsub *) Bash(qstat *) Bash(qdel *) Bash(qhold *) Bash(qrls *) Bash(qalter *) Bash(qmove *) Bash(pbsnodes *) Read Write
 ---
 

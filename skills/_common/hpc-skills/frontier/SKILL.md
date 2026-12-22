@@ -14,6 +14,10 @@ metadata:
   system: frontier
   facility: olcf
   scheduler: slurm
+triggers:
+  - "Frontier"
+  - "OLCF Frontier"
+  - "MI250X"
 allowed-tools: Bash(sbatch *) Bash(squeue *) Bash(scancel *) Bash(sinfo *) Bash(sacct *) Bash(salloc *) Bash(srun *) Bash(scontrol *) Bash(module *) Read Write
 ---
 

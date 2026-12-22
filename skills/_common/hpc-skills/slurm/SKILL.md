@@ -11,6 +11,10 @@ compatibility: Requires access to a Slurm cluster (sbatch, squeue, sacct, sinfo 
 metadata:
   version: "1.0"
   scheduler: slurm
+triggers:
+  - "Slurm job"
+  - "squeue"
+  - "sacctmgr"
 allowed-tools: Bash(sbatch *) Bash(squeue *) Bash(scancel *) Bash(sinfo *) Bash(sacct *) Bash(salloc *) Bash(srun *) Bash(scontrol *) Bash(sacctmgr *) Bash(sreport *) Read Write
 ---
 
