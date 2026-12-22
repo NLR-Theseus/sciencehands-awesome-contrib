@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a defect in ScienceHands
+about: Report a defect in sciencehands-awesome-contrib
 title: "[BUG] "
 labels: bug
 assignees: ''
@@ -29,18 +29,14 @@ credentials, private repository content and internal hostnames redacted.
 
 ## Environment
 
+Provide as much detail as possible
+
 - OS: [e.g. macOS 15, Ubuntu 24.04]
 - Python version: [e.g. 3.12]
 - ScienceHands revision: [release tag or git SHA]
 - Agent-server image: [the `SCIENCEHANDS_AGENT_SERVER_IMAGE` tag, or default]
 - LLM model and provider: [e.g. `litellm_proxy/gpt-5-mini` through a LiteLLM proxy]
 - GitHub host: [github.com / GitHub Enterprise Server version]
-
-## `sciencehands doctor` Output
-
-```
-Paste the output here, with anything sensitive redacted.
-```
 
 ## Additional Context
 
