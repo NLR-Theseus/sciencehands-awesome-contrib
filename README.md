@@ -8,6 +8,15 @@ This repository packages reusable skill trees under `skills/`, MCP servers under
 creating a new team from the highest numbered default agent team variation (or a chosen
 variation) and adding a custom agent.
 
+[`sciencehands/`](sciencehands/SKILL.md) is a standalone skill for a user's
+private coding assistant working with a ScienceHands research repository. It
+asks the user to confirm a privacy protocol before accessing the repository
+and requires approval before sharing. Configure it separately in the
+assistant's user-level skills directory (for example, copy the folder to
+`~/.claude/skills/sciencehands` or `~/.agents/skills/sciencehands`); it is not
+installed into ScienceHands agent teams by `unpack.sh`. The skill cannot
+guarantee the privacy of the assistant provider, local machine, or tools.
+
 ---
 
 ## What is in this repo?
